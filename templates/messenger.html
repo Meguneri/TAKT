@@ -9,7 +9,7 @@
   <title>Aestryon Talk</title>
   <link rel="icon" type="image/svg+xml" sizes="any"
     href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260825m">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260825d">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260825e">
 </head>
 
 <body>
@@ -24,7 +24,8 @@
             <span class="brand-mark" aria-hidden="true"><span>A</span></span>
             <span class="wordmark">Aestryon</span>
           </a>
-          <button class="profile-button" type="button" data-action="profile" aria-label="Локальный профиль M8">
+          <button class="profile-button" type="button" data-action="profile" aria-label="Настроить уникальный ник">
+            <span class="profile-handle" data-profile-handle hidden></span>
             <span class="profile-avatar">M8</span>
           </button>
         </header>
@@ -198,10 +199,44 @@
 
     <input id="media-input" type="file" accept="image/*,video/*" hidden>
     <input id="file-input" type="file" hidden>
+
+    <dialog class="profile-dialog" data-profile-dialog aria-labelledby="profile-title">
+      <form class="profile-form" data-profile-form method="dialog" novalidate>
+        <header class="profile-dialog-header">
+          <span class="profile-dialog-avatar" data-profile-dialog-avatar>M8</span>
+          <span>
+            <small>Локальный профиль</small>
+            <h2 id="profile-title">Выберите уникальный ник</h2>
+          </span>
+          <button class="profile-dialog-close" type="button" data-action="close-profile" aria-label="Закрыть">×</button>
+        </header>
+
+        <label class="nickname-label" for="profile-nickname">Ник</label>
+        <div class="nickname-field" data-nickname-field>
+          <span aria-hidden="true">@</span>
+          <input id="profile-nickname" data-profile-nickname name="nickname" type="text"
+            minlength="4" maxlength="20" inputmode="text" autocomplete="off" autocapitalize="none"
+            spellcheck="false" placeholder="night_orbit" aria-describedby="nickname-rules nickname-status">
+        </div>
+        <p class="nickname-rules" id="nickname-rules">4–20 символов: латинские буквы, цифры и _. Начните с буквы.</p>
+        <p class="nickname-status" id="nickname-status" data-nickname-status role="status" aria-live="polite"></p>
+
+        <div class="profile-privacy-note">
+          <span class="lock-icon" aria-hidden="true"></span>
+          <p><strong>Без телефона и почты</strong><small>Сейчас ник хранится только на этом устройстве. Глобальная уникальность будет подтверждаться сервером при подключении аккаунтов.</small></p>
+        </div>
+
+        <footer class="profile-dialog-actions">
+          <button class="profile-secondary-button" type="button" data-action="close-profile">Отмена</button>
+          <button class="profile-save-button" type="submit" data-profile-save disabled>Сохранить ник</button>
+        </footer>
+      </form>
+    </dialog>
+
     <div class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260825d"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260825e"></script>
 </body>
 
 </html>

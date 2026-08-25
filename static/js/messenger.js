@@ -20,6 +20,16 @@
   const composeSurface = app.querySelector(".compose-surface");
   const recordingPanel = app.querySelector(".recording-panel");
   const recordingDuration = app.querySelector("[data-recording-duration]");
+  const profileButton = app.querySelector(".profile-button");
+  const profileAvatar = app.querySelector(".profile-avatar");
+  const profileHandle = app.querySelector("[data-profile-handle]");
+  const profileDialog = app.querySelector("[data-profile-dialog]");
+  const profileForm = app.querySelector("[data-profile-form]");
+  const nicknameInput = app.querySelector("[data-profile-nickname]");
+  const nicknameField = app.querySelector("[data-nickname-field]");
+  const nicknameStatus = app.querySelector("[data-nickname-status]");
+  const profileSave = app.querySelector("[data-profile-save]");
+  const profileDialogAvatar = app.querySelector("[data-profile-dialog-avatar]");
   const toast = app.querySelector(".toast");
 
   const objectUrls = [];
@@ -36,6 +46,21 @@
   let suppressNextVoiceClick = false;
 
   const MIN_VOICE_DURATION_MS = 650;
+  const NICKNAME_STORAGE_KEY = "aestryon.talk.nickname";
+  const RESERVED_NICKNAMES = new Set([
+    "admin",
+    "aestryon",
+    "luna",
+    "north",
+    "orbit",
+    "relay",
+    "secure",
+    "security",
+    "support",
+    "system",
+  ]);
+
+  let savedNickname = "";
 
   const currentTime = () =>
     new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(new Date());
@@ -45,6 +70,69 @@
     toast.classList.add("is-visible");
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2300);
+  };
+
+  const normalizeNickname = (value) => value.trim().replace(/^@+/, "").toLocaleLowerCase("en-US");
+
+  const readSavedNickname = () => {
+    try {
+      return normalizeNickname(window.localStorage.getItem(NICKNAME_STORAGE_KEY) || "");
+    } catch {
+      return "";
+    }
+  };
+
+  const nicknameInitials = (nickname) => {
+    const letters = nickname.replace(/[^a-z0-9]/g, "").slice(0, 2).toUpperCase();
+    return letters || "M8";
+  };
+
+  const applyNickname = (nickname) => {
+    savedNickname = nickname;
+    const initials = nicknameInitials(nickname);
+    profileAvatar.textContent = initials;
+    profileDialogAvatar.textContent = initials;
+    profileHandle.textContent = nickname ? `@${nickname}` : "";
+    profileHandle.hidden = !nickname;
+    profileButton.setAttribute(
+      "aria-label",
+      nickname ? `Профиль @${nickname}. Изменить ник` : "Настроить уникальный ник"
+    );
+  };
+
+  const validateNickname = (rawValue) => {
+    const nickname = normalizeNickname(rawValue);
+    if (!nickname) return { nickname, tone: "neutral", message: "Введите ник, чтобы проверить его.", valid: false };
+    if (nickname.length < 4) return { nickname, tone: "error", message: "Нужно минимум 4 символа.", valid: false };
+    if (!/^[a-z][a-z0-9_]{3,19}$/.test(nickname)) {
+      return { nickname, tone: "error", message: "Используйте латиницу, цифры и _. Первый символ — буква.", valid: false };
+    }
+    if (nickname.includes("__")) return { nickname, tone: "error", message: "Два подчёркивания подряд использовать нельзя.", valid: false };
+    if (RESERVED_NICKNAMES.has(nickname)) return { nickname, tone: "error", message: "Этот ник зарезервирован. Попробуйте другой.", valid: false };
+    if (nickname === savedNickname) return { nickname, tone: "success", message: "Это ваш текущий ник.", valid: true };
+    return { nickname, tone: "success", message: "Ник доступен для локального профиля.", valid: true };
+  };
+
+  const updateNicknameValidation = () => {
+    const result = validateNickname(nicknameInput.value);
+    nicknameField.dataset.tone = result.tone;
+    nicknameStatus.dataset.tone = result.tone;
+    nicknameStatus.textContent = result.message;
+    profileSave.disabled = !result.valid;
+    return result;
+  };
+
+  const openProfileDialog = () => {
+    nicknameInput.value = savedNickname;
+    updateNicknameValidation();
+    if (typeof profileDialog.showModal === "function") profileDialog.showModal();
+    else profileDialog.setAttribute("open", "");
+    window.requestAnimationFrame(() => nicknameInput.focus());
+  };
+
+  const closeProfileDialog = () => {
+    if (typeof profileDialog.close === "function") profileDialog.close();
+    else profileDialog.removeAttribute("open");
   };
 
   const scrollToLatest = () => {
@@ -453,6 +541,29 @@
     fileInput.value = "";
   });
 
+  nicknameInput.addEventListener("input", updateNicknameValidation);
+
+  profileForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const result = updateNicknameValidation();
+    if (!result.valid) return;
+
+    try {
+      window.localStorage.setItem(NICKNAME_STORAGE_KEY, result.nickname);
+    } catch {
+      showToast("Не удалось сохранить ник в этом браузере");
+      return;
+    }
+
+    applyNickname(result.nickname);
+    closeProfileDialog();
+    showToast(`@${result.nickname} сохранён на этом устройстве`);
+  });
+
+  profileDialog.addEventListener("click", (event) => {
+    if (event.target === profileDialog) closeProfileDialog();
+  });
+
   app.addEventListener("click", (event) => {
     const actionTarget = event.target.closest("[data-action]");
     const action = actionTarget?.dataset.action;
@@ -475,7 +586,8 @@
     if (action === "security") {
       showToast("Локальный MVP: серверная отправка заблокирована до подключения E2EE");
     }
-    if (action === "profile") showToast("Псевдоним M8 · без телефона и почты");
+    if (action === "profile") openProfileDialog();
+    if (action === "close-profile") closeProfileDialog();
     if (action === "new-chat") showToast("Создание локальной криптоидентичности — следующий этап");
     if (action === "call") showToast("Зашифрованные звонки будут подключены после E2EE-сессий");
     if (action === "menu") showToast("Настройки приватности диалога");
@@ -521,5 +633,6 @@
   });
 
   updateComposer();
+  applyNickname(readSavedNickname());
   scrollToLatest();
 })();

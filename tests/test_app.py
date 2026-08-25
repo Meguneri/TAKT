@@ -1,4 +1,9 @@
+from pathlib import Path
+
 from app import create_app
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_messenger_is_available_on_root_and_legacy_path():
@@ -21,3 +26,18 @@ def test_messenger_security_headers_allow_only_local_microphone_use():
     assert "camera=()" in response.headers["Permissions-Policy"]
     assert "script-src 'self'" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_profile_dialog_supports_a_persisted_unique_nickname():
+    response = create_app({"TESTING": True}).test_client().get("/")
+    html = response.get_data(as_text=True)
+
+    assert "data-profile-dialog" in html
+    assert "data-profile-nickname" in html
+    assert "data-profile-save" in html
+    assert "Глобальная уникальность будет подтверждаться сервером" in html
+
+    script = (ROOT / "static" / "js" / "messenger.js").read_text(encoding="utf-8")
+    assert 'const NICKNAME_STORAGE_KEY = "aestryon.talk.nickname";' in script
+    assert "RESERVED_NICKNAMES" in script
+    assert "localStorage.setItem" in script
