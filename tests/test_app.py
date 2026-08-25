@@ -41,3 +41,16 @@ def test_profile_dialog_supports_a_persisted_unique_nickname():
     assert 'const NICKNAME_STORAGE_KEY = "aestryon.talk.nickname";' in script
     assert "RESERVED_NICKNAMES" in script
     assert "localStorage.setItem" in script
+
+
+def test_primary_actions_use_consistent_icons_without_outer_star_dots():
+    response = create_app({"TESTING": True}).test_client().get("/")
+    html = response.get_data(as_text=True)
+    css = (ROOT / "static" / "css" / "messenger.css").read_text(encoding="utf-8")
+
+    assert "edge-light" not in html
+    assert "edge-light" not in css
+    assert html.count('class="ui-icon') >= 10
+    assert 'data-action="call"' in html
+    assert 'data-action="menu"' in html
+    assert ".ui-icon-search" in css

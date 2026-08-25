@@ -86,28 +86,6 @@ textarea {
     var(--msg-void);
 }
 
-.edge-light {
-  position: absolute;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  pointer-events: none;
-}
-
-.edge-light-left {
-  left: 5%;
-  bottom: 7%;
-  background: white;
-  box-shadow: 0 0 12px 3px rgba(189, 115, 255, 0.28);
-}
-
-.edge-light-right {
-  top: 8%;
-  right: 7%;
-  background: #d1e5ff;
-  box-shadow: 0 0 12px 3px rgba(123, 140, 255, 0.25);
-}
-
 .messenger-shell {
   position: relative;
   z-index: 1;
@@ -273,29 +251,10 @@ textarea {
   flex: 1;
 }
 
-.search-icon {
-  width: 14px;
-  height: 14px;
-  display: inline-block;
-  border: 1.7px solid currentColor;
-  border-radius: 50%;
-  color: var(--msg-muted-soft);
-}
-
-.search-icon::after {
-  content: "";
-  width: 6px;
-  height: 1.7px;
+.search-box > .ui-icon {
   position: absolute;
-  transform: translate(10px, 11px) rotate(45deg);
-  border-radius: 2px;
-  background: currentColor;
-}
-
-.search-box > .search-icon {
-  position: absolute;
-  left: 14px;
-  top: 17px;
+  left: 13px;
+  top: 13px;
   pointer-events: none;
 }
 
@@ -347,10 +306,32 @@ textarea {
   cursor: pointer;
 }
 
+.ui-icon {
+  width: 21px;
+  height: 21px;
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.ui-icon-search {
+  width: 22px;
+  height: 22px;
+}
+
+.ui-icon-menu circle {
+  fill: currentColor;
+  stroke: none;
+}
+
 .new-chat-button {
   border: 1px solid var(--msg-line);
   background: rgba(255, 255, 255, 0.035);
-  font-size: 22px;
 }
 
 .new-chat-button:hover,
@@ -540,8 +521,6 @@ textarea {
 
 .back-button {
   display: none;
-  font-size: 30px;
-  line-height: 1;
 }
 
 .header-avatar {
@@ -614,15 +593,14 @@ textarea {
   margin-left: auto;
   display: flex;
   align-items: center;
+  gap: 2px;
 }
 
 .chat-actions .header-button {
-  font-size: 13px;
-  letter-spacing: 0.04em;
-}
-
-.chat-actions .search-icon {
-  position: relative;
+  width: 44px;
+  height: 44px;
+  flex-basis: 44px;
+  border-radius: 11px;
 }
 
 .message-area {
@@ -759,6 +737,11 @@ textarea {
   pointer-events: none;
   transform: translateY(-50%);
   cursor: pointer;
+}
+
+.reply-button .ui-icon {
+  width: 18px;
+  height: 18px;
 }
 
 .message-row:not(.is-mine) .reply-button {
@@ -1055,10 +1038,6 @@ textarea {
   gap: 8px;
 }
 
-.attach-button {
-  font-size: 24px;
-}
-
 .attach-button[aria-expanded="true"] {
   color: #d9deff;
   background: var(--msg-blue-soft);
@@ -1112,7 +1091,6 @@ textarea {
 
 .emoji-button {
   color: #aab2c7;
-  font-size: 20px;
 }
 
 .send-button {
