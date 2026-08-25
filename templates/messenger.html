@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b16">
+  <meta name="description" content="Aestryon — анонимный мессенджер с приватностью по умолчанию.">
+  <title>Aestryon Talk</title>
+  <link rel="icon" type="image/svg+xml" sizes="any"
+    href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260825m">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260825d">
+</head>
+
+<body>
+  <div class="messenger-app" id="messenger-app" data-active-chat="luna">
+    <div class="edge-light edge-light-left" aria-hidden="true"></div>
+    <div class="edge-light edge-light-right" aria-hidden="true"></div>
+
+    <section class="messenger-shell" aria-label="Мессенджер Aestryon">
+      <aside class="inbox" aria-label="Список диалогов">
+        <header class="brandbar">
+          <a class="brand" href="{{ url_for('messenger') }}" aria-label="Aestryon Talk">
+            <span class="brand-mark" aria-hidden="true"><span>A</span></span>
+            <span class="wordmark">Aestryon</span>
+          </a>
+          <button class="profile-button" type="button" data-action="profile" aria-label="Локальный профиль M8">
+            <span class="profile-avatar">M8</span>
+          </button>
+        </header>
+
+        <div class="search-row">
+          <label class="search-box">
+            <span class="search-icon" aria-hidden="true"></span>
+            <input class="conversation-search" type="search" placeholder="Псевдоним или invite-код"
+              aria-label="Поиск диалогов">
+            <span class="search-shortcut" aria-hidden="true">⌘K</span>
+          </label>
+          <button class="new-chat-button" type="button" data-action="new-chat" aria-label="Новый диалог">＋</button>
+        </div>
+
+        <nav class="conversation-list" aria-label="Диалоги">
+          <p class="list-label">Недавние</p>
+
+          <button class="conversation is-active" type="button" data-chat="luna" data-name="luna·4f2a"
+            data-avatar="L4" data-status="Локально · сервер отключён" data-online="true">
+            <span class="avatar avatar-luna">L4<span class="online-dot" aria-label="Сейчас онлайн"></span></span>
+            <span class="conversation-copy">
+              <strong>luna·4f2a</strong>
+              <span>Голосовое сообщение · 0:12</span>
+            </span>
+            <span class="conversation-side"><time>16:42</time></span>
+          </button>
+
+          <button class="conversation" type="button" data-chat="orbit" data-name="orbit·7c91" data-avatar="O7"
+            data-status="Локально · был 8 минут назад" data-online="false">
+            <span class="avatar avatar-orbit">O7</span>
+            <span class="conversation-copy"><strong>orbit·7c91</strong><span>Зашифрованный файл</span></span>
+            <span class="conversation-side"><time>15:18</time><span class="unread">2</span></span>
+          </button>
+
+          <button class="conversation" type="button" data-chat="relay" data-name="relay·dev" data-avatar="R5"
+            data-status="Локально · 5 псевдонимов" data-online="false">
+            <span class="avatar avatar-relay">R5</span>
+            <span class="conversation-copy"><strong>relay·dev</strong><span>nova·81: сборка готова</span></span>
+            <span class="conversation-side"><time>14:06</time><span class="unread">4</span></span>
+          </button>
+
+          <button class="conversation" type="button" data-chat="north" data-name="north·19be" data-avatar="N1"
+            data-status="Локально · была вчера" data-online="false">
+            <span class="avatar avatar-north">N1</span>
+            <span class="conversation-copy"><strong>north·19be</strong><span>Одноразовое фото</span></span>
+            <span class="conversation-side"><time>вчера</time></span>
+          </button>
+
+          <button class="conversation" type="button" data-chat="secure" data-name="Aestryon Secure" data-avatar="A"
+            data-status="Подписанный системный канал" data-online="false">
+            <span class="avatar avatar-secure">A</span>
+            <span class="conversation-copy"><strong>Aestryon Secure</strong><span>Ключи будут созданы на устройстве</span></span>
+            <span class="conversation-side"><time>пн</time></span>
+          </button>
+
+          <p class="empty-list" hidden>Ничего не найдено</p>
+        </nav>
+      </aside>
+
+      <main class="chat-panel">
+        <header class="chat-header">
+          <button class="header-button back-button" type="button" data-action="back" aria-label="К списку диалогов">‹</button>
+          <span class="avatar avatar-luna header-avatar" data-header-avatar>L4<span class="online-dot" data-header-online aria-label="Сейчас онлайн"></span></span>
+          <span class="person">
+            <strong data-header-name>luna·4f2a</strong>
+            <button class="security-status" type="button" data-action="security" aria-label="Статус защиты диалога">
+              <span class="lock-icon" aria-hidden="true"></span>
+              <span data-header-status>Локально · сервер отключён</span>
+            </button>
+          </span>
+          <span class="chat-actions">
+            <button class="header-button chat-search-button" type="button" data-action="chat-search" aria-label="Поиск в переписке"><span class="search-icon" aria-hidden="true"></span></button>
+            <button class="header-button" type="button" data-action="call" aria-label="Позвонить">⌕</button>
+            <button class="header-button" type="button" data-action="menu" aria-label="Меню диалога">•••</button>
+          </span>
+        </header>
+
+        <section class="message-area" aria-live="polite" aria-label="Сообщения">
+          <div class="message-stream" data-stream="luna">
+            <div class="date-divider"><span>Сегодня</span></div>
+            <div class="security-note"><span class="lock-icon" aria-hidden="true"></span>Первый MVP: сообщения остаются в памяти этой вкладки</div>
+
+            <div class="message-row">
+              <article class="message-bubble">Покажешь, как там сегодня вечером?<time>16:31</time></article>
+              <button class="reply-button" type="button" data-reply="Покажешь, как там сегодня вечером?" aria-label="Ответить">↩</button>
+            </div>
+
+            <div class="message-row is-mine">
+              <article class="message-bubble media-bubble">
+                <div class="media-scene" role="img" aria-label="Вечерний пейзаж">
+                  <span class="scene-moon"></span>
+                  <span class="scene-mountain scene-mountain-one"></span>
+                  <span class="scene-mountain scene-mountain-two"></span>
+                  <button class="media-play" type="button" data-action="play-demo" aria-label="Воспроизвести видео">▶</button>
+                  <span class="media-duration">0:18</span>
+                </div>
+                <p>Тихо и почти никого.<span class="message-meta"><time>16:35</time><span class="read-status" aria-label="Прочитано">прочитано</span></span></p>
+              </article>
+              <button class="reply-button" type="button" data-reply="Видео · Тихо и почти никого." aria-label="Ответить">↩</button>
+            </div>
+
+            <div class="message-row">
+              <article class="message-bubble voice-bubble">
+                <button class="voice-play" type="button" data-action="play-demo" aria-label="Воспроизвести голосовое">▶</button>
+                <span class="waveform" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </span>
+                <span class="voice-duration">0:12</span>
+                <time>16:42</time>
+              </article>
+              <button class="reply-button" type="button" data-reply="Голосовое сообщение · 0:12" aria-label="Ответить">↩</button>
+            </div>
+          </div>
+
+          <div class="message-stream" data-stream="orbit" hidden>
+            <div class="date-divider"><span>Сегодня</span></div>
+            <div class="message-row"><article class="message-bubble">Собрал схему защищённого обмена ключами.<time>15:16</time></article></div>
+            <div class="message-row"><article class="message-bubble file-bubble"><span class="file-icon">ENC</span><span><strong>protocol-notes.enc</strong><small>Локальный файл · 1,8 МБ</small></span><time>15:18</time></article></div>
+          </div>
+
+          <div class="message-stream" data-stream="relay" hidden>
+            <div class="date-divider"><span>Сегодня</span></div>
+            <div class="message-row"><article class="message-bubble">orbit·7c91: transport API можно подключать к прототипу.<time>13:44</time></article></div>
+            <div class="message-row"><article class="message-bubble">nova·81: сборка готова, интерфейсы ключей определены.<time>14:06</time></article></div>
+          </div>
+
+          <div class="message-stream" data-stream="north" hidden>
+            <div class="date-divider"><span>Вчера</span></div>
+            <div class="message-row is-mine"><article class="message-bubble">Фото откроется один раз и исчезнет через 10 секунд.<span class="message-meta"><time>20:11</time><span class="read-status" aria-label="Прочитано">прочитано</span></span></article></div>
+            <div class="message-row"><article class="message-bubble">Принято — без сохранения ✨<time>20:18</time></article></div>
+          </div>
+
+          <div class="message-stream" data-stream="secure" hidden>
+            <div class="date-divider"><span>Понедельник</span></div>
+            <div class="message-row"><article class="message-bubble">E2EE ещё не подключено. До этого момента удалённая отправка намеренно заблокирована.<time>09:00</time></article></div>
+          </div>
+        </section>
+
+        <footer class="composer-area">
+          <div class="attachment-menu" hidden>
+            <button type="button" data-attachment="media"><span aria-hidden="true">▧</span>Фото или видео</button>
+            <button type="button" data-attachment="file"><span aria-hidden="true">↥</span>Файл</button>
+            <button type="button" data-attachment="once"><span aria-hidden="true">◴</span>Одноразовое медиа</button>
+            <button type="button" data-attachment="poll"><span aria-hidden="true">▤</span>Опрос</button>
+          </div>
+
+          <div class="composer-inner">
+            <button class="composer-button attach-button" type="button" data-action="attach" aria-label="Добавить вложение" aria-expanded="false">＋</button>
+            <div class="compose-surface">
+              <div class="reply-preview" hidden>
+                <span class="reply-bar"></span>
+                <span><strong>Ответ</strong><small data-reply-text></small></span>
+                <button type="button" data-action="cancel-reply" aria-label="Отменить ответ">×</button>
+              </div>
+              <div class="recording-panel" hidden aria-live="polite">
+                <span class="recording-dot" aria-hidden="true"></span>
+                <strong data-recording-duration>0:00</strong>
+                <span>Отпустите — отправить</span>
+              </div>
+              <div class="compose-row">
+                <textarea class="message-input" rows="1" maxlength="4000" placeholder="Сообщение" aria-label="Сообщение"></textarea>
+                <button class="emoji-button" type="button" data-action="emoji" aria-label="Добавить эмодзи">☺</button>
+              </div>
+            </div>
+            <button class="composer-button send-button" type="button" data-mode="voice" data-action="send" aria-label="Удерживайте для записи голосового сообщения"><span class="send-glyph" data-send-icon aria-hidden="true"></span></button>
+          </div>
+        </footer>
+      </main>
+    </section>
+
+    <input id="media-input" type="file" accept="image/*,video/*" hidden>
+    <input id="file-input" type="file" hidden>
+    <div class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260825d"></script>
+</body>
+
+</html>

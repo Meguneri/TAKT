@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="background" cx="0" cy="0" r="1" gradientTransform="translate(152 106) rotate(47) scale(510)">
+      <stop stop-color="#183568"/>
+      <stop offset="0.55" stop-color="#171436"/>
+      <stop offset="1" stop-color="#070B16"/>
+    </radialGradient>
+    <linearGradient id="message" x1="116" y1="104" x2="408" y2="398" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7BD8FF"/>
+      <stop offset="1" stop-color="#8B78FF"/>
+    </linearGradient>
+    <filter id="glow" x="42" y="36" width="430" height="452" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="9" result="blur"/>
+      <feBlend in="SourceGraphic" in2="blur" mode="screen"/>
+    </filter>
+  </defs>
+
+  <rect x="46" y="46" width="420" height="420" rx="116" fill="url(#background)"/>
+  <rect x="62" y="62" width="388" height="388" rx="100" stroke="#D6E8FF" stroke-opacity="0.16" stroke-width="10"/>
+
+  <g filter="url(#glow)">
+    <path d="M118 158C118 125.967 143.967 100 176 100H342C374.033 100 400 125.967 400 158V286C400 318.033 374.033 344 342 344H250L160 421L173 344C142.36 342.429 118 317.088 118 286V158Z" stroke="url(#message)" stroke-width="28" stroke-linejoin="round"/>
+    <path d="M194 289L255 163L321 289M217 245H297" stroke="#F5F7FF" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
