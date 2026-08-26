@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 const templatePath = resolve(root, 'templates', 'messenger.html');
+const workerPath = resolve(root, 'worker', 'index.mjs');
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
@@ -27,21 +28,9 @@ const headers = {
   'x-content-type-options': 'nosniff'
 };
 
-const worker = `const page = ${JSON.stringify(html)};
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname.startsWith('/assets/')) {
-      if (env.ASSETS) return env.ASSETS.fetch(request);
-      return new Response('Not found', { status: 404 });
-    }
-    if (url.pathname !== '/' && url.pathname !== '/messenger') {
-      return new Response('Not found', { status: 404 });
-    }
-    return new Response(page, { headers: ${JSON.stringify(headers)} });
-  }
-};
-`;
+const worker = (await readFile(workerPath, 'utf8'))
+  .replace('__PAGE_JSON__', JSON.stringify(html))
+  .replace('__HEADERS_JSON__', JSON.stringify(headers));
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
 console.log('Built Takt site into dist/');

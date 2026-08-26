@@ -8,3 +8,4 @@ venv/
 *.log
 dist/
 .site-artifacts/
+instance/*.sqlite3
