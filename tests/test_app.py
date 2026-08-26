@@ -160,6 +160,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "MediaRecorder" in script
     assert "/attachments`" in script
     assert "window.setInterval" in script
+    assert "item.chat_id === selectedChatId" in script
+    assert '.ui-icon' in css
     assert "font-size: 15px" in css
     assert "height: 100dvh" in css
     assert "width: 44px; height: 44px" in css

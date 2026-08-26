@@ -50,11 +50,11 @@
   const staticViews = {
     spaces: {
       title: 'Пространства', eyebrow: 'Команды и темы',
-      html: '<div class="empty-state"><span>▦</span><strong>Пространства готовятся</strong><p>Групповые чаты уже работают. Темы и роли появятся после beta.</p></div>'
+      html: '<div class="empty-state"><span><svg class="ui-icon"><use href="#icon-grid"></use></svg></span><strong>Пространства готовятся</strong><p>Групповые чаты уже работают. Темы и роли появятся после beta.</p></div>'
     },
     calls: {
       title: 'Звонки', eyebrow: 'Встречи и аудио',
-      html: '<div class="empty-state"><span>⌕</span><strong>Звонки ещё не подключены</strong><p>Голосовые сообщения работают. Для звонков нужен отдельный защищённый транспорт.</p></div>'
+      html: '<div class="empty-state"><span><svg class="ui-icon"><use href="#icon-phone"></use></svg></span><strong>Звонки ещё не подключены</strong><p>Голосовые сообщения работают. Для звонков нужен отдельный защищённый транспорт.</p></div>'
     }
   };
 
@@ -64,6 +64,8 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
+
+  const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
 
   const showToast = (text) => {
     window.clearTimeout(toastTimer);
@@ -136,8 +138,9 @@
   const renderInbox = () => {
     const items = serverState?.inbox || [];
     list.replaceChildren();
-    items.forEach((item, index) => {
-      const card = make('article', `inbox-card${index === 0 ? ' is-active' : ''}`);
+    const selectedChatId = activeChatId || items[0]?.chat_id;
+    items.forEach((item) => {
+      const card = make('article', `inbox-card${item.chat_id === selectedChatId ? ' is-active' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = item.chat_id;
       card.dataset.inboxId = item.id;
@@ -173,7 +176,7 @@
     const chats = serverState?.chats || [];
     if (!chats.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = '<span>◌</span><strong>Пока нет чатов</strong><p>Нажмите «＋» сверху и найдите человека по логину.</p>';
+      empty.innerHTML = `<span>${iconMarkup('chat')}</span><strong>Пока нет чатов</strong><p>Нажмите кнопку нового чата сверху и найдите человека по логину.</p>`;
       list.append(empty);
       return;
     }
@@ -220,7 +223,7 @@
     }
     const link = make('a', 'file-card');
     link.href = message.attachment.url;
-    link.innerHTML = '<span>↥</span>';
+    link.innerHTML = `<span>${iconMarkup('file')}</span>`;
     const copy = make('div');
     copy.append(make('strong', '', message.attachment.name), make('small', '', formatSize(message.attachment.size)));
     link.append(copy);
@@ -249,7 +252,9 @@
     });
     if (!payload.messages.length) {
       const empty = make('div', 'empty-conversation');
-      empty.append(make('span', '', '◌'), make('strong', '', 'Начните разговор'), make('p', '', 'Первое сообщение останется в истории чата.'));
+      const emptyIcon = make('span');
+      emptyIcon.innerHTML = iconMarkup('chat');
+      empty.append(emptyIcon, make('strong', '', 'Начните разговор'), make('p', '', 'Первое сообщение останется в истории чата.'));
       messageArea.append(empty);
     }
     lastMessageId = payload.messages.at(-1)?.id || 0;
@@ -269,6 +274,7 @@
       app.querySelector('.chat-panel').setAttribute('aria-label', `Переписка: ${payload.chat.title}`);
       renderMessages(payload, preserveScroll);
       app.classList.add('chat-open');
+      if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
     } catch (error) { showToast(error.message); }
   };
@@ -288,7 +294,7 @@
     profileName.textContent = serverState.current_user.display_name;
     profileHandle.textContent = `@${serverState.current_user.username}`;
     avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = serverState.current_user.avatar; });
-    if (!activeChatId && serverState.chats.length) activeChatId = serverState.chats[0].id;
+    if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox[0]?.chat_id || serverState.chats[0].id;
     return serverState;
   };
 
@@ -296,7 +302,7 @@
     const state = await loadState(true);
     if (state.chats.length) await openChat(activeChatId || state.chats[0].id);
     else {
-      messageArea.innerHTML = '<div class="empty-conversation"><span>◌</span><strong>Создайте первый чат</strong><p>Нажмите «＋» в колонке слева.</p></div>';
+      messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>Создайте первый чат</strong><p>Нажмите кнопку нового чата в колонке слева.</p></div>`;
     }
   };
 
@@ -375,13 +381,13 @@
 
   const renderSearch = async (query) => {
     if (query.trim().length < 2) {
-      searchResults.innerHTML = '<div class="search-empty"><span>⌕</span><p>Введите хотя бы два символа.</p></div>'; return;
+      searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>Введите хотя бы два символа.</p></div>`; return;
     }
     try {
       const data = await requestJson(`/api/search?q=${encodeURIComponent(query)}`);
       searchResults.replaceChildren();
       if (!data.results.length) {
-        searchResults.innerHTML = '<div class="search-empty"><span>⌕</span><p>В доступных вам чатах ничего не найдено.</p></div>'; return;
+        searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>В доступных вам чатах ничего не найдено.</p></div>`; return;
       }
       data.results.forEach((result) => {
         const card = make('button', 'search-source');
@@ -555,7 +561,9 @@
     searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
   });
   messageInput.addEventListener('input', () => {
-    messageInput.style.height = 'auto'; messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
+    messageInput.style.height = 'auto';
+    messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
+    messageInput.style.overflowY = messageInput.scrollHeight > 120 ? 'auto' : 'hidden';
   });
   messageInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
