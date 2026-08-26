@@ -1,638 +1,323 @@
 (() => {
-  "use strict";
-
-  const app = document.getElementById("messenger-app");
+  const app = document.querySelector('#messenger-app');
   if (!app) return;
 
-  const conversations = [...app.querySelectorAll(".conversation")];
-  const streams = [...app.querySelectorAll(".message-stream")];
-  const messageArea = app.querySelector(".message-area");
-  const searchInput = app.querySelector(".conversation-search");
-  const emptyList = app.querySelector(".empty-list");
-  const messageInput = app.querySelector(".message-input");
-  const sendButton = app.querySelector(".send-button");
-  const attachmentMenu = app.querySelector(".attachment-menu");
-  const attachButton = app.querySelector(".attach-button");
-  const mediaInput = app.querySelector("#media-input");
-  const fileInput = app.querySelector("#file-input");
-  const replyPreview = app.querySelector(".reply-preview");
-  const replyText = app.querySelector("[data-reply-text]");
-  const composeSurface = app.querySelector(".compose-surface");
-  const recordingPanel = app.querySelector(".recording-panel");
-  const recordingDuration = app.querySelector("[data-recording-duration]");
-  const profileButton = app.querySelector(".profile-button");
-  const profileAvatar = app.querySelector(".profile-avatar");
-  const profileHandle = app.querySelector("[data-profile-handle]");
-  const profileDialog = app.querySelector("[data-profile-dialog]");
-  const profileForm = app.querySelector("[data-profile-form]");
-  const nicknameInput = app.querySelector("[data-profile-nickname]");
-  const nicknameField = app.querySelector("[data-nickname-field]");
-  const nicknameStatus = app.querySelector("[data-nickname-status]");
-  const profileSave = app.querySelector("[data-profile-save]");
-  const profileDialogAvatar = app.querySelector("[data-profile-dialog-avatar]");
-  const toast = app.querySelector(".toast");
-
-  const objectUrls = [];
-  let activeChat = app.dataset.activeChat || "luna";
+  const list = app.querySelector('[data-inbox-list]');
+  const originalInbox = list.innerHTML;
+  const title = app.querySelector('[data-view-title]');
+  const eyebrow = app.querySelector('[data-view-eyebrow]');
+  const attention = app.querySelector('[data-attention-summary]');
+  const filterRow = app.querySelector('[data-filter-row]');
+  const caughtUp = app.querySelector('[data-caught-up]');
+  const messageArea = app.querySelector('.message-area');
+  const messageInput = app.querySelector('[data-message-input]');
+  const replying = app.querySelector('[data-replying]');
+  const toast = app.querySelector('[data-toast]');
+  const laterDialog = app.querySelector('[data-later-dialog]');
+  const searchDialog = app.querySelector('[data-search-dialog]');
+  const globalSearch = app.querySelector('[data-global-search]');
+  const searchResults = app.querySelector('[data-search-results]');
+  const attachmentPopover = app.querySelector('[data-attachment-popover]');
+  const profilePopover = app.querySelector('[data-profile-popover]');
+  const fileInput = app.querySelector('[data-file-input]');
   let toastTimer = 0;
-  let pendingOneTimeMedia = false;
-  let mediaRecorder = null;
-  let recorderStream = null;
-  let recordedChunks = [];
-  let recordingStartedAt = 0;
-  let recordingTimer = 0;
-  let recordingStarting = false;
-  let voicePressActive = false;
-  let suppressNextVoiceClick = false;
+  let searchTimer = 0;
+  let currentView = 'inbox';
 
-  const MIN_VOICE_DURATION_MS = 650;
-  const NICKNAME_STORAGE_KEY = "aestryon.talk.nickname";
-  const RESERVED_NICKNAMES = new Set([
-    "admin",
-    "aestryon",
-    "luna",
-    "north",
-    "orbit",
-    "relay",
-    "secure",
-    "security",
-    "support",
-    "system",
-  ]);
+  const views = {
+    chats: {
+      title: 'Чаты',
+      eyebrow: 'Все разговоры',
+      html: `
+        <p class="section-label">Закреплённые</p>
+        <article class="view-card is-active" tabindex="0" data-chat-name="Антон"><div class="avatar avatar-blue">А</div><div class="view-card-copy"><div class="view-card-heading"><strong>Антон</strong><time>10:36</time></div><span>Голосовое сообщение · 0:36</span></div></article>
+        <article class="view-card" tabindex="0" data-chat-name="Семья"><div class="avatar avatar-peach">С</div><div class="view-card-copy"><div class="view-card-heading"><strong>Семья</strong><time>10:12</time></div><span>Мама: Окей, завтра в 19:00</span></div><span class="view-card-count">5</span></article>
+        <p class="section-label">Недавние</p>
+        <article class="view-card" tabindex="0" data-chat-name="Рабочая группа"><div class="avatar avatar-lilac">РГ</div><div class="view-card-copy"><div class="view-card-heading"><strong>Рабочая группа</strong><time>9:58</time></div><span>Сергей: Прикрепил файл</span></div><span class="view-card-count">12</span></article>
+        <article class="view-card" tabindex="0" data-chat-name="Дизайн‑проект"><div class="avatar avatar-mint">ДП</div><div class="view-card-copy"><div class="view-card-heading"><strong>Дизайн‑проект</strong><time>9:41</time></div><span>Андрей: Согласен с правками</span></div></article>
+        <article class="view-card" tabindex="0" data-chat-name="Маркетинг"><div class="avatar avatar-blue">М</div><div class="view-card-copy"><div class="view-card-heading"><strong>Маркетинг</strong><time>вчера</time></div><span>Ксения: Запланировал встречу</span></div></article>
+        <article class="view-card" tabindex="0" data-chat-name="Ира Смирнова"><div class="avatar avatar-peach">ИС</div><div class="view-card-copy"><div class="view-card-heading"><strong>Ира Смирнова</strong><time>вчера</time></div><span>Поняла, спасибо!</span></div></article>`
+    },
+    spaces: {
+      title: 'Пространства',
+      eyebrow: 'Команды и темы',
+      html: `
+        <p class="section-label">Ваши пространства</p>
+        <article class="space-card" tabindex="0" data-space="Работа"><span>▣</span><div><strong>Работа</strong><small>5 тем · 24 участника</small></div><span>›</span></article>
+        <article class="space-card" tabindex="0" data-space="Дизайн‑команда"><span>◈</span><div><strong>Дизайн‑команда</strong><small>4 темы · 12 участников</small></div><span>›</span></article>
+        <article class="space-card" tabindex="0" data-space="Маркетинг"><span>⌁</span><div><strong>Маркетинг</strong><small>3 темы · 18 участников</small></div><span>›</span></article>
+        <article class="space-card" tabindex="0" data-space="Личный проект"><span>□</span><div><strong>Личный проект</strong><small>2 темы · 3 участника</small></div><span>›</span></article>
+        <p class="section-label">Темы с обновлениями</p>
+        <article class="view-card" tabindex="0"><div class="avatar avatar-mint">О</div><div class="view-card-copy"><div class="view-card-heading"><strong>Общее</strong><time>12</time></div><span>86 новых сообщений · 2 решения</span></div></article>
+        <article class="view-card" tabindex="0"><div class="avatar avatar-lilac">В</div><div class="view-card-copy"><div class="view-card-heading"><strong>Вопросы</strong><time>3</time></div><span>Сергей упомянул вас</span></div></article>`
+    },
+    calls: {
+      title: 'Звонки',
+      eyebrow: 'История и встречи',
+      html: `
+        <p class="section-label">Запланировано</p>
+        <article class="space-card" tabindex="0"><span>◷</span><div><strong>Сверка макетов</strong><small>Сегодня, 16:30 · Дизайн‑команда</small></div><span>›</span></article>
+        <p class="section-label">Недавние</p>
+        <article class="call-card"><div class="avatar avatar-peach">М</div><div class="call-card-copy"><strong>Мама</strong><span>Пропущенный · сегодня, 9:47</span></div><button type="button" data-action="call">Позвонить</button></article>
+        <article class="call-card"><div class="avatar avatar-blue">ИП</div><div class="call-card-copy"><strong>Илья Попов</strong><span>12 минут · вчера</span></div><button type="button" data-action="call">Позвонить</button></article>
+        <article class="call-card"><div class="avatar avatar-lilac">РГ</div><div class="call-card-copy"><strong>Рабочая группа</strong><span>Встреча · 43 минуты</span></div><button type="button" data-action="summary">Расшифровка</button></article>`
+    }
+  };
 
-  let savedNickname = "";
-
-  const currentTime = () =>
-    new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(new Date());
-
-  const showToast = (message) => {
-    toast.textContent = message;
-    toast.classList.add("is-visible");
+  const showToast = (text) => {
     window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2300);
+    toast.textContent = text;
+    toast.classList.add('is-visible');
+    toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 2600);
   };
 
-  const normalizeNickname = (value) => value.trim().replace(/^@+/, "").toLocaleLowerCase("en-US");
-
-  const readSavedNickname = () => {
-    try {
-      return normalizeNickname(window.localStorage.getItem(NICKNAME_STORAGE_KEY) || "");
-    } catch {
-      return "";
+  const setInboxCount = () => {
+    const count = list.querySelectorAll('.inbox-card:not([hidden])').length;
+    const badge = app.querySelector('[data-view="inbox"] b');
+    const ring = app.querySelector('.summary-ring strong');
+    const chip = app.querySelector('[data-filter="all"] span');
+    [badge, ring, chip].forEach((node) => { if (node) node.textContent = String(count); });
+    if (badge) badge.hidden = count === 0;
+    if (!count && currentView === 'inbox') {
+      list.hidden = true;
+      filterRow.hidden = true;
+      attention.hidden = true;
+      caughtUp.hidden = false;
     }
   };
 
-  const nicknameInitials = (nickname) => {
-    const letters = nickname.replace(/[^a-z0-9]/g, "").slice(0, 2).toUpperCase();
-    return letters || "M8";
-  };
-
-  const applyNickname = (nickname) => {
-    savedNickname = nickname;
-    const initials = nicknameInitials(nickname);
-    profileAvatar.textContent = initials;
-    profileDialogAvatar.textContent = initials;
-    profileHandle.textContent = nickname ? `@${nickname}` : "";
-    profileHandle.hidden = !nickname;
-    profileButton.setAttribute(
-      "aria-label",
-      nickname ? `Профиль @${nickname}. Изменить ник` : "Настроить уникальный ник"
-    );
-  };
-
-  const validateNickname = (rawValue) => {
-    const nickname = normalizeNickname(rawValue);
-    if (!nickname) return { nickname, tone: "neutral", message: "Введите ник, чтобы проверить его.", valid: false };
-    if (nickname.length < 4) return { nickname, tone: "error", message: "Нужно минимум 4 символа.", valid: false };
-    if (!/^[a-z][a-z0-9_]{3,19}$/.test(nickname)) {
-      return { nickname, tone: "error", message: "Используйте латиницу, цифры и _. Первый символ — буква.", valid: false };
-    }
-    if (nickname.includes("__")) return { nickname, tone: "error", message: "Два подчёркивания подряд использовать нельзя.", valid: false };
-    if (RESERVED_NICKNAMES.has(nickname)) return { nickname, tone: "error", message: "Этот ник зарезервирован. Попробуйте другой.", valid: false };
-    if (nickname === savedNickname) return { nickname, tone: "success", message: "Это ваш текущий ник.", valid: true };
-    return { nickname, tone: "success", message: "Ник доступен для локального профиля.", valid: true };
-  };
-
-  const updateNicknameValidation = () => {
-    const result = validateNickname(nicknameInput.value);
-    nicknameField.dataset.tone = result.tone;
-    nicknameStatus.dataset.tone = result.tone;
-    nicknameStatus.textContent = result.message;
-    profileSave.disabled = !result.valid;
-    return result;
-  };
-
-  const openProfileDialog = () => {
-    nicknameInput.value = savedNickname;
-    updateNicknameValidation();
-    if (typeof profileDialog.showModal === "function") profileDialog.showModal();
-    else profileDialog.setAttribute("open", "");
-    window.requestAnimationFrame(() => nicknameInput.focus());
-  };
-
-  const closeProfileDialog = () => {
-    if (typeof profileDialog.close === "function") profileDialog.close();
-    else profileDialog.removeAttribute("open");
-  };
-
-  const scrollToLatest = () => {
-    window.requestAnimationFrame(() => {
-      messageArea.scrollTop = messageArea.scrollHeight;
-    });
-  };
-
-  const activeStream = () => app.querySelector(`.message-stream[data-stream="${activeChat}"]`);
-
-  const updateComposer = () => {
-    const hasText = messageInput.value.trim().length > 0;
-    const isRecording = Boolean(mediaRecorder && mediaRecorder.state === "recording");
-    composeSurface.classList.toggle("is-recording", isRecording);
-    recordingPanel.hidden = !isRecording;
-
-    if (isRecording) {
-      sendButton.dataset.mode = "recording";
-      sendButton.setAttribute("aria-label", "Отпустите, чтобы отправить голосовое сообщение");
-    } else if (hasText) {
-      sendButton.dataset.mode = "send";
-      sendButton.setAttribute("aria-label", "Отправить сообщение");
+  const switchView = (view) => {
+    currentView = view;
+    app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
+    caughtUp.hidden = true;
+    list.hidden = false;
+    if (view === 'inbox') {
+      title.textContent = 'Входящие';
+      eyebrow.textContent = 'Среда, 26 августа';
+      list.innerHTML = originalInbox;
+      attention.hidden = false;
+      filterRow.hidden = false;
+      setInboxCount();
     } else {
-      sendButton.dataset.mode = "voice";
-      sendButton.setAttribute("aria-label", "Удерживайте для записи голосового сообщения");
+      title.textContent = views[view].title;
+      eyebrow.textContent = views[view].eyebrow;
+      list.innerHTML = views[view].html;
+      attention.hidden = true;
+      filterRow.hidden = true;
     }
-
-    messageInput.style.height = "auto";
-    messageInput.style.height = `${Math.min(120, Math.max(48, messageInput.scrollHeight))}px`;
   };
 
-  const closeAttachments = () => {
-    attachmentMenu.hidden = true;
-    attachButton.setAttribute("aria-expanded", "false");
+  const openSearch = () => {
+    if (!searchDialog.open) searchDialog.showModal();
+    window.setTimeout(() => globalSearch.focus(), 40);
   };
 
-  const clearReply = () => {
-    replyPreview.hidden = true;
-    replyText.textContent = "";
+  const renderSearch = (query) => {
+    const value = query.trim();
+    if (!value) {
+      searchResults.innerHTML = '<div class="search-empty"><span>⌕</span><p>Поиск понимает обычные фразы и всегда показывает исходные сообщения.</p></div>';
+      return;
+    }
+    const isVoice = /голос|расход/i.test(value);
+    const isMeeting = /встреч|перенес/i.test(value);
+    const answer = isVoice
+      ? 'Антон просил проверить вкладку с расходами и отправить финальную версию до 17:00.'
+      : isMeeting
+        ? 'Встречу дизайн‑команды перенесли на четверг, 16:30. Решение подтверждено Ксенией.'
+        : 'Итоговая таблица обсуждалась сегодня с Антоном. Он ждёт файл после финальной сверки.';
+    const source = isMeeting ? 'Рабочая группа' : 'Антон';
+    searchResults.innerHTML = `<div class="search-answer"><small>Нашлось по смыслу</small><p>${answer}</p></div><article class="search-source"><div class="avatar ${isMeeting ? 'avatar-lilac' : 'avatar-blue'}">${isMeeting ? 'РГ' : 'А'}</div><div><strong>${source}</strong><span>${isMeeting ? 'Тогда фиксируем четверг, 16:30.' : 'Сможешь сегодня прислать итоговую таблицу?'}</span></div><time>сегодня</time></article>`;
   };
 
-  const createMessageRow = (bubble, { mine = true } = {}) => {
-    const row = document.createElement("div");
-    row.className = `message-row${mine ? " is-mine" : ""}`;
-    row.append(bubble);
-    activeStream().append(row);
-    scrollToLatest();
-    return row;
+  const openLater = () => {
+    if (!laterDialog.open) laterDialog.showModal();
   };
 
-  const appendMessageTime = (bubble) => {
-    const meta = document.createElement("span");
-    meta.className = "message-meta";
-    const time = document.createElement("time");
-    time.textContent = currentTime();
-    const read = document.createElement("span");
-    read.className = "read-status";
-    read.setAttribute("aria-label", "Прочитано");
-    read.textContent = "прочитано";
-    meta.append(time, read);
-    bubble.append(meta);
+  const addOutgoingMessage = (text, note = '') => {
+    const row = document.createElement('article');
+    row.className = 'message-row outgoing';
+    const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    row.innerHTML = `<div class="message-bubble">${note ? `<div class="message-quote">${note}</div>` : ''}<p></p><div class="message-meta"><time>${now}</time><span>✓</span></div></div>`;
+    row.querySelector('p').textContent = text;
+    messageArea.append(row);
+    messageArea.scrollTo({ top: messageArea.scrollHeight, behavior: 'smooth' });
   };
 
-  const sendTextMessage = () => {
+  const sendMessage = () => {
     const text = messageInput.value.trim();
-    if (!text) return;
-
-    const bubble = document.createElement("article");
-    bubble.className = "message-bubble";
-
-    if (!replyPreview.hidden && replyText.textContent) {
-      const quote = document.createElement("blockquote");
-      quote.className = "message-quote";
-      quote.textContent = replyText.textContent;
-      bubble.append(quote);
+    if (!text) {
+      showToast('Напишите сообщение или удерживайте кнопку для голосового');
+      return;
     }
-
-    bubble.append(document.createTextNode(text));
-    appendMessageTime(bubble);
-    createMessageRow(bubble);
-
-    messageInput.value = "";
-    clearReply();
-    updateComposer();
+    const note = replying.hidden ? '' : 'Ответ на просьбу прислать итоговую таблицу';
+    addOutgoingMessage(text, note);
+    messageInput.value = '';
+    replying.hidden = true;
+    messageInput.style.height = '';
   };
 
-  const addLocalMedia = (file, oneTime) => {
-    if (!file) return;
-
-    const url = URL.createObjectURL(file);
-    objectUrls.push(url);
-
-    const bubble = document.createElement("article");
-    bubble.className = "message-bubble local-media";
-
-    if (oneTime) {
-      const badge = document.createElement("span");
-      badge.className = "once-badge";
-      badge.textContent = "Одноразовое · локально";
-      bubble.append(badge);
-    }
-
-    if (file.type.startsWith("video/")) {
-      const video = document.createElement("video");
-      video.src = url;
-      video.controls = true;
-      video.preload = "metadata";
-      bubble.append(video);
+  const markDone = (target) => {
+    const card = target.closest('.inbox-card');
+    if (card) {
+      card.style.opacity = '0';
+      card.style.transform = 'translateX(-8px)';
+      window.setTimeout(() => { card.remove(); setInboxCount(); }, 180);
     } else {
-      const image = document.createElement("img");
-      image.src = url;
-      image.alt = file.name || "Локальное изображение";
-      image.loading = "lazy";
-      bubble.append(image);
+      const focus = app.querySelector('.focus-card');
+      focus.innerHTML = '<div class="completed-mark">✓</div><h3>Готово</h3><p>Личный статус обновлён. Антон этого не увидит.</p>';
+    }
+    showToast('Отмечено как готовое · статус виден только вам');
+  };
+
+  const handleAction = (action, target) => {
+    if (!action) return;
+    if (action === 'mobile-back') app.classList.remove('chat-open');
+    if (action === 'info') app.classList.add('detail-open');
+    if (action === 'close-detail') app.classList.remove('detail-open');
+    if (action === 'search') openSearch();
+    if (action === 'quiet') {
+      const dark = document.documentElement.dataset.theme !== 'dark';
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      try { localStorage.setItem('ticho.theme', dark ? 'dark' : 'light'); } catch {}
+      showToast(dark ? 'Тёмная тема включена' : 'Светлая тема включена');
+    }
+    if (action === 'profile') profilePopover.hidden = !profilePopover.hidden;
+    if (['sessions', 'notifications', 'privacy'].includes(action)) showToast({ sessions: '2 активных устройства · всё в порядке', notifications: 'Открыты спокойные уведомления', privacy: 'Приватность настроена по умолчанию' }[action]);
+    if (action === 'reply') {
+      replying.hidden = false;
+      messageInput.focus();
+      app.classList.add('chat-open');
+    }
+    if (action === 'cancel-reply') replying.hidden = true;
+    if (action === 'later') openLater();
+    if (action === 'done') markDone(target);
+    if (action === 'clear-all') {
+      list.querySelectorAll('.inbox-card').forEach((card, index) => window.setTimeout(() => { card.remove(); setInboxCount(); }, index * 70));
+    }
+    if (action === 'summary') {
+      app.classList.add('detail-open');
+      showToast('Сводка собрана из исходных сообщений');
+    }
+    if (action === 'source') {
+      app.classList.remove('detail-open');
+      messageArea.querySelector('.incoming')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showToast('Показано исходное сообщение');
+    }
+    if (action === 'refresh-summary') showToast('Сводка актуальна · обновлено сейчас');
+    if (action === 'transcript') {
+      const transcript = app.querySelector('[data-transcript]');
+      transcript.hidden = !transcript.hidden;
+      target.textContent = transcript.hidden ? 'Показать расшифровку' : 'Скрыть расшифровку';
+    }
+    if (action === 'play-voice') {
+      const playing = target.dataset.playing === 'true';
+      target.dataset.playing = String(!playing);
+      target.textContent = playing ? '▶' : 'Ⅱ';
+      target.closest('.voice-player')?.classList.toggle('is-playing', !playing);
+      if (!playing) window.setTimeout(() => { target.dataset.playing = 'false'; target.textContent = '▶'; target.closest('.voice-player')?.classList.remove('is-playing'); }, 3600);
+    }
+    if (action === 'attach') attachmentPopover.hidden = !attachmentPopover.hidden;
+    if (action === 'emoji') {
+      messageInput.value += ' ✨';
+      messageInput.focus();
+    }
+    if (action === 'send') sendMessage();
+    if (action === 'call') showToast('Вызов начнётся после подтверждения собеседника');
+    if (action === 'message-menu') showToast('Ответить · Позже · Реакция · Ещё');
+  };
+
+  app.addEventListener('click', (event) => {
+    const viewButton = event.target.closest('[data-view]');
+    if (viewButton) switchView(viewButton.dataset.view);
+
+    const filter = event.target.closest('[data-filter]');
+    if (filter) {
+      app.querySelectorAll('[data-filter]').forEach((item) => item.classList.toggle('is-active', item === filter));
+      list.querySelectorAll('.inbox-card').forEach((card) => { card.hidden = filter.dataset.filter !== 'all' && card.dataset.kind !== filter.dataset.filter; });
     }
 
-    const caption = document.createElement("p");
-    caption.className = "local-media-caption";
-    caption.append(document.createTextNode(file.name || "Медиа"));
-    appendMessageTime(caption);
-    bubble.append(caption);
-    createMessageRow(bubble);
-    showToast("Медиа добавлено только в память вкладки");
-  };
+    const card = event.target.closest('.inbox-card, .view-card, .space-card');
+    if (card && !event.target.closest('button')) {
+      list.querySelectorAll('.inbox-card, .view-card, .space-card').forEach((item) => item.classList.toggle('is-active', item === card));
+      app.classList.add('chat-open');
+      if (card.dataset.chatName && card.dataset.chatName !== 'Антон') showToast(`Открыт демо‑диалог «${card.dataset.chatName}»`);
+      if (card.dataset.space) showToast(`Открыто пространство «${card.dataset.space}»`);
+    }
 
-  const formatBytes = (size) => {
-    if (size < 1024) return `${size} Б`;
-    if (size < 1024 * 1024) return `${Math.round(size / 1024)} КБ`;
-    return `${(size / (1024 * 1024)).toFixed(1)} МБ`;
-  };
+    const actionTarget = event.target.closest('[data-action]');
+    handleAction(actionTarget?.dataset.action, actionTarget);
 
-  const addLocalFile = (file) => {
+    const hint = event.target.closest('[data-search-query]');
+    if (hint) {
+      globalSearch.value = hint.dataset.searchQuery;
+      renderSearch(globalSearch.value);
+    }
+
+    const laterOption = event.target.closest('[data-later-value]');
+    if (laterOption) {
+      const note = app.querySelector('[data-later-note]').value.trim();
+      laterDialog.close();
+      showToast(`Вернём во входящие: ${laterOption.dataset.laterValue}${note ? ' · заметка сохранена' : ''}`);
+    }
+
+    const attachment = event.target.closest('[data-attachment]');
+    if (attachment) {
+      attachmentPopover.hidden = true;
+      if (attachment.dataset.attachment === 'voice') showToast('Удерживайте кнопку отправки, чтобы записать голосовое');
+      else fileInput.click();
+    }
+  });
+
+  app.addEventListener('keydown', (event) => {
+    const card = event.target.closest('.inbox-card, .view-card, .space-card');
+    if (card && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      card.click();
+    }
+  });
+
+  globalSearch.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => renderSearch(globalSearch.value), 180);
+  });
+
+  messageInput.addEventListener('input', () => {
+    messageInput.style.height = 'auto';
+    messageInput.style.height = `${Math.min(100, messageInput.scrollHeight)}px`;
+  });
+  messageInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      sendMessage();
+    }
+  });
+
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
     if (!file) return;
-
-    const bubble = document.createElement("article");
-    bubble.className = "message-bubble file-bubble";
-
-    const icon = document.createElement("span");
-    icon.className = "file-icon";
-    icon.textContent = "FILE";
-
-    const copy = document.createElement("span");
-    const name = document.createElement("strong");
-    name.textContent = file.name;
-    const meta = document.createElement("small");
-    meta.textContent = `Локально · ${formatBytes(file.size)}`;
-    copy.append(name, meta);
-
-    bubble.append(icon, copy);
-    appendMessageTime(bubble);
-    createMessageRow(bubble);
-    showToast("Файл не загружался на сервер");
-  };
-
-  const addPoll = () => {
-    const bubble = document.createElement("article");
-    bubble.className = "message-bubble poll-bubble";
-
-    const title = document.createElement("h3");
-    title.textContent = "Что подключить следующим?";
-    bubble.append(title);
-
-    ["E2EE-сессии", "Групповые чаты", "Звонки"].forEach((label) => {
-      const option = document.createElement("button");
-      option.className = "poll-option";
-      option.type = "button";
-      option.textContent = label;
-      bubble.append(option);
-    });
-
-    appendMessageTime(bubble);
-    createMessageRow(bubble);
-  };
-
-  const stopRecorderStream = () => {
-    if (!recorderStream) return;
-    recorderStream.getTracks().forEach((track) => track.stop());
-    recorderStream = null;
-  };
-
-  const stopRecordingTimer = () => {
-    window.clearInterval(recordingTimer);
-    recordingTimer = 0;
-  };
-
-  const updateRecordingDuration = () => {
-    const elapsedSeconds = Math.max(0, Math.floor((Date.now() - recordingStartedAt) / 1000));
-    const minutes = Math.floor(elapsedSeconds / 60);
-    const seconds = String(elapsedSeconds % 60).padStart(2, "0");
-    recordingDuration.textContent = `${minutes}:${seconds}`;
-  };
-
-  const startRecordingTimer = () => {
-    stopRecordingTimer();
-    updateRecordingDuration();
-    recordingTimer = window.setInterval(updateRecordingDuration, 250);
-  };
-
-  const addVoiceMessage = (blob, durationSeconds) => {
-    const url = URL.createObjectURL(blob);
-    objectUrls.push(url);
-
-    const bubble = document.createElement("article");
-    bubble.className = "message-bubble recorded-voice-bubble";
-
-    const audio = document.createElement("audio");
-    audio.className = "recorded-audio";
-    audio.controls = true;
-    audio.preload = "metadata";
-    audio.src = url;
-
-    const label = document.createElement("small");
-    label.textContent = `Голосовое · ${Math.max(1, durationSeconds)} сек. · локально`;
-    bubble.append(audio, label);
-    appendMessageTime(bubble);
-    createMessageRow(bubble);
-  };
-
-  const startVoiceRecording = async () => {
-    if (recordingStarting || mediaRecorder) return;
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      showToast("Запись голоса не поддерживается этим браузером");
-      return;
-    }
-
-    recordingStarting = true;
-    try {
-      const requestedStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recordingStarting = false;
-
-      if (!voicePressActive) {
-        requestedStream.getTracks().forEach((track) => track.stop());
-        showToast("Удерживайте кнопку, пока говорите");
-        return;
-      }
-
-      recorderStream = requestedStream;
-      recordedChunks = [];
-      mediaRecorder = new MediaRecorder(recorderStream);
-      recordingStartedAt = Date.now();
-
-      mediaRecorder.addEventListener("dataavailable", (event) => {
-        if (event.data.size) recordedChunks.push(event.data);
-      });
-
-      mediaRecorder.addEventListener("stop", () => {
-        const durationMs = Date.now() - recordingStartedAt;
-        const duration = Math.max(1, Math.round(durationMs / 1000));
-        const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-        if (blob.size && durationMs >= MIN_VOICE_DURATION_MS) addVoiceMessage(blob, duration);
-        else showToast("Слишком короткая запись — удерживайте кнопку дольше");
-        stopRecordingTimer();
-        stopRecorderStream();
-        mediaRecorder = null;
-        recordedChunks = [];
-        recordingDuration.textContent = "0:00";
-        updateComposer();
-      });
-
-      mediaRecorder.start();
-      startRecordingTimer();
-      updateComposer();
-      showToast("Запись идёт · отпустите кнопку для отправки");
-    } catch (error) {
-      recordingStarting = false;
-      voicePressActive = false;
-      stopRecordingTimer();
-      stopRecorderStream();
-      mediaRecorder = null;
-      updateComposer();
-      showToast("Нужен доступ к микрофону для голосового сообщения");
-    }
-  };
-
-  const startVoicePress = (event) => {
-    if (messageInput.value.trim()) return;
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-
-    event.preventDefault();
-    suppressNextVoiceClick = true;
-    voicePressActive = true;
-    if (event.pointerId !== undefined) {
-      try {
-        sendButton.setPointerCapture(event.pointerId);
-      } catch (error) {
-        // Pointer capture is an enhancement; recording still works without it.
-      }
-    }
-    void startVoiceRecording();
-  };
-
-  const finishVoicePress = (event) => {
-    if (!voicePressActive && !recordingStarting) return;
-    event?.preventDefault();
-    voicePressActive = false;
-    if (mediaRecorder?.state === "recording") mediaRecorder.stop();
-  };
-
-  const openChat = (button) => {
-    activeChat = button.dataset.chat;
-    app.dataset.activeChat = activeChat;
-
-    conversations.forEach((item) => item.classList.toggle("is-active", item === button));
-    streams.forEach((stream) => {
-      stream.hidden = stream.dataset.stream !== activeChat;
-    });
-
-    app.querySelector("[data-header-name]").textContent = button.dataset.name;
-    app.querySelector("[data-header-status]").textContent = button.dataset.status;
-
-    const sourceAvatar = button.querySelector(".avatar");
-    const headerAvatar = app.querySelector("[data-header-avatar]");
-    headerAvatar.className = `${sourceAvatar.className} header-avatar`;
-    headerAvatar.textContent = button.dataset.avatar;
-    if (button.dataset.online === "true") {
-      const dot = document.createElement("span");
-      dot.className = "online-dot";
-      dot.dataset.headerOnline = "";
-      dot.setAttribute("aria-label", "Сейчас онлайн");
-      headerAvatar.append(dot);
-    }
-
-    button.querySelector(".unread")?.remove();
-    app.classList.remove("is-list-open");
-    clearReply();
-    closeAttachments();
-    scrollToLatest();
-  };
-
-  const handleAttachment = (kind) => {
-    closeAttachments();
-    if (kind === "media") {
-      pendingOneTimeMedia = false;
-      mediaInput.click();
-    } else if (kind === "once") {
-      pendingOneTimeMedia = true;
-      mediaInput.click();
-    } else if (kind === "file") {
-      fileInput.click();
-    } else if (kind === "poll") {
-      addPoll();
-    }
-  };
-
-  conversations.forEach((button) => {
-    button.addEventListener("click", () => openChat(button));
+    addOutgoingMessage(`Прикреплён файл: ${file.name}`);
+    showToast('Файл добавлен локально · загрузка на сервер не выполнялась');
+    fileInput.value = '';
   });
 
-  searchInput.addEventListener("input", () => {
-    const query = searchInput.value.trim().toLocaleLowerCase("ru-RU");
-    let visibleCount = 0;
-    conversations.forEach((conversation) => {
-      const matches = conversation.textContent.toLocaleLowerCase("ru-RU").includes(query);
-      conversation.hidden = !matches;
-      if (matches) visibleCount += 1;
-    });
-    emptyList.hidden = visibleCount > 0;
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) attachmentPopover.hidden = true;
+    if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) profilePopover.hidden = true;
   });
 
-  messageInput.addEventListener("input", updateComposer);
-  messageInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      sendTextMessage();
+      openSearch();
+    }
+    if (event.key === 'Escape') {
+      attachmentPopover.hidden = true;
+      profilePopover.hidden = true;
     }
   });
 
-  sendButton.addEventListener("pointerdown", startVoicePress);
-  sendButton.addEventListener("pointerup", finishVoicePress);
-  sendButton.addEventListener("pointercancel", finishVoicePress);
-
-  sendButton.addEventListener("keydown", (event) => {
-    if (messageInput.value.trim()) return;
-    if ((event.key === " " || event.key === "Enter") && !event.repeat) {
-      event.preventDefault();
-      suppressNextVoiceClick = true;
-      voicePressActive = true;
-      void startVoiceRecording();
-    }
-  });
-
-  sendButton.addEventListener("keyup", (event) => {
-    if (event.key === " " || event.key === "Enter") finishVoicePress(event);
-  });
-
-  sendButton.addEventListener("click", () => {
-    if (messageInput.value.trim()) {
-      sendTextMessage();
-      return;
-    }
-    if (suppressNextVoiceClick) {
-      suppressNextVoiceClick = false;
-      return;
-    }
-    showToast("Удерживайте кнопку, чтобы записать голосовое");
-  });
-
-  mediaInput.addEventListener("change", () => {
-    addLocalMedia(mediaInput.files?.[0], pendingOneTimeMedia);
-    pendingOneTimeMedia = false;
-    mediaInput.value = "";
-  });
-
-  fileInput.addEventListener("change", () => {
-    addLocalFile(fileInput.files?.[0]);
-    fileInput.value = "";
-  });
-
-  nicknameInput.addEventListener("input", updateNicknameValidation);
-
-  profileForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const result = updateNicknameValidation();
-    if (!result.valid) return;
-
-    try {
-      window.localStorage.setItem(NICKNAME_STORAGE_KEY, result.nickname);
-    } catch {
-      showToast("Не удалось сохранить ник в этом браузере");
-      return;
-    }
-
-    applyNickname(result.nickname);
-    closeProfileDialog();
-    showToast(`@${result.nickname} сохранён на этом устройстве`);
-  });
-
-  profileDialog.addEventListener("click", (event) => {
-    if (event.target === profileDialog) closeProfileDialog();
-  });
-
-  app.addEventListener("click", (event) => {
-    const actionTarget = event.target.closest("[data-action]");
-    const action = actionTarget?.dataset.action;
-
-    if (action === "back") app.classList.add("is-list-open");
-    if (action === "attach") {
-      const willOpen = attachmentMenu.hidden;
-      attachmentMenu.hidden = !willOpen;
-      attachButton.setAttribute("aria-expanded", String(willOpen));
-    }
-    if (action === "cancel-reply") {
-      clearReply();
-      messageInput.focus();
-    }
-    if (action === "emoji") {
-      messageInput.value += "✨";
-      updateComposer();
-      messageInput.focus();
-    }
-    if (action === "security") {
-      showToast("Локальный MVP: серверная отправка заблокирована до подключения E2EE");
-    }
-    if (action === "profile") openProfileDialog();
-    if (action === "close-profile") closeProfileDialog();
-    if (action === "new-chat") showToast("Создание локальной криптоидентичности — следующий этап");
-    if (action === "call") showToast("Зашифрованные звонки будут подключены после E2EE-сессий");
-    if (action === "menu") showToast("Настройки приватности диалога");
-    if (action === "chat-search") showToast("Поиск по локально расшифрованным сообщениям");
-    if (action === "play-demo") showToast("Демонстрационное медиа");
-
-    const attachment = event.target.closest("[data-attachment]");
-    if (attachment) handleAttachment(attachment.dataset.attachment);
-
-    const reply = event.target.closest("[data-reply]");
-    if (reply) {
-      replyText.textContent = reply.dataset.reply;
-      replyPreview.hidden = false;
-      messageInput.focus();
-    }
-
-    const pollOption = event.target.closest(".poll-option");
-    if (pollOption) {
-      pollOption.textContent = `✓ ${pollOption.textContent.replace(/^✓\s*/, "")}`;
-      showToast("Голос сохранён только в памяти вкладки");
-    }
-  });
-
-  document.addEventListener("click", (event) => {
-    if (!event.target.closest(".attachment-menu, .attach-button")) closeAttachments();
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "k") {
-      event.preventDefault();
-      if (window.matchMedia("(max-width: 820px)").matches) app.classList.add("is-list-open");
-      searchInput.focus();
-    }
-    if (event.key === "Escape") {
-      closeAttachments();
-      clearReply();
-    }
-  });
-
-  window.addEventListener("beforeunload", () => {
-    stopRecorderStream();
-    objectUrls.forEach((url) => URL.revokeObjectURL(url));
-  });
-
-  updateComposer();
-  applyNickname(readSavedNickname());
-  scrollToLatest();
+  try {
+    document.documentElement.dataset.theme = localStorage.getItem('ticho.theme') || 'light';
+  } catch {}
+  messageArea.scrollTop = messageArea.scrollHeight;
 })();

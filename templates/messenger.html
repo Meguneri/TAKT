@@ -1,239 +1,237 @@
 <!doctype html>
-<html lang="ru">
-
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#080b16">
-  <meta name="description" content="Aestryon — анонимный мессенджер с приватностью по умолчанию.">
-  <title>Aestryon Talk</title>
-  <link rel="icon" type="image/svg+xml" sizes="any"
-    href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260825m">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260825f">
+  <meta name="theme-color" content="#f4f6fb">
+  <meta name="description" content="Тихо — спокойный мессенджер, где важное остаётся, а лишнее не шумит.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Тихо — всё важное остаётся">
+  <meta property="og:description" content="Спокойный мессенджер с умными входящими, отложенными ответами и приватным поиском.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Тихо — всё важное остаётся">
+  <meta name="twitter:description" content="Спокойный мессенджер с умными входящими, отложенными ответами и приватным поиском.">
+  <title>Тихо — всё важное остаётся</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260826a">
 </head>
-
 <body>
-  <div class="messenger-app" id="messenger-app" data-active-chat="luna">
-    <section class="messenger-shell" aria-label="Мессенджер Aestryon">
-      <aside class="inbox" aria-label="Список диалогов">
-        <header class="brandbar">
-          <a class="brand" href="{{ url_for('messenger') }}" aria-label="Aestryon Talk">
-            <span class="brand-mark" aria-hidden="true"><span>A</span></span>
-            <span class="wordmark">Aestryon</span>
-          </a>
-          <button class="profile-button" type="button" data-action="profile" aria-label="Настроить уникальный ник">
-            <span class="profile-handle" data-profile-handle hidden></span>
-            <span class="profile-avatar">M8</span>
-          </button>
-        </header>
-
-        <div class="search-row">
-          <label class="search-box">
-            <svg class="ui-icon ui-icon-search" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>
-            <input class="conversation-search" type="search" placeholder="Псевдоним или invite-код"
-              aria-label="Поиск диалогов">
-            <span class="search-shortcut" aria-hidden="true">⌘K</span>
-          </label>
-          <button class="new-chat-button" type="button" data-action="new-chat" aria-label="Новый диалог"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
-        </div>
-
-        <nav class="conversation-list" aria-label="Диалоги">
-          <p class="list-label">Недавние</p>
-
-          <button class="conversation is-active" type="button" data-chat="luna" data-name="luna·4f2a"
-            data-avatar="L4" data-status="Локально · сервер отключён" data-online="true">
-            <span class="avatar avatar-luna">L4<span class="online-dot" aria-label="Сейчас онлайн"></span></span>
-            <span class="conversation-copy">
-              <strong>luna·4f2a</strong>
-              <span>Голосовое сообщение · 0:12</span>
-            </span>
-            <span class="conversation-side"><time>16:42</time></span>
-          </button>
-
-          <button class="conversation" type="button" data-chat="orbit" data-name="orbit·7c91" data-avatar="O7"
-            data-status="Локально · был 8 минут назад" data-online="false">
-            <span class="avatar avatar-orbit">O7</span>
-            <span class="conversation-copy"><strong>orbit·7c91</strong><span>Зашифрованный файл</span></span>
-            <span class="conversation-side"><time>15:18</time><span class="unread">2</span></span>
-          </button>
-
-          <button class="conversation" type="button" data-chat="relay" data-name="relay·dev" data-avatar="R5"
-            data-status="Локально · 5 псевдонимов" data-online="false">
-            <span class="avatar avatar-relay">R5</span>
-            <span class="conversation-copy"><strong>relay·dev</strong><span>nova·81: сборка готова</span></span>
-            <span class="conversation-side"><time>14:06</time><span class="unread">4</span></span>
-          </button>
-
-          <button class="conversation" type="button" data-chat="north" data-name="north·19be" data-avatar="N1"
-            data-status="Локально · была вчера" data-online="false">
-            <span class="avatar avatar-north">N1</span>
-            <span class="conversation-copy"><strong>north·19be</strong><span>Одноразовое фото</span></span>
-            <span class="conversation-side"><time>вчера</time></span>
-          </button>
-
-          <button class="conversation" type="button" data-chat="secure" data-name="Aestryon Secure" data-avatar="A"
-            data-status="Подписанный системный канал" data-online="false">
-            <span class="avatar avatar-secure">A</span>
-            <span class="conversation-copy"><strong>Aestryon Secure</strong><span>Ключи будут созданы на устройстве</span></span>
-            <span class="conversation-side"><time>пн</time></span>
-          </button>
-
-          <p class="empty-list" hidden>Ничего не найдено</p>
+  <div class="messenger-app" id="messenger-app">
+    <div class="app-shell">
+      <aside class="nav-rail" aria-label="Основная навигация">
+        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Тихо">Т</a>
+        <nav class="rail-nav">
+          <button class="rail-button is-active" type="button" data-view="inbox" aria-label="Входящие"><span>⌁</span><small>Входящие</small><b>4</b></button>
+          <button class="rail-button" type="button" data-view="chats" aria-label="Чаты"><span>◌</span><small>Чаты</small></button>
+          <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span>▦</span><small>Пространства</small></button>
+          <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span>⌕</span><small>Звонки</small></button>
         </nav>
+        <div class="rail-bottom">
+          <button class="quiet-mode" type="button" data-action="quiet" aria-label="Режим тишины"><span>☾</span></button>
+          <button class="user-avatar" type="button" data-action="profile" aria-label="Профиль">АС<span class="online-dot"></span></button>
+        </div>
       </aside>
 
-      <main class="chat-panel">
-        <header class="chat-header">
-          <button class="header-button back-button" type="button" data-action="back" aria-label="К списку диалогов"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
-          <span class="avatar avatar-luna header-avatar" data-header-avatar>L4<span class="online-dot" data-header-online aria-label="Сейчас онлайн"></span></span>
-          <span class="person">
-            <strong data-header-name>luna·4f2a</strong>
-            <button class="security-status" type="button" data-action="security" aria-label="Статус защиты диалога">
-              <span class="lock-icon" aria-hidden="true"></span>
-              <span data-header-status>Локально · сервер отключён</span>
-            </button>
-          </span>
-          <span class="chat-actions">
-            <button class="header-button chat-search-button" type="button" data-action="chat-search" aria-label="Поиск в переписке"><svg class="ui-icon ui-icon-search" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg></button>
-            <button class="header-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.1 3.8 9 8.2 6.7 9.7a15.2 15.2 0 0 0 7.6 7.6l1.5-2.3 4.4 1.9v2.5a2 2 0 0 1-2.2 2A17.4 17.4 0 0 1 2.6 6a2 2 0 0 1 2-2.2h2.5Z"></path></svg></button>
-            <button class="header-button" type="button" data-action="menu" aria-label="Меню диалога"><svg class="ui-icon ui-icon-menu" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button>
-          </span>
+      <section class="list-panel" aria-label="Входящие">
+        <header class="list-header">
+          <div>
+            <p class="eyebrow" data-view-eyebrow>Среда, 26 августа</p>
+            <h1 data-view-title>Входящие</h1>
+          </div>
+          <button class="icon-button search-trigger" type="button" data-action="search" aria-label="Поиск">⌕</button>
         </header>
 
-        <section class="message-area" aria-live="polite" aria-label="Сообщения">
-          <div class="message-stream" data-stream="luna">
-            <div class="date-divider"><span>Сегодня</span></div>
-            <div class="security-note"><span class="lock-icon" aria-hidden="true"></span>Первый MVP: сообщения остаются в памяти этой вкладки</div>
+        <div class="attention-summary" data-attention-summary>
+          <div class="summary-ring"><strong>4</strong></div>
+          <div><strong>Требуют внимания</strong><span>Остальное может подождать</span></div>
+          <button type="button" data-action="clear-all">Разобрать</button>
+        </div>
 
-            <div class="message-row">
-              <article class="message-bubble">Покажешь, как там сегодня вечером?<time>16:31</time></article>
-              <button class="reply-button" type="button" data-reply="Покажешь, как там сегодня вечером?" aria-label="Ответить"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+        <div class="filter-row" role="tablist" aria-label="Фильтр входящих" data-filter-row>
+          <button class="filter-chip is-active" type="button" data-filter="all">Все <span>4</span></button>
+          <button class="filter-chip" type="button" data-filter="reply">Ответить</button>
+          <button class="filter-chip" type="button" data-filter="later">Позже</button>
+        </div>
+
+        <div class="inbox-list" data-inbox-list>
+          <article class="inbox-card is-active" data-item="anton" data-kind="reply" tabindex="0">
+            <div class="avatar avatar-blue">А</div>
+            <div class="card-main">
+              <div class="card-heading"><strong>Антон</strong><time>10:32</time></div>
+              <p>Сможешь сегодня прислать итоговую таблицу?</p>
+              <div class="quick-actions">
+                <button class="primary-mini" type="button" data-action="reply">Ответить</button>
+                <button type="button" data-action="later">Позже</button>
+                <button type="button" data-action="done">Готово</button>
+              </div>
             </div>
+          </article>
 
-            <div class="message-row is-mine">
-              <article class="message-bubble media-bubble">
-                <div class="media-scene" role="img" aria-label="Вечерний пейзаж">
-                  <span class="scene-moon"></span>
-                  <span class="scene-mountain scene-mountain-one"></span>
-                  <span class="scene-mountain scene-mountain-two"></span>
-                  <button class="media-play" type="button" data-action="play-demo" aria-label="Воспроизвести видео">▶</button>
-                  <span class="media-duration">0:18</span>
-                </div>
-                <p>Тихо и почти никого.<span class="message-meta"><time>16:35</time><span class="read-status" aria-label="Прочитано">прочитано</span></span></p>
-              </article>
-              <button class="reply-button" type="button" data-reply="Видео · Тихо и почти никого." aria-label="Ответить"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+          <article class="inbox-card" data-item="team" data-kind="summary" tabindex="0">
+            <div class="avatar avatar-lilac">РГ</div>
+            <div class="card-main">
+              <div class="card-heading"><strong>Рабочая группа</strong><time>10:15</time></div>
+              <p>За утро: 86 сообщений</p>
+              <div class="context-line"><span>2 решения</span><span>1 упоминание</span><span>1 файл</span></div>
+              <button class="summary-link" type="button" data-action="summary">Показать кратко <span>→</span></button>
             </div>
+          </article>
 
-            <div class="message-row">
-              <article class="message-bubble voice-bubble">
-                <button class="voice-play" type="button" data-action="play-demo" aria-label="Воспроизвести голосовое">▶</button>
-                <span class="waveform" aria-hidden="true">
-                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-                </span>
-                <span class="voice-duration">0:12</span>
-                <time>16:42</time>
-              </article>
-              <button class="reply-button" type="button" data-reply="Голосовое сообщение · 0:12" aria-label="Ответить"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+          <article class="inbox-card" data-item="mama" data-kind="call" tabindex="0">
+            <div class="avatar avatar-peach">М</div>
+            <div class="card-main">
+              <div class="card-heading"><strong>Мама</strong><time>9:47</time></div>
+              <p>Пропущенный звонок</p>
+              <button class="summary-link" type="button" data-action="call">Перезвонить <span>→</span></button>
             </div>
-          </div>
+          </article>
 
-          <div class="message-stream" data-stream="orbit" hidden>
-            <div class="date-divider"><span>Сегодня</span></div>
-            <div class="message-row"><article class="message-bubble">Собрал схему защищённого обмена ключами.<time>15:16</time></article></div>
-            <div class="message-row"><article class="message-bubble file-bubble"><span class="file-icon">ENC</span><span><strong>protocol-notes.enc</strong><small>Локальный файл · 1,8 МБ</small></span><time>15:18</time></article></div>
-          </div>
+          <article class="inbox-card" data-item="design" data-kind="later" tabindex="0">
+            <div class="avatar avatar-mint">ДП</div>
+            <div class="card-main">
+              <div class="card-heading"><strong>Дизайн‑проект</strong><time>9:20</time></div>
+              <p>Отложенное сообщение вернулось</p>
+              <div class="context-line"><span>Упомянули вас: 1</span></div>
+            </div>
+          </article>
+        </div>
 
-          <div class="message-stream" data-stream="relay" hidden>
-            <div class="date-divider"><span>Сегодня</span></div>
-            <div class="message-row"><article class="message-bubble">orbit·7c91: transport API можно подключать к прототипу.<time>13:44</time></article></div>
-            <div class="message-row"><article class="message-bubble">nova·81: сборка готова, интерфейсы ключей определены.<time>14:06</time></article></div>
-          </div>
+        <div class="caught-up" hidden data-caught-up>
+          <div>✓</div><strong>Всё важное разобрано</strong><span>Можно спокойно вернуться к своим делам</span>
+        </div>
+      </section>
 
-          <div class="message-stream" data-stream="north" hidden>
-            <div class="date-divider"><span>Вчера</span></div>
-            <div class="message-row is-mine"><article class="message-bubble">Фото откроется один раз и исчезнет через 10 секунд.<span class="message-meta"><time>20:11</time><span class="read-status" aria-label="Прочитано">прочитано</span></span></article></div>
-            <div class="message-row"><article class="message-bubble">Принято — без сохранения ✨<time>20:18</time></article></div>
+      <main class="chat-panel" aria-label="Переписка с Антоном">
+        <header class="chat-header">
+          <button class="mobile-back" type="button" data-action="mobile-back" aria-label="Назад">←</button>
+          <div class="avatar avatar-blue">А<span class="online-dot"></span></div>
+          <div class="chat-person"><strong>Антон</strong><span>в сети · уведомления спокойные</span></div>
+          <div class="chat-actions">
+            <button class="icon-button" type="button" data-action="call" aria-label="Позвонить">⌕</button>
+            <button class="icon-button" type="button" data-action="info" aria-label="Информация о чате">···</button>
           </div>
+        </header>
 
-          <div class="message-stream" data-stream="secure" hidden>
-            <div class="date-divider"><span>Понедельник</span></div>
-            <div class="message-row"><article class="message-bubble">E2EE ещё не подключено. До этого момента удалённая отправка намеренно заблокирована.<time>09:00</time></article></div>
-          </div>
+        <section class="message-area" aria-live="polite">
+          <div class="date-divider"><span>Сегодня</span></div>
+          <article class="message-row incoming">
+            <div class="message-bubble">
+              <p>Доброе утро! Я сверил цифры по августу. Сможешь сегодня прислать итоговую таблицу?</p>
+              <div class="message-meta"><time>10:32</time><button type="button" data-action="message-menu">•••</button></div>
+            </div>
+          </article>
+
+          <aside class="context-card task-card">
+            <div class="context-icon">✓</div>
+            <div><small>Похоже, это просьба</small><strong>Прислать итоговую таблицу сегодня</strong></div>
+            <button type="button" data-action="later">Ответить позже</button>
+          </aside>
+
+          <article class="message-row outgoing">
+            <div class="message-bubble">
+              <p>Да, отправлю после финальной сверки.</p>
+              <div class="message-meta"><time>10:34</time><span>✓✓</span></div>
+            </div>
+          </article>
+
+          <article class="message-row incoming voice-message">
+            <div class="message-bubble">
+              <div class="voice-player">
+                <button type="button" data-action="play-voice" aria-label="Воспроизвести">▶</button>
+                <div class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                <span>0:36</span>
+              </div>
+              <button class="transcript-toggle" type="button" data-action="transcript">Показать расшифровку</button>
+              <div class="transcript" hidden data-transcript>
+                <p>Проверь, пожалуйста, ещё вкладку с расходами. Если всё сходится, отправь финальную версию до пяти.</p>
+                <div class="transcript-tags"><span>расходы</span><span>до 17:00</span></div>
+              </div>
+              <div class="message-meta"><time>10:36</time></div>
+            </div>
+          </article>
         </section>
 
-        <footer class="composer-area">
-          <div class="attachment-menu" hidden>
-            <button type="button" data-attachment="media"><span aria-hidden="true">▧</span>Фото или видео</button>
-            <button type="button" data-attachment="file"><span aria-hidden="true">↥</span>Файл</button>
-            <button type="button" data-attachment="once"><span aria-hidden="true">◴</span>Одноразовое медиа</button>
-            <button type="button" data-attachment="poll"><span aria-hidden="true">▤</span>Опрос</button>
+        <footer class="composer">
+          <div class="attachment-popover" hidden data-attachment-popover>
+            <button type="button" data-attachment="photo"><span>▧</span><div><strong>Фото или видео</strong><small>Быстрое сжатие</small></div></button>
+            <button type="button" data-attachment="file"><span>↥</span><div><strong>Файл</strong><small>До 2 ГБ</small></div></button>
+            <button type="button" data-attachment="voice"><span>◉</span><div><strong>Голосовое</strong><small>С расшифровкой</small></div></button>
           </div>
-
-          <div class="composer-inner">
-            <button class="composer-button attach-button" type="button" data-action="attach" aria-label="Добавить вложение" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path></svg></button>
-            <div class="compose-surface">
-              <div class="reply-preview" hidden>
-                <span class="reply-bar"></span>
-                <span><strong>Ответ</strong><small data-reply-text></small></span>
-                <button type="button" data-action="cancel-reply" aria-label="Отменить ответ">×</button>
-              </div>
-              <div class="recording-panel" hidden aria-live="polite">
-                <span class="recording-dot" aria-hidden="true"></span>
-                <strong data-recording-duration>0:00</strong>
-                <span>Отпустите — отправить</span>
-              </div>
-              <div class="compose-row">
-                <textarea class="message-input" rows="1" maxlength="4000" placeholder="Сообщение" aria-label="Сообщение"></textarea>
-                <button class="emoji-button" type="button" data-action="emoji" aria-label="Добавить эмодзи"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8"></path><path d="M9 9.5h.01M15 9.5h.01"></path></svg></button>
-              </div>
-            </div>
-            <button class="composer-button send-button" type="button" data-mode="voice" data-action="send" aria-label="Удерживайте для записи голосового сообщения"><span class="send-glyph" data-send-icon aria-hidden="true"></span></button>
+          <div class="replying" hidden data-replying><span></span><div><strong>Ответ Антону</strong><small>Сможешь сегодня прислать итоговую таблицу?</small></div><button type="button" data-action="cancel-reply">×</button></div>
+          <div class="composer-row">
+            <button class="attach-button" type="button" data-action="attach" aria-label="Вложение">＋</button>
+            <textarea rows="1" maxlength="3000" placeholder="Напишите сообщение…" aria-label="Сообщение" data-message-input></textarea>
+            <button class="emoji-button" type="button" data-action="emoji" aria-label="Эмодзи">☺</button>
+            <button class="send-button" type="button" data-action="send" aria-label="Отправить"><span>↑</span></button>
           </div>
+          <p class="privacy-note"><span>◇</span> Сообщения защищены. Помощник работает только с вашего разрешения.</p>
         </footer>
       </main>
-    </section>
 
-    <input id="media-input" type="file" accept="image/*,video/*" hidden>
-    <input id="file-input" type="file" hidden>
+      <aside class="detail-panel" aria-label="Контекст переписки">
+        <header class="detail-header"><div><p class="eyebrow">Контекст</p><h2>Не потерять</h2></div><button class="icon-button" type="button" data-action="close-detail" aria-label="Закрыть">×</button></header>
+        <section class="focus-card">
+          <span class="focus-kicker">На сегодня</span>
+          <h3>Отправить итоговую таблицу</h3>
+          <p>Антон ждёт файл после финальной сверки.</p>
+          <div class="focus-time"><span>◷</span><strong>до 17:00</strong></div>
+          <button type="button" data-action="done">Отметить готовым</button>
+        </section>
+        <section class="chat-summary">
+          <div class="section-heading"><h3>Сводка по чату</h3><button type="button" data-action="refresh-summary">Обновить</button></div>
+          <div class="summary-section"><span class="summary-label">Решили</span><p>Финальную таблицу отправляем после сверки расходов.</p></div>
+          <div class="summary-section"><span class="summary-label">Нужно от вас</span><p>Проверить вкладку «Расходы» и отправить файл до 17:00.</p></div>
+          <button class="source-link" type="button" data-action="source">Перейти к исходным сообщениям →</button>
+        </section>
+        <section class="privacy-card"><span>◇</span><div><strong>Приватно по умолчанию</strong><p>Личные статусы и заметки видны только вам.</p></div></section>
+      </aside>
+    </div>
 
-    <dialog class="profile-dialog" data-profile-dialog aria-labelledby="profile-title">
-      <form class="profile-form" data-profile-form method="dialog" novalidate>
-        <header class="profile-dialog-header">
-          <span class="profile-dialog-avatar" data-profile-dialog-avatar>M8</span>
-          <span>
-            <small>Локальный профиль</small>
-            <h2 id="profile-title">Выберите уникальный ник</h2>
-          </span>
-          <button class="profile-dialog-close" type="button" data-action="close-profile" aria-label="Закрыть">×</button>
+    <dialog class="search-dialog" data-search-dialog aria-labelledby="search-title">
+      <form method="dialog" class="dialog-shell search-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Точный и смысловой поиск</p><h2 id="search-title">Что вы хотите найти?</h2></div>
+          <button type="submit" aria-label="Закрыть">×</button>
         </header>
-
-        <label class="nickname-label" for="profile-nickname">Ник</label>
-        <div class="nickname-field" data-nickname-field>
-          <span aria-hidden="true">@</span>
-          <input id="profile-nickname" data-profile-nickname name="nickname" type="text"
-            minlength="4" maxlength="20" inputmode="text" autocomplete="off" autocapitalize="none"
-            spellcheck="false" placeholder="night_orbit" aria-describedby="nickname-rules nickname-status">
+        <label class="search-field"><span>⌕</span><input type="search" placeholder="Например: где Антон присылал таблицу?" autocomplete="off" data-global-search></label>
+        <div class="search-hints" data-search-hints>
+          <button type="button" data-search-query="Файлы по проекту">Файлы по проекту</button>
+          <button type="button" data-search-query="Когда перенесли встречу?">Когда перенесли встречу?</button>
+          <button type="button" data-search-query="Голосовое про расходы">Голосовое про расходы</button>
         </div>
-        <p class="nickname-rules" id="nickname-rules">4–20 символов: латинские буквы, цифры и _. Начните с буквы.</p>
-        <p class="nickname-status" id="nickname-status" data-nickname-status role="status" aria-live="polite"></p>
-
-        <div class="profile-privacy-note">
-          <span class="lock-icon" aria-hidden="true"></span>
-          <p><strong>Без телефона и почты</strong><small>Сейчас ник хранится только на этом устройстве. Глобальная уникальность будет подтверждаться сервером при подключении аккаунтов.</small></p>
-        </div>
-
-        <footer class="profile-dialog-actions">
-          <button class="profile-secondary-button" type="button" data-action="close-profile">Отмена</button>
-          <button class="profile-save-button" type="submit" data-profile-save disabled>Сохранить ник</button>
-        </footer>
+        <section class="search-results" data-search-results>
+          <div class="search-empty"><span>⌕</span><p>Поиск понимает обычные фразы и всегда показывает исходные сообщения.</p></div>
+        </section>
+        <p class="dialog-privacy">◇ Индекс переписки хранится локально на этом устройстве</p>
       </form>
     </dialog>
 
-    <div class="toast" role="status" aria-live="polite"></div>
+    <dialog class="later-dialog" data-later-dialog aria-labelledby="later-title">
+      <form method="dialog" class="dialog-shell later-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Ответить позже</p><h2 id="later-title">Когда напомнить?</h2></div>
+          <button type="submit" aria-label="Закрыть">×</button>
+        </header>
+        <div class="later-options">
+          <button type="button" data-later-value="Через 30 минут"><span>◷</span><div><strong>Через 30 минут</strong><small>в 11:06</small></div></button>
+          <button type="button" data-later-value="Сегодня вечером"><span>☾</span><div><strong>Сегодня вечером</strong><small>в 19:00</small></div></button>
+          <button type="button" data-later-value="Завтра"><span>▣</span><div><strong>Завтра</strong><small>в 09:00</small></div></button>
+          <button type="button" data-later-value="Когда открою компьютер"><span>⌘</span><div><strong>Когда открою компьютер</strong><small>по активности устройства</small></div></button>
+        </div>
+        <label class="private-note"><span>Личная заметка <small>видна только вам</small></span><textarea rows="2" placeholder="Например: проверить расходы перед ответом" data-later-note></textarea></label>
+      </form>
+    </dialog>
+
+    <div class="profile-popover" hidden data-profile-popover>
+      <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div></header>
+      <button type="button" data-action="sessions"><span>◇</span>Активные сеансы <b>2</b></button>
+      <button type="button" data-action="notifications"><span>☾</span>Уведомления</button>
+      <button type="button" data-action="privacy"><span>○</span>Приватность</button>
+      <p>Тихо · прототип MVP</p>
+    </div>
+
+    <input type="file" hidden data-file-input>
+    <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260825f"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260826a"></script>
 </body>
-
 </html>
