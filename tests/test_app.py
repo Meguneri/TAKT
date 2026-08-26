@@ -6,7 +6,7 @@ from app import create_app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_ticho_is_available_on_root_and_legacy_path():
+def test_takt_is_available_on_root_and_legacy_path():
     client = create_app({"TESTING": True}).test_client()
 
     for path in ("/", "/messenger"):
@@ -14,7 +14,7 @@ def test_ticho_is_available_on_root_and_legacy_path():
         assert response.status_code == 200
         html = response.get_data(as_text=True)
         assert 'id="messenger-app"' in html
-        assert "Тихо — всё важное остаётся" in html
+        assert "Такт — всё важное остаётся" in html
         assert "css/messenger.css" in html
         assert "js/messenger.js" in html
 
@@ -29,7 +29,7 @@ def test_security_headers_keep_the_prototype_local_by_default():
     assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
-def test_core_ticho_product_flows_are_present():
+def test_core_takt_product_flows_are_present():
     html = create_app({"TESTING": True}).test_client().get("/").get_data(as_text=True)
     script = (ROOT / "static" / "js" / "messenger.js").read_text(encoding="utf-8")
 
@@ -37,7 +37,7 @@ def test_core_ticho_product_flows_are_present():
     assert 'data-action="later"' in html
     assert 'data-search-dialog' in html
     assert 'data-action="transcript"' in html
-    assert "localStorage.setItem('ticho.theme'" in script
+    assert "localStorage.setItem('takt.theme'" in script
     assert "renderSearch" in script
     assert "sendMessage" in script
 

@@ -178,7 +178,7 @@
     if (action === 'quiet') {
       const dark = document.documentElement.dataset.theme !== 'dark';
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      try { localStorage.setItem('ticho.theme', dark ? 'dark' : 'light'); } catch {}
+      try { localStorage.setItem('takt.theme', dark ? 'dark' : 'light'); } catch {}
       showToast(dark ? 'Тёмная тема включена' : 'Светлая тема включена');
     }
     if (action === 'profile') profilePopover.hidden = !profilePopover.hidden;
@@ -317,7 +317,7 @@
   });
 
   try {
-    document.documentElement.dataset.theme = localStorage.getItem('ticho.theme') || 'light';
+    document.documentElement.dataset.theme = localStorage.getItem('takt.theme') || 'light';
   } catch {}
   messageArea.scrollTop = messageArea.scrollHeight;
 })();

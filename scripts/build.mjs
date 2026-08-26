@@ -44,4 +44,4 @@ export default {
 `;
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
-console.log('Built Ticho site into dist/');
+console.log('Built Takt site into dist/');
