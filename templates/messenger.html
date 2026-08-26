@@ -12,7 +12,7 @@
   <meta name="twitter:title" content="Такт — всё важное остаётся">
   <meta name="twitter:description" content="Спокойный мессенджер с умными входящими, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260826b">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260826c">
 </head>
 <body>
   <div class="messenger-app" id="messenger-app">
@@ -37,7 +37,10 @@
             <p class="eyebrow" data-view-eyebrow>Среда, 26 августа</p>
             <h1 data-view-title>Входящие</h1>
           </div>
-          <button class="icon-button search-trigger" type="button" data-action="search" aria-label="Поиск">⌕</button>
+          <div class="list-header-actions">
+            <button class="icon-button" type="button" data-action="new-chat" aria-label="Новый чат">＋</button>
+            <button class="icon-button search-trigger" type="button" data-action="search" aria-label="Поиск">⌕</button>
+          </div>
         </header>
 
         <div class="attention-summary" data-attention-summary>
@@ -153,8 +156,8 @@
         <footer class="composer">
           <div class="attachment-popover" hidden data-attachment-popover>
             <button type="button" data-attachment="photo"><span>▧</span><div><strong>Фото или видео</strong><small>Быстрое сжатие</small></div></button>
-            <button type="button" data-attachment="file"><span>↥</span><div><strong>Файл</strong><small>До 2 ГБ</small></div></button>
-            <button type="button" data-attachment="voice"><span>◉</span><div><strong>Голосовое</strong><small>С расшифровкой</small></div></button>
+            <button type="button" data-attachment="file"><span>↥</span><div><strong>Файл</strong><small>До 16 МБ</small></div></button>
+            <button type="button" data-attachment="voice"><span>◉</span><div><strong>Голосовое</strong><small>Запись с микрофона</small></div></button>
           </div>
           <div class="replying" hidden data-replying><span></span><div><strong>Ответ Антону</strong><small>Сможешь сегодня прислать итоговую таблицу?</small></div><button type="button" data-action="cancel-reply">×</button></div>
           <div class="composer-row">
@@ -163,24 +166,21 @@
             <button class="emoji-button" type="button" data-action="emoji" aria-label="Эмодзи">☺</button>
             <button class="send-button" type="button" data-action="send" aria-label="Отправить"><span>↑</span></button>
           </div>
-          <p class="privacy-note"><span>◇</span> Сообщения сохраняются в локальной базе на этом компьютере.</p>
+          <p class="privacy-note"><span>◇</span> История доступна только участникам этого чата.</p>
         </footer>
       </main>
 
       <aside class="detail-panel" aria-label="Контекст переписки">
         <header class="detail-header"><div><p class="eyebrow">Контекст</p><h2>Не потерять</h2></div><button class="icon-button" type="button" data-action="close-detail" aria-label="Закрыть">×</button></header>
         <section class="focus-card">
-          <span class="focus-kicker">На сегодня</span>
-          <h3>Отправить итоговую таблицу</h3>
-          <p>Антон ждёт файл после финальной сверки.</p>
-          <div class="focus-time"><span>◷</span><strong>до 17:00</strong></div>
-          <button type="button" data-action="done">Отметить готовым</button>
+          <span class="focus-kicker">Умные входящие</span>
+          <h3>Не потерять важное</h3>
+          <p>Отложите сообщение или отметьте его готовым — личный статус сохранится между сеансами.</p>
+          <button type="button" data-view="inbox">Открыть входящие</button>
         </section>
         <section class="chat-summary">
-          <div class="section-heading"><h3>Сводка по чату</h3><button type="button" data-action="refresh-summary">Обновить</button></div>
-          <div class="summary-section"><span class="summary-label">Решили</span><p>Финальную таблицу отправляем после сверки расходов.</p></div>
-          <div class="summary-section"><span class="summary-label">Нужно от вас</span><p>Проверить вкладку «Расходы» и отправить файл до 17:00.</p></div>
-          <button class="source-link" type="button" data-action="source">Перейти к исходным сообщениям →</button>
+          <div class="section-heading"><h3>Сводки по чату</h3><span class="beta-label">Скоро</span></div>
+          <div class="summary-section"><span class="summary-label">Без имитации</span><p>Автоматические сводки появятся после подключения модели. Пока поиск всегда ведёт к исходным сообщениям.</p></div>
         </section>
         <section class="privacy-card"><span>◇</span><div><strong>Приватно по умолчанию</strong><p>Личные статусы и заметки видны только вам.</p></div></section>
       </aside>
@@ -189,7 +189,7 @@
     <dialog class="search-dialog" data-search-dialog aria-labelledby="search-title">
       <form method="dialog" class="dialog-shell search-shell">
         <header class="dialog-header">
-          <div><p class="eyebrow">Точный и смысловой поиск</p><h2 id="search-title">Что вы хотите найти?</h2></div>
+          <div><p class="eyebrow">Поиск по вашей истории</p><h2 id="search-title">Что вы хотите найти?</h2></div>
           <button type="submit" aria-label="Закрыть">×</button>
         </header>
         <label class="search-field"><span>⌕</span><input type="search" placeholder="Например: где Антон присылал таблицу?" autocomplete="off" data-global-search></label>
@@ -221,17 +221,56 @@
       </form>
     </dialog>
 
+    <dialog class="new-chat-dialog" data-new-chat-dialog aria-labelledby="new-chat-title">
+      <form class="dialog-shell new-chat-shell" data-new-chat-form>
+        <header class="dialog-header">
+          <div><p class="eyebrow">Новая переписка</p><h2 id="new-chat-title">С кем поговорить?</h2></div>
+          <button type="button" data-action="close-new-chat" aria-label="Закрыть">×</button>
+        </header>
+        <div class="chat-kind-switch" role="radiogroup" aria-label="Тип чата">
+          <label><input type="radio" name="kind" value="direct" checked><span>Личный чат</span></label>
+          <label><input type="radio" name="kind" value="group"><span>Группа</span></label>
+        </div>
+        <label class="form-field group-title-field" hidden data-group-title><span>Название группы</span><input name="title" maxlength="80" placeholder="Например, Команда продукта"></label>
+        <label class="form-field"><span>Логины участников</span><input name="usernames" autocomplete="off" placeholder="Начните вводить имя или @логин" data-people-input></label>
+        <div class="people-results" data-people-results><p>Введите имя — Такт покажет зарегистрированных пользователей.</p></div>
+        <p class="form-error" hidden data-new-chat-error></p>
+        <button class="primary-action" type="submit">Создать чат</button>
+      </form>
+    </dialog>
+
+    <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
+      <form class="auth-shell" data-auth-form>
+        <div class="auth-brand" aria-hidden="true">Т</div>
+        <p class="eyebrow">Спокойный мессенджер</p>
+        <h2 id="auth-title">Войти в Такт</h2>
+        <p class="auth-lead">Переписка, важные входящие и файлы — в одном тихом ритме.</p>
+        <div class="auth-tabs">
+          <button class="is-active" type="button" data-auth-mode="login">Вход</button>
+          <button type="button" data-auth-mode="register">Регистрация</button>
+        </div>
+        <label class="form-field auth-name" hidden data-auth-name><span>Ваше имя</span><input name="display_name" maxlength="60" autocomplete="name" placeholder="Алексей Соколов"></label>
+        <label class="form-field"><span>Логин</span><input name="username" maxlength="32" autocomplete="username" placeholder="alexey"></label>
+        <label class="form-field"><span>Пароль</span><input name="password" minlength="8" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
+        <p class="form-error" hidden data-auth-error></p>
+        <button class="primary-action" type="submit" data-auth-submit>Войти</button>
+        <button class="demo-action" type="button" data-action="demo-login">Открыть демо без регистрации</button>
+        <p class="auth-hint">Демо: <strong>alexey</strong> · пароль <strong>demo12345</strong></p>
+      </form>
+    </dialog>
+
     <div class="profile-popover" hidden data-profile-popover>
       <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div></header>
       <button type="button" data-action="sessions"><span>◇</span>Активные сеансы <b>2</b></button>
       <button type="button" data-action="notifications"><span>☾</span>Уведомления</button>
       <button type="button" data-action="privacy"><span>○</span>Приватность</button>
-      <p>Такт · локальный MVP</p>
+      <button type="button" data-action="logout"><span>↪</span>Выйти</button>
+      <p>Такт · рабочая beta</p>
     </div>
 
-    <input type="file" hidden data-file-input>
+    <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260826b"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260826c"></script>
 </body>
 </html>

@@ -4,6 +4,10 @@ export const schemaStatements = [
     username TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
     avatar TEXT NOT NULL,
+    password_hash TEXT,
+    platform_user_id TEXT UNIQUE,
+    bio TEXT NOT NULL DEFAULT '',
+    last_seen TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS chats (
@@ -19,7 +23,19 @@ export const schemaStatements = [
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',
+    joined_at TEXT,
     PRIMARY KEY (chat_id, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    uploader_id INTEGER NOT NULL REFERENCES users(id),
+    storage_key TEXT NOT NULL UNIQUE,
+    original_name TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
+    created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
@@ -28,6 +44,7 @@ export const schemaStatements = [
     body TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')),
     reply_to_id INTEGER REFERENCES messages(id),
+    attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
     edited_at TEXT
   )`,
@@ -44,4 +61,6 @@ export const schemaStatements = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name)`,
+  `CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at)`,
 ] as const;

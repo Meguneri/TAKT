@@ -3,7 +3,6 @@
   if (!app) return;
 
   const list = app.querySelector('[data-inbox-list]');
-  let inboxMarkup = list.innerHTML;
   const title = app.querySelector('[data-view-title]');
   const eyebrow = app.querySelector('[data-view-eyebrow]');
   const attention = app.querySelector('[data-attention-summary]');
@@ -23,38 +22,39 @@
   const headerAvatar = app.querySelector('.chat-header .avatar');
   const headerName = app.querySelector('.chat-person strong');
   const headerStatus = app.querySelector('.chat-person span');
+  const authDialog = app.querySelector('[data-auth-dialog]');
+  const authForm = app.querySelector('[data-auth-form]');
+  const authError = app.querySelector('[data-auth-error]');
+  const newChatDialog = app.querySelector('[data-new-chat-dialog]');
+  const newChatForm = app.querySelector('[data-new-chat-form]');
+  const peopleInput = app.querySelector('[data-people-input]');
+  const peopleResults = app.querySelector('[data-people-results]');
 
-  let toastTimer = 0;
-  let searchTimer = 0;
   let currentView = 'inbox';
-  let activeChatId = 1;
+  let activeChatId = null;
   let pendingInboxId = null;
   let serverState = null;
+  let csrfToken = '';
+  let authMode = 'login';
+  let toastTimer = 0;
+  let searchTimer = 0;
+  let peopleTimer = 0;
+  let pollBusy = false;
+  let lastMessageId = 0;
+  let lastKnownInboxIds = new Set();
+  let recorder = null;
+  let recordingStream = null;
+  let recordingParts = [];
+  let recordingTimer = 0;
 
   const staticViews = {
     spaces: {
-      title: 'Пространства',
-      eyebrow: 'Команды и темы',
-      html: `
-        <p class="section-label">Ваши пространства</p>
-        <article class="space-card" tabindex="0" data-space="Работа"><span>▣</span><div><strong>Работа</strong><small>5 тем · 24 участника</small></div><span>›</span></article>
-        <article class="space-card" tabindex="0" data-space="Дизайн‑команда"><span>◈</span><div><strong>Дизайн‑команда</strong><small>4 темы · 12 участников</small></div><span>›</span></article>
-        <article class="space-card" tabindex="0" data-space="Маркетинг"><span>⌁</span><div><strong>Маркетинг</strong><small>3 темы · 18 участников</small></div><span>›</span></article>
-        <article class="space-card" tabindex="0" data-space="Личный проект"><span>□</span><div><strong>Личный проект</strong><small>2 темы · 3 участника</small></div><span>›</span></article>
-        <p class="section-label">Темы с обновлениями</p>
-        <article class="view-card" tabindex="0"><div class="avatar avatar-mint">О</div><div class="view-card-copy"><div class="view-card-heading"><strong>Общее</strong><time>12</time></div><span>86 новых сообщений · 2 решения</span></div></article>
-        <article class="view-card" tabindex="0"><div class="avatar avatar-lilac">В</div><div class="view-card-copy"><div class="view-card-heading"><strong>Вопросы</strong><time>3</time></div><span>Сергей упомянул вас</span></div></article>`
+      title: 'Пространства', eyebrow: 'Команды и темы',
+      html: '<div class="empty-state"><span>▦</span><strong>Пространства готовятся</strong><p>Групповые чаты уже работают. Темы и роли появятся после beta.</p></div>'
     },
     calls: {
-      title: 'Звонки',
-      eyebrow: 'История и встречи',
-      html: `
-        <p class="section-label">Запланировано</p>
-        <article class="space-card" tabindex="0"><span>◷</span><div><strong>Сверка макетов</strong><small>Сегодня, 16:30 · Дизайн‑команда</small></div><span>›</span></article>
-        <p class="section-label">Недавние</p>
-        <article class="call-card"><div class="avatar avatar-peach">М</div><div class="call-card-copy"><strong>Мама</strong><span>Пропущенный · сегодня, 9:47</span></div><button type="button" data-action="call">Позвонить</button></article>
-        <article class="call-card"><div class="avatar avatar-blue">ИП</div><div class="call-card-copy"><strong>Илья Попов</strong><span>12 минут · вчера</span></div><button type="button" data-action="call">Позвонить</button></article>
-        <article class="call-card"><div class="avatar avatar-lilac">РГ</div><div class="call-card-copy"><strong>Рабочая группа</strong><span>Встреча · 43 минуты</span></div><button type="button" data-action="summary">Расшифровка</button></article>`
+      title: 'Звонки', eyebrow: 'Встречи и аудио',
+      html: '<div class="empty-state"><span>⌕</span><strong>Звонки ещё не подключены</strong><p>Голосовые сообщения работают. Для звонков нужен отдельный защищённый транспорт.</p></div>'
     }
   };
 
@@ -69,55 +69,84 @@
     window.clearTimeout(toastTimer);
     toast.textContent = text;
     toast.classList.add('is-visible');
-    toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 2800);
+    toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 3200);
   };
 
   const requestJson = async (url, options = {}) => {
-    const response = await fetch(url, {
-      ...options,
-      headers: { 'content-type': 'application/json', ...(options.headers || {}) }
-    });
+    const headers = new Headers(options.headers || {});
+    const method = String(options.method || 'GET').toUpperCase();
+    if (options.body && !(options.body instanceof FormData) && !headers.has('content-type')) {
+      headers.set('content-type', 'application/json');
+    }
+    if (!['GET', 'HEAD'].includes(method) && csrfToken) headers.set('X-CSRF-Token', csrfToken);
+    const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Не удалось выполнить запрос');
+    if (!response.ok) {
+      if (response.status === 401 && !url.startsWith('/api/auth/')) showAuth();
+      throw new Error(data.error || 'Не удалось выполнить запрос');
+    }
     return data;
   };
 
   const formatTime = (value) => {
     if (!value) return '';
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' }).format(date);
   };
 
-  const setInboxCount = () => {
-    const count = list.querySelectorAll('.inbox-card:not([hidden])').length;
-    const badge = app.querySelector('[data-view="inbox"] b');
-    const ring = app.querySelector('.summary-ring strong');
-    const chip = app.querySelector('[data-filter="all"] span');
-    [badge, ring, chip].forEach((node) => { if (node) node.textContent = String(count); });
-    if (badge) badge.hidden = count === 0;
-    if (!count && currentView === 'inbox') {
-      list.hidden = true;
-      filterRow.hidden = true;
-      attention.hidden = true;
-      caughtUp.hidden = false;
+  const formatSize = (bytes) => {
+    if (!Number.isFinite(bytes)) return '';
+    if (bytes < 1024) return `${bytes} Б`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+  };
+
+  const showAuth = () => {
+    app.classList.add('is-locked');
+    if (!authDialog.open) authDialog.showModal();
+  };
+
+  const hideAuth = () => {
+    app.classList.remove('is-locked');
+    if (authDialog.open) authDialog.close();
+    authError.hidden = true;
+  };
+
+  const setAuthMode = (mode) => {
+    authMode = mode;
+    authForm.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('is-active', button.dataset.authMode === mode));
+    app.querySelector('[data-auth-name]').hidden = mode !== 'register';
+    app.querySelector('[data-auth-submit]').textContent = mode === 'register' ? 'Создать аккаунт' : 'Войти';
+    authForm.elements.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+    authError.hidden = true;
+  };
+
+  const establishFrontendSession = async () => {
+    const sessionData = await requestJson('/api/session');
+    if (!sessionData.authenticated) {
+      csrfToken = '';
+      showAuth();
+      return false;
     }
+    csrfToken = sessionData.csrf_token || '';
+    hideAuth();
+    return true;
   };
 
-  const createInboxCard = (item) => {
-    const card = make('article', 'inbox-card');
-    card.tabIndex = 0;
-    card.dataset.inboxId = String(item.id);
-    card.dataset.chatId = String(item.chat_id);
-    card.dataset.kind = item.kind;
-
-    const avatar = make('div', `avatar avatar-${item.accent || 'blue'}`, item.avatar);
-    const main = make('div', 'card-main');
-    const heading = make('div', 'card-heading');
-    heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
-    main.append(heading, make('p', '', item.body || 'Требует внимания'));
-
-    if (item.kind === 'reply') {
+  const renderInbox = () => {
+    const items = serverState?.inbox || [];
+    list.replaceChildren();
+    items.forEach((item, index) => {
+      const card = make('article', `inbox-card${index === 0 ? ' is-active' : ''}`);
+      card.tabIndex = 0;
+      card.dataset.chatId = item.chat_id;
+      card.dataset.inboxId = item.id;
+      card.dataset.kind = item.kind;
+      const avatar = make('div', `avatar avatar-${item.accent || 'blue'}`, item.avatar);
+      const main = make('div', 'card-main');
+      const heading = make('div', 'card-heading');
+      heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
+      main.append(heading, make('p', '', item.body || 'Новое событие'));
       const actions = make('div', 'quick-actions');
       const reply = make('button', 'primary-mini', 'Ответить');
       reply.type = 'button'; reply.dataset.action = 'reply';
@@ -127,218 +156,283 @@
       done.type = 'button'; done.dataset.action = 'done';
       actions.append(reply, later, done);
       main.append(actions);
-    } else if (item.kind === 'summary') {
-      const context = make('div', 'context-line');
-      ['2 решения', '1 упоминание', '1 файл'].forEach((label) => context.append(make('span', '', label)));
-      const summary = make('button', 'summary-link', 'Показать кратко →');
-      summary.type = 'button'; summary.dataset.action = 'summary';
-      main.append(context, summary);
-    } else if (item.kind === 'call') {
-      const call = make('button', 'summary-link', 'Перезвонить →');
-      call.type = 'button'; call.dataset.action = 'call';
-      main.append(call);
-    } else {
-      const context = make('div', 'context-line');
-      context.append(make('span', '', 'Вернулось во входящие'));
-      main.append(context);
-    }
-    card.append(avatar, main);
-    return card;
-  };
-
-  const renderInbox = () => {
-    if (!serverState) return;
-    list.replaceChildren(...serverState.inbox.map(createInboxCard));
-    inboxMarkup = list.innerHTML;
-    caughtUp.hidden = serverState.inbox.length > 0;
-    setInboxCount();
-  };
-
-  const createChatCard = (chat) => {
-    const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}`);
-    card.tabIndex = 0;
-    card.dataset.chatId = String(chat.id);
-    card.dataset.chatName = chat.title;
-    const avatar = make('div', `avatar avatar-${chat.accent || 'blue'}`, chat.avatar);
-    const copy = make('div', 'view-card-copy');
-    const heading = make('div', 'view-card-heading');
-    heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
-    copy.append(heading, make('span', '', chat.last_kind === 'voice' ? 'Голосовое сообщение' : (chat.last_message || 'Новый диалог')));
-    card.append(avatar, copy);
-    if (chat.attention_count) card.append(make('span', 'view-card-count', String(chat.attention_count)));
-    return card;
+      card.append(avatar, main);
+      list.append(card);
+    });
+    attention.hidden = items.length === 0;
+    filterRow.hidden = items.length === 0;
+    caughtUp.hidden = items.length !== 0;
+    const count = attention.querySelector('.summary-ring strong');
+    if (count) count.textContent = String(items.length);
+    const badge = app.querySelector('[data-view="inbox"] b');
+    if (badge) { badge.textContent = String(items.length); badge.hidden = items.length === 0; }
   };
 
   const renderChats = () => {
-    list.replaceChildren(make('p', 'section-label', 'Все разговоры'), ...serverState.chats.map(createChatCard));
+    list.replaceChildren();
+    const chats = serverState?.chats || [];
+    if (!chats.length) {
+      const empty = make('div', 'empty-state');
+      empty.innerHTML = '<span>◌</span><strong>Пока нет чатов</strong><p>Нажмите «＋» сверху и найдите человека по логину.</p>';
+      list.append(empty);
+      return;
+    }
+    chats.forEach((chat) => {
+      const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}`);
+      card.tabIndex = 0;
+      card.dataset.chatId = chat.id;
+      const avatar = make('div', `avatar avatar-${chat.accent || 'blue'}`, chat.avatar);
+      const copy = make('div', 'view-card-copy');
+      const heading = make('div', 'view-card-heading');
+      heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
+      copy.append(heading, make('span', '', chat.last_message || 'Начните разговор'));
+      card.append(avatar, copy);
+      if (chat.attention_count) card.append(make('b', 'view-card-count', String(chat.attention_count)));
+      list.append(card);
+    });
   };
 
   const switchView = (view) => {
     currentView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
-    caughtUp.hidden = true;
-    list.hidden = false;
     if (view === 'inbox') {
-      title.textContent = 'Входящие';
-      eyebrow.textContent = 'Только важное';
-      if (serverState) renderInbox(); else list.innerHTML = inboxMarkup;
-      attention.hidden = false;
-      filterRow.hidden = false;
-      setInboxCount();
-      return;
+      title.textContent = 'Входящие'; eyebrow.textContent = 'Только то, что требует внимания';
+      renderInbox();
+    } else if (view === 'chats') {
+      title.textContent = 'Чаты'; eyebrow.textContent = 'Все разговоры';
+      attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderChats();
+    } else {
+      title.textContent = staticViews[view].title; eyebrow.textContent = staticViews[view].eyebrow;
+      attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; list.innerHTML = staticViews[view].html;
     }
-    attention.hidden = true;
-    filterRow.hidden = true;
-    if (view === 'chats') {
-      title.textContent = 'Чаты';
-      eyebrow.textContent = 'Все разговоры';
-      if (serverState) renderChats();
-      return;
+  };
+
+  const messageAttachment = (message) => {
+    if (!message.attachment) return null;
+    if (message.attachment.kind === 'voice') {
+      const player = make('div', 'native-voice');
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'metadata';
+      audio.src = message.attachment.url;
+      player.append(audio);
+      return player;
     }
-    title.textContent = staticViews[view].title;
-    eyebrow.textContent = staticViews[view].eyebrow;
-    list.innerHTML = staticViews[view].html;
+    const link = make('a', 'file-card');
+    link.href = message.attachment.url;
+    link.innerHTML = '<span>↥</span>';
+    const copy = make('div');
+    copy.append(make('strong', '', message.attachment.name), make('small', '', formatSize(message.attachment.size)));
+    link.append(copy);
+    return link;
   };
 
-  const createVoicePlayer = (message) => {
-    const wrapper = make('div', 'voice-player');
-    const play = make('button', '', '▶');
-    play.type = 'button'; play.dataset.action = 'play-voice'; play.setAttribute('aria-label', 'Воспроизвести');
-    const wave = make('div', 'waveform');
-    wave.setAttribute('aria-hidden', 'true');
-    for (let i = 0; i < 16; i += 1) wave.append(document.createElement('i'));
-    wrapper.append(play, wave, make('span', '', '0:36'));
-    const toggle = make('button', 'transcript-toggle', 'Показать расшифровку');
-    toggle.type = 'button'; toggle.dataset.action = 'transcript';
-    const transcript = make('div', 'transcript');
-    transcript.hidden = true; transcript.dataset.transcript = '';
-    transcript.append(make('p', '', message.body));
-    return [wrapper, toggle, transcript];
+  const renderMessages = (payload, preserveScroll = false) => {
+    const nearBottom = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
+    const oldTop = messageArea.scrollTop;
+    messageArea.replaceChildren();
+    const divider = make('div', 'date-divider');
+    divider.append(make('span', '', 'Переписка'));
+    messageArea.append(divider);
+    payload.messages.forEach((message) => {
+      const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}`);
+      row.dataset.messageId = message.id;
+      const bubble = make('div', 'message-bubble');
+      if (!message.mine && payload.chat.kind === 'group') bubble.append(make('small', 'message-sender', message.sender));
+      const attachment = messageAttachment(message);
+      if (attachment) bubble.append(attachment);
+      if (!message.attachment || (message.body && message.attachment.kind !== 'voice')) bubble.append(make('p', '', message.body));
+      const meta = make('div', 'message-meta');
+      meta.append(make('time', '', formatTime(message.created_at)));
+      if (message.mine) meta.append(make('span', '', '✓✓'));
+      bubble.append(meta); row.append(bubble); messageArea.append(row);
+    });
+    if (!payload.messages.length) {
+      const empty = make('div', 'empty-conversation');
+      empty.append(make('span', '', '◌'), make('strong', '', 'Начните разговор'), make('p', '', 'Первое сообщение останется в истории чата.'));
+      messageArea.append(empty);
+    }
+    lastMessageId = payload.messages.at(-1)?.id || 0;
+    if (!preserveScroll || nearBottom) messageArea.scrollTop = messageArea.scrollHeight;
+    else messageArea.scrollTop = oldTop;
   };
 
-  const createMessageRow = (message) => {
-    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}`);
-    const bubble = make('div', 'message-bubble');
-    if (message.kind === 'voice') bubble.append(...createVoicePlayer(message));
-    else bubble.append(make('p', '', message.body));
-    const meta = make('div', 'message-meta');
-    if (!message.mine) meta.append(make('span', '', message.sender));
-    meta.append(make('time', '', formatTime(message.created_at)));
-    if (message.mine) meta.append(make('span', '', '✓'));
-    bubble.append(meta);
-    row.append(bubble);
-    return row;
-  };
-
-  const openChat = async (chatId) => {
+  const openChat = async (chatId, preserveScroll = false) => {
+    if (!chatId) return;
     try {
-      const data = await requestJson(`/api/chats/${chatId}/messages`);
+      const payload = await requestJson(`/api/chats/${chatId}/messages`);
       activeChatId = chatId;
-      headerName.textContent = data.chat.title;
-      headerStatus.textContent = data.chat.kind === 'group' ? 'группа · сообщения сохраняются' : 'личный чат · сообщения сохраняются';
-      headerAvatar.className = `avatar avatar-${data.chat.accent || 'blue'}`;
-      headerAvatar.textContent = data.chat.avatar;
-      const date = make('div', 'date-divider');
-      date.append(make('span', '', 'Сегодня'));
-      messageArea.replaceChildren(date, ...data.messages.map(createMessageRow));
-      messageArea.scrollTop = messageArea.scrollHeight;
+      headerAvatar.childNodes[0].nodeValue = payload.chat.avatar;
+      headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
+      headerName.textContent = payload.chat.title;
+      headerStatus.textContent = payload.chat.kind === 'group' ? 'групповой чат' : 'личный чат';
+      app.querySelector('.chat-panel').setAttribute('aria-label', `Переписка: ${payload.chat.title}`);
+      renderMessages(payload, preserveScroll);
       app.classList.add('chat-open');
       if (currentView === 'chats') renderChats();
-    } catch (error) {
-      showToast(error.message);
-    }
+    } catch (error) { showToast(error.message); }
   };
 
-  const openSearch = () => {
-    if (!searchDialog.open) searchDialog.showModal();
-    window.setTimeout(() => globalSearch.focus(), 40);
+  const loadState = async (renderCurrent = true) => {
+    serverState = await requestJson('/api/state');
+    const currentIds = new Set(serverState.inbox.map((item) => item.id));
+    if (lastKnownInboxIds.size && document.hidden) {
+      const incoming = serverState.inbox.find((item) => !lastKnownInboxIds.has(item.id));
+      if (incoming && Notification.permission === 'granted') new Notification(`Такт · ${incoming.title}`, { body: incoming.body || 'Новое сообщение' });
+    }
+    lastKnownInboxIds = currentIds;
+    if (renderCurrent) switchView(currentView);
+    const profileName = profilePopover.querySelector('header strong');
+    const profileHandle = profilePopover.querySelector('header span');
+    const avatars = app.querySelectorAll('.user-avatar');
+    profileName.textContent = serverState.current_user.display_name;
+    profileHandle.textContent = `@${serverState.current_user.username}`;
+    avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = serverState.current_user.avatar; });
+    if (!activeChatId && serverState.chats.length) activeChatId = serverState.chats[0].id;
+    return serverState;
   };
 
-  const renderSearch = async (query) => {
-    const value = query.trim();
-    if (!value) {
-      searchResults.innerHTML = '<div class="search-empty"><span>⌕</span><p>Поиск работает по сообщениям в локальной базе и показывает исходный чат.</p></div>';
-      return;
+  const bootAuthenticated = async () => {
+    const state = await loadState(true);
+    if (state.chats.length) await openChat(activeChatId || state.chats[0].id);
+    else {
+      messageArea.innerHTML = '<div class="empty-conversation"><span>◌</span><strong>Создайте первый чат</strong><p>Нажмите «＋» в колонке слева.</p></div>';
     }
-    searchResults.innerHTML = '<div class="search-empty"><span>···</span><p>Ищем в переписке…</p></div>';
-    try {
-      const data = await requestJson(`/api/search?q=${encodeURIComponent(value)}`);
-      searchResults.replaceChildren();
-      if (!data.results.length) {
-        const empty = make('div', 'search-empty');
-        empty.append(make('span', '', '⌕'), make('p', '', 'Совпадений пока нет. Попробуйте ключевое слово из сообщения.'));
-        searchResults.append(empty);
-        return;
-      }
-      data.results.forEach((result) => {
-        const source = make('article', 'search-source');
-        source.tabIndex = 0;
-        source.dataset.chatId = String(result.chat_id);
-        source.append(make('div', 'avatar avatar-blue', result.avatar));
-        const copy = make('div');
-        copy.append(make('strong', '', result.chat_title), make('span', '', result.body));
-        source.append(copy, make('time', '', formatTime(result.created_at)));
-        searchResults.append(source);
-      });
-    } catch (error) {
-      searchResults.replaceChildren(make('div', 'search-empty', error.message));
-    }
-  };
-
-  const openLater = (target) => {
-    const card = target?.closest('.inbox-card') || list.querySelector('.inbox-card.is-active');
-    pendingInboxId = card?.dataset.inboxId ? Number(card.dataset.inboxId) : null;
-    if (!laterDialog.open) laterDialog.showModal();
   };
 
   const sendMessage = async () => {
-    const text = messageInput.value.trim();
-    if (!text) {
-      showToast('Напишите сообщение');
-      return;
-    }
+    const body = messageInput.value.trim();
+    if (!body || !activeChatId) return;
     messageInput.disabled = true;
     try {
-      const data = await requestJson(`/api/chats/${activeChatId}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({ body: text })
-      });
-      messageArea.append(createMessageRow(data.message));
-      messageInput.value = '';
-      replying.hidden = true;
-      messageInput.style.height = '';
-      messageArea.scrollTo({ top: messageArea.scrollHeight, behavior: 'smooth' });
-      await loadState(false);
-    } catch (error) {
-      showToast(error.message);
-    } finally {
-      messageInput.disabled = false;
-      messageInput.focus();
-    }
+      await requestJson(`/api/chats/${activeChatId}/messages`, { method: 'POST', body: JSON.stringify({ body }) });
+      messageInput.value = ''; messageInput.style.height = 'auto'; replying.hidden = true;
+      await Promise.all([openChat(activeChatId), loadState(currentView !== 'chats')]);
+    } catch (error) { showToast(error.message); }
+    finally { messageInput.disabled = false; messageInput.focus(); }
   };
 
-  const updateInbox = async (itemId, status, note = '', remindAt = '') => {
-    if (!itemId) return;
-    await requestJson(`/api/inbox/${itemId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status, note, remind_at: remindAt })
-    });
+  const uploadAttachment = async (file, kind = 'file') => {
+    if (!file || !activeChatId) return;
+    const form = new FormData();
+    form.append('file', file, file.name || `voice-${Date.now()}.webm`);
+    form.append('kind', kind);
+    showToast(kind === 'voice' ? 'Отправляем голосовое…' : 'Загружаем файл…');
+    try {
+      await requestJson(`/api/chats/${activeChatId}/attachments`, { method: 'POST', body: form });
+      await Promise.all([openChat(activeChatId), loadState(false)]);
+      showToast(kind === 'voice' ? 'Голосовое отправлено' : 'Файл отправлен');
+    } catch (error) { showToast(error.message); }
+  };
+
+  const startRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      showToast('Запись голоса не поддерживается этим браузером'); return;
+    }
+    if (recorder?.state === 'recording') { recorder.stop(); return; }
+    try {
+      recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordingParts = [];
+      recorder = new MediaRecorder(recordingStream);
+      recorder.addEventListener('dataavailable', (event) => { if (event.data.size) recordingParts.push(event.data); });
+      recorder.addEventListener('stop', () => {
+        window.clearTimeout(recordingTimer);
+        recordingStream?.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(recordingParts, { type: recorder.mimeType || 'audio/webm' });
+        const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type });
+        recorder = null; recordingStream = null;
+        void uploadAttachment(file, 'voice');
+      });
+      recorder.start();
+      recordingTimer = window.setTimeout(() => { if (recorder?.state === 'recording') recorder.stop(); }, 120000);
+      showToast('Идёт запись · нажмите «Голосовое» ещё раз, чтобы отправить');
+    } catch { showToast('Разрешите доступ к микрофону в настройках браузера'); }
+  };
+
+  const updateInbox = (itemId, status, note = '', remindAt = '') => requestJson(`/api/inbox/${itemId}`, {
+    method: 'PATCH', body: JSON.stringify({ status, note, remind_at: remindAt })
+  });
+
+  const openLater = (target) => {
+    const card = target.closest('.inbox-card');
+    pendingInboxId = Number(card?.dataset.inboxId || serverState?.inbox.find((item) => item.chat_id === activeChatId)?.id);
+    if (!pendingInboxId) { showToast('Для этого сообщения напоминание уже не нужно'); return; }
+    laterDialog.showModal();
   };
 
   const markDone = async (target) => {
     const card = target.closest('.inbox-card');
-    const itemId = card?.dataset.inboxId ? Number(card.dataset.inboxId) : pendingInboxId;
-    try {
-      if (itemId) await updateInbox(itemId, 'done');
-      if (card) card.remove();
-      const focus = app.querySelector('.focus-card');
-      if (!card && focus) focus.innerHTML = '<div class="completed-mark">✓</div><h3>Готово</h3><p>Личный статус сохранён в базе.</p>';
-      if (serverState && itemId) serverState.inbox = serverState.inbox.filter((item) => item.id !== itemId);
-      setInboxCount();
-      showToast('Отмечено как готовое · сохранено');
-    } catch (error) {
-      showToast(error.message);
+    const id = Number(card?.dataset.inboxId || serverState?.inbox.find((item) => item.chat_id === activeChatId)?.id);
+    if (!id) { showToast('Всё уже разобрано'); return; }
+    try { await updateInbox(id, 'done'); await loadState(true); showToast('Отмечено как готовое'); }
+    catch (error) { showToast(error.message); }
+  };
+
+  const openSearch = () => {
+    searchDialog.showModal();
+    window.setTimeout(() => globalSearch.focus(), 30);
+  };
+
+  const renderSearch = async (query) => {
+    if (query.trim().length < 2) {
+      searchResults.innerHTML = '<div class="search-empty"><span>⌕</span><p>Введите хотя бы два символа.</p></div>'; return;
     }
+    try {
+      const data = await requestJson(`/api/search?q=${encodeURIComponent(query)}`);
+      searchResults.replaceChildren();
+      if (!data.results.length) {
+        searchResults.innerHTML = '<div class="search-empty"><span>⌕</span><p>В доступных вам чатах ничего не найдено.</p></div>'; return;
+      }
+      data.results.forEach((result) => {
+        const card = make('button', 'search-source');
+        card.type = 'button'; card.dataset.chatId = result.chat_id;
+        const avatar = make('div', 'avatar avatar-blue', result.avatar);
+        const copy = make('div');
+        copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', result.body));
+        card.append(avatar, copy, make('time', '', formatTime(result.created_at)));
+        searchResults.append(card);
+      });
+    } catch (error) { showToast(error.message); }
+  };
+
+  const renderPeople = async () => {
+    const query = peopleInput.value.split(',').at(-1).trim().replace(/^@/, '');
+    if (!query) { peopleResults.innerHTML = '<p>Введите имя — Такт покажет зарегистрированных пользователей.</p>'; return; }
+    try {
+      const data = await requestJson(`/api/users?q=${encodeURIComponent(query)}`);
+      peopleResults.replaceChildren();
+      if (!data.users.length) { peopleResults.append(make('p', '', 'Никого не нашли. Проверьте логин.')); return; }
+      data.users.forEach((user) => {
+        const button = make('button', 'person-result');
+        button.type = 'button'; button.dataset.personUsername = user.username;
+        button.append(make('span', 'avatar avatar-blue', user.avatar));
+        const copy = make('span'); copy.append(make('strong', '', user.display_name), make('small', '', `@${user.username}`));
+        button.append(copy); peopleResults.append(button);
+      });
+    } catch (error) { showToast(error.message); }
+  };
+
+  const addPerson = (username) => {
+    const current = peopleInput.value.split(',').slice(0, -1).map((value) => value.trim()).filter(Boolean);
+    const kind = newChatForm.elements.kind.value;
+    const values = kind === 'direct' ? [`@${username}`] : [...new Set([...current, `@${username}`])];
+    peopleInput.value = `${values.join(', ')}${kind === 'group' ? ', ' : ''}`;
+    peopleResults.innerHTML = '<p>Участник добавлен. Можно создать чат.</p>';
+    peopleInput.focus();
+  };
+
+  const poll = async () => {
+    if (pollBusy || !serverState || document.hidden) return;
+    pollBusy = true;
+    try {
+      await loadState(true);
+      if (activeChatId) {
+        const payload = await requestJson(`/api/chats/${activeChatId}/messages`);
+        const newest = payload.messages.at(-1)?.id || 0;
+        if (newest !== lastMessageId) renderMessages(payload, true);
+      }
+    } catch { /* the next cycle retries */ }
+    finally { pollBusy = false; }
   };
 
   const handleAction = (action, target) => {
@@ -347,6 +441,8 @@
     if (action === 'info') app.classList.add('detail-open');
     if (action === 'close-detail') app.classList.remove('detail-open');
     if (action === 'search') openSearch();
+    if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
+    if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'quiet') {
       const dark = document.documentElement.dataset.theme !== 'dark';
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -354,160 +450,133 @@
       showToast(dark ? 'Тёмная тема включена' : 'Светлая тема включена');
     }
     if (action === 'profile') profilePopover.hidden = !profilePopover.hidden;
-    if (['sessions', 'notifications', 'privacy'].includes(action)) showToast({ sessions: 'Локальный сеанс активен', notifications: 'Спокойные уведомления включены', privacy: 'Локальные данные не покидают устройство' }[action]);
+    if (action === 'sessions') showToast('Сеанс защищён cookie HttpOnly');
+    if (action === 'privacy') showToast('Доступ к чатам проверяется на сервере');
+    if (action === 'notifications') {
+      if (!('Notification' in window)) showToast('Уведомления не поддерживаются');
+      else void Notification.requestPermission().then((value) => showToast(value === 'granted' ? 'Уведомления включены' : 'Уведомления не разрешены'));
+    }
+    if (action === 'logout') void requestJson('/api/auth/logout', { method: 'POST' }).then(() => { serverState = null; csrfToken = ''; profilePopover.hidden = true; showAuth(); });
+    if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
     if (action === 'reply') {
       const card = target.closest('.inbox-card');
       if (card?.dataset.chatId) void openChat(Number(card.dataset.chatId));
-      replying.hidden = false;
-      messageInput.focus();
+      replying.hidden = false; messageInput.focus();
     }
     if (action === 'cancel-reply') replying.hidden = true;
     if (action === 'later') openLater(target);
     if (action === 'done') void markDone(target);
     if (action === 'clear-all') {
-      const cards = [...list.querySelectorAll('.inbox-card')];
-      void Promise.all(cards.map((card) => updateInbox(Number(card.dataset.inboxId), 'done')))
-        .then(() => loadState(true))
-        .then(() => showToast('Все важные сообщения разобраны'))
-        .catch((error) => showToast(error.message));
-    }
-    if (action === 'summary') {
-      app.classList.add('detail-open');
-      showToast('Сводка связана с исходными сообщениями');
-    }
-    if (action === 'source') {
-      app.classList.remove('detail-open');
-      messageArea.querySelector('.incoming')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    if (action === 'refresh-summary') showToast('Сводка актуальна');
-    if (action === 'transcript') {
-      const transcript = target.closest('.message-bubble')?.querySelector('[data-transcript]');
-      if (!transcript) return;
-      transcript.hidden = !transcript.hidden;
-      target.textContent = transcript.hidden ? 'Показать расшифровку' : 'Скрыть расшифровку';
-    }
-    if (action === 'play-voice') {
-      const playing = target.dataset.playing === 'true';
-      target.dataset.playing = String(!playing);
-      target.textContent = playing ? '▶' : 'Ⅱ';
-      target.closest('.voice-player')?.classList.toggle('is-playing', !playing);
-      if (!playing) window.setTimeout(() => { target.dataset.playing = 'false'; target.textContent = '▶'; target.closest('.voice-player')?.classList.remove('is-playing'); }, 3600);
+      void Promise.all([...list.querySelectorAll('.inbox-card')].map((card) => updateInbox(Number(card.dataset.inboxId), 'done')))
+        .then(() => loadState(true)).then(() => showToast('Все важные сообщения разобраны')).catch((error) => showToast(error.message));
     }
     if (action === 'attach') attachmentPopover.hidden = !attachmentPopover.hidden;
     if (action === 'emoji') { messageInput.value += ' ✨'; messageInput.focus(); }
     if (action === 'send') void sendMessage();
-    if (action === 'call') showToast('Звонки ещё не подключены к транспортному серверу');
-    if (action === 'message-menu') showToast('Ответить · Позже · Реакция · Ещё');
+    if (action === 'call') showToast('Звонки ещё не подключены');
+    if (action === 'summary' || action === 'refresh-summary') showToast('Автоматические сводки появятся после подключения модели');
+    if (action === 'source') app.classList.remove('detail-open');
   };
 
   app.addEventListener('click', (event) => {
     const viewButton = event.target.closest('[data-view]');
-    if (viewButton) switchView(viewButton.dataset.view);
-
+    if (viewButton) { switchView(viewButton.dataset.view); app.classList.remove('detail-open'); }
     const filter = event.target.closest('[data-filter]');
     if (filter) {
       app.querySelectorAll('[data-filter]').forEach((item) => item.classList.toggle('is-active', item === filter));
       list.querySelectorAll('.inbox-card').forEach((card) => { card.hidden = filter.dataset.filter !== 'all' && card.dataset.kind !== filter.dataset.filter; });
     }
-
     const chatCard = event.target.closest('[data-chat-id]');
-    if (chatCard && !event.target.closest('button')) {
+    if (chatCard && !event.target.closest('[data-action]')) {
       if (searchDialog.open) searchDialog.close();
       void openChat(Number(chatCard.dataset.chatId));
     }
-    const space = event.target.closest('[data-space]');
-    if (space) showToast(`Пространство «${space.dataset.space}» будет подключено на следующем этапе`);
-
     const actionTarget = event.target.closest('[data-action]');
     handleAction(actionTarget?.dataset.action, actionTarget);
-
+    const authTab = event.target.closest('[data-auth-mode]');
+    if (authTab) setAuthMode(authTab.dataset.authMode);
     const hint = event.target.closest('[data-search-query]');
-    if (hint) {
-      globalSearch.value = hint.dataset.searchQuery;
-      void renderSearch(globalSearch.value);
-    }
-
+    if (hint) { globalSearch.value = hint.dataset.searchQuery; void renderSearch(globalSearch.value); }
     const laterOption = event.target.closest('[data-later-value]');
     if (laterOption) {
       const note = app.querySelector('[data-later-note]').value.trim();
-      const remindAt = laterOption.dataset.laterValue;
       laterDialog.close();
-      void updateInbox(pendingInboxId, 'later', note, remindAt)
-        .then(() => loadState(true))
-        .then(() => showToast(`Вернём во входящие: ${remindAt}`))
-        .catch((error) => showToast(error.message));
+      void updateInbox(pendingInboxId, 'later', note, laterOption.dataset.laterValue)
+        .then(() => loadState(true)).then(() => showToast(`Вернём во входящие: ${laterOption.dataset.laterValue}`)).catch((error) => showToast(error.message));
     }
-
     const attachment = event.target.closest('[data-attachment]');
     if (attachment) {
       attachmentPopover.hidden = true;
-      if (attachment.dataset.attachment === 'voice') showToast('Запись голоса будет подключена вместе с загрузкой медиа');
-      else fileInput.click();
+      if (attachment.dataset.attachment === 'voice') void startRecording(); else fileInput.click();
+    }
+    const person = event.target.closest('[data-person-username]');
+    if (person) addPerson(person.dataset.personUsername);
+  });
+
+  authForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = app.querySelector('[data-auth-submit]');
+    submit.disabled = true; authError.hidden = true;
+    const payload = { username: authForm.elements.username.value, password: authForm.elements.password.value };
+    if (authMode === 'register') payload.display_name = authForm.elements.display_name.value;
+    try {
+      const data = await requestJson(`/api/auth/${authMode}`, { method: 'POST', body: JSON.stringify(payload) });
+      csrfToken = data.csrf_token || ''; authForm.reset(); hideAuth(); await bootAuthenticated();
+    } catch (error) { authError.textContent = error.message; authError.hidden = false; }
+    finally { submit.disabled = false; }
+  });
+
+  newChatForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const errorBox = app.querySelector('[data-new-chat-error]');
+    const button = newChatForm.querySelector('[type="submit"]');
+    const usernames = newChatForm.elements.usernames.value.split(',').map((value) => value.trim().replace(/^@/, '')).filter(Boolean);
+    button.disabled = true; errorBox.hidden = true;
+    try {
+      const data = await requestJson('/api/chats', { method: 'POST', body: JSON.stringify({ kind: newChatForm.elements.kind.value, title: newChatForm.elements.title.value, usernames }) });
+      newChatDialog.close(); await loadState(false); switchView('chats'); await openChat(data.chat.id); showToast(data.existing ? 'Этот чат уже существует' : 'Чат создан');
+    } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
+    finally { button.disabled = false; }
+  });
+
+  newChatForm.addEventListener('change', (event) => {
+    if (event.target.name === 'kind') {
+      app.querySelector('[data-group-title]').hidden = event.target.value !== 'group';
+      peopleInput.value = '';
     }
   });
 
-  app.addEventListener('keydown', (event) => {
-    const card = event.target.closest('.inbox-card, .view-card, .space-card, .search-source');
-    if (card && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault();
-      card.click();
-    }
+  peopleInput.addEventListener('input', () => {
+    window.clearTimeout(peopleTimer);
+    peopleTimer = window.setTimeout(() => void renderPeople(), 180);
   });
-
   globalSearch.addEventListener('input', () => {
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
   });
-
   messageInput.addEventListener('input', () => {
-    messageInput.style.height = 'auto';
-    messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
+    messageInput.style.height = 'auto'; messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
   });
   messageInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      void sendMessage();
-    }
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   });
-
   fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
-    if (!file) return;
-    messageInput.value = `Файл: ${file.name}`;
-    void sendMessage();
+    if (file) void uploadAttachment(file);
     fileInput.value = '';
   });
-
+  authDialog.addEventListener('cancel', (event) => event.preventDefault());
   document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) attachmentPopover.hidden = true;
     if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) profilePopover.hidden = true;
   });
   document.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
-      openSearch();
-    }
-    if (event.key === 'Escape') {
-      attachmentPopover.hidden = true;
-      profilePopover.hidden = true;
-    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
+    if (event.key === 'Escape') { attachmentPopover.hidden = true; profilePopover.hidden = true; }
   });
 
-  const loadState = async (renderCurrent = true) => {
-    try {
-      serverState = await requestJson('/api/state');
-      if (renderCurrent) switchView(currentView);
-      const profileName = profilePopover.querySelector('header strong');
-      const profileHandle = profilePopover.querySelector('header span');
-      if (profileName) profileName.textContent = serverState.current_user.display_name;
-      if (profileHandle) profileHandle.textContent = `@${serverState.current_user.username}`;
-      return serverState;
-    } catch (error) {
-      showToast('Сервер данных недоступен · показан резервный интерфейс');
-      return null;
-    }
-  };
-
   try { document.documentElement.dataset.theme = localStorage.getItem('takt.theme') || 'light'; } catch {}
-  void loadState(true).then((state) => { if (state) void openChat(activeChatId); });
+  setAuthMode('login');
+  void establishFrontendSession().then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).catch(() => showAuth());
+  window.setInterval(() => void poll(), 3000);
 })();

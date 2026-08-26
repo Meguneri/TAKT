@@ -1,12 +1,30 @@
 from __future__ import annotations
 
+import hmac
 import os
+import re
+import secrets
 import sqlite3
+import uuid
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
-from flask import Flask, Response, current_app, g, jsonify, make_response, render_template, request
+from flask import (
+    Flask,
+    Response,
+    current_app,
+    g,
+    jsonify,
+    make_response,
+    render_template,
+    request,
+    send_file,
+    session,
+)
+from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 
 SCHEMA = """
@@ -15,9 +33,12 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
     avatar TEXT NOT NULL,
+    password_hash TEXT,
+    platform_user_id TEXT UNIQUE,
+    bio TEXT NOT NULL DEFAULT '',
+    last_seen TEXT,
     created_at TEXT NOT NULL
 );
-
 CREATE TABLE IF NOT EXISTS chats (
     id INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
@@ -27,14 +48,13 @@ CREATE TABLE IF NOT EXISTS chats (
     muted INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
-
 CREATE TABLE IF NOT EXISTS chat_members (
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',
+    joined_at TEXT,
     PRIMARY KEY (chat_id, user_id)
 );
-
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -42,10 +62,21 @@ CREATE TABLE IF NOT EXISTS messages (
     body TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')),
     reply_to_id INTEGER REFERENCES messages(id),
+    attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
     edited_at TEXT
 );
-
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    uploader_id INTEGER NOT NULL REFERENCES users(id),
+    storage_key TEXT NOT NULL UNIQUE,
+    original_name TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS inbox_items (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -57,25 +88,43 @@ CREATE TABLE IF NOT EXISTS inbox_items (
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS idx_messages_chat_created
-ON messages(chat_id, created_at);
-
-CREATE INDEX IF NOT EXISTS idx_inbox_user_status
-ON inbox_items(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
+CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
 """
+
+ALLOWED_UPLOAD_TYPES = {
+    "application/pdf", "application/zip", "audio/mpeg", "audio/mp4", "audio/ogg",
+    "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp",
+    "text/plain", "video/mp4", "video/webm",
+}
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def avatar_for(name: str) -> str:
+    words = [word for word in re.split(r"\s+", name.strip()) if word]
+    return "".join(word[0].upper() for word in words[:2]) or "Т"
+
+
+def normalize_username(value: str) -> str:
+    return value.strip().lower().lstrip("@")
+
+
+def valid_username(value: str) -> bool:
+    return 3 <= len(value) <= 32 and all(char.isalnum() or char == "_" for char in value)
+
+
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
-        database = str(current_app.config["DATABASE"])
-        connection = sqlite3.connect(database)
+        connection = sqlite3.connect(str(current_app.config["DATABASE"]))
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
         g.db = connection
     return g.db
 
@@ -86,11 +135,34 @@ def close_db(_: BaseException | None = None) -> None:
         connection.close()
 
 
+def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate_database(connection: sqlite3.Connection) -> None:
+    for name, definition in (
+        ("password_hash", "TEXT"), ("platform_user_id", "TEXT"),
+        ("bio", "TEXT NOT NULL DEFAULT ''"), ("last_seen", "TEXT"),
+    ):
+        if name not in table_columns(connection, "users"):
+            connection.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+    if "joined_at" not in table_columns(connection, "chat_members"):
+        connection.execute("ALTER TABLE chat_members ADD COLUMN joined_at TEXT")
+    if "attachment_id" not in table_columns(connection, "messages"):
+        connection.execute("ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)")
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
+    )
+
+
 def init_database(app: Flask) -> None:
     database = Path(str(app.config["DATABASE"]))
     database.parent.mkdir(parents=True, exist_ok=True)
+    Path(str(app.config["UPLOAD_FOLDER"])).mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database)
+    connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript(SCHEMA)
+    migrate_database(connection)
     seed_database(connection)
     connection.execute("PRAGMA optimize")
     connection.commit()
@@ -98,83 +170,151 @@ def init_database(app: Flask) -> None:
 
 
 def seed_database(connection: sqlite3.Connection) -> None:
-    if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-        return
-
     now = utc_now()
+    if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+        connection.execute(
+            "UPDATE users SET password_hash = COALESCE(password_hash, ?), last_seen = COALESCE(last_seen, ?)",
+            (generate_password_hash("demo12345"), now),
+        )
+        return
+    demo_hash = generate_password_hash("demo12345")
     connection.executemany(
-        "INSERT INTO users (id, username, display_name, avatar, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, display_name, avatar, password_hash, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         [
-            (1, "alexey", "Алексей Соколов", "АС", now),
-            (2, "anton", "Антон", "А", now),
-            (3, "mama", "Мама", "М", now),
-            (4, "sergey", "Сергей", "С", now),
-            (5, "andrey", "Андрей", "А", now),
+            (1, "alexey", "Алексей Соколов", "АС", demo_hash, now, now),
+            (2, "anton", "Антон", "А", demo_hash, now, now),
+            (3, "mama", "Мама", "М", demo_hash, now, now),
+            (4, "sergey", "Сергей", "С", demo_hash, now, now),
+            (5, "andrey", "Андрей", "А", demo_hash, now, now),
         ],
     )
     connection.executemany(
         "INSERT INTO chats (id, title, kind, avatar, accent, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         [
-            (1, "Антон", "direct", "А", "blue", now),
+            (1, "Личный диалог", "direct", "А", "blue", now),
             (2, "Семья", "group", "С", "peach", now),
             (3, "Рабочая группа", "group", "РГ", "lilac", now),
             (4, "Дизайн‑проект", "group", "ДП", "mint", now),
             (5, "Маркетинг", "group", "М", "blue", now),
         ],
     )
-    connection.executemany(
-        "INSERT INTO chat_members (chat_id, user_id, role) VALUES (?, ?, ?)",
-        [
-            (1, 1, "member"), (1, 2, "member"),
-            (2, 1, "member"), (2, 3, "member"),
-            (3, 1, "member"), (3, 2, "member"), (3, 4, "admin"),
-            (4, 1, "member"), (4, 5, "member"),
-            (5, 1, "member"), (5, 4, "member"),
-        ],
-    )
-    messages = [
-        (1, 1, 2, "Доброе утро! Я сверил цифры по августу. Сможешь сегодня прислать итоговую таблицу?", "text", None, now),
-        (2, 1, 1, "Да, отправлю после финальной сверки.", "text", 1, now),
-        (3, 1, 2, "Проверь, пожалуйста, ещё вкладку с расходами. Если всё сходится, отправь финальную версию до пяти.", "voice", None, now),
-        (4, 2, 3, "Окей, тогда собираемся завтра в 19:00.", "text", None, now),
-        (5, 3, 4, "Встречу перенесли на четверг, 16:30. Финальный макет лежит в файлах.", "text", None, now),
-        (6, 4, 5, "Согласен с правками. Обновлю макет после обеда.", "text", None, now),
-        (7, 5, 4, "План встречи готов, приглашения отправлены.", "text", None, now),
+    memberships = [
+        (1, 1, "member"), (1, 2, "member"), (2, 1, "member"), (2, 3, "member"),
+        (3, 1, "member"), (3, 2, "member"), (3, 4, "admin"),
+        (4, 1, "member"), (4, 5, "member"), (5, 1, "member"), (5, 4, "member"),
     ]
     connection.executemany(
+        "INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)",
+        [(chat_id, user_id, role, now) for chat_id, user_id, role in memberships],
+    )
+    connection.executemany(
         "INSERT INTO messages (id, chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        messages,
+        [
+            (1, 1, 2, "Доброе утро! Я сверил цифры по августу. Сможешь сегодня прислать итоговую таблицу?", "text", None, now),
+            (2, 1, 1, "Да, отправлю после финальной сверки.", "text", 1, now),
+            (3, 1, 2, "Проверь, пожалуйста, ещё вкладку с расходами. Если всё сходится, отправь финальную версию до пяти.", "voice", None, now),
+            (4, 2, 3, "Окей, тогда собираемся завтра в 19:00.", "text", None, now),
+            (5, 3, 4, "Встречу перенесли на четверг, 16:30. Финальный макет лежит в файлах.", "text", None, now),
+            (6, 4, 5, "Согласен с правками. Обновлю макет после обеда.", "text", None, now),
+            (7, 5, 4, "План встречи готов, приглашения отправлены.", "text", None, now),
+        ],
     )
     connection.executemany(
         "INSERT INTO inbox_items (id, user_id, chat_id, message_id, kind, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?)",
-        [
-            (1, 1, 1, 1, "reply", now),
-            (2, 1, 3, 5, "summary", now),
-            (3, 1, 2, 4, "call", now),
-            (4, 1, 4, 6, "later", now),
-        ],
+        [(1, 1, 1, 1, "reply", now), (2, 1, 3, 5, "summary", now),
+         (3, 1, 2, 4, "call", now), (4, 1, 4, 6, "later", now)],
     )
 
 
-def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: int = 1) -> bool:
+def current_user_id() -> int | None:
+    value = session.get("user_id")
+    return value if isinstance(value, int) else None
+
+
+def establish_session(user_id: int) -> str:
+    session.clear()
+    session["user_id"] = user_id
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    session.permanent = True
+    return str(session["csrf_token"])
+
+
+def login_required(view: F) -> F:
+    @wraps(view)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        if current_user_id() is None:
+            return jsonify({"error": "Войдите в Такт", "code": "AUTH_REQUIRED"}), 401
+        return view(*args, **kwargs)
+    return wrapped  # type: ignore[return-value]
+
+
+def csrf_required(view: F) -> F:
+    @wraps(view)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        expected = str(session.get("csrf_token", ""))
+        received = request.headers.get("X-CSRF-Token", "")
+        if not expected or not hmac.compare_digest(expected, received):
+            return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
+        return view(*args, **kwargs)
+    return wrapped  # type: ignore[return-value]
+
+
+def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
     return connection.execute(
-        "SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?",
-        (chat_id, user_id),
+        "SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)
     ).fetchone() is not None
 
 
-def serialize_message(row: sqlite3.Row, current_user_id: int = 1) -> dict[str, Any]:
+def serialize_user(row: sqlite3.Row) -> dict[str, Any]:
+    return {"id": row["id"], "username": row["username"], "display_name": row["display_name"], "avatar": row["avatar"]}
+
+
+def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
+    attachment = None
+    if row["attachment_id"]:
+        attachment = {
+            "id": row["attachment_id"], "name": row["original_name"],
+            "content_type": row["content_type"], "size": row["attachment_size"],
+            "kind": row["attachment_kind"], "url": f"/api/attachments/{row['attachment_id']}",
+        }
     return {
-        "id": row["id"],
-        "chat_id": row["chat_id"],
-        "body": row["body"],
-        "kind": row["kind"],
-        "reply_to_id": row["reply_to_id"],
-        "created_at": row["created_at"],
-        "mine": row["sender_id"] == current_user_id,
-        "sender": row["display_name"],
-        "avatar": row["avatar"],
+        "id": row["id"], "chat_id": row["chat_id"], "body": row["body"], "kind": row["kind"],
+        "reply_to_id": row["reply_to_id"], "created_at": row["created_at"],
+        "mine": row["sender_id"] == user_id, "sender": row["display_name"],
+        "avatar": row["avatar"], "attachment": attachment,
     }
+
+
+def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict[str, Any]:
+    result = dict(row)
+    if result["kind"] == "direct":
+        other = connection.execute(
+            "SELECT u.display_name, u.avatar FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
+            (result["id"], user_id),
+        ).fetchone()
+        if other:
+            result["title"], result["avatar"] = other["display_name"], other["avatar"]
+    return result
+
+
+def message_select(where: str) -> str:
+    return f"""
+        SELECT m.*, u.display_name, u.avatar, a.original_name, a.content_type,
+               a.size AS attachment_size, a.kind AS attachment_kind
+        FROM messages m JOIN users u ON u.id = m.sender_id
+        LEFT JOIN attachments a ON a.id = m.attachment_id WHERE {where}
+    """
+
+
+def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id: int, sender_id: int, created_at: str) -> None:
+    connection.execute(
+        """
+        INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
+        SELECT user_id, ?, ?, 'reply', 'active', ? FROM chat_members
+        WHERE chat_id = ? AND user_id != ?
+        """,
+        (chat_id, message_id, created_at, chat_id, sender_id),
+    )
 
 
 def create_app(test_config: dict[str, object] | None = None) -> Flask:
@@ -182,11 +322,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     app.config.from_mapping(
         TESTING=False,
         DATABASE=os.getenv("TAKT_DATABASE", str(Path(app.instance_path) / "takt.sqlite3")),
+        UPLOAD_FOLDER=os.getenv("TAKT_UPLOAD_FOLDER", str(Path(app.instance_path) / "uploads")),
+        SECRET_KEY=os.getenv("TAKT_SECRET_KEY", "takt-local-development-secret-change-me"),
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+        SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+        PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
     )
     if test_config:
         app.config.update(test_config)
-
     app.teardown_appcontext(close_db)
     init_database(app)
 
@@ -195,153 +338,285 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def messenger() -> Response:
         response = make_response(render_template("messenger.html"))
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Permissions-Policy"] = (
-            "geolocation=(), camera=(), microphone=(self), payment=(), usb=()"
-        )
+        response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=(self), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; base-uri 'self'; object-src 'none'; "
-            "frame-ancestors 'none'; form-action 'self'; script-src 'self'; "
-            "style-src 'self'; font-src 'self'; img-src 'self' data: blob:; "
-            "media-src 'self' blob:; connect-src 'self'"
+            "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+            "form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
+            "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
-    @app.get("/api/state")
-    def api_state() -> Response:
+    @app.get("/api/session")
+    def api_session() -> Response:
+        user_id = current_user_id()
+        if user_id is None:
+            return jsonify({"authenticated": False, "hosted_auth": False})
         connection = get_db()
-        user = connection.execute(
-            "SELECT id, username, display_name, avatar FROM users WHERE id = 1"
-        ).fetchone()
+        user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not user:
+            session.clear()
+            return jsonify({"authenticated": False, "hosted_auth": False})
+        connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
+        connection.commit()
+        return jsonify({"authenticated": True, "hosted_auth": False, "csrf_token": session.get("csrf_token"), "user": serialize_user(user)})
+
+    @app.post("/api/auth/register")
+    def api_register() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True) or {}
+        username = normalize_username(str(payload.get("username", "")))
+        display_name, password = str(payload.get("display_name", "")).strip(), str(payload.get("password", ""))
+        if not valid_username(username):
+            return jsonify({"error": "Логин: 3–32 буквы, цифры или _"}), 400
+        if not 2 <= len(display_name) <= 60:
+            return jsonify({"error": "Укажите имя длиной от 2 до 60 символов"}), 400
+        if len(password) < 8:
+            return jsonify({"error": "Пароль должен содержать не меньше 8 символов"}), 400
+        connection = get_db()
+        try:
+            cursor = connection.execute(
+                "INSERT INTO users (username, display_name, avatar, password_hash, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (username, display_name, avatar_for(display_name), generate_password_hash(password), utc_now(), utc_now()),
+            )
+            connection.commit()
+        except sqlite3.IntegrityError:
+            return jsonify({"error": "Этот логин уже занят"}), 409
+        return jsonify({"authenticated": True, "csrf_token": establish_session(int(cursor.lastrowid))}), 201
+
+    @app.post("/api/auth/login")
+    def api_login() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True) or {}
+        username, password = normalize_username(str(payload.get("username", ""))), str(payload.get("password", ""))
+        user = get_db().execute("SELECT id, password_hash FROM users WHERE username = ?", (username,)).fetchone()
+        if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password):
+            return jsonify({"error": "Неверный логин или пароль"}), 401
+        return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
+
+    @app.post("/api/auth/demo")
+    def api_demo() -> Response:
+        user = get_db().execute("SELECT id FROM users WHERE username = 'alexey'").fetchone()
+        return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
+
+    @app.post("/api/auth/logout")
+    @login_required
+    @csrf_required
+    def api_logout() -> Response:
+        session.clear()
+        return jsonify({"ok": True})
+
+    @app.get("/api/state")
+    @login_required
+    def api_state() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
                    m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
-                   COALESCE((SELECT COUNT(*) FROM inbox_items i
-                             WHERE i.chat_id = c.id AND i.user_id = 1 AND i.status = 'active'), 0) AS attention_count
-            FROM chats c
-            JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = 1
-            LEFT JOIN messages m ON m.id = (
-                SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
-            )
-            ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id
-            """
+                   COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
+            FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+            LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
+            ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
+            """, (user_id, user_id),
         ).fetchall()
         inbox = connection.execute(
             """
             SELECT i.id, i.chat_id, i.kind, i.status, i.remind_at, i.note,
-                   c.title, c.avatar, c.accent, m.body, m.created_at
-            FROM inbox_items i
-            JOIN chats c ON c.id = i.chat_id
-            LEFT JOIN messages m ON m.id = i.message_id
-            WHERE i.user_id = 1 AND i.status = 'active'
-            ORDER BY i.created_at DESC, i.id DESC
-            """
+                   c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at
+            FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
+            WHERE i.user_id = ? AND i.status = 'active' ORDER BY i.created_at DESC, i.id DESC
+            """, (user_id,),
         ).fetchall()
-        return jsonify(
-            {
-                "current_user": dict(user),
-                "chats": [dict(row) for row in chats],
-                "inbox": [dict(row) for row in inbox],
-            }
+        serialized_inbox = []
+        for item in inbox:
+            data = dict(item)
+            chat_row = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
+            chat = chat_for_user(connection, chat_row, user_id)
+            data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            serialized_inbox.append(data)
+        return jsonify({"current_user": serialize_user(user), "chats": [chat_for_user(connection, row, user_id) for row in chats], "inbox": serialized_inbox})
+
+    @app.get("/api/users")
+    @login_required
+    def api_users() -> Response:
+        user_id, query = int(current_user_id()), request.args.get("q", "").strip()
+        if not query:
+            return jsonify({"users": []})
+        rows = get_db().execute(
+            "SELECT id, username, display_name, avatar FROM users WHERE id != ? ORDER BY display_name LIMIT 250",
+            (user_id,),
+        ).fetchall()
+        needle = query.casefold().lstrip("@")
+        matches = [row for row in rows if needle in row["username"].casefold() or needle in row["display_name"].casefold()]
+        return jsonify({"users": [serialize_user(row) for row in matches[:12]]})
+
+    @app.post("/api/chats")
+    @login_required
+    @csrf_required
+    def api_create_chat() -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        kind, raw_usernames = str(payload.get("kind", "direct")), payload.get("usernames", [])
+        if isinstance(raw_usernames, str):
+            raw_usernames = raw_usernames.split(",")
+        usernames = sorted({normalize_username(str(value)) for value in raw_usernames if str(value).strip()})
+        if kind not in {"direct", "group"}:
+            return jsonify({"error": "Неизвестный тип чата"}), 400
+        if (kind == "direct" and len(usernames) != 1) or (kind == "group" and not usernames):
+            return jsonify({"error": "Выберите участников чата"}), 400
+        placeholders = ",".join("?" for _ in usernames)
+        rows = connection.execute(f"SELECT id, username, display_name, avatar FROM users WHERE username IN ({placeholders})", usernames).fetchall()
+        if len(rows) != len(usernames) or any(row["id"] == user_id for row in rows):
+            return jsonify({"error": "Один или несколько пользователей не найдены"}), 404
+        if kind == "direct":
+            other_id = int(rows[0]["id"])
+            existing = connection.execute(
+                """
+                SELECT cm.chat_id FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
+                WHERE c.kind = 'direct' AND cm.user_id IN (?, ?)
+                GROUP BY cm.chat_id HAVING COUNT(*) = 2 AND COUNT(DISTINCT cm.user_id) = 2 LIMIT 1
+                """, (user_id, other_id),
+            ).fetchone()
+            if existing:
+                chat = connection.execute("SELECT * FROM chats WHERE id = ?", (existing["chat_id"],)).fetchone()
+                return jsonify({"chat": chat_for_user(connection, chat, user_id), "existing": True})
+            title, avatar = "Личный диалог", rows[0]["avatar"]
+        else:
+            title = str(payload.get("title", "")).strip()
+            if not 2 <= len(title) <= 80:
+                return jsonify({"error": "Название группы: от 2 до 80 символов"}), 400
+            avatar = avatar_for(title)
+        created_at = utc_now()
+        cursor = connection.execute("INSERT INTO chats (title, kind, avatar, accent, created_at) VALUES (?, ?, ?, 'blue', ?)", (title, kind, avatar, created_at))
+        chat_id = int(cursor.lastrowid)
+        member_ids = [user_id, *[int(row["id"]) for row in rows]]
+        connection.executemany(
+            "INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)",
+            [(chat_id, member, "admin" if member == user_id else "member", created_at) for member in member_ids],
         )
+        connection.commit()
+        chat = connection.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return jsonify({"chat": chat_for_user(connection, chat, user_id), "existing": False}), 201
 
     @app.get("/api/chats/<int:chat_id>/messages")
+    @login_required
     def api_messages(chat_id: int) -> Response | tuple[Response, int]:
-        connection = get_db()
-        if not require_membership(connection, chat_id):
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        chat = connection.execute(
-            "SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?",
-            (chat_id,),
-        ).fetchone()
-        rows = connection.execute(
-            """
-            SELECT m.*, u.display_name, u.avatar
-            FROM messages m
-            JOIN users u ON u.id = m.sender_id
-            WHERE m.chat_id = ?
-            ORDER BY m.created_at, m.id
-            LIMIT 300
-            """,
-            (chat_id,),
-        ).fetchall()
-        return jsonify({"chat": dict(chat), "messages": [serialize_message(row) for row in rows]})
+        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
+        return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows]})
 
     @app.post("/api/chats/<int:chat_id>/messages")
+    @login_required
+    @csrf_required
     def api_send_message(chat_id: int) -> Response | tuple[Response, int]:
-        connection = get_db()
-        if not require_membership(connection, chat_id):
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        payload = request.get_json(silent=True) or {}
+        payload, created_at = request.get_json(silent=True) or {}, utc_now()
         body = str(payload.get("body", "")).strip()
         if not body:
             return jsonify({"error": "Сообщение не может быть пустым"}), 400
         if len(body) > 4000:
             return jsonify({"error": "Сообщение длиннее 4000 символов"}), 400
-        reply_to_id = payload.get("reply_to_id")
-        if not isinstance(reply_to_id, int):
-            reply_to_id = None
-        created_at = utc_now()
+        reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, 1, ?, 'text', ?, ?)",
-            (chat_id, body, reply_to_id, created_at),
+            "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
+            (chat_id, user_id, body, reply_to_id, created_at),
         )
+        notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
         connection.commit()
+        row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
+        return jsonify({"message": serialize_message(row, user_id)}), 201
+
+    @app.post("/api/chats/<int:chat_id>/attachments")
+    @login_required
+    @csrf_required
+    def api_upload_attachment(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        upload = request.files.get("file")
+        if not upload or not upload.filename:
+            return jsonify({"error": "Выберите файл"}), 400
+        content_type = (upload.mimetype or "application/octet-stream").lower()
+        if content_type not in ALLOWED_UPLOAD_TYPES:
+            return jsonify({"error": "Этот формат файла не поддерживается"}), 415
+        safe_name = secure_filename(upload.filename) or "attachment"
+        storage_key = f"{uuid.uuid4().hex}{Path(safe_name).suffix.lower()[:12]}"
+        target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
+        upload.save(target)
+        attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
+        created_at = utc_now()
+        attachment_cursor = connection.execute(
+            "INSERT INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, attachment_kind, created_at),
+        )
+        cursor = connection.execute(
+            "INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", int(attachment_cursor.lastrowid), created_at),
+        )
+        notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        connection.commit()
+        row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
+        return jsonify({"message": serialize_message(row, user_id)}), 201
+
+    @app.get("/api/attachments/<int:attachment_id>")
+    @login_required
+    def api_attachment(attachment_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
         row = connection.execute(
-            """
-            SELECT m.*, u.display_name, u.avatar
-            FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?
-            """,
-            (cursor.lastrowid,),
+            "SELECT a.* FROM attachments a JOIN chat_members cm ON cm.chat_id = a.chat_id WHERE a.id = ? AND cm.user_id = ?",
+            (attachment_id, user_id),
         ).fetchone()
-        return jsonify({"message": serialize_message(row)}), 201
+        if not row:
+            return jsonify({"error": "Файл не найден"}), 404
+        path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
+        if not path.is_file():
+            return jsonify({"error": "Файл недоступен"}), 404
+        return send_file(path, mimetype=row["content_type"], as_attachment=row["kind"] == "file", download_name=row["original_name"], conditional=True)
 
     @app.patch("/api/inbox/<int:item_id>")
+    @login_required
+    @csrf_required
     def api_update_inbox(item_id: int) -> Response | tuple[Response, int]:
-        payload = request.get_json(silent=True) or {}
-        status = payload.get("status")
-        if status not in {"active", "later", "done"}:
+        user_id, payload = int(current_user_id()), request.get_json(silent=True) or {}
+        if payload.get("status") not in {"active", "later", "done"}:
             return jsonify({"error": "Неизвестный статус"}), 400
-        note = str(payload.get("note", "")).strip()[:500]
-        remind_at = str(payload.get("remind_at", "")).strip()[:100] or None
         connection = get_db()
         cursor = connection.execute(
-            """
-            UPDATE inbox_items SET status = ?, note = ?, remind_at = ?
-            WHERE id = ? AND user_id = 1
-            """,
-            (status, note, remind_at, item_id),
+            "UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?",
+            (payload["status"], str(payload.get("note", "")).strip()[:500], str(payload.get("remind_at", "")).strip()[:100] or None, item_id, user_id),
         )
         connection.commit()
         if not cursor.rowcount:
             return jsonify({"error": "Элемент входящих не найден"}), 404
-        return jsonify({"ok": True, "id": item_id, "status": status})
+        return jsonify({"ok": True, "id": item_id, "status": payload["status"]})
 
     @app.get("/api/search")
+    @login_required
     def api_search() -> Response:
-        query = request.args.get("q", "").strip()
+        user_id, query, connection = int(current_user_id()), request.args.get("q", "").strip(), get_db()
         if len(query) < 2:
             return jsonify({"query": query, "results": []})
-        connection = get_db()
         tokens = [token for token in query.replace("?", "").split() if len(token) > 2][:4]
         needle = tokens[-1] if tokens else query
         rows = connection.execute(
-            """
-            SELECT m.*, u.display_name, u.avatar, c.title AS chat_title
-            FROM messages m
-            JOIN users u ON u.id = m.sender_id
-            JOIN chats c ON c.id = m.chat_id
-            JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = 1
-            WHERE lower(m.body) LIKE lower(?)
-            ORDER BY m.created_at DESC, m.id DESC
-            LIMIT 20
-            """,
-            (f"%{needle}%",),
+            message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND lower(m.body) LIKE lower(?)") + " ORDER BY m.created_at DESC, m.id DESC LIMIT 30",
+            (user_id, f"%{needle}%"),
         ).fetchall()
-        results = [serialize_message(row) | {"chat_title": row["chat_title"]} for row in rows]
+        results = []
+        for row in rows:
+            chat = connection.execute("SELECT * FROM chats WHERE id = ?", (row["chat_id"],)).fetchone()
+            results.append(serialize_message(row, user_id) | {"chat_title": chat_for_user(connection, chat, user_id)["title"]})
         return jsonify({"query": query, "results": results})
+
+    @app.errorhandler(413)
+    def too_large(_: Exception) -> tuple[Response, int]:
+        return jsonify({"error": "Файл больше 16 МБ"}), 413
 
     return app
 
@@ -350,4 +625,4 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=int(os.getenv("PORT", "6768")), debug=False)
+    app.run(host=os.getenv("TAKT_HOST", "127.0.0.1"), port=int(os.getenv("PORT", "6768")), debug=False)
