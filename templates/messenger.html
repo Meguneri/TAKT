@@ -12,7 +12,7 @@
   <meta name="twitter:title" content="Такт — всё важное остаётся">
   <meta name="twitter:description" content="Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827j">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827k">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -39,7 +39,7 @@
   <div class="messenger-app" id="messenger-app">
     <div class="app-shell">
       <aside class="nav-rail" aria-label="Основная навигация">
-        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">Т</a>
+        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт"><span class="brand-glyph" aria-hidden="true"><span></span><span></span><span></span><span></span></span></a>
         <nav class="rail-nav">
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Темы</small></button>
@@ -248,7 +248,7 @@
 
     <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
       <form class="auth-shell" data-auth-form>
-        <div class="auth-brand" aria-hidden="true">Т</div>
+        <div class="auth-brand" aria-hidden="true"><span class="brand-glyph"><span></span><span></span><span></span><span></span></span></div>
         <p class="eyebrow">Спокойный мессенджер</p>
         <h2 id="auth-title">Войти в Такт</h2>
         <p class="auth-lead">Переписка, важные входящие и файлы — в одном тихом ритме.</p>
