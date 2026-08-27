@@ -6,6 +6,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 const templatePath = resolve(root, 'templates', 'messenger.html');
 const workerPath = resolve(root, 'worker', 'index.mjs');
+const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
+const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
@@ -17,8 +19,13 @@ html = html
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=[^\"']+/g, '/assets/messenger.css')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=[^\"']+/g, '/assets/messenger.js');
 
-await cp(resolve(root, 'static', 'css', 'messenger.css'), resolve(dist, 'assets', 'messenger.css'));
-await cp(resolve(root, 'static', 'js', 'messenger.js'), resolve(dist, 'assets', 'messenger.js'));
+const [stylesheet, clientScript] = await Promise.all([
+  readFile(stylesheetPath, 'utf8'),
+  readFile(clientScriptPath, 'utf8'),
+]);
+
+await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
+await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 
 const headers = {
   'cache-control': 'no-store',
@@ -31,7 +38,9 @@ const headers = {
 
 const worker = (await readFile(workerPath, 'utf8'))
   .replace('__PAGE_JSON__', JSON.stringify(html))
-  .replace('__HEADERS_JSON__', JSON.stringify(headers));
+  .replace('__HEADERS_JSON__', JSON.stringify(headers))
+  .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
+  .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript));
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
 console.log('Built Takt site into dist/');

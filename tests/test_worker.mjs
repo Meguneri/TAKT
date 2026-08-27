@@ -18,6 +18,18 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.doesNotMatch(html, /✓✓/);
 });
 
+test('built Sites worker serves its CSS and JavaScript without an asset binding', async () => {
+  const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
+  const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
+
+  assert.equal(cssResponse.status, 200);
+  assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
+  assert.match(await cssResponse.text(), /\.messenger-app/);
+  assert.equal(scriptResponse.status, 200);
+  assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
+  assert.match(await scriptResponse.text(), /const state =/);
+});
+
 
 test('built Sites worker fails closed without configured storage', async () => {
   const response = await worker.fetch(new Request('https://takt.test/api/state'), {});

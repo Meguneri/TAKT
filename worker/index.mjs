@@ -1,5 +1,7 @@
 const page = __PAGE_JSON__;
 const pageHeaders = __HEADERS_JSON__;
+const stylesheet = __STYLESHEET_JSON__;
+const clientScript = __CLIENT_SCRIPT_JSON__;
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, avatar TEXT NOT NULL, password_hash TEXT, platform_user_id TEXT UNIQUE, bio TEXT NOT NULL DEFAULT '', last_seen TEXT, created_at TEXT NOT NULL)`,
@@ -315,6 +317,16 @@ async function search(db, query, user) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/assets/messenger.css') return new Response(stylesheet, { headers: {
+      'content-type': 'text/css; charset=utf-8',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    } });
+    if (url.pathname === '/assets/messenger.js') return new Response(clientScript, { headers: {
+      'content-type': 'application/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    } });
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);
