@@ -5,6 +5,7 @@
   const list = app.querySelector('[data-inbox-list]');
   const title = app.querySelector('[data-view-title]');
   const eyebrow = app.querySelector('[data-view-eyebrow]');
+  const listHeader = app.querySelector('.list-header');
   const attention = app.querySelector('[data-attention-summary]');
   const filterRow = app.querySelector('[data-filter-row]');
   const caughtUp = app.querySelector('[data-caught-up]');
@@ -305,6 +306,7 @@
 
   const switchView = (view) => {
     currentView = view;
+    listHeader.dataset.listView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
     app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? 'Важное' : view === 'chats' ? 'Чаты' : staticViews[view]?.title || 'Раздел');
     if (view === 'inbox') {
