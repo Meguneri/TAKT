@@ -264,7 +264,7 @@
       return;
     }
     chats.forEach((chat) => {
-      const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}`);
+      const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       const avatar = make('div', `avatar avatar-${chat.accent || 'blue'}`, chat.avatar);
@@ -277,10 +277,10 @@
           : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
       copy.append(heading, make('span', '', chat.last_message ? `${senderPrefix}${chat.last_message}` : 'Начните разговор'));
       card.append(avatar, copy);
-      if (chat.attention_count) {
-        const count = make('b', 'view-card-count', String(chat.attention_count));
-        count.setAttribute('aria-label', 'Требует ответа');
-        count.title = 'Требует ответа';
+      if (chat.unread_count) {
+        const count = make('b', 'view-card-count', String(chat.unread_count));
+        count.setAttribute('aria-label', `Непрочитанных сообщений: ${chat.unread_count}`);
+        count.title = 'Непрочитанные сообщения';
         card.append(count);
       }
       list.append(card);
@@ -381,11 +381,13 @@
     else messageArea.scrollTop = oldTop;
   };
 
-  const openChat = async (chatId, preserveScroll = false) => {
+  const openChat = async (chatId, preserveScroll = false, reveal = true) => {
     if (!chatId) return;
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
       activeChatId = chatId;
+      const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
+      if (stateChat) stateChat.unread_count = 0;
       headerAvatar.childNodes[0].nodeValue = payload.chat.avatar;
       headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
       headerName.textContent = payload.chat.title;
@@ -394,7 +396,7 @@
         : payload.chat.kind === 'group' ? 'групповой чат' : 'личный чат';
       app.querySelector('.chat-panel').setAttribute('aria-label', `Переписка: ${payload.chat.title}`);
       renderMessages(payload, preserveScroll);
-      app.classList.add('chat-open');
+      if (reveal) app.classList.add('chat-open');
       if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
     } catch (error) { showToast(error.message); }
@@ -422,7 +424,10 @@
 
   const bootAuthenticated = async () => {
     const state = await loadState(true);
-    if (state.chats.length) await openChat(activeChatId || state.chats[0].id);
+    if (state.chats.length) {
+      const revealChat = !window.matchMedia('(max-width: 820px)').matches;
+      await openChat(activeChatId || state.chats[0].id, false, revealChat);
+    }
     else {
       messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>Создайте первый чат</strong><p>Нажмите кнопку нового чата в колонке слева.</p></div>`;
     }
@@ -595,10 +600,14 @@
         ? messageArea.querySelector(`[data-message-id="${activeChat.last_sent_message_id}"] .message-receipt`)
         : null;
       const receiptNeedsRefresh = Boolean(activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== 'Прочитано');
-      if (!pendingSendsByChat.has(activeChatId) && ((activeChat?.last_message_id || 0) !== lastMessageId || receiptNeedsRefresh)) await openChat(activeChatId, true);
+      if (!pendingSendsByChat.has(activeChatId) && ((activeChat?.last_message_id || 0) !== lastMessageId || receiptNeedsRefresh)) {
+        await openChat(activeChatId, true, app.classList.contains('chat-open'));
+      }
     } catch { /* the next cycle retries */ }
     finally { pollBusy = false; }
   };
+
+  const schedulePoll = () => window.setInterval(() => void poll(), 1000);
 
   const handleAction = (action, target) => {
     if (!action) return;
@@ -765,9 +774,10 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
     if (event.key === 'Escape') { attachmentPopover.hidden = true; profilePopover.hidden = true; }
   });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void poll(); });
 
   try { document.documentElement.dataset.theme = localStorage.getItem('takt.theme') || 'light'; } catch {}
   setAuthMode('login');
   void establishFrontendSession().then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).catch(() => showAuth());
-  window.setInterval(() => void poll(), 3000);
+  schedulePoll();
 })();

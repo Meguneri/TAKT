@@ -89,7 +89,15 @@ CREATE TABLE IF NOT EXISTS inbox_items (
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_read_state (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    last_read_message_id INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, chat_id)
+);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id);
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
@@ -204,10 +212,23 @@ def init_database(app: Flask) -> None:
     Path(str(app.config["UPLOAD_FOLDER"])).mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database)
     connection.execute("PRAGMA foreign_keys = ON")
+    had_chat_read_state = connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
+    ).fetchone() is not None
     connection.executescript(SCHEMA)
     migrate_database(connection)
     if app.config["DEMO_MODE"]:
         seed_database(connection)
+    if not had_chat_read_state:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+            SELECT cm.user_id, cm.chat_id, COALESCE(MAX(m.id), 0), ?
+            FROM chat_members cm LEFT JOIN messages m ON m.chat_id = cm.chat_id
+            GROUP BY cm.user_id, cm.chat_id
+            """,
+            (utc_now(),),
+        )
     connection.execute("PRAGMA optimize")
     connection.commit()
     connection.close()
@@ -634,12 +655,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
                    (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
                    (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
-                   COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
+                   COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
+                   COALESCE((
+                       SELECT COUNT(*) FROM messages unread
+                       WHERE unread.chat_id = c.id AND unread.sender_id != ?
+                         AND unread.id > COALESCE((
+                             SELECT state.last_read_message_id FROM chat_read_state state
+                             WHERE state.user_id = ? AND state.chat_id = c.id
+                         ), 0)
+                   ), 0) AS unread_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-            """, (user_id, user_id, user_id, user_id),
+            """, (user_id, user_id, user_id, user_id, user_id, user_id),
         ).fetchall()
         inbox = connection.execute(
             """
@@ -727,9 +756,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        read_at = utc_now()
         connection.execute(
             "UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
-            (utc_now(), chat_id, user_id),
+            (read_at, chat_id, user_id),
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+            SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
+            ON CONFLICT(user_id, chat_id) DO UPDATE SET
+                last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
+                updated_at = excluded.updated_at
+            """,
+            (user_id, chat_id, read_at, chat_id),
         )
         connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()

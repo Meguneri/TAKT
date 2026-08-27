@@ -108,8 +108,11 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     assert direct["title"] == "Алексей Соколов"
     assert direct["last_sender"] == "Алексей Соколов"
     assert direct["last_sender_id"] != anton_state["current_user"]["id"]
+    assert direct["unread_count"] == 1
     assert any(item["body"] == "Сообщение между двумя аккаунтами" for item in anton_state["inbox"])
     anton.get(f"/api/chats/{chat_id}/messages")
+    read_state = anton.get("/api/state").get_json()
+    assert next(chat for chat in read_state["chats"] if chat["id"] == chat_id)["unread_count"] == 0
     alexey_thread = alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"]
     delivered = next(message for message in alexey_thread if message["body"] == "Сообщение между двумя аккаунтами")
     assert delivered["read_at"] is not None
@@ -314,7 +317,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     css = (ROOT / "static" / "css" / "messenger.css").read_text(encoding="utf-8")
     assert "MediaRecorder" in script
     assert "/attachments`" in script
-    assert "window.setInterval" in script
+    assert "schedulePoll" in script
+    assert "1000" in script
+    assert "visibilitychange" in script
+    assert "matchMedia('(max-width: 820px)')" in script
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script
     assert "next-session:" in script
@@ -333,6 +339,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS users" not in worker
     migration = (ROOT / "drizzle" / "0003_active_inbox_per_chat.sql").read_text(encoding="utf-8")
     assert "idx_inbox_one_active_chat" in migration
+    read_state_migration = (ROOT / "drizzle" / "0004_chat_read_state.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS chat_read_state" in read_state_migration
+    assert "idx_messages_chat_id" in read_state_migration
+    assert "PRAGMA optimize" in read_state_migration
     assert '.ui-icon' in css
     assert "font-size: 15px" in css
     assert "height: 100dvh" in css

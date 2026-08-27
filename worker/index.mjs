@@ -221,12 +221,20 @@ async function state(db, user) {
            m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
            (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
            (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
-           COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
+           COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
+           COALESCE((
+             SELECT COUNT(*) FROM messages unread
+             WHERE unread.chat_id = c.id AND unread.sender_id != ?
+               AND unread.id > COALESCE((
+                 SELECT state.last_read_message_id FROM chat_read_state state
+                 WHERE state.user_id = ? AND state.chat_id = c.id
+               ), 0)
+           ), 0) AS unread_count
     FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
     LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
     ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-  `).bind(user.id, user.id, user.id, user.id).all();
+  `).bind(user.id, user.id, user.id, user.id, user.id, user.id).all();
   const inbox = await db.prepare(`
     SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
            c.title, c.avatar, c.accent, m.body, m.created_at
@@ -245,8 +253,18 @@ async function state(db, user) {
 
 async function messages(db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  await db.prepare('UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
-    .bind(new Date().toISOString(), chatId, user.id).run();
+  const readAt = new Date().toISOString();
+  await db.batch([
+    db.prepare('UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
+      .bind(readAt, chatId, user.id),
+    db.prepare(`
+      INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+      SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
+      ON CONFLICT(user_id, chat_id) DO UPDATE SET
+        last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
+        updated_at = excluded.updated_at
+    `).bind(user.id, chatId, readAt, chatId),
+  ]);
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
   const rows = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.created_at, m.id LIMIT 500`).bind(chatId).all();
   return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.results.map((row) => messageJson(row, user.id)) });

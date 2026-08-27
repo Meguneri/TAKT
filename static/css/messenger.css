@@ -260,6 +260,8 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .view-card-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
 .view-card-heading { display: flex; justify-content: space-between; gap: 8px; }
 .view-card-heading strong { font-size: 12px; }
+.view-card.has-unread .view-card-heading strong { font-weight: 850; }
+.view-card.has-unread .view-card-copy > span { color: var(--text); font-weight: 650; }
 .view-card-heading time { color: var(--faint); font-size: 9px; }
 .view-card-copy > span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .view-card-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; color: white; background: var(--blue); font-size: 9px; font-weight: 700; }
