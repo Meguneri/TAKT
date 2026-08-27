@@ -27,7 +27,9 @@ test('built Sites worker serves its CSS and JavaScript without an asset binding'
   assert.match(await cssResponse.text(), /\.messenger-app/);
   assert.equal(scriptResponse.status, 200);
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
-  assert.match(await scriptResponse.text(), /const state =/);
+  const script = await scriptResponse.text();
+  assert.match(script, /const state =/);
+  assert.match(script, /message\.read_at \? '✓✓' : '✓'/);
 });
 
 

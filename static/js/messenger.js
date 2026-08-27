@@ -219,7 +219,9 @@
     }
     attention.hidden = activeItems.length === 0;
     filterRow.hidden = allItems.length === 0;
-    caughtUp.hidden = !(currentInboxFilter === 'all' && activeItems.length === 0);
+    const isCaughtUp = currentInboxFilter === 'all' && activeItems.length === 0;
+    list.hidden = isCaughtUp;
+    caughtUp.hidden = !isCaughtUp;
     const count = attention.querySelector('.summary-ring strong');
     if (count) count.textContent = String(activeItems.length);
     const badge = app.querySelector('[data-view="inbox"] b');
@@ -234,6 +236,7 @@
   };
 
   const renderChats = () => {
+    list.hidden = false;
     list.replaceChildren();
     const chats = serverState?.chats || [];
     if (!chats.length) {
@@ -268,7 +271,7 @@
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderChats();
     } else {
       title.textContent = staticViews[view].title; eyebrow.textContent = staticViews[view].eyebrow;
-      attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; list.innerHTML = staticViews[view].html;
+      attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; list.hidden = false; list.innerHTML = staticViews[view].html;
     }
   };
 
@@ -310,10 +313,11 @@
       const meta = make('div', 'message-meta');
       meta.append(make('time', '', formatTime(message.created_at)));
       if (message.mine) {
-        const saved = make('span', '', '✓');
-        saved.setAttribute('aria-label', 'Сохранено на сервере');
-        saved.title = 'Сохранено на сервере';
-        meta.append(saved);
+        const receipt = make('span', 'message-receipt', message.read_at ? '✓✓' : '✓');
+        const receiptLabel = message.read_at ? 'Прочитано' : 'Сохранено на сервере';
+        receipt.setAttribute('aria-label', receiptLabel);
+        receipt.title = receiptLabel;
+        meta.append(receipt);
       }
       bubble.append(meta); row.append(bubble); messageArea.append(row);
     });
@@ -337,7 +341,9 @@
       headerAvatar.childNodes[0].nodeValue = payload.chat.avatar;
       headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
       headerName.textContent = payload.chat.title;
-      headerStatus.textContent = payload.chat.kind === 'group' ? 'групповой чат' : 'личный чат';
+      headerStatus.textContent = payload.chat.test_companion
+        ? 'тестовый собеседник · отвечает сразу'
+        : payload.chat.kind === 'group' ? 'групповой чат' : 'личный чат';
       app.querySelector('.chat-panel').setAttribute('aria-label', `Переписка: ${payload.chat.title}`);
       renderMessages(payload, preserveScroll);
       app.classList.add('chat-open');

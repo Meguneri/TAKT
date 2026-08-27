@@ -46,6 +46,7 @@ export const schemaStatements = [
     reply_to_id INTEGER REFERENCES messages(id),
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
+    read_at TEXT,
     edited_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS inbox_items (

@@ -59,7 +59,8 @@ def test_api_requires_login_and_demo_session_returns_state(tmp_path):
     data = client.get("/api/state").get_json()
     assert data["current_user"]["username"] == "alexey"
     assert any(chat["title"] == "Антон" for chat in data["chats"])
-    assert len(data["inbox"]) == 4
+    assert any(chat["title"] == "Мира · тест" and chat["test_companion"] for chat in data["chats"])
+    assert len(data["inbox"]) == 5
 
 
 def test_registration_login_and_user_search(tmp_path):
@@ -69,7 +70,10 @@ def test_registration_login_and_user_search(tmp_path):
         "display_name": "Ирина Смирнова", "username": "irina", "password": "strong-pass",
     })
     assert registered.status_code == 201
-    assert newcomer.get("/api/state").get_json()["chats"] == []
+    newcomer_chats = newcomer.get("/api/state").get_json()["chats"]
+    assert len(newcomer_chats) == 1
+    assert newcomer_chats[0]["title"] == "Мира · тест"
+    assert newcomer_chats[0]["test_companion"] is True
 
     alexey = app.test_client()
     demo_login(alexey)
@@ -129,6 +133,29 @@ def test_messages_persist_and_csrf_is_required(tmp_path):
         json={"body": "Некорректная ссылка", "reply_to_id": 4},
     )
     assert wrong_chat_reply.status_code == 400
+
+
+def test_test_companion_reads_and_replies(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    state = client.get("/api/state").get_json()
+    companion_chat = next(chat for chat in state["chats"] if chat["test_companion"])
+
+    sent = client.post(
+        f"/api/chats/{companion_chat['id']}/messages",
+        headers=auth_headers(token),
+        json={"body": "Мира, ты видишь это сообщение?"},
+    )
+    assert sent.status_code == 201
+    outgoing = sent.get_json()["message"]
+    assert outgoing["mine"] is True
+    assert outgoing["read_at"] is not None
+
+    thread = client.get(f"/api/chats/{companion_chat['id']}/messages").get_json()
+    assert thread["chat"]["test_companion"] is True
+    assert thread["messages"][-1]["sender"] == "Мира · тест"
+    assert thread["messages"][-1]["reply_to_id"] == outgoing["id"]
+    assert "Прочитала вопрос" in thread["messages"][-1]["body"]
 
 
 def test_inbox_status_is_private_to_current_user(tmp_path):
@@ -252,13 +279,17 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script
     assert "next-session:" in script
-    assert "✓✓" not in script
+    assert "message.read_at ? '✓✓' : '✓'" in script
+    assert "Прочитано" in script
     worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
     assert "reactivateDueInbox" in worker
+    assert "ensureTestCompanion" in worker
+    assert "respondAsTestCompanion" in worker
     assert "last_message_id" in worker
     assert '.ui-icon' in css
     assert "font-size: 15px" in css
     assert "height: 100dvh" in css
+    assert "min-height: 690px" not in css
     assert "width: 44px; height: 44px" in css
     assert '@media (max-width: 520px)' in css
     assert 'html[data-theme="dark"]' in css

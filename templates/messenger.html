@@ -12,12 +12,12 @@
   <meta name="twitter:title" content="Такт — всё важное остаётся">
   <meta name="twitter:description" content="Спокойный мессенджер с умными входящими, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260826d">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827b">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
     <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 4h16v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Z"/><path d="M4 14h4l2 3h4l2-3h4"/></symbol>
-    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 15a4 4 0 0 1-4 4H8l-4 2v-6a4 4 0 0 1-1-2.7V8a4 4 0 0 1 4-4h9a4 4 0 0 1 4 4v7Z"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 5h14a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 3v-3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/></symbol>
     <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
     <symbol id="icon-phone" viewBox="0 0 24 24"><path d="M7 4 4.8 6.2c-.8.8-.9 2-.4 3 2.1 4.7 5.7 8.3 10.4 10.4 1 .5 2.2.4 3-.4L20 17l-4-3-2 2c-2.6-1.2-4.8-3.4-6-6l2-2-3-4Z"/></symbol>
     <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/></symbol>
@@ -41,10 +41,10 @@
       <aside class="nav-rail" aria-label="Основная навигация">
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">Т</a>
         <nav class="rail-nav">
-          <button class="rail-button is-active" type="button" data-view="inbox" aria-label="Входящие"><svg class="ui-icon"><use href="#icon-inbox"/></svg><small>Входящие</small><b>4</b></button>
-          <button class="rail-button" type="button" data-view="chats" aria-label="Чаты"><svg class="ui-icon"><use href="#icon-chat"/></svg><small>Чаты</small></button>
-          <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><svg class="ui-icon"><use href="#icon-grid"/></svg><small>Пространства</small></button>
-          <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><svg class="ui-icon"><use href="#icon-phone"/></svg><small>Звонки</small></button>
+          <button class="rail-button is-active" type="button" data-view="inbox" aria-label="Входящие"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-inbox"/></svg></span><small>Входящие</small><b>4</b></button>
+          <button class="rail-button" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
+          <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Темы</small></button>
+          <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
         </nav>
         <div class="rail-bottom">
           <button class="quiet-mode" type="button" data-action="quiet" aria-label="Режим тишины"><svg class="ui-icon"><use href="#icon-moon"/></svg></button>
@@ -294,6 +294,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260826d"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827b"></script>
 </body>
 </html>

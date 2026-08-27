@@ -8,7 +8,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')), avatar TEXT NOT NULL, accent TEXT NOT NULL DEFAULT 'blue', muted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS chat_members (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member', joined_at TEXT, PRIMARY KEY (chat_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, uploader_id INTEGER NOT NULL REFERENCES users(id), storage_key TEXT NOT NULL UNIQUE, original_name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')), created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, sender_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')), reply_to_id INTEGER REFERENCES messages(id), attachment_id INTEGER REFERENCES attachments(id), created_at TEXT NOT NULL, edited_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, sender_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')), reply_to_id INTEGER REFERENCES messages(id), attachment_id INTEGER REFERENCES attachments(id), created_at TEXT NOT NULL, read_at TEXT, edited_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS inbox_items (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE, kind TEXT NOT NULL DEFAULT 'reply', status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'later', 'done')), remind_at TEXT, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status)`,
@@ -23,6 +23,7 @@ const migrations = [
   `ALTER TABLE users ADD COLUMN last_seen TEXT`,
   `ALTER TABLE chat_members ADD COLUMN joined_at TEXT`,
   `ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)`,
+  `ALTER TABLE messages ADD COLUMN read_at TEXT`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL`,
 ];
 
@@ -35,6 +36,10 @@ const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map((word) => w
 const normalizeUsername = (value) => String(value || '').trim().toLowerCase().replace(/^@/, '');
 const validUsername = (value) => /^[\p{L}\p{N}_]{3,32}$/u.test(value);
 const NEXT_SESSION_REMINDER_PREFIX = 'next-session:';
+const TEST_COMPANION_PLATFORM_ID = 'takt:test-companion';
+const TEST_COMPANION_USERNAME = 'takt_test_companion';
+const TEST_COMPANION_NAME = 'Мира · тест';
+const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 
 const normalizeReminder = (value) => {
   const raw = String(value || '').trim();
@@ -90,10 +95,14 @@ async function requireUser(request, db) {
 }
 
 async function chatForUser(db, row, userId) {
-  const result = { ...row };
+  const result = { ...row, test_companion: false };
   if (result.kind === 'direct') {
-    const other = await db.prepare('SELECT u.display_name, u.avatar FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
-    if (other) { result.title = other.display_name; result.avatar = other.avatar; }
+    const other = await db.prepare('SELECT u.display_name, u.avatar, u.platform_user_id FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
+    if (other) {
+      result.title = other.display_name;
+      result.avatar = other.avatar;
+      result.test_companion = other.platform_user_id === TEST_COMPANION_PLATFORM_ID;
+    }
   }
   return result;
 }
@@ -111,6 +120,7 @@ const messageJson = (row, userId) => ({
   kind: row.kind,
   reply_to_id: row.reply_to_id,
   created_at: row.created_at,
+  read_at: row.read_at,
   mine: row.sender_id === userId,
   sender: row.display_name,
   avatar: row.avatar,
@@ -135,6 +145,66 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   `).bind(chatId, messageId, createdAt, chatId, senderId).run();
 }
 
+async function ensureTestCompanion(db, user) {
+  let companion = await db.prepare('SELECT id FROM users WHERE platform_user_id = ?').bind(TEST_COMPANION_PLATFORM_ID).first();
+  if (!companion) {
+    const now = new Date().toISOString();
+    await db.prepare(`
+      INSERT OR IGNORE INTO users
+        (username, display_name, avatar, platform_user_id, bio, last_seen, created_at)
+      VALUES (?, ?, 'М', ?, 'Тестовый собеседник', ?, ?)
+    `).bind(TEST_COMPANION_USERNAME, TEST_COMPANION_NAME, TEST_COMPANION_PLATFORM_ID, now, now).run();
+    companion = await db.prepare('SELECT id FROM users WHERE platform_user_id = ?').bind(TEST_COMPANION_PLATFORM_ID).first();
+    if (!companion) {
+      await db.prepare(`
+        INSERT INTO users
+          (username, display_name, avatar, platform_user_id, bio, last_seen, created_at)
+        VALUES (?, ?, 'М', ?, 'Тестовый собеседник', ?, ?)
+      `).bind(`${TEST_COMPANION_USERNAME}_${crypto.randomUUID().slice(0, 6)}`, TEST_COMPANION_NAME, TEST_COMPANION_PLATFORM_ID, now, now).run();
+      companion = await db.prepare('SELECT id FROM users WHERE platform_user_id = ?').bind(TEST_COMPANION_PLATFORM_ID).first();
+    }
+  }
+  const existing = await db.prepare(`
+    SELECT c.id FROM chats c
+    JOIN chat_members viewer ON viewer.chat_id = c.id AND viewer.user_id = ?
+    JOIN chat_members bot ON bot.chat_id = c.id AND bot.user_id = ?
+    WHERE c.kind = 'direct'
+      AND (SELECT COUNT(*) FROM chat_members WHERE chat_id = c.id) = 2
+    LIMIT 1
+  `).bind(user.id, companion.id).first();
+  if (existing) return existing.id;
+
+  const now = new Date().toISOString();
+  const chat = await db.prepare("INSERT INTO chats (title, kind, avatar, accent, created_at) VALUES ('Личный диалог', 'direct', 'М', 'mint', ?)").bind(now).run();
+  const chatId = chat.meta.last_row_id;
+  await db.batch([
+    db.prepare("INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").bind(chatId, user.id, now),
+    db.prepare("INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").bind(chatId, companion.id, now),
+  ]);
+  const greeting = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (?, ?, ?, 'text', ?)")
+    .bind(chatId, companion.id, TEST_COMPANION_GREETING, now).run();
+  await db.prepare("INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at) VALUES (?, ?, ?, 'reply', 'active', ?)")
+    .bind(user.id, chatId, greeting.meta.last_row_id, now).run();
+  return chatId;
+}
+
+async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
+  const companion = await db.prepare(`
+    SELECT u.id FROM users u JOIN chat_members cm ON cm.user_id = u.id
+    WHERE cm.chat_id = ? AND u.platform_user_id = ? LIMIT 1
+  `).bind(chatId, TEST_COMPANION_PLATFORM_ID).first();
+  if (!companion || companion.id === senderId) return false;
+  const readAt = new Date().toISOString();
+  await db.prepare('UPDATE messages SET read_at = ? WHERE id = ?').bind(readAt, messageId).run();
+  const replyBody = String(body).includes('?')
+    ? 'Прочитала вопрос. Сообщение дошло — отвечаю сразу, чтобы проверить диалог.'
+    : 'Прочитала. Сообщение дошло — отвечаю сразу, чтобы проверить диалог.';
+  const reply = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
+    .bind(chatId, companion.id, replyBody, messageId, readAt).run();
+  await notifyMembers(db, chatId, reply.meta.last_row_id, companion.id, readAt);
+  return true;
+}
+
 async function reactivateDueInbox(db, userId) {
   return db.prepare(`
     UPDATE inbox_items SET status = 'active', remind_at = NULL
@@ -151,6 +221,7 @@ async function reactivateNextSessionInbox(db, userId) {
 }
 
 async function state(db, user) {
+  await ensureTestCompanion(db, user);
   await reactivateDueInbox(db, user.id);
   const chats = await db.prepare(`
     SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
@@ -197,7 +268,9 @@ async function sendMessage(request, db, chatId, user) {
   const createdAt = new Date().toISOString();
   const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
     .bind(chatId, user.id, body, replyToId, createdAt).run();
-  await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
+  if (!await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, body)) {
+    await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
+  }
   const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
   return json({ message: messageJson(row, user.id) }, 201);
 }
@@ -266,7 +339,9 @@ async function uploadAttachment(request, env, chatId, user) {
     .bind(chatId, user.id, key, file.name.slice(0, 240), file.type, file.size, kind, now).run();
   const message = await env.DB.prepare('INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(chatId, user.id, kind === 'voice' ? 'Голосовое сообщение' : file.name.slice(0, 240), kind === 'voice' ? 'voice' : 'text', attachment.meta.last_row_id, now).run();
-  await notifyMembers(env.DB, chatId, message.meta.last_row_id, user.id, now);
+  if (!await respondAsTestCompanion(env.DB, chatId, user.id, message.meta.last_row_id, 'вложение')) {
+    await notifyMembers(env.DB, chatId, message.meta.last_row_id, user.id, now);
+  }
   const row = await env.DB.prepare(messageSql('m.id = ?')).bind(message.meta.last_row_id).first();
   return json({ message: messageJson(row, user.id) }, 201);
 }

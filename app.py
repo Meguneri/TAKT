@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS messages (
     reply_to_id INTEGER REFERENCES messages(id),
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
+    read_at TEXT,
     edited_at TEXT
 );
 CREATE TABLE IF NOT EXISTS attachments (
@@ -101,6 +102,13 @@ ALLOWED_UPLOAD_TYPES = {
 }
 DEFAULT_SECRET_KEY = "takt-local-development-secret-change-me"
 NEXT_SESSION_REMINDER_PREFIX = "next-session:"
+TEST_COMPANION_PLATFORM_ID = "takt:test-companion"
+TEST_COMPANION_USERNAME = "takt_test_companion"
+TEST_COMPANION_NAME = "Мира · тест"
+TEST_COMPANION_GREETING = (
+    "Привет! Я Мира, тестовый собеседник Такта. Напиши мне — "
+    "я прочитаю сообщение и сразу отвечу."
+)
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -172,6 +180,8 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE chat_members ADD COLUMN joined_at TEXT")
     if "attachment_id" not in table_columns(connection, "messages"):
         connection.execute("ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)")
+    if "read_at" not in table_columns(connection, "messages"):
+        connection.execute("ALTER TABLE messages ADD COLUMN read_at TEXT")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
@@ -196,7 +206,7 @@ def seed_database(connection: sqlite3.Connection) -> None:
     now = utc_now()
     if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
         connection.execute(
-            "UPDATE users SET password_hash = COALESCE(password_hash, ?), last_seen = COALESCE(last_seen, ?)",
+            "UPDATE users SET password_hash = COALESCE(password_hash, ?), last_seen = COALESCE(last_seen, ?) WHERE platform_user_id IS NULL",
             (generate_password_hash("demo12345"), now),
         )
         return
@@ -325,7 +335,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         }
     return {
         "id": row["id"], "chat_id": row["chat_id"], "body": row["body"], "kind": row["kind"],
-        "reply_to_id": row["reply_to_id"], "created_at": row["created_at"],
+        "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "read_at": row["read_at"],
         "mine": row["sender_id"] == user_id, "sender": row["display_name"],
         "avatar": row["avatar"], "attachment": attachment,
     }
@@ -333,13 +343,15 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
 
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     result = dict(row)
+    result["test_companion"] = False
     if result["kind"] == "direct":
         other = connection.execute(
-            "SELECT u.display_name, u.avatar FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
+            "SELECT u.display_name, u.avatar, u.platform_user_id FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
             (result["id"], user_id),
         ).fetchone()
         if other:
             result["title"], result["avatar"] = other["display_name"], other["avatar"]
+            result["test_companion"] = other["platform_user_id"] == TEST_COMPANION_PLATFORM_ID
     return result
 
 
@@ -361,6 +373,98 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         """,
         (chat_id, message_id, created_at, chat_id, sender_id),
     )
+
+
+def ensure_test_companion(connection: sqlite3.Connection, user_id: int) -> int:
+    companion = connection.execute(
+        "SELECT id FROM users WHERE platform_user_id = ?", (TEST_COMPANION_PLATFORM_ID,)
+    ).fetchone()
+    if not companion:
+        now = utc_now()
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO users
+                (username, display_name, avatar, platform_user_id, bio, last_seen, created_at)
+            VALUES (?, ?, 'М', ?, 'Тестовый собеседник', ?, ?)
+            """,
+            (TEST_COMPANION_USERNAME, TEST_COMPANION_NAME, TEST_COMPANION_PLATFORM_ID, now, now),
+        )
+        companion = connection.execute(
+            "SELECT id FROM users WHERE platform_user_id = ?", (TEST_COMPANION_PLATFORM_ID,)
+        ).fetchone()
+        if not companion:
+            connection.execute(
+                """
+                INSERT INTO users
+                    (username, display_name, avatar, platform_user_id, bio, last_seen, created_at)
+                VALUES (?, ?, 'М', ?, 'Тестовый собеседник', ?, ?)
+                """,
+                (f"{TEST_COMPANION_USERNAME}_{uuid.uuid4().hex[:6]}", TEST_COMPANION_NAME, TEST_COMPANION_PLATFORM_ID, now, now),
+            )
+            companion = connection.execute(
+                "SELECT id FROM users WHERE platform_user_id = ?", (TEST_COMPANION_PLATFORM_ID,)
+            ).fetchone()
+    companion_id = int(companion["id"])
+    existing = connection.execute(
+        """
+        SELECT c.id FROM chats c
+        JOIN chat_members viewer ON viewer.chat_id = c.id AND viewer.user_id = ?
+        JOIN chat_members bot ON bot.chat_id = c.id AND bot.user_id = ?
+        WHERE c.kind = 'direct'
+          AND (SELECT COUNT(*) FROM chat_members WHERE chat_id = c.id) = 2
+        LIMIT 1
+        """,
+        (user_id, companion_id),
+    ).fetchone()
+    if existing:
+        return int(existing["id"])
+
+    now = utc_now()
+    chat_cursor = connection.execute(
+        "INSERT INTO chats (title, kind, avatar, accent, created_at) VALUES ('Личный диалог', 'direct', 'М', 'mint', ?)",
+        (now,),
+    )
+    chat_id = int(chat_cursor.lastrowid)
+    connection.executemany(
+        "INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)",
+        [(chat_id, user_id, "member", now), (chat_id, companion_id, "member", now)],
+    )
+    greeting = connection.execute(
+        "INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (?, ?, ?, 'text', ?)",
+        (chat_id, companion_id, TEST_COMPANION_GREETING, now),
+    )
+    connection.execute(
+        "INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at) VALUES (?, ?, ?, 'reply', 'active', ?)",
+        (user_id, chat_id, int(greeting.lastrowid), now),
+    )
+    return chat_id
+
+
+def respond_as_test_companion(
+    connection: sqlite3.Connection, chat_id: int, sender_id: int, message_id: int, body: str
+) -> bool:
+    companion = connection.execute(
+        """
+        SELECT u.id FROM users u JOIN chat_members cm ON cm.user_id = u.id
+        WHERE cm.chat_id = ? AND u.platform_user_id = ? LIMIT 1
+        """,
+        (chat_id, TEST_COMPANION_PLATFORM_ID),
+    ).fetchone()
+    if not companion or int(companion["id"]) == sender_id:
+        return False
+    read_at = utc_now()
+    connection.execute("UPDATE messages SET read_at = ? WHERE id = ?", (read_at, message_id))
+    reply_body = (
+        "Прочитала вопрос. Сообщение дошло — отвечаю сразу, чтобы проверить диалог."
+        if "?" in body
+        else "Прочитала. Сообщение дошло — отвечаю сразу, чтобы проверить диалог."
+    )
+    reply = connection.execute(
+        "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
+        (chat_id, int(companion["id"]), reply_body, message_id, read_at),
+    )
+    notify_chat_members(connection, chat_id, int(reply.lastrowid), int(companion["id"]), read_at)
+    return True
 
 
 def create_app(test_config: dict[str, object] | None = None) -> Flask:
@@ -480,8 +584,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
-        if reactivate_due_inbox(connection, user_id):
-            connection.commit()
+        ensure_test_companion(connection, user_id)
+        reactivate_due_inbox(connection, user_id)
+        connection.commit()
         user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute(
             """
@@ -605,7 +710,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
             (chat_id, user_id, body, reply_to_id, created_at),
         )
-        notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        if not respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), body):
+            notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)}), 201
@@ -637,7 +743,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", int(attachment_cursor.lastrowid), created_at),
         )
-        notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        if not respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "вложение"):
+            notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)}), 201
