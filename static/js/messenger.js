@@ -2,6 +2,90 @@
   const app = document.querySelector('#messenger-app');
   if (!app) return;
 
+  let currentLocale = (() => {
+    try { return localStorage.getItem('takt.locale') === 'en' ? 'en' : 'ru'; }
+    catch { return 'ru'; }
+  })();
+  const tr = (ru, en) => currentLocale === 'en' ? en : ru;
+  const uiTranslations = new Map([
+    ['Такт — всё важное остаётся', 'Takt — everything important stays'],
+    ['Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.', 'Takt is a calm messenger where important things stay and noise does not.'],
+    ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
+    ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Пространства', 'Spaces'], ['Звонки', 'Calls'],
+    ['Режим тишины', 'Quiet mode'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Важное', 'Important'],
+    ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
+    ['Разобрать', 'Review'], ['Фильтр важных сообщений', 'Important message filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
+    ['Непрочитано одно сообщение', 'One unread message'], ['Всё важное разобрано', 'All important messages are handled'],
+    ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
+    ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
+    ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
+    ['Сохранено на сервере', 'Saved on server'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
+    ['Фото или видео', 'Photo or video'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
+    ['Запись с микрофона', 'Record with microphone'], ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
+    ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
+    ['Что вы хотите найти?', 'What do you want to find?'], ['Закрыть', 'Close'], ['Например: где Антон присылал таблицу?', 'For example: where did Anton send the spreadsheet?'],
+    ['Файлы по проекту', 'Project files'], ['Когда перенесли встречу?', 'When was the meeting moved?'], ['Голосовое про расходы', 'Voice message about expenses'],
+    ['Поиск всегда показывает исходные сообщения.', 'Search always links to the original messages.'], ['Поиск доступен только внутри ваших чатов', 'Search is limited to your chats'],
+    ['Когда напомнить?', 'When should we remind you?'], ['Через 30 минут', 'In 30 minutes'], ['точное время рассчитает Такт', 'Takt will calculate the exact time'],
+    ['Вечером', 'This evening'], ['в ближайшие 19:00', 'at the next 7:00 PM'], ['Завтра', 'Tomorrow'], ['в 09:00', 'at 9:00 AM'],
+    ['Когда снова открою Такт', 'When I open Takt again'], ['при следующем входе', 'on your next visit'], ['Личная заметка', 'Private note'],
+    ['видна только вам', 'only you can see it'], ['Например: проверить расходы перед ответом', 'For example: check expenses before replying'],
+    ['Новая переписка', 'New conversation'], ['С кем поговорить?', 'Who do you want to talk to?'], ['Тип чата', 'Chat type'],
+    ['Личный чат', 'Direct chat'], ['Группа', 'Group'], ['Название группы', 'Group name'], ['Например, Команда продукта', 'For example, Product team'],
+    ['Логины участников', 'Member usernames'], ['Начните вводить имя или @логин', 'Enter a name or @username'],
+    ['Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.'], ['Создать чат', 'Create chat'],
+    ['Изменить текст', 'Edit text'], ['Текст', 'Text'], ['Сохранить', 'Save'], ['По исходным сообщениям', 'From original messages'],
+    ['Кратко о разговоре', 'Conversation summary'], ['Пространство', 'Space'], ['Участники', 'Members'], ['@логин нового участника', '@username of new member'],
+    ['Добавить', 'Add'], ['Скопировать приглашение', 'Copy invite link'], ['Выйти из пространства', 'Leave space'],
+    ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
+    ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
+    ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
+    ['Спокойный мессенджер', 'A calm messenger'], ['Войти в Такт', 'Sign in to Takt'],
+    ['Переписка, важные входящие и файлы — в одном тихом ритме.', 'Messages, important items, and files in one calm rhythm.'],
+    ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
+    ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
+    ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
+    ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
+    ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
+    ['Копировать', 'Copy'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
+    ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
+    ['Ответ Антону', 'Reply to Anton'], ['Демо:', 'Demo:'], ['· пароль', '· password'],
+  ]);
+  const staticTextNodes = [];
+  const staticAttributes = [];
+
+  const captureStaticTranslations = () => {
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const key = node.nodeValue?.trim();
+        return key && uiTranslations.has(key) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+      const key = node.nodeValue.trim();
+      staticTextNodes.push({ node, ru: node.nodeValue, en: node.nodeValue.replace(key, uiTranslations.get(key)) });
+    }
+    for (const element of document.querySelectorAll('*')) {
+      for (const name of ['placeholder', 'aria-label', 'title', 'content', 'data-search-query']) {
+        const value = element.getAttribute(name);
+        if (value && uiTranslations.has(value)) staticAttributes.push({ element, name, ru: value, en: uiTranslations.get(value) });
+      }
+    }
+  };
+
+  const applyStaticLocale = () => {
+    document.documentElement.lang = currentLocale;
+    for (const item of staticTextNodes) item.node.nodeValue = currentLocale === 'en' ? item.en : item.ru;
+    for (const item of staticAttributes) item.element.setAttribute(item.name, currentLocale === 'en' ? item.en : item.ru);
+    for (const button of app.querySelectorAll('[data-language-toggle]')) button.textContent = currentLocale === 'en' ? 'Русский' : 'English';
+    for (const label of app.querySelectorAll('[data-language-label]')) label.textContent = currentLocale === 'en' ? 'Русский' : 'English';
+    for (const code of app.querySelectorAll('[data-language-code]')) code.textContent = currentLocale === 'en' ? 'RU' : 'EN';
+  };
+
+  captureStaticTranslations();
+  applyStaticLocale();
+
   const list = app.querySelector('[data-inbox-list]');
   const title = app.querySelector('[data-view-title]');
   const eyebrow = app.querySelector('[data-view-eyebrow]');
@@ -99,15 +183,15 @@
 
   const deviceLabel = (() => {
     const ua = navigator.userAgent;
-    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Браузер';
-    const system = /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : 'устройство';
+    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : tr('Браузер', 'Browser');
+    const system = /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : tr('устройство', 'device');
     return `${browser} · ${system}`;
   })();
 
-  const staticViews = {
-    spaces: { title: 'Пространства', eyebrow: 'Группы до 100 участников' },
-    calls: { title: 'Звонки', eyebrow: 'Аудио и видео' },
-  };
+  const staticViews = () => ({
+    spaces: { title: tr('Пространства', 'Spaces'), eyebrow: tr('Группы до 100 участников', 'Groups of up to 100 members') },
+    calls: { title: tr('Звонки', 'Calls'), eyebrow: tr('Аудио и видео', 'Audio and video') },
+  });
 
   const make = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -161,9 +245,9 @@
 
   const showReplyTarget = (message) => {
     if (!message?.id) return;
-    replyTarget = { id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || 'сообщение') };
-    replying.querySelector('strong').textContent = `Ответ: ${replyTarget.sender}`;
-    replying.querySelector('small').textContent = replyTarget.body || 'Вложение';
+    replyTarget = { id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || tr('сообщение', 'message')) };
+    replying.querySelector('strong').textContent = `${tr('Ответ', 'Reply')}: ${replyTarget.sender}`;
+    replying.querySelector('small').textContent = replyTarget.body || tr('Вложение', 'Attachment');
     replying.hidden = false;
     messageInput.focus();
   };
@@ -184,11 +268,11 @@
       if (response.status === 401 && data.code === 'SESSION_REVOKED') {
         app.querySelector('[data-renew-session]').hidden = false;
         app.querySelector('[data-auth-submit]').hidden = true;
-        authError.textContent = 'Этот сеанс был завершён с другого устройства.';
+        authError.textContent = tr('Этот сеанс был завершён с другого устройства.', 'This session was ended from another device.');
         authError.hidden = false;
         showAuth();
       } else if (response.status === 401 && !url.startsWith('/api/auth/')) showAuth();
-      throw new Error(data.error || 'Не удалось выполнить запрос');
+      throw new Error(data.error || tr('Не удалось выполнить запрос', 'The request could not be completed'));
     }
     return data;
   };
@@ -196,29 +280,29 @@
   const formatTime = (value) => {
     if (!value) return '';
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' }).format(date);
+    return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(currentLocale, { hour: '2-digit', minute: '2-digit' }).format(date);
   };
 
   const formatSize = (bytes) => {
     if (!Number.isFinite(bytes)) return '';
-    if (bytes < 1024) return `${bytes} Б`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
-    return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+    if (bytes < 1024) return `${bytes} ${tr('Б', 'B')}`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} ${tr('КБ', 'KB')}`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} ${tr('МБ', 'MB')}`;
   };
 
   const formatReminder = (value) => {
     if (!value) return '';
-    if (value.startsWith('next-session:')) return 'при следующем открытии Такта';
+    if (value.startsWith('next-session:')) return tr('при следующем открытии Такта', 'when Takt opens again');
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat('ru', {
+    return new Intl.DateTimeFormat(currentLocale, {
       day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
     }).format(date);
   };
 
   const reminderFromOption = (option) => {
     const now = new Date();
-    const label = option.querySelector('strong')?.textContent || 'позже';
+    const label = option.querySelector('strong')?.textContent || tr('позже', 'later');
     if (option.dataset.laterNextSession === 'true') {
       return { label, remindAt: `next-session:${now.toISOString()}` };
     }
@@ -252,7 +336,7 @@
     authMode = mode;
     authForm.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('is-active', button.dataset.authMode === mode));
     app.querySelector('[data-auth-name]').hidden = mode !== 'register';
-    app.querySelector('[data-auth-submit]').textContent = mode === 'register' ? 'Создать аккаунт' : 'Войти';
+    app.querySelector('[data-auth-submit]').textContent = mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти', 'Sign in');
     authForm.elements.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
     authError.hidden = true;
   };
@@ -266,7 +350,7 @@
       if (sessionData.session_revoked) {
         app.querySelector('[data-renew-session]').hidden = false;
         app.querySelector('[data-auth-submit]').hidden = true;
-        authError.textContent = 'Этот сеанс был завершён с другого устройства.';
+        authError.textContent = tr('Этот сеанс был завершён с другого устройства.', 'This session was ended from another device.');
         authError.hidden = false;
       }
       showAuth();
@@ -307,22 +391,22 @@
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
       heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
-      main.append(heading, make('p', '', item.body || 'Новое событие'));
+      main.append(heading, make('p', '', item.body || tr('Новое событие', 'New event')));
       const actions = make('div', 'quick-actions');
-      const done = make('button', '', 'Готово');
+      const done = make('button', '', tr('Готово', 'Done'));
       done.type = 'button'; done.dataset.action = 'done';
       if (item.status === 'later') {
         const reminder = make('div', 'context-line');
-        reminder.append(make('span', '', `Напомним ${formatReminder(item.remind_at)}`));
-        if (item.note) reminder.append(make('span', '', 'Есть личная заметка'));
+        reminder.append(make('span', '', `${tr('Напомним', 'Reminder')}: ${formatReminder(item.remind_at)}`));
+        if (item.note) reminder.append(make('span', '', tr('Есть личная заметка', 'Has a private note')));
         main.append(reminder);
-        const restore = make('button', 'primary-mini', 'Вернуть сейчас');
+        const restore = make('button', 'primary-mini', tr('Вернуть сейчас', 'Restore now'));
         restore.type = 'button'; restore.dataset.action = 'restore';
         actions.append(restore, done);
       } else {
-        const reply = make('button', 'primary-mini', 'Ответить');
+        const reply = make('button', 'primary-mini', tr('Ответить', 'Reply'));
         reply.type = 'button'; reply.dataset.action = 'reply';
-        const later = make('button', '', 'Позже');
+        const later = make('button', '', tr('Позже', 'Later'));
         later.type = 'button'; later.dataset.action = 'later';
         actions.append(reply, later, done);
       }
@@ -337,10 +421,10 @@
       const isCaughtUp = currentInboxFilter === 'all' && activeItems.length === 0;
       empty.append(
         emptyIcon,
-        make('strong', '', isCaughtUp ? 'Всё важное разобрано' : 'Здесь пока пусто'),
+        make('strong', '', isCaughtUp ? tr('Всё важное разобрано', 'All important messages are handled') : tr('Здесь пока пусто', 'Nothing here yet')),
         make('p', '', isCaughtUp
-          ? 'Новые вопросы и сообщения, требующие ответа, появятся здесь.'
-          : currentInboxFilter === 'later' ? 'Отложенные сообщения появятся в этом разделе.' : 'Для этого фильтра нет сообщений.')
+          ? tr('Новые вопросы и сообщения, требующие ответа, появятся здесь.', 'New questions and messages that need a reply will appear here.')
+          : currentInboxFilter === 'later' ? tr('Отложенные сообщения появятся в этом разделе.', 'Reminded messages will appear here.') : tr('Для этого фильтра нет сообщений.', 'There are no messages for this filter.'))
       );
       list.append(empty);
     }
@@ -367,7 +451,7 @@
     const chats = serverState?.chats || [];
     if (!chats.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('chat')}</span><strong>Пока нет чатов</strong><p>Нажмите кнопку нового чата сверху и найдите человека по логину.</p>`;
+      empty.innerHTML = `<span>${iconMarkup('chat')}</span><strong>${tr('Пока нет чатов', 'No chats yet')}</strong><p>${tr('Нажмите кнопку нового чата сверху и найдите человека по логину.', 'Use the new chat button above to find someone by username.')}</p>`;
       list.append(empty);
       return;
     }
@@ -381,14 +465,14 @@
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
       const senderPrefix = !chat.last_message
         ? ''
-        : chat.last_sender_id === serverState.current_user.id ? 'Вы: '
+        : chat.last_sender_id === serverState.current_user.id ? `${tr('Вы', 'You')}: `
           : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
-      copy.append(heading, make('span', '', chat.last_message ? `${senderPrefix}${chat.last_message}` : 'Начните разговор'));
+      copy.append(heading, make('span', '', chat.last_message ? `${senderPrefix}${chat.last_message}` : tr('Начните разговор', 'Start a conversation')));
       card.append(avatar, copy);
       if (chat.unread_count) {
         const count = make('b', 'view-card-count', String(chat.unread_count));
-        count.setAttribute('aria-label', `Непрочитанных сообщений: ${chat.unread_count}`);
-        count.title = 'Непрочитанные сообщения';
+        count.setAttribute('aria-label', `${tr('Непрочитанных сообщений', 'Unread messages')}: ${chat.unread_count}`);
+        count.title = tr('Непрочитанные сообщения', 'Unread messages');
         card.append(count);
       }
       list.append(card);
@@ -401,7 +485,7 @@
     const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group');
     if (!spaces.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>Пока нет пространств</strong><p>Создайте группу — она появится здесь без отдельной сложной настройки.</p>`;
+      empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет пространств', 'No spaces yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
       list.append(empty); return;
     }
     spaces.forEach((space) => {
@@ -411,7 +495,7 @@
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
-      copy.append(heading, make('span', '', space.last_message || 'Начните обсуждение'));
+      copy.append(heading, make('span', '', space.last_message || tr('Начните обсуждение', 'Start a discussion')));
       card.append(avatar, copy); list.append(card);
     });
   };
@@ -422,16 +506,16 @@
     const calls = serverState?.calls || [];
     if (!calls.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('phone')}</span><strong>Звонков пока нет</strong><p>Откройте личный чат и нажмите кнопку звонка.</p>`;
+      empty.innerHTML = `<span>${iconMarkup('phone')}</span><strong>${tr('Звонков пока нет', 'No calls yet')}</strong><p>${tr('Откройте личный чат и нажмите кнопку звонка.', 'Open a direct chat and press the call button.')}</p>`;
       list.append(empty); return;
     }
     calls.forEach((call) => {
       const card = make('article', 'call-card');
       const avatar = make('div', `avatar avatar-${call.accent || 'blue'}`, call.avatar || 'Т');
       const copy = make('div', 'call-card-copy');
-      const result = call.status === 'declined' ? 'Отклонён' : call.status === 'ended' ? 'Завершён' : call.status === 'active' ? 'Идёт сейчас' : 'Ожидает ответа';
-      copy.append(make('strong', '', call.title), make('span', '', `${call.mode === 'video' ? 'Видео' : 'Аудио'} · ${result} · ${formatTime(call.created_at)}`));
-      const button = make('button', '', 'Открыть чат'); button.type = 'button'; button.dataset.chatId = call.chat_id;
+      const result = call.status === 'declined' ? tr('Отклонён', 'Declined') : call.status === 'ended' ? tr('Завершён', 'Ended') : call.status === 'active' ? tr('Идёт сейчас', 'In progress') : tr('Ожидает ответа', 'Waiting for answer');
+      copy.append(make('strong', '', call.title), make('span', '', `${call.mode === 'video' ? tr('Видео', 'Video') : tr('Аудио', 'Audio')} · ${result} · ${formatTime(call.created_at)}`));
+      const button = make('button', '', tr('Открыть чат', 'Open chat')); button.type = 'button'; button.dataset.chatId = call.chat_id;
       card.append(avatar, copy, button); list.append(card);
     });
   };
@@ -440,18 +524,19 @@
     currentView = view;
     listHeader.dataset.listView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
-    app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? 'Важное' : view === 'chats' ? 'Чаты' : staticViews[view]?.title || 'Раздел');
+    const views = staticViews();
+    app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? tr('Важное', 'Important') : view === 'chats' ? tr('Чаты', 'Chats') : views[view]?.title || tr('Раздел', 'Section'));
     if (view === 'inbox') {
-      title.textContent = 'Важное'; eyebrow.textContent = 'Требует ответа';
+      title.textContent = tr('Важное', 'Important'); eyebrow.textContent = tr('Требует ответа', 'Needs a reply');
       renderInbox();
     } else if (view === 'chats') {
-      title.textContent = 'Чаты'; eyebrow.textContent = 'Все разговоры';
+      title.textContent = tr('Чаты', 'Chats'); eyebrow.textContent = tr('Все разговоры', 'All conversations');
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderChats();
     } else if (view === 'spaces') {
-      title.textContent = staticViews.spaces.title; eyebrow.textContent = staticViews.spaces.eyebrow;
+      title.textContent = views.spaces.title; eyebrow.textContent = views.spaces.eyebrow;
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderSpaces();
     } else {
-      title.textContent = staticViews[view].title; eyebrow.textContent = staticViews[view].eyebrow;
+      title.textContent = views[view].title; eyebrow.textContent = views[view].eyebrow;
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderCalls();
     }
   };
@@ -477,11 +562,12 @@
   };
 
   const messageRow = (message, chatKind = 'direct') => {
+    const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.deleted ? ' is-deleted' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
-    row.dataset.messageSender = message.sender || (message.mine ? 'Вы' : 'Собеседник');
-    row.dataset.messageBody = message.body || '';
+    row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
+    row.dataset.messageBody = visibleBody || '';
     if (message.failed) {
       row.dataset.chatId = message.chat_id;
       row.dataset.retryBody = message.body;
@@ -496,14 +582,15 @@
     if (!message.mine && chatKind === 'group') bubble.append(make('small', 'message-sender', message.sender));
     if (message.reply) {
       const quote = make('div', 'message-quote');
-      quote.append(make('strong', '', message.reply.sender || 'Сообщение'), make('span', '', message.reply.body || 'Вложение'));
+      const replyBody = message.reply.body === 'Сообщение удалено' ? tr('Сообщение удалено', 'Message deleted') : message.reply.body;
+      quote.append(make('strong', '', message.reply.sender || tr('Сообщение', 'Message')), make('span', '', replyBody || tr('Вложение', 'Attachment')));
       bubble.append(quote);
     }
     const attachment = messageAttachment(message);
     if (attachment) bubble.append(attachment);
-    if (!message.attachment || (message.body && message.attachment.kind !== 'voice')) bubble.append(make('p', '', message.body));
+    if (!message.attachment || (visibleBody && message.attachment.kind !== 'voice')) bubble.append(make('p', '', visibleBody));
     if (message.transcript) {
-      const toggle = make('button', 'transcript-toggle', 'Показать расшифровку');
+      const toggle = make('button', 'transcript-toggle', tr('Показать расшифровку', 'Show transcript'));
       toggle.type = 'button'; toggle.dataset.action = 'transcript';
       const transcript = make('div', 'transcript'); transcript.hidden = true; transcript.dataset.transcript = '';
       transcript.append(make('p', '', message.transcript));
@@ -520,21 +607,21 @@
     }
     const meta = make('div', 'message-meta');
     meta.append(make('time', '', formatTime(message.created_at)));
-    if (message.edited_at) meta.append(make('span', 'message-edited', 'изменено'));
+    if (message.edited_at) meta.append(make('span', 'message-edited', tr('изменено', 'edited')));
     if (!message.pending && !message.failed && !message.deleted) {
       const menuButton = make('button', 'message-menu-trigger', '•••');
-      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.setAttribute('aria-label', 'Действия с сообщением');
+      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.setAttribute('aria-label', tr('Действия с сообщением', 'Message actions'));
       meta.append(menuButton);
     }
     if (message.mine) {
       if (message.failed) {
-        const retry = make('button', 'message-retry', 'Повторить');
+        const retry = make('button', 'message-retry', tr('Повторить', 'Retry'));
         retry.type = 'button';
         retry.dataset.action = 'retry-message';
         meta.append(retry);
       }
       const receiptText = message.pending ? '…' : message.failed ? '!' : message.read_at ? '✓✓' : '✓';
-      const receiptLabel = message.pending ? 'Отправляется' : message.failed ? 'Не отправлено' : message.read_at ? 'Прочитано' : 'Сохранено на сервере';
+      const receiptLabel = message.pending ? tr('Отправляется', 'Sending') : message.failed ? tr('Не отправлено', 'Not sent') : message.read_at ? tr('Прочитано', 'Read') : tr('Сохранено на сервере', 'Saved on server');
       const receipt = make('span', 'message-receipt', receiptText);
       receipt.setAttribute('aria-label', receiptLabel);
       receipt.title = receiptLabel;
@@ -552,7 +639,7 @@
     messageArea.replaceChildren();
     messagesById.clear();
     const divider = make('div', 'date-divider');
-    divider.append(make('span', '', 'Переписка'));
+    divider.append(make('span', '', tr('Переписка', 'Conversation')));
     messageArea.append(divider);
     payload.messages.forEach((message) => {
       messageArea.append(messageRow(message, payload.chat.kind));
@@ -563,7 +650,7 @@
       const empty = make('div', 'empty-conversation');
       const emptyIcon = make('span');
       emptyIcon.innerHTML = iconMarkup('chat');
-      empty.append(emptyIcon, make('strong', '', 'Начните разговор'), make('p', '', 'Первое сообщение останется в истории чата.'));
+      empty.append(emptyIcon, make('strong', '', tr('Начните разговор', 'Start a conversation')), make('p', '', tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
       messageArea.append(empty);
     }
     lastMessageId = payload.messages.at(-1)?.id || 0;
@@ -611,10 +698,10 @@
       headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
       headerName.textContent = payload.chat.title;
       headerStatus.textContent = payload.chat.test_companion
-        ? 'тестовый собеседник · отвечает сразу'
-        : payload.chat.kind === 'group' ? `${payload.chat.member_count || stateChat?.member_count || ''} участников` : 'личный чат';
+        ? tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately')
+        : payload.chat.kind === 'group' ? `${payload.chat.member_count || stateChat?.member_count || ''} ${tr('участников', 'members')}` : tr('личный чат', 'direct chat');
       app.querySelector('[data-group-action]').hidden = payload.chat.kind !== 'group';
-      app.querySelector('.chat-panel').setAttribute('aria-label', `Переписка: ${payload.chat.title}`);
+      app.querySelector('.chat-panel').setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${payload.chat.title}`);
       renderMessages(payload, preserveScroll);
       if (!preserveScroll) applyDraft(chatId);
       if (reveal) app.classList.add('chat-open');
@@ -630,7 +717,7 @@
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
     if (lastKnownInboxIds.size && document.hidden) {
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
-      if (incoming && Notification.permission === 'granted') new Notification(`Такт · ${incoming.title}`, { body: incoming.body || 'Новое сообщение' });
+      if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, { body: incoming.body || tr('Новое сообщение', 'New message') });
     }
     lastKnownInboxIds = currentIds;
     if (renderCurrent) switchView(currentView);
@@ -654,7 +741,7 @@
       await openChat(activeChatId || state.chats[0].id, false, revealChat);
     }
     else {
-      messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>Создайте первый чат</strong><p>Нажмите кнопку нового чата в колонке слева.</p></div>`;
+      messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
     }
   };
 
@@ -705,7 +792,7 @@
       if (activeChatId === chatId) {
         messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(messageRow(failedMessage, chatKind));
       }
-      showToast(`${error.message}. Сообщение сохранено — нажмите «Повторить».`);
+      showToast(`${error.message}. ${tr('Сообщение сохранено — нажмите «Повторить».', 'The message was saved — press “Retry”.')}`);
     } finally {
       const remaining = Math.max(0, (pendingSendsByChat.get(chatId) || 1) - 1);
       if (remaining) pendingSendsByChat.set(chatId, remaining);
@@ -720,17 +807,17 @@
     form.append('file', file, file.name || `voice-${Date.now()}.webm`);
     form.append('kind', kind);
     if (transcript) form.append('transcript', transcript);
-    showToast(kind === 'voice' ? 'Отправляем голосовое…' : 'Загружаем файл…');
+    showToast(kind === 'voice' ? tr('Отправляем голосовое…', 'Sending voice message…') : tr('Загружаем файл…', 'Uploading file…'));
     try {
       await requestJson(`/api/chats/${activeChatId}/attachments`, { method: 'POST', body: form });
       await Promise.all([openChat(activeChatId), loadState(false)]);
-      showToast(kind === 'voice' ? 'Голосовое отправлено' : 'Файл отправлен');
+      showToast(kind === 'voice' ? tr('Голосовое отправлено', 'Voice message sent') : tr('Файл отправлен', 'File sent'));
     } catch (error) { showToast(error.message); }
   };
 
   const startRecording = async () => {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      showToast('Запись голоса не поддерживается этим браузером'); return;
+      showToast(tr('Запись голоса не поддерживается этим браузером', 'Voice recording is not supported by this browser')); return;
     }
     if (recorder?.state === 'recording') { recorder.stop(); return; }
     try {
@@ -740,7 +827,7 @@
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (Recognition) {
         speechRecognition = new Recognition();
-        speechRecognition.lang = 'ru-RU';
+        speechRecognition.lang = currentLocale === 'en' ? 'en-US' : 'ru-RU';
         speechRecognition.continuous = true;
         speechRecognition.interimResults = false;
         speechRecognition.addEventListener('result', (event) => {
@@ -763,8 +850,8 @@
       });
       recorder.start();
       recordingTimer = window.setTimeout(() => { if (recorder?.state === 'recording') recorder.stop(); }, 120000);
-      showToast('Идёт запись · нажмите «Голосовое» ещё раз, чтобы отправить');
-    } catch { showToast('Разрешите доступ к микрофону в настройках браузера'); }
+      showToast(tr('Идёт запись · нажмите «Голосовое» ещё раз, чтобы отправить', 'Recording · press “Voice message” again to send'));
+    } catch { showToast(tr('Разрешите доступ к микрофону в настройках браузера', 'Allow microphone access in your browser settings')); }
   };
 
   const updateInbox = (itemId, status, note = '', remindAt = '') => requestJson(`/api/inbox/${itemId}`, {
@@ -776,7 +863,7 @@
     pendingLaterMessageId = Number(target.closest('.message-row')?.dataset.messageId || menuMessage?.id || 0) || null;
     const matchingInbox = pendingLaterMessageId ? serverState?.inbox.find((item) => Number(item.message_id) === pendingLaterMessageId) : null;
     pendingInboxId = Number(card?.dataset.inboxId || matchingInbox?.id || (!pendingLaterMessageId && serverState?.inbox.find((item) => item.chat_id === activeChatId)?.id));
-    if (!pendingInboxId && !pendingLaterMessageId) { showToast('Для этого сообщения напоминание уже не нужно'); return; }
+    if (!pendingInboxId && !pendingLaterMessageId) { showToast(tr('Для этого сообщения напоминание уже не нужно', 'This message no longer needs a reminder')); return; }
     const item = serverState?.inbox.find((candidate) => candidate.id === pendingInboxId);
     app.querySelector('[data-later-note]').value = item?.note || '';
     laterDialog.showModal();
@@ -785,8 +872,8 @@
   const markDone = async (target) => {
     const card = target.closest('.inbox-card');
     const id = Number(card?.dataset.inboxId || serverState?.inbox.find((item) => item.chat_id === activeChatId)?.id);
-    if (!id) { showToast('Всё уже разобрано'); return; }
-    try { await updateInbox(id, 'done'); await loadState(true); showToast('Отмечено как готовое'); }
+    if (!id) { showToast(tr('Всё уже разобрано', 'Everything is already handled')); return; }
+    try { await updateInbox(id, 'done'); await loadState(true); showToast(tr('Отмечено как готовое', 'Marked as done')); }
     catch (error) { showToast(error.message); }
   };
 
@@ -797,13 +884,13 @@
 
   const renderSearch = async (query) => {
     if (query.trim().length < 2) {
-      searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>Введите хотя бы два символа.</p></div>`; return;
+      searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>${tr('Введите хотя бы два символа.', 'Enter at least two characters.')}</p></div>`; return;
     }
     try {
       const data = await requestJson(`/api/search?q=${encodeURIComponent(query)}`);
       searchResults.replaceChildren();
       if (!data.results.length) {
-        searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>В доступных вам чатах ничего не найдено.</p></div>`; return;
+        searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>${tr('В доступных вам чатах ничего не найдено.', 'Nothing was found in your chats.')}</p></div>`; return;
       }
       data.results.forEach((result) => {
         const card = make('button', 'search-source');
@@ -819,11 +906,11 @@
 
   const renderPeople = async () => {
     const query = peopleInput.value.split(',').at(-1).trim().replace(/^@/, '');
-    if (!query) { peopleResults.innerHTML = '<p>Введите имя — Такт покажет зарегистрированных пользователей.</p>'; return; }
+    if (!query) { peopleResults.innerHTML = `<p>${tr('Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.')}</p>`; return; }
     try {
       const data = await requestJson(`/api/users?q=${encodeURIComponent(query)}`);
       peopleResults.replaceChildren();
-      if (!data.users.length) { peopleResults.append(make('p', '', 'Никого не нашли. Проверьте логин.')); return; }
+      if (!data.users.length) { peopleResults.append(make('p', '', tr('Никого не нашли. Проверьте логин.', 'No one was found. Check the username.'))); return; }
       data.users.forEach((user) => {
         const button = make('button', 'person-result');
         button.type = 'button'; button.dataset.personUsername = user.username;
@@ -839,7 +926,7 @@
     const kind = newChatForm.elements.kind.value;
     const values = kind === 'direct' ? [`@${username}`] : [...new Set([...current, `@${username}`])];
     peopleInput.value = `${values.join(', ')}${kind === 'group' ? ', ' : ''}`;
-    peopleResults.innerHTML = '<p>Участник добавлен. Можно создать чат.</p>';
+    peopleResults.innerHTML = `<p>${tr('Участник добавлен. Можно создать чат.', 'Member added. You can create the chat.')}</p>`;
     peopleInput.focus();
   };
 
@@ -883,20 +970,20 @@
   };
 
   const deleteSelectedMessage = async () => {
-    if (!menuMessage?.mine || !window.confirm('Удалить это сообщение у всех участников?')) return;
+    if (!menuMessage?.mine || !window.confirm(tr('Удалить это сообщение у всех участников?', 'Delete this message for everyone?'))) return;
     const id = Number(menuMessage.id); closeFloatingMenus();
-    try { await requestJson(`/api/messages/${id}`, { method: 'DELETE' }); await openChat(activeChatId, true); showToast('Сообщение удалено'); }
+    try { await requestJson(`/api/messages/${id}`, { method: 'DELETE' }); await openChat(activeChatId, true); showToast(tr('Сообщение удалено', 'Message deleted')); }
     catch (error) { showToast(error.message); }
   };
 
   const openSummary = async () => {
     if (!activeChatId) return;
-    summaryResults.innerHTML = '<p class="summary-muted">Собираем только факты из сообщений…</p>';
+    summaryResults.innerHTML = `<p class="summary-muted">${tr('Собираем только факты из сообщений…', 'Collecting facts from the messages only…')}</p>`;
     summaryDialog.showModal(); closeFloatingMenus();
     try {
       const data = await requestJson(`/api/chats/${activeChatId}/summary`);
       summaryResults.replaceChildren();
-      const groups = [['Решили', data.decisions], ['Нужно внимания', data.actions], ['Файлы', data.files]];
+      const groups = [[tr('Решили', 'Decisions'), data.decisions], [tr('Нужно внимания', 'Needs attention'), data.actions], [tr('Файлы', 'Files'), data.files]];
       groups.forEach(([label, items]) => {
         if (!items.length) return;
         const group = make('section', 'summary-group'); group.append(make('strong', '', label));
@@ -907,8 +994,8 @@
         });
         summaryResults.append(group);
       });
-      if (data.other_count) summaryResults.append(make('p', 'summary-muted', `Ещё ${data.other_count} сообщений без явных решений или просьб.`));
-      if (!summaryResults.children.length) summaryResults.append(make('p', 'summary-muted', 'В этом разговоре пока недостаточно сообщений для краткой сводки.'));
+      if (data.other_count) summaryResults.append(make('p', 'summary-muted', currentLocale === 'en' ? `${data.other_count} more messages without explicit decisions or requests.` : `Ещё ${data.other_count} сообщений без явных решений или просьб.`));
+      if (!summaryResults.children.length) summaryResults.append(make('p', 'summary-muted', tr('В этом разговоре пока недостаточно сообщений для краткой сводки.', 'There are not enough messages for a short summary yet.')));
     } catch (error) { summaryResults.replaceChildren(make('p', 'summary-muted', error.message)); }
   };
 
@@ -921,11 +1008,11 @@
     payload.members.forEach((member) => {
       const row = make('div', 'member-row');
       row.append(make('span', 'avatar avatar-blue', member.avatar));
-      const copy = make('div'); copy.append(make('strong', '', member.display_name), make('small', '', `@${member.username} · ${member.role === 'admin' ? 'администратор' : 'участник'}`)); row.append(copy);
+      const copy = make('div'); copy.append(make('strong', '', member.display_name), make('small', '', `@${member.username} · ${member.role === 'admin' ? tr('администратор', 'admin') : tr('участник', 'member')}`)); row.append(copy);
       if (canManage && member.id !== serverState.current_user.id) {
-        const roleButton = make('button', '', member.role === 'admin' ? 'Сделать участником' : 'Сделать администратором');
+        const roleButton = make('button', '', member.role === 'admin' ? tr('Сделать участником', 'Make member') : tr('Сделать администратором', 'Make admin'));
         roleButton.type = 'button'; roleButton.dataset.memberAction = 'role'; roleButton.dataset.memberId = member.id; roleButton.dataset.memberRole = member.role === 'admin' ? 'member' : 'admin';
-        const remove = make('button', 'danger-action', 'Убрать'); remove.type = 'button'; remove.dataset.memberAction = 'remove'; remove.dataset.memberId = member.id;
+        const remove = make('button', 'danger-action', tr('Убрать', 'Remove')); remove.type = 'button'; remove.dataset.memberAction = 'remove'; remove.dataset.memberId = member.id;
         row.append(roleButton, remove);
       }
       memberList.append(row);
@@ -940,13 +1027,13 @@
   };
 
   const openSessions = async () => {
-    profilePopover.hidden = true; sessionList.innerHTML = '<p class="summary-muted">Загружаем…</p>'; sessionsDialog.showModal();
+    profilePopover.hidden = true; sessionList.innerHTML = `<p class="summary-muted">${tr('Загружаем…', 'Loading…')}</p>`; sessionsDialog.showModal();
     try {
       const data = await requestJson('/api/sessions'); sessionList.replaceChildren();
       data.sessions.forEach((item) => {
         const row = make('div', 'session-row');
-        const copy = make('div'); copy.append(make('strong', '', `${item.label}${item.current ? ' · это устройство' : ''}`), make('small', '', `${item.revoked_at ? 'Завершён' : 'Активен'} · ${formatTime(item.last_seen)}`)); row.append(copy);
-        if (!item.current && !item.revoked_at) { const end = make('button', 'danger-action', 'Завершить'); end.type = 'button'; end.dataset.sessionId = item.id; row.append(end); }
+        const copy = make('div'); copy.append(make('strong', '', `${item.label}${item.current ? ` · ${tr('это устройство', 'this device')}` : ''}`), make('small', '', `${item.revoked_at ? tr('Завершён', 'Ended') : tr('Активен', 'Active')} · ${formatTime(item.last_seen)}`)); row.append(copy);
+        if (!item.current && !item.revoked_at) { const end = make('button', 'danger-action', tr('Завершить', 'End')); end.type = 'button'; end.dataset.sessionId = item.id; row.append(end); }
         sessionList.append(row);
       });
       const count = profilePopover.querySelector('[data-action="sessions"] b'); if (count) count.textContent = String(data.sessions.filter((item) => !item.revoked_at).length);
@@ -959,18 +1046,18 @@
       const data = await requestJson('/api/export');
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `takt-export-${new Date().toISOString().slice(0, 10)}.json`; link.click();
-      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); showToast('Экспорт подготовлен');
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); showToast(tr('Экспорт подготовлен', 'Export is ready'));
     } catch (error) { showToast(error.message); }
   };
 
   const configureCallDialog = (call, incoming = false, chooser = false) => {
-    callTitle.textContent = chooser ? 'Начать звонок' : call?.title || headerName.textContent || 'Звонок';
-    callStatus.textContent = chooser ? 'Выберите формат' : incoming ? `${call.initiator_name || call.title} звонит` : 'Подключение…';
+    callTitle.textContent = chooser ? tr('Начать звонок', 'Start a call') : call?.title || headerName.textContent || tr('Звонок', 'Call');
+    callStatus.textContent = chooser ? tr('Выберите формат', 'Choose a format') : incoming ? `${call.initiator_name || call.title} ${tr('звонит', 'is calling')}` : tr('Подключение…', 'Connecting…');
     callAvatar.textContent = call?.avatar || headerAvatar.textContent.trim() || 'Т';
     app.querySelector('[data-action="accept-call"]').hidden = !incoming;
     app.querySelector('[data-action="start-audio-call"]').hidden = !chooser;
     app.querySelector('[data-action="start-video-call"]').hidden = !chooser;
-    const end = app.querySelector('[data-action="end-call"]'); end.hidden = chooser; end.textContent = incoming ? 'Отклонить' : 'Завершить';
+    const end = app.querySelector('[data-action="end-call"]'); end.hidden = chooser; end.textContent = incoming ? tr('Отклонить', 'Decline') : tr('Завершить', 'End');
     if (!callDialog.open) callDialog.showModal();
   };
 
@@ -985,8 +1072,8 @@
     rtcPeer.addEventListener('track', (event) => { remoteVideo.srcObject = event.streams[0]; app.querySelector('.call-stage').classList.add('has-video'); });
     rtcPeer.addEventListener('icecandidate', (event) => { if (event.candidate) void sendCallSignal({ type: 'candidate', candidate: event.candidate }); });
     rtcPeer.addEventListener('connectionstatechange', () => {
-      if (rtcPeer?.connectionState === 'connected') callStatus.textContent = 'Соединение установлено';
-      if (['failed', 'disconnected'].includes(rtcPeer?.connectionState)) callStatus.textContent = 'Соединение прервано';
+      if (rtcPeer?.connectionState === 'connected') callStatus.textContent = tr('Соединение установлено', 'Connected');
+      if (['failed', 'disconnected'].includes(rtcPeer?.connectionState)) callStatus.textContent = tr('Соединение прервано', 'Connection lost');
     });
   };
 
@@ -1003,7 +1090,7 @@
       const answer = await rtcPeer.createAnswer(); await rtcPeer.setLocalDescription(answer);
       await sendCallSignal({ type: 'answer', description: rtcPeer.localDescription });
       await requestJson(`/api/calls/${currentCall.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active' }) });
-      callStatus.textContent = 'Подключение…'; await flushIceCandidates();
+      callStatus.textContent = tr('Подключение…', 'Connecting…'); await flushIceCandidates();
     } else if (payload.type === 'answer' && rtcPeer && !rtcPeer.remoteDescription) {
       await rtcPeer.setRemoteDescription(payload.description); await flushIceCandidates();
     } else if (payload.type === 'candidate' && payload.candidate) {
@@ -1021,13 +1108,13 @@
         requestJson(`/api/calls/${currentCall.id}`),
       ]);
       for (const signal of signals.signals) { lastSignalId = Math.max(lastSignalId, Number(signal.id)); await processSignal(signal); }
-      if (['ended', 'declined'].includes(state.call.status)) { cleanupCall(state.call.status === 'declined' ? 'Звонок отклонён' : 'Звонок завершён'); return; }
+      if (['ended', 'declined'].includes(state.call.status)) { cleanupCall(state.call.status === 'declined' ? tr('Звонок отклонён', 'Call declined') : tr('Звонок завершён', 'Call ended')); return; }
     } catch { /* next signal cycle retries */ }
     signalTimer = window.setTimeout(() => void pollCallSignals(), 800);
   };
 
   const startOutgoingCall = async (mode) => {
-    if (!activeChatId || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) { showToast('Звонки не поддерживаются этим браузером'); return; }
+    if (!activeChatId || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) { showToast(tr('Звонки не поддерживаются этим браузером', 'Calls are not supported by this browser')); return; }
     try {
       const data = await requestJson(`/api/chats/${activeChatId}/calls`, { method: 'POST', body: JSON.stringify({ mode }) });
       const chat = serverState.chats.find((item) => item.id === activeChatId);
@@ -1035,7 +1122,7 @@
       configureCallDialog(currentCall); await createRtcPeer(mode);
       const offer = await rtcPeer.createOffer(); await rtcPeer.setLocalDescription(offer);
       await sendCallSignal({ type: 'offer', description: rtcPeer.localDescription });
-      callStatus.textContent = 'Ждём ответа…'; void pollCallSignals();
+      callStatus.textContent = tr('Ждём ответа…', 'Waiting for an answer…'); void pollCallSignals();
     } catch (error) { cleanupCall(); showToast(error.message); }
   };
 
@@ -1050,7 +1137,7 @@
     try {
       configureCallDialog(currentCall);
       await createRtcPeer(currentCall.mode);
-      callStatus.textContent = 'Подключение…'; void pollCallSignals();
+      callStatus.textContent = tr('Подключение…', 'Connecting…'); void pollCallSignals();
     } catch (error) { await endCurrentCall('declined'); showToast(error.message); }
   };
 
@@ -1071,7 +1158,7 @@
     const incoming = currentCall.initiator_id !== serverState.current_user.id && !rtcPeer;
     const status = forcedStatus || (incoming ? 'declined' : 'ended');
     try { await requestJson(`/api/calls/${currentCall.id}`, { method: 'PATCH', body: JSON.stringify({ status }) }); } catch {}
-    cleanupCall(status === 'declined' ? 'Звонок отклонён' : 'Звонок завершён');
+    cleanupCall(status === 'declined' ? tr('Звонок отклонён', 'Call declined') : tr('Звонок завершён', 'Call ended'));
   };
 
   const poll = async () => {
@@ -1083,7 +1170,7 @@
       const sentReceipt = activeChat?.last_sent_message_id
         ? messageArea.querySelector(`[data-message-id="${activeChat.last_sent_message_id}"] .message-receipt`)
         : null;
-      const receiptNeedsRefresh = Boolean(activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== 'Прочитано');
+      const receiptNeedsRefresh = Boolean(activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== tr('Прочитано', 'Read'));
       if (!document.hidden && !pendingSendsByChat.has(activeChatId) && ((activeChat?.last_message_id || 0) !== lastMessageId || receiptNeedsRefresh)) {
         await openChat(activeChatId, true, app.classList.contains('chat-open'));
       }
@@ -1099,6 +1186,19 @@
     }, document.hidden ? 10000 : 1000);
   };
 
+  const toggleLocale = () => {
+    currentLocale = currentLocale === 'ru' ? 'en' : 'ru';
+    try { localStorage.setItem('takt.locale', currentLocale); } catch {}
+    applyStaticLocale();
+    setAuthMode(authMode);
+    profilePopover.hidden = true;
+    if (serverState) {
+      switchView(currentView);
+      if (activeChatId) void openChat(activeChatId, true, app.classList.contains('chat-open'));
+    }
+    showToast(currentLocale === 'en' ? 'English interface enabled' : 'Русский интерфейс включён');
+  };
+
   const handleAction = (action, target) => {
     if (!action) return;
     if (action === 'mobile-back') app.classList.remove('chat-open');
@@ -1109,15 +1209,16 @@
       const dark = document.documentElement.dataset.theme !== 'dark';
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
       try { localStorage.setItem('takt.theme', dark ? 'dark' : 'light'); } catch {}
-      showToast(dark ? 'Тёмная тема включена' : 'Светлая тема включена');
+      showToast(dark ? tr('Тёмная тема включена', 'Dark theme enabled') : tr('Светлая тема включена', 'Light theme enabled'));
     }
     if (action === 'profile') profilePopover.hidden = !profilePopover.hidden;
+    if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
-    if (action === 'privacy') showToast('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE');
+    if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
     if (action === 'export') void exportData();
     if (action === 'notifications') {
-      if (!('Notification' in window)) showToast('Уведомления не поддерживаются');
-      else void Notification.requestPermission().then((value) => showToast(value === 'granted' ? 'Уведомления включены' : 'Уведомления не разрешены'));
+      if (!('Notification' in window)) showToast(tr('Уведомления не поддерживаются', 'Notifications are not supported'));
+      else void Notification.requestPermission().then((value) => showToast(value === 'granted' ? tr('Уведомления включены', 'Notifications enabled') : tr('Уведомления не разрешены', 'Notifications were not allowed')));
     }
     if (action === 'logout') {
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
@@ -1142,13 +1243,13 @@
     if (action === 'later') openLater(target);
     if (action === 'restore') {
       const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
-      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast('Сообщение возвращено в важное')).catch((error) => showToast(error.message));
+      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast(tr('Сообщение возвращено в важное', 'Message returned to Important'))).catch((error) => showToast(error.message));
     }
     if (action === 'done') void markDone(target);
     if (action === 'clear-all') {
       const activeIds = (serverState?.inbox || []).filter((item) => item.status === 'active').map((item) => item.id);
       void Promise.all(activeIds.map((id) => updateInbox(id, 'done')))
-        .then(() => loadState(true)).then(() => showToast('Все важные сообщения разобраны')).catch((error) => showToast(error.message));
+        .then(() => loadState(true)).then(() => showToast(tr('Все важные сообщения разобраны', 'All important messages are handled'))).catch((error) => showToast(error.message));
     }
     if (action === 'attach') attachmentPopover.hidden = !attachmentPopover.hidden;
     if (action === 'emoji') { messageInput.value += ' ✨'; messageInput.focus(); }
@@ -1168,10 +1269,10 @@
     if (action === 'message-menu') openMessageMenu(target);
     if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
-    if (action === 'menu-copy') { if (menuMessage) void navigator.clipboard.writeText(menuMessage.body).then(() => showToast('Сообщение скопировано')).catch(() => showToast('Не удалось скопировать')); closeFloatingMenus(); }
+    if (action === 'menu-copy') { if (menuMessage) void navigator.clipboard.writeText(menuMessage.body).then(() => showToast(tr('Сообщение скопировано', 'Message copied'))).catch(() => showToast(tr('Не удалось скопировать', 'Could not copy the message'))); closeFloatingMenus(); }
     if (action === 'menu-edit') openEditMessage();
     if (action === 'menu-delete') void deleteSelectedMessage();
-    if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.textContent = transcript.hidden ? 'Показать расшифровку' : 'Скрыть расшифровку'; }
+    if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
     if (action === 'chat-menu') { headerMenu.hidden ? positionPopover(headerMenu, target) : (headerMenu.hidden = true); }
     if (action === 'summary' || action === 'refresh-summary') void openSummary();
     if (action === 'group-info') void openGroup();
@@ -1185,9 +1286,9 @@
     if (action === 'close-summary') summaryDialog.close();
     if (action === 'close-group') groupDialog.close();
     if (action === 'close-sessions') sessionsDialog.close();
-    if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => showToast('Приглашение скопировано'))).catch((error) => showToast(error.message));
+    if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied')))).catch((error) => showToast(error.message));
     if (action === 'leave-group') {
-      if (window.confirm('Выйти из этого пространства?')) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast('Вы вышли из пространства'); }).catch((error) => showToast(error.message));
+      if (window.confirm(tr('Выйти из этого пространства?', 'Leave this space?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из пространства', 'You left the space')); }).catch((error) => showToast(error.message));
     }
   };
 
@@ -1243,13 +1344,13 @@
     if (laterOption) {
       const note = app.querySelector('[data-later-note]').value.trim();
       const reminder = reminderFromOption(laterOption);
-      if (!reminder) { showToast('Не удалось определить время напоминания'); return; }
+      if (!reminder) { showToast(tr('Не удалось определить время напоминания', 'Could not determine the reminder time')); return; }
       laterDialog.close();
       const operation = pendingInboxId
         ? updateInbox(pendingInboxId, 'later', note, reminder.remindAt)
         : requestJson(`/api/messages/${pendingLaterMessageId}/later`, { method: 'POST', body: JSON.stringify({ note, remind_at: reminder.remindAt }) });
       void operation
-        .then(() => loadState(true)).then(() => showToast(`Вернём в важное: ${reminder.label}`)).catch((error) => showToast(error.message));
+        .then(() => loadState(true)).then(() => showToast(`${tr('Вернём в важное', 'Back to Important')}: ${reminder.label}`)).catch((error) => showToast(error.message));
       pendingInboxId = null; pendingLaterMessageId = null;
     }
     const attachment = event.target.closest('[data-attachment]');
@@ -1287,7 +1388,7 @@
     const errorBox = app.querySelector('[data-edit-message-error]');
     try {
       await requestJson(`/api/messages/${editingMessageId}`, { method: 'PATCH', body: JSON.stringify({ body: input.value }) });
-      editMessageDialog.close(); await openChat(activeChatId, true); showToast('Сообщение изменено');
+      editMessageDialog.close(); await openChat(activeChatId, true); showToast(tr('Сообщение изменено', 'Message edited'));
     } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
   });
 
@@ -1296,7 +1397,7 @@
     const errorBox = app.querySelector('[data-group-error]'); errorBox.hidden = true;
     try {
       const payload = await requestJson(`/api/chats/${activeChatId}/members`, { method: 'POST', body: JSON.stringify({ username: memberAddForm.elements.username.value }) });
-      memberAddForm.reset(); renderMembers(payload); await loadState(false); showToast('Участник добавлен');
+      memberAddForm.reset(); renderMembers(payload); await loadState(false); showToast(tr('Участник добавлен', 'Member added'));
     } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
   });
 
@@ -1308,7 +1409,7 @@
     button.disabled = true; errorBox.hidden = true;
     try {
       const data = await requestJson('/api/chats', { method: 'POST', body: JSON.stringify({ kind: newChatForm.elements.kind.value, title: newChatForm.elements.title.value, usernames }) });
-      newChatDialog.close(); await loadState(false); switchView('chats'); await openChat(data.chat.id); showToast(data.existing ? 'Этот чат уже существует' : 'Чат создан');
+      newChatDialog.close(); await loadState(false); switchView('chats'); await openChat(data.chat.id); showToast(data.existing ? tr('Этот чат уже существует', 'This chat already exists') : tr('Чат создан', 'Chat created'));
     } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
     finally { button.disabled = false; }
   });
@@ -1364,7 +1465,7 @@
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
-      try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await openChat(data.chat.id); showToast('Вы присоединились к пространству'); }
+      try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await openChat(data.chat.id); showToast(tr('Вы присоединились к пространству', 'You joined the space')); }
       catch (error) { showToast(error.message); }
     }
   }).catch(() => showAuth());

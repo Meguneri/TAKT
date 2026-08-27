@@ -25,6 +25,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-message-menu/);
   assert.match(html, /data-call-dialog/);
   assert.match(html, /data-sessions-dialog/);
+  assert.match(html, /data-language-toggle/);
+  assert.match(html, /data-language-label/);
   assert.doesNotMatch(html, /✓✓/);
 });
 
@@ -52,6 +54,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /prepareDeviceKey/);
   assert.match(script, /\/draft/);
   assert.match(script, /toggleReaction/);
+  assert.match(script, /takt\.locale/);
+  assert.match(script, /English interface enabled/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();

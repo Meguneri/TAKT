@@ -425,7 +425,7 @@ body { font-size: 16px; }
 
 /* Working beta: accounts, conversations, uploads and voice notes. */
 .list-header-actions { flex: 0 0 auto; display: flex; gap: 8px; margin-left: auto; }
-.list-header[data-list-view="spaces"] h1 { font-size: clamp(25px, 1.9vw, 30px); letter-spacing: -.055em; }
+.list-header[data-list-view="spaces"] h1 { overflow: visible; font-size: clamp(20px, 1.55vw, 24px); line-height: 1.08; letter-spacing: -.055em; text-overflow: clip; white-space: normal; }
 .important-shortcut { position: relative; }
 .important-shortcut.is-active { color: var(--blue-dark); border-color: #cbd9f7; background: var(--soft-blue); }
 .important-shortcut b { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--surface-solid); border-radius: 10px; color: white; background: var(--blue); font-size: 9px; line-height: 1; }
@@ -468,7 +468,11 @@ body { font-size: 16px; }
 
 .auth-dialog { max-width: none; max-height: none; }
 .auth-dialog::backdrop { background: rgba(14,24,42,.58); backdrop-filter: blur(10px); }
-.auth-shell { width: min(430px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; padding: clamp(24px, 5vw, 38px); border: 1px solid rgba(255,255,255,.75); border-radius: 28px; background: var(--surface-solid); box-shadow: 0 32px 100px rgba(14,25,48,.32); text-align: center; }
+.auth-shell { position: relative; width: min(430px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; padding: clamp(24px, 5vw, 38px); border: 1px solid rgba(255,255,255,.75); border-radius: 28px; background: var(--surface-solid); box-shadow: 0 32px 100px rgba(14,25,48,.32); text-align: center; }
+.auth-language-toggle { position: absolute; top: 17px; right: 18px; min-height: 31px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; }
+.auth-language-toggle:hover { color: var(--text); background: var(--soft); }
+.profile-popover > button .language-code { display: inline-grid; place-items: center; color: var(--blue-dark); font-size: 9px; font-weight: 800; letter-spacing: .04em; }
+.profile-popover > button [data-language-label] { width: auto; color: inherit; font-size: inherit; }
 .auth-brand { width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 20px; }
 .auth-brand img { display: block; width: 50px; height: 50px; }
 .auth-shell h2 { margin: 5px 0 8px; font-size: clamp(27px, 5vw, 34px); letter-spacing: -.045em; }
