@@ -1,0 +1,38 @@
+services:
+  takt:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: takt-messenger:latest
+    container_name: takt-messenger
+    restart: unless-stopped
+    init: true
+    environment:
+      TAKT_PRODUCTION: "1"
+      TAKT_SECRET_KEY: "${TAKT_SECRET_KEY}"
+      TAKT_DATABASE: /data/takt.sqlite3
+      TAKT_UPLOAD_FOLDER: /data/uploads
+      TAKT_HOST: 0.0.0.0
+      TAKT_DEMO_MODE: "0"
+      TAKT_COOKIE_SECURE: "1"
+    volumes:
+      - takt-data:/data
+    networks:
+      edge:
+        aliases:
+          - takt
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  takt-data:
+
+networks:
+  edge:
+    external: true

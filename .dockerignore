@@ -1,0 +1,12 @@
+.git
+.github
+.openai
+.pytest_cache
+.site-artifacts
+.venv
+__pycache__
+dist
+instance
+*.log
+*.pyc
+
