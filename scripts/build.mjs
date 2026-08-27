@@ -22,6 +22,7 @@ await cp(resolve(root, 'static', 'js', 'messenger.js'), resolve(dist, 'assets', 
 
 const headers = {
   'cache-control': 'no-store',
+  'content-type': 'text/html; charset=utf-8',
   'content-security-policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'",
   'permissions-policy': 'geolocation=(), camera=(), microphone=(self), payment=(), usb=()',
   'referrer-policy': 'no-referrer',

@@ -9,6 +9,7 @@ test('built Sites worker serves the app with security headers', async () => {
   const html = await response.text();
 
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.match(html, /Такт — всё важное остаётся/);
