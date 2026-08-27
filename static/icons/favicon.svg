@@ -4,19 +4,19 @@
       <stop stop-color="#252A31"/>
       <stop offset="1" stop-color="#171A1F"/>
     </linearGradient>
-    <linearGradient id="tile-a" x1="156" y1="150" x2="230" y2="232" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tile-a" x1="156" y1="150" x2="226" y2="220" gradientUnits="userSpaceOnUse">
       <stop stop-color="#2FA8F5"/>
       <stop offset="1" stop-color="#1687E4"/>
     </linearGradient>
-    <linearGradient id="tile-b" x1="266" y1="150" x2="348" y2="232" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tile-b" x1="286" y1="150" x2="356" y2="220" gradientUnits="userSpaceOnUse">
       <stop stop-color="#1688E6"/>
       <stop offset="1" stop-color="#0871CD"/>
     </linearGradient>
-    <linearGradient id="tile-c" x1="156" y1="268" x2="230" y2="350" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tile-c" x1="156" y1="280" x2="226" y2="350" gradientUnits="userSpaceOnUse">
       <stop stop-color="#28B4F5"/>
       <stop offset="1" stop-color="#1594E6"/>
     </linearGradient>
-    <linearGradient id="tile-d" x1="266" y1="268" x2="348" y2="350" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tile-d" x1="286" y1="280" x2="356" y2="350" gradientUnits="userSpaceOnUse">
       <stop stop-color="#299EF1"/>
       <stop offset="1" stop-color="#117ED9"/>
     </linearGradient>
@@ -24,8 +24,8 @@
 
   <rect x="46" y="46" width="420" height="420" rx="116" fill="url(#background)"/>
   <rect x="53" y="53" width="406" height="406" rx="109" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="8"/>
-  <rect x="156" y="150" width="82" height="82" rx="24" fill="url(#tile-a)"/>
-  <rect x="274" y="150" width="82" height="82" rx="24" fill="url(#tile-b)"/>
-  <rect x="156" y="268" width="82" height="82" rx="24" fill="url(#tile-c)"/>
-  <rect x="274" y="268" width="82" height="82" rx="24" fill="url(#tile-d)"/>
+  <rect x="156" y="150" width="70" height="70" rx="21" fill="url(#tile-a)"/>
+  <rect x="286" y="150" width="70" height="70" rx="21" fill="url(#tile-b)"/>
+  <rect x="156" y="280" width="70" height="70" rx="21" fill="url(#tile-c)"/>
+  <rect x="286" y="280" width="70" height="70" rx="21" fill="url(#tile-d)"/>
 </svg>
