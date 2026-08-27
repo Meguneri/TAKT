@@ -106,6 +106,8 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     anton_state = anton.get("/api/state").get_json()
     direct = next(chat for chat in anton_state["chats"] if chat["id"] == chat_id)
     assert direct["title"] == "Алексей Соколов"
+    assert direct["last_sender"] == "Алексей Соколов"
+    assert direct["last_sender_id"] != anton_state["current_user"]["id"]
     assert any(item["body"] == "Сообщение между двумя аккаунтами" for item in anton_state["inbox"])
     anton.get(f"/api/chats/{chat_id}/messages")
     alexey_thread = alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"]

@@ -631,11 +631,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
+                   m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
                    (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
                    (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
                    COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
+            LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
             """, (user_id, user_id, user_id, user_id),
         ).fetchall()

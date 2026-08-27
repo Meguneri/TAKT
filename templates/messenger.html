@@ -12,7 +12,7 @@
   <meta name="twitter:title" content="Такт — всё важное остаётся">
   <meta name="twitter:description" content="Спокойный мессенджер с умными входящими, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827e">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827f">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -41,8 +41,7 @@
       <aside class="nav-rail" aria-label="Основная навигация">
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">Т</a>
         <nav class="rail-nav">
-          <button class="rail-button is-active" type="button" data-view="inbox" aria-label="Входящие"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-inbox"/></svg></span><small>Входящие</small><b>4</b></button>
-          <button class="rail-button" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
+          <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Темы</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
         </nav>
@@ -52,69 +51,56 @@
         </div>
       </aside>
 
-      <section class="list-panel" aria-label="Входящие">
+      <section class="list-panel" aria-label="Чаты">
         <header class="list-header">
           <div>
-            <p class="eyebrow" data-view-eyebrow>Среда, 26 августа</p>
-            <h1 data-view-title>Входящие</h1>
+            <p class="eyebrow" data-view-eyebrow>Все разговоры</p>
+            <h1 data-view-title>Чаты</h1>
           </div>
           <div class="list-header-actions">
+            <button class="icon-button important-shortcut" type="button" data-view="inbox" aria-label="Важное" title="Важное">
+              <svg class="ui-icon"><use href="#icon-inbox"/></svg><b data-attention-badge>4</b>
+            </button>
             <button class="icon-button" type="button" data-action="new-chat" aria-label="Новый чат"><svg class="ui-icon"><use href="#icon-plus"/></svg></button>
             <button class="icon-button search-trigger" type="button" data-action="search" aria-label="Поиск"><svg class="ui-icon"><use href="#icon-search"/></svg></button>
           </div>
         </header>
 
-        <div class="attention-summary" data-attention-summary>
+        <div class="attention-summary" hidden data-attention-summary>
           <div class="summary-ring"><strong>4</strong></div>
           <div><strong>Требуют внимания</strong><span>Остальное может подождать</span></div>
           <button type="button" data-action="clear-all">Разобрать</button>
         </div>
 
-        <div class="filter-row" role="tablist" aria-label="Фильтр входящих" data-filter-row>
+        <div class="filter-row" role="tablist" aria-label="Фильтр важных сообщений" hidden data-filter-row>
           <button class="filter-chip is-active" type="button" role="tab" aria-selected="true" data-filter="all">Все <span data-filter-count>4</span></button>
           <button class="filter-chip" type="button" role="tab" aria-selected="false" data-filter="reply">Ответить <span data-filter-count>0</span></button>
           <button class="filter-chip" type="button" role="tab" aria-selected="false" data-filter="later">Позже <span data-filter-count>0</span></button>
         </div>
 
         <div class="inbox-list" data-inbox-list>
-          <article class="inbox-card is-active" data-item="anton" data-kind="reply" tabindex="0">
+          <article class="view-card is-active" data-chat-id="1" tabindex="0">
             <div class="avatar avatar-blue">А</div>
-            <div class="card-main">
-              <div class="card-heading"><strong>Антон</strong><time>10:32</time></div>
-              <p>Сможешь сегодня прислать итоговую таблицу?</p>
-              <div class="quick-actions">
-                <button class="primary-mini" type="button" data-action="reply">Ответить</button>
-                <button type="button" data-action="later">Позже</button>
-                <button type="button" data-action="done">Готово</button>
-              </div>
+            <div class="view-card-copy">
+              <div class="view-card-heading"><strong>Антон</strong><time>10:32</time></div>
+              <span>Сможешь сегодня прислать итоговую таблицу?</span>
             </div>
+            <b class="view-card-count" aria-label="Требует ответа">1</b>
           </article>
 
-          <article class="inbox-card" data-item="team" data-kind="summary" tabindex="0">
+          <article class="view-card" data-chat-id="2" tabindex="0">
             <div class="avatar avatar-lilac">РГ</div>
-            <div class="card-main">
-              <div class="card-heading"><strong>Рабочая группа</strong><time>10:15</time></div>
-              <p>За утро: 86 сообщений</p>
-              <div class="context-line"><span>2 решения</span><span>1 упоминание</span><span>1 файл</span></div>
-              <button class="summary-link" type="button" data-action="summary">Показать кратко <span>→</span></button>
+            <div class="view-card-copy">
+              <div class="view-card-heading"><strong>Рабочая группа</strong><time>10:15</time></div>
+              <span>Ирина: Обновила макеты главного экрана</span>
             </div>
           </article>
 
-          <article class="inbox-card" data-item="mama" data-kind="call" tabindex="0">
+          <article class="view-card" data-chat-id="3" tabindex="0">
             <div class="avatar avatar-peach">М</div>
-            <div class="card-main">
-              <div class="card-heading"><strong>Мама</strong><time>9:47</time></div>
-              <p>Пропущенный звонок</p>
-              <button class="summary-link" type="button" data-action="call">Перезвонить <span>→</span></button>
-            </div>
-          </article>
-
-          <article class="inbox-card" data-item="design" data-kind="later" tabindex="0">
-            <div class="avatar avatar-mint">ДП</div>
-            <div class="card-main">
-              <div class="card-heading"><strong>Дизайн‑проект</strong><time>9:20</time></div>
-              <p>Отложенное сообщение вернулось</p>
-              <div class="context-line"><span>Упомянули вас: 1</span></div>
+            <div class="view-card-copy">
+              <div class="view-card-heading"><strong>Мама</strong><time>9:47</time></div>
+              <span>Пропущенный звонок</span>
             </div>
           </article>
         </div>
@@ -294,6 +280,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827e"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827f"></script>
 </body>
 </html>

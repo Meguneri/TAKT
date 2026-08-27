@@ -31,7 +31,7 @@
   const peopleResults = app.querySelector('[data-people-results]');
   const demoAuth = app.querySelector('[data-demo-auth]');
 
-  let currentView = 'inbox';
+  let currentView = 'chats';
   let currentInboxFilter = 'all';
   let activeChatId = null;
   let pendingInboxId = null;
@@ -171,6 +171,14 @@
     return true;
   };
 
+  const syncAttentionIndicator = () => {
+    const count = (serverState?.inbox || []).filter((item) => item.status === 'active').length;
+    app.querySelectorAll('[data-attention-badge]').forEach((badge) => {
+      badge.textContent = String(count);
+      badge.hidden = count === 0;
+    });
+  };
+
   const renderInbox = () => {
     const allItems = serverState?.inbox || [];
     const activeItems = allItems.filter((item) => item.status === 'active');
@@ -214,20 +222,27 @@
       card.append(avatar, main);
       list.append(card);
     });
-    if (!items.length && !(currentInboxFilter === 'all' && activeItems.length === 0)) {
+    if (!items.length) {
       const empty = make('div', 'empty-state');
-      empty.append(make('strong', '', 'Здесь пока пусто'), make('p', '', currentInboxFilter === 'later' ? 'Отложенные сообщения появятся в этом разделе.' : 'Для этого фильтра нет сообщений.'));
+      const emptyIcon = make('span');
+      emptyIcon.innerHTML = iconMarkup(currentInboxFilter === 'later' ? 'bell' : 'inbox');
+      const isCaughtUp = currentInboxFilter === 'all' && activeItems.length === 0;
+      empty.append(
+        emptyIcon,
+        make('strong', '', isCaughtUp ? 'Всё важное разобрано' : 'Здесь пока пусто'),
+        make('p', '', isCaughtUp
+          ? 'Новые вопросы и сообщения, требующие ответа, появятся здесь.'
+          : currentInboxFilter === 'later' ? 'Отложенные сообщения появятся в этом разделе.' : 'Для этого фильтра нет сообщений.')
+      );
       list.append(empty);
     }
-    attention.hidden = activeItems.length === 0;
+    attention.hidden = true;
     filterRow.hidden = allItems.length === 0;
-    const isCaughtUp = currentInboxFilter === 'all' && activeItems.length === 0;
-    list.hidden = isCaughtUp;
-    caughtUp.hidden = !isCaughtUp;
+    list.hidden = false;
+    caughtUp.hidden = true;
     const count = attention.querySelector('.summary-ring strong');
     if (count) count.textContent = String(activeItems.length);
-    const badge = app.querySelector('[data-view="inbox"] b');
-    if (badge) { badge.textContent = String(activeItems.length); badge.hidden = activeItems.length === 0; }
+    syncAttentionIndicator();
     const filterCounts = { all: activeItems.length, reply: activeItems.filter((item) => item.kind === 'reply').length, later: laterItems.length };
     app.querySelectorAll('[data-filter]').forEach((button) => {
       button.classList.toggle('is-active', button.dataset.filter === currentInboxFilter);
@@ -238,6 +253,7 @@
   };
 
   const renderChats = () => {
+    syncAttentionIndicator();
     list.hidden = false;
     list.replaceChildren();
     const chats = serverState?.chats || [];
@@ -255,9 +271,18 @@
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
-      copy.append(heading, make('span', '', chat.last_message || 'Начните разговор'));
+      const senderPrefix = !chat.last_message
+        ? ''
+        : chat.last_sender_id === serverState.current_user.id ? 'Вы: '
+          : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
+      copy.append(heading, make('span', '', chat.last_message ? `${senderPrefix}${chat.last_message}` : 'Начните разговор'));
       card.append(avatar, copy);
-      if (chat.attention_count) card.append(make('b', 'view-card-count', String(chat.attention_count)));
+      if (chat.attention_count) {
+        const count = make('b', 'view-card-count', String(chat.attention_count));
+        count.setAttribute('aria-label', 'Требует ответа');
+        count.title = 'Требует ответа';
+        card.append(count);
+      }
       list.append(card);
     });
   };
@@ -265,8 +290,9 @@
   const switchView = (view) => {
     currentView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
+    app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? 'Важное' : view === 'chats' ? 'Чаты' : staticViews[view]?.title || 'Раздел');
     if (view === 'inbox') {
-      title.textContent = 'Входящие'; eyebrow.textContent = 'Только то, что требует внимания';
+      title.textContent = 'Важное'; eyebrow.textContent = 'Требует ответа';
       renderInbox();
     } else if (view === 'chats') {
       title.textContent = 'Чаты'; eyebrow.textContent = 'Все разговоры';
@@ -376,6 +402,7 @@
 
   const loadState = async (renderCurrent = true) => {
     serverState = await requestJson('/api/state');
+    syncAttentionIndicator();
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
     if (lastKnownInboxIds.size && document.hidden) {
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
@@ -389,7 +416,7 @@
     profileName.textContent = serverState.current_user.display_name;
     profileHandle.textContent = `@${serverState.current_user.username}`;
     avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = serverState.current_user.avatar; });
-    if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox[0]?.chat_id || serverState.chats[0].id;
+    if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
     return serverState;
   };
 
@@ -429,7 +456,7 @@
         lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
         messageArea.scrollTop = messageArea.scrollHeight;
       }
-      void loadState(currentView !== 'chats').catch(() => {});
+      void loadState(true).catch(() => {});
     } catch (error) {
       const failedMessage = { ...pendingMessage, chat_id: chatId, pending: false, failed: true };
       const failedMessages = failedSendsByChat.get(chatId) || [];

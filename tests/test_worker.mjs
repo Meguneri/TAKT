@@ -15,6 +15,9 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /Такт — всё важное остаётся/);
   assert.doesNotMatch(html, /\{\{\s*url_for/);
   assert.match(html, /data-later-minutes="30"/);
+  assert.match(html, /data-view="chats"/);
+  assert.match(html, /data-view="inbox" aria-label="Важное"/);
+  assert.doesNotMatch(html, /<small>Входящие<\/small>/);
   assert.doesNotMatch(html, /✓✓/);
 });
 
@@ -33,6 +36,7 @@ test('built Sites worker serves its CSS and JavaScript without an asset binding'
   assert.match(script, /pendingSendsByChat/);
   assert.match(script, /failedSendsByChat/);
   assert.match(script, /retry-message/);
+  assert.match(script, /let currentView = 'chats'/);
 });
 
 

@@ -408,6 +408,10 @@ body { font-size: 16px; }
 
 /* Working beta: accounts, conversations, uploads and voice notes. */
 .list-header-actions { display: flex; gap: 8px; }
+.important-shortcut { position: relative; }
+.important-shortcut.is-active { color: var(--blue-dark); border-color: #cbd9f7; background: var(--soft-blue); }
+.important-shortcut b { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--surface-solid); border-radius: 10px; color: white; background: var(--blue); font-size: 9px; line-height: 1; }
+.inbox-list > .empty-state:only-child { min-height: 100%; }
 .empty-state, .empty-conversation { min-height: 260px; display: grid; place-items: center; align-content: center; gap: 10px; padding: 30px; color: var(--muted); text-align: center; }
 .empty-state > span, .empty-conversation > span { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 18px; color: var(--blue-dark); background: var(--soft-blue); font-size: 26px; }
 .empty-state strong, .empty-conversation strong { color: var(--text); font-size: 17px; }
