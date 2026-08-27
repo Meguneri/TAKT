@@ -47,7 +47,7 @@ def test_security_headers_keep_the_app_restricted(tmp_path):
     response = make_test_app(tmp_path).test_client().get("/")
     assert response.headers["Cache-Control"] == "no-store"
     assert "microphone=(self)" in response.headers["Permissions-Policy"]
-    assert "camera=()" in response.headers["Permissions-Policy"]
+    assert "camera=(self)" in response.headers["Permissions-Policy"]
     assert "script-src 'self'" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
 
@@ -415,3 +415,110 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .context-card' in css
     assert '.detail-panel' not in css
     assert '.privacy-note' not in css
+    assert "RTCPeerConnection" in script
+    assert "prepareDeviceKey" in script
+    assert "toggleReaction" in script
+    assert "persistDraft" in script
+    complete_migration = (ROOT / "drizzle" / "0005_complete_messaging.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS message_reactions" in complete_migration
+    assert "CREATE TABLE IF NOT EXISTS calls" in complete_migration
+
+
+def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    headers = auth_headers(token)
+
+    first = client.post("/api/chats/1/messages", headers=headers, json={"body": "Отправить один раз", "client_id": "stable-client-message-1"})
+    duplicate = client.post("/api/chats/1/messages", headers=headers, json={"body": "Отправить один раз", "client_id": "stable-client-message-1"})
+    assert first.status_code == 201
+    assert duplicate.status_code == 200
+    assert duplicate.get_json()["message"]["id"] == first.get_json()["message"]["id"]
+
+    message_id = first.get_json()["message"]["id"]
+    edited = client.patch(f"/api/messages/{message_id}", headers=headers, json={"body": "Исправленный текст"})
+    assert edited.status_code == 200
+    assert edited.get_json()["message"]["edited_at"]
+
+    reacted = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍"})
+    assert reacted.get_json()["message"]["reactions"] == [{"emoji": "👍", "count": 1, "mine": True}]
+
+    draft = client.put("/api/chats/1/draft", headers=headers, json={"body": "Синхронизируемый черновик", "reply_to_id": 1})
+    assert draft.status_code == 200
+    stored = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
+    assert stored["body"] == "Синхронизируемый черновик"
+    assert stored["reply"]["id"] == 1
+
+    deleted = client.delete(f"/api/messages/{message_id}", headers=headers)
+    assert deleted.status_code == 200
+    thread = client.get("/api/chats/1/messages").get_json()["messages"]
+    removed = next(item for item in thread if item["id"] == message_id)
+    assert removed["deleted"] is True
+    assert removed["body"] == "Сообщение удалено"
+
+
+def test_group_management_sessions_invites_and_export(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    headers = auth_headers(token)
+
+    created = client.post("/api/chats", headers=headers, json={"kind": "group", "title": "Новый проект", "usernames": ["anton"]})
+    chat_id = created.get_json()["chat"]["id"]
+    added = client.post(f"/api/chats/{chat_id}/members", headers=headers, json={"username": "sergey"})
+    sergey = next(member for member in added.get_json()["members"] if member["username"] == "sergey")
+    promoted = client.patch(f"/api/chats/{chat_id}/members/{sergey['id']}", headers=headers, json={"role": "admin"})
+    assert next(member for member in promoted.get_json()["members"] if member["id"] == sergey["id"])["role"] == "admin"
+
+    invite = client.post(f"/api/chats/{chat_id}/invites", headers=headers).get_json()
+    mama = app.test_client()
+    mama_token = mama.post("/api/auth/login", json={"username": "mama", "password": "demo12345"}).get_json()["csrf_token"]
+    joined = mama.post(f"/api/invites/{invite['token']}/join", headers=auth_headers(mama_token))
+    assert joined.status_code == 200
+    assert joined.get_json()["chat"]["id"] == chat_id
+
+    device_one = headers | {"X-Takt-Device-Id": "device-session-number-one", "X-Takt-Device-Label": "Chrome · Windows"}
+    device_two = headers | {"X-Takt-Device-Id": "device-session-number-two", "X-Takt-Device-Label": "Safari · macOS"}
+    client.get("/api/session", headers=device_one)
+    client.get("/api/session", headers=device_two)
+    sessions = client.get("/api/sessions", headers=device_one).get_json()["sessions"]
+    assert len(sessions) == 2
+    second = next(item for item in sessions if item["id"] == "device-session-number-two")
+    assert client.delete(f"/api/sessions/{second['id']}", headers=device_one).status_code == 200
+
+    exported = client.get("/api/export", headers=device_one).get_json()
+    assert exported["user"]["username"] == "alexey"
+    assert any(chat["id"] == chat_id for chat in exported["chats"])
+
+
+def test_transcripts_summaries_semantic_search_and_call_signaling(tmp_path):
+    app = make_test_app(tmp_path)
+    alexey = app.test_client()
+    token = demo_login(alexey)
+    headers = auth_headers(token)
+
+    voice = alexey.post(
+        "/api/chats/1/attachments",
+        headers=headers,
+        data={"kind": "voice", "transcript": "Нужно подтвердить встречу в четверг", "file": (io.BytesIO(b"voice"), "voice.webm")},
+        content_type="multipart/form-data",
+    )
+    assert voice.status_code == 201
+    assert voice.get_json()["message"]["transcript"] == "Нужно подтвердить встречу в четверг"
+
+    summary = alexey.get("/api/chats/1/summary").get_json()
+    assert summary["method"] == "extractive"
+    assert any(item["message_id"] == voice.get_json()["message"]["id"] for item in summary["actions"])
+    assert alexey.get("/api/search?q=расход").get_json()["results"][0]["chat_title"] == "Антон"
+
+    call = alexey.post("/api/chats/1/calls", headers=headers, json={"mode": "video"})
+    assert call.status_code == 201
+    call_id = call.get_json()["call"]["id"]
+    sent_signal = alexey.post(f"/api/calls/{call_id}/signals", headers=headers, json={"type": "offer", "description": {"type": "offer", "sdp": "test"}})
+    assert sent_signal.status_code == 201
+
+    anton = app.test_client()
+    anton_token = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()["csrf_token"]
+    signals = anton.get(f"/api/calls/{call_id}/signals?after=0").get_json()["signals"]
+    assert signals[0]["payload"]["type"] == "offer"
+    assert anton.patch(f"/api/calls/{call_id}", headers=auth_headers(anton_token), json={"status": "active"}).status_code == 200

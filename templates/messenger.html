@@ -13,7 +13,7 @@
   <meta name="twitter:description" content="Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827p">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827q">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -43,7 +43,7 @@
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g" alt="" width="40" height="40"></a>
         <nav class="rail-nav">
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
-          <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Темы</small></button>
+          <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Пространства</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
         </nav>
         <div class="rail-bottom">
@@ -118,6 +118,7 @@
           <div class="chat-person"><strong>Антон</strong><span>в сети · уведомления спокойные</span></div>
           <div class="chat-actions">
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
+            <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
 
@@ -230,6 +231,75 @@
       </form>
     </dialog>
 
+    <dialog class="edit-message-dialog" data-edit-message-dialog aria-labelledby="edit-message-title">
+      <form class="dialog-shell compact-dialog" data-edit-message-form>
+        <header class="dialog-header">
+          <div><p class="eyebrow">Сообщение</p><h2 id="edit-message-title">Изменить текст</h2></div>
+          <button type="button" data-action="close-edit-message" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <label class="form-field"><span>Текст</span><textarea rows="5" maxlength="4000" data-edit-message-input></textarea></label>
+        <p class="form-error" hidden data-edit-message-error></p>
+        <button class="primary-action" type="submit">Сохранить</button>
+      </form>
+    </dialog>
+
+    <dialog class="summary-dialog" data-summary-dialog aria-labelledby="summary-title">
+      <section class="dialog-shell summary-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">По исходным сообщениям</p><h2 id="summary-title">Кратко о разговоре</h2></div>
+          <button type="button" data-action="close-summary" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="summary-results" data-summary-results></div>
+      </section>
+    </dialog>
+
+    <dialog class="group-dialog" data-group-dialog aria-labelledby="group-title">
+      <section class="dialog-shell group-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Пространство</p><h2 id="group-title">Участники</h2></div>
+          <button type="button" data-action="close-group" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="member-list" data-member-list></div>
+        <form class="member-add" data-member-add-form>
+          <input name="username" autocomplete="off" placeholder="@логин нового участника">
+          <button type="submit">Добавить</button>
+        </form>
+        <p class="form-error" hidden data-group-error></p>
+        <div class="group-actions">
+          <button type="button" data-action="create-invite">Скопировать приглашение</button>
+          <button type="button" class="danger-action" data-action="leave-group">Выйти из пространства</button>
+        </div>
+      </section>
+    </dialog>
+
+    <dialog class="sessions-dialog" data-sessions-dialog aria-labelledby="sessions-title">
+      <section class="dialog-shell compact-dialog">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Безопасность</p><h2 id="sessions-title">Активные сеансы</h2></div>
+          <button type="button" data-action="close-sessions" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="session-list" data-session-list></div>
+        <p class="security-note">Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.</p>
+      </section>
+    </dialog>
+
+    <dialog class="call-dialog" data-call-dialog aria-labelledby="call-title">
+      <section class="call-shell">
+        <div class="call-stage">
+          <video autoplay playsinline data-remote-video></video>
+          <video autoplay playsinline muted data-local-video></video>
+          <div class="call-avatar" data-call-avatar>Т</div>
+        </div>
+        <div class="call-copy"><strong id="call-title" data-call-title>Звонок</strong><span data-call-status>Подключение…</span></div>
+        <div class="call-actions" data-call-actions>
+          <button type="button" data-action="accept-call" hidden>Ответить</button>
+          <button type="button" data-action="start-audio-call">Аудио</button>
+          <button type="button" data-action="start-video-call">Видео</button>
+          <button type="button" class="danger-action" data-action="end-call">Завершить</button>
+        </div>
+      </section>
+    </dialog>
+
     <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
       <form class="auth-shell" data-auth-form>
         <div class="auth-brand" aria-hidden="true"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g" alt="" width="50" height="50"></div>
@@ -245,6 +315,7 @@
         <label class="form-field"><span>Пароль</span><input name="password" minlength="8" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
         <p class="form-error" hidden data-auth-error></p>
         <button class="primary-action" type="submit" data-auth-submit>Войти</button>
+        <button class="demo-action" type="button" hidden data-action="renew-session" data-renew-session>Начать новый сеанс</button>
         <div hidden data-demo-auth>
           <button class="demo-action" type="button" data-action="demo-login">Открыть демо без регистрации</button>
           <p class="auth-hint">Демо: <strong>alexey</strong> · пароль <strong>demo12345</strong></p>
@@ -257,13 +328,31 @@
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
+      <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
       <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
       <p>Такт · рабочая beta</p>
+    </div>
+
+    <div class="header-menu" hidden data-header-menu>
+      <button type="button" data-action="summary">Что я пропустил?</button>
+      <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
+      <button type="button" data-action="video-call">Видеозвонок</button>
+    </div>
+
+    <div class="message-menu" hidden data-message-menu>
+      <div class="reaction-picker" aria-label="Реакции">
+        <button type="button" data-message-reaction="👍">👍</button><button type="button" data-message-reaction="❤️">❤️</button><button type="button" data-message-reaction="😂">😂</button><button type="button" data-message-reaction="😮">😮</button><button type="button" data-message-reaction="🙏">🙏</button>
+      </div>
+      <button type="button" data-action="menu-reply">Ответить</button>
+      <button type="button" data-action="menu-later">Напомнить позже</button>
+      <button type="button" data-action="menu-copy">Копировать</button>
+      <button type="button" data-action="menu-edit" data-own-message>Изменить</button>
+      <button type="button" class="danger-action" data-action="menu-delete" data-own-message>Удалить</button>
     </div>
 
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827j"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827k"></script>
 </body>
 </html>

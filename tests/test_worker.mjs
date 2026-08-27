@@ -12,6 +12,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(response.headers.get('permissions-policy'), /camera=\(self\)/);
   assert.match(html, /Такт — всё важное остаётся/);
   assert.doesNotMatch(html, /\{\{\s*url_for/);
   assert.match(html, /data-later-minutes="30"/);
@@ -21,6 +22,9 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.doesNotMatch(html, /class="detail-panel"/);
   assert.doesNotMatch(html, /class="privacy-note"/);
   assert.doesNotMatch(html, /data-action="info"/);
+  assert.match(html, /data-message-menu/);
+  assert.match(html, /data-call-dialog/);
+  assert.match(html, /data-sessions-dialog/);
   assert.doesNotMatch(html, /✓✓/);
 });
 
@@ -44,6 +48,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /reply_to_id: replySnapshot/);
   assert.match(script, /reply-message/);
   assert.match(script, /document\.hidden \? 10000 : 1000/);
+  assert.match(script, /RTCPeerConnection/);
+  assert.match(script, /prepareDeviceKey/);
+  assert.match(script, /\/draft/);
+  assert.match(script, /toggleReaction/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();

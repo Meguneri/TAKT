@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import re
 import secrets
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
@@ -65,7 +66,10 @@ CREATE TABLE IF NOT EXISTS messages (
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
     read_at TEXT,
-    edited_at TEXT
+    edited_at TEXT,
+    deleted_at TEXT,
+    transcript TEXT NOT NULL DEFAULT '',
+    client_id TEXT
 );
 CREATE TABLE IF NOT EXISTS attachments (
     id INTEGER PRIMARY KEY,
@@ -96,8 +100,61 @@ CREATE TABLE IF NOT EXISTS chat_read_state (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
 );
+CREATE TABLE IF NOT EXISTS message_reactions (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (message_id, user_id, emoji)
+);
+CREATE TABLE IF NOT EXISTS drafts (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    body TEXT NOT NULL DEFAULT '',
+    reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, chat_id)
+);
+CREATE TABLE IF NOT EXISTS chat_invites (
+    token TEXT PRIMARY KEY,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    public_key TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS calls (
+    id TEXT PRIMARY KEY,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    initiator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK (mode IN ('audio', 'video')),
+    status TEXT NOT NULL CHECK (status IN ('ringing', 'active', 'declined', 'ended')),
+    created_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE TABLE IF NOT EXISTS call_signals (
+    id INTEGER PRIMARY KEY,
+    call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id);
+CREATE INDEX IF NOT EXISTS idx_reactions_message ON message_reactions(message_id);
+CREATE INDEX IF NOT EXISTS idx_drafts_user_updated ON drafts(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_invites_chat ON chat_invites(chat_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_seen ON app_sessions(user_id, last_seen);
+CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
@@ -190,6 +247,11 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)")
     if "read_at" not in table_columns(connection, "messages"):
         connection.execute("ALTER TABLE messages ADD COLUMN read_at TEXT")
+    for name, definition in (
+        ("deleted_at", "TEXT"), ("transcript", "TEXT NOT NULL DEFAULT ''"), ("client_id", "TEXT"),
+    ):
+        if name not in table_columns(connection, "messages"):
+            connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
@@ -203,6 +265,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     )
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id) WHERE client_id IS NOT NULL"
     )
 
 
@@ -264,9 +329,9 @@ def seed_database(connection: sqlite3.Connection) -> None:
         ],
     )
     memberships = [
-        (1, 1, "member"), (1, 2, "member"), (2, 1, "member"), (2, 3, "member"),
-        (3, 1, "member"), (3, 2, "member"), (3, 4, "admin"),
-        (4, 1, "member"), (4, 5, "member"), (5, 1, "member"), (5, 4, "member"),
+        (1, 1, "member"), (1, 2, "member"), (2, 1, "admin"), (2, 3, "member"),
+        (3, 1, "admin"), (3, 2, "member"), (3, 4, "admin"),
+        (4, 1, "admin"), (4, 5, "member"), (5, 1, "admin"), (5, 4, "member"),
     ]
     connection.executemany(
         "INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)",
@@ -302,6 +367,35 @@ def establish_session(user_id: int) -> str:
     session["csrf_token"] = secrets.token_urlsafe(32)
     session.permanent = True
     return str(session["csrf_token"])
+
+
+def request_device_id() -> str:
+    value = request.headers.get("X-Takt-Device-Id", "")
+    return value if re.fullmatch(r"[A-Za-z0-9_-]{16,80}", value) else ""
+
+
+def touch_app_session(connection: sqlite3.Connection, user_id: int, renew: bool = False) -> dict[str, Any] | None:
+    device_id = request_device_id()
+    if not device_id:
+        return None
+    existing = connection.execute(
+        "SELECT revoked_at FROM app_sessions WHERE id = ? AND user_id = ?", (device_id, user_id)
+    ).fetchone()
+    if existing and existing["revoked_at"] and not renew:
+        return {"id": device_id, "revoked": True}
+    now = utc_now()
+    label = request.headers.get("X-Takt-Device-Label", "Браузер").strip()[:80] or "Браузер"
+    public_key = request.headers.get("X-Takt-Device-Key", "").strip()[:2000]
+    connection.execute(
+        """
+        INSERT INTO app_sessions (id, user_id, label, public_key, created_at, last_seen, revoked_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL)
+        ON CONFLICT(id) DO UPDATE SET label = excluded.label, public_key = excluded.public_key,
+            last_seen = excluded.last_seen, revoked_at = NULL
+        """,
+        (device_id, user_id, label, public_key, now, now),
+    )
+    return {"id": device_id, "revoked": False}
 
 
 def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
@@ -357,6 +451,17 @@ def login_required(view: F) -> F:
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         if current_user_id() is None:
             return jsonify({"error": "Войдите в Такт", "code": "AUTH_REQUIRED"}), 401
+        device_id = request_device_id()
+        if device_id:
+            connection = get_db()
+            tracked = connection.execute(
+                "SELECT revoked_at FROM app_sessions WHERE id = ? AND user_id = ?",
+                (device_id, int(current_user_id())),
+            ).fetchone()
+            if tracked and tracked["revoked_at"]:
+                return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+            touch_app_session(connection, int(current_user_id()))
+            connection.commit()
         return view(*args, **kwargs)
     return wrapped  # type: ignore[return-value]
 
@@ -383,20 +488,31 @@ def serialize_user(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
+    raw_reactions = json.loads(row["reactions_json"] or "[]")
+    reaction_map: dict[str, dict[str, Any]] = {}
+    for reaction in raw_reactions:
+        current = reaction_map.setdefault(reaction["emoji"], {"emoji": reaction["emoji"], "count": 0, "mine": False})
+        current["count"] += 1
+        current["mine"] = current["mine"] or int(reaction["user_id"]) == user_id
     attachment = None
-    if row["attachment_id"]:
+    if row["attachment_id"] and not row["deleted_at"]:
         attachment = {
             "id": row["attachment_id"], "name": row["original_name"],
             "content_type": row["content_type"], "size": row["attachment_size"],
             "kind": row["attachment_kind"], "url": f"/api/attachments/{row['attachment_id']}",
         }
     return {
-        "id": row["id"], "chat_id": row["chat_id"], "body": row["body"], "kind": row["kind"],
+        "id": row["id"], "chat_id": row["chat_id"],
+        "body": "Сообщение удалено" if row["deleted_at"] else row["body"], "kind": row["kind"],
         "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "read_at": row["read_at"],
+        "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
+        "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
         "mine": row["sender_id"] == user_id, "sender": row["display_name"],
-        "avatar": row["avatar"], "attachment": attachment,
+        "avatar": row["avatar"], "attachment": attachment, "reactions": list(reaction_map.values()),
         "reply": {
-            "id": row["reply_to_id"], "body": row["reply_body"], "sender": row["reply_sender"],
+            "id": row["reply_to_id"],
+            "body": "Сообщение удалено" if row["reply_deleted_at"] else row["reply_body"],
+            "sender": row["reply_sender"],
         } if row["reply_to_id"] else None,
     }
 
@@ -419,7 +535,10 @@ def message_select(where: str) -> str:
     return f"""
         SELECT m.*, u.display_name, u.avatar, a.original_name, a.content_type,
                a.size AS attachment_size, a.kind AS attachment_kind,
-               quoted.body AS reply_body, quoted_sender.display_name AS reply_sender
+               quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
+               quoted_sender.display_name AS reply_sender,
+               COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
+                         FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
         FROM messages m JOIN users u ON u.id = m.sender_id
         LEFT JOIN attachments a ON a.id = m.attachment_id
         LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
@@ -580,7 +699,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def messenger() -> Response:
         response = make_response(render_template("messenger.html"))
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=(self), payment=(), usb=()"
+        response.headers["Permissions-Policy"] = "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
             "form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
@@ -600,10 +719,23 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not user:
             session.clear()
             return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
+        device = touch_app_session(connection, user_id)
+        if device and device["revoked"]:
+            return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "session_revoked": True})
         reactivate_next_session_inbox(connection, user_id)
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
         connection.commit()
-        return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user)})
+        return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user), "session_id": device["id"] if device else None})
+
+    @app.post("/api/sessions/renew")
+    def api_renew_session() -> Response | tuple[Response, int]:
+        user_id = current_user_id()
+        if user_id is None:
+            return jsonify({"error": "Войдите в Такт", "code": "AUTH_REQUIRED"}), 401
+        connection = get_db()
+        device = touch_app_session(connection, int(user_id), renew=True)
+        connection.commit()
+        return jsonify({"authenticated": True, "hosted_auth": False, "session_id": device["id"] if device else None})
 
     @app.post("/api/auth/register")
     def api_register() -> Response | tuple[Response, int]:
@@ -668,6 +800,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         chats = connection.execute(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+                   cm.role AS current_role,
+                   (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
                    (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
@@ -703,7 +837,44 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             chat = chat_for_user(connection, chat_row, user_id)
             data["title"], data["avatar"] = chat["title"], chat["avatar"]
             serialized_inbox.append(data)
-        return jsonify({"current_user": serialize_user(user), "chats": [chat_for_user(connection, row, user_id) for row in chats], "inbox": serialized_inbox})
+        drafts = connection.execute(
+            """
+            SELECT d.chat_id, d.body, d.reply_to_id, d.updated_at,
+                   quoted.body AS reply_body, sender.display_name AS reply_sender
+            FROM drafts d
+            LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
+            LEFT JOIN users sender ON sender.id = quoted.sender_id
+            WHERE d.user_id = ? ORDER BY d.updated_at DESC
+            """, (user_id,),
+        ).fetchall()
+        calls = connection.execute(
+            """
+            SELECT calls.*, chats.title, chats.kind AS chat_kind, chats.avatar, chats.accent,
+                   initiator.display_name AS initiator_name
+            FROM calls JOIN chats ON chats.id = calls.chat_id
+            JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?
+            JOIN users initiator ON initiator.id = calls.initiator_id
+            ORDER BY calls.created_at DESC LIMIT 25
+            """, (user_id,),
+        ).fetchall()
+        serialized_calls = []
+        for item in calls:
+            data = dict(item)
+            source_chat = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
+            chat = chat_for_user(connection, source_chat, user_id)
+            data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            serialized_calls.append(data)
+        incoming_call = next((call for call in serialized_calls if call["status"] == "ringing" and call["initiator_id"] != user_id), None)
+        session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]
+        return jsonify({
+            "current_user": serialize_user(user),
+            "chats": [chat_for_user(connection, row, user_id) for row in chats],
+            "inbox": serialized_inbox,
+            "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] else None} for item in drafts],
+            "calls": serialized_calls,
+            "incoming_call": incoming_call,
+            "session_count": session_count,
+        })
 
     @app.get("/api/users")
     @login_required
@@ -806,14 +977,19 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Сообщение не может быть пустым"}), 400
         if len(body) > 4000:
             return jsonify({"error": "Сообщение длиннее 4000 символов"}), 400
+        client_id = str(payload.get("client_id", "")).strip()[:80] or None
+        if client_id:
+            existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
+            if existing:
+                return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id is not None:
             reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
-            (chat_id, user_id, body, reply_to_id, created_at),
+            "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)",
+            (chat_id, user_id, body, reply_to_id, client_id, created_at),
         )
         companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), body)
         if companion_reply_id is None:
@@ -847,14 +1023,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
         upload.save(target)
         attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
+        transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
         created_at = utc_now()
         attachment_cursor = connection.execute(
             "INSERT INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, attachment_kind, created_at),
         )
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", int(attachment_cursor.lastrowid), created_at),
+            "INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", int(attachment_cursor.lastrowid), transcript, created_at),
         )
         if respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "вложение") is None:
             notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
@@ -916,22 +1093,393 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Элемент входящих не найден"}), 404
         return jsonify({"ok": True, "id": item_id, "status": status, "remind_at": remind_at})
 
+    @app.patch("/api/messages/<int:message_id>")
+    @login_required
+    @csrf_required
+    def api_edit_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        current = connection.execute("SELECT chat_id, sender_id, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not current or int(current["sender_id"]) != user_id or not require_membership(connection, int(current["chat_id"]), user_id):
+            return jsonify({"error": "Сообщение не найдено"}), 404
+        if current["deleted_at"]:
+            return jsonify({"error": "Удалённое сообщение нельзя изменить"}), 409
+        body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
+        if not 1 <= len(body) <= 4000:
+            return jsonify({"error": "Текст должен содержать от 1 до 4000 символов"}), 400
+        connection.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, utc_now(), message_id))
+        connection.commit()
+        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
+        return jsonify({"message": serialize_message(row, user_id)})
+
+    @app.delete("/api/messages/<int:message_id>")
+    @login_required
+    @csrf_required
+    def api_delete_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        current = connection.execute("SELECT chat_id, sender_id, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not current or int(current["sender_id"]) != user_id or not require_membership(connection, int(current["chat_id"]), user_id):
+            return jsonify({"error": "Сообщение не найдено"}), 404
+        if not current["deleted_at"]:
+            connection.execute("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?", (utc_now(), message_id))
+            connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+            connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?", (message_id,))
+            connection.commit()
+        return jsonify({"ok": True, "id": message_id})
+
+    @app.put("/api/messages/<int:message_id>/reactions")
+    @login_required
+    @csrf_required
+    def api_toggle_reaction(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        message = connection.execute("SELECT chat_id, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not message or message["deleted_at"] or not require_membership(connection, int(message["chat_id"]), user_id):
+            return jsonify({"error": "Сообщение не найдено"}), 404
+        emoji = str((request.get_json(silent=True) or {}).get("emoji", ""))
+        if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏"}:
+            return jsonify({"error": "Эта реакция недоступна"}), 400
+        existing = connection.execute(
+            "SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
+            (message_id, user_id, emoji),
+        ).fetchone()
+        if existing:
+            connection.execute("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user_id, emoji))
+        else:
+            connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, utc_now()))
+        connection.commit()
+        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
+        return jsonify({"message": serialize_message(row, user_id)})
+
+    @app.post("/api/messages/<int:message_id>/later")
+    @login_required
+    @csrf_required
+    def api_postpone_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        message = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (message_id,)).fetchone()
+        if not message or not require_membership(connection, int(message["chat_id"]), user_id):
+            return jsonify({"error": "Сообщение не найдено"}), 404
+        payload = request.get_json(silent=True) or {}
+        remind_at = normalize_reminder(payload.get("remind_at"))
+        if not remind_at:
+            return jsonify({"error": "Выберите корректное время напоминания"}), 400
+        note = str(payload.get("note", "")).strip()[:500]
+        existing = connection.execute(
+            "SELECT id FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' LIMIT 1",
+            (user_id, int(message["chat_id"])),
+        ).fetchone()
+        if existing:
+            connection.execute(
+                "UPDATE inbox_items SET message_id = ?, status = 'later', remind_at = ?, note = ? WHERE id = ?",
+                (message_id, remind_at, note, int(existing["id"])),
+            )
+            item_id, status_code = int(existing["id"]), 200
+        else:
+            cursor = connection.execute(
+                "INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, remind_at, note, created_at) VALUES (?, ?, ?, 'reply', 'later', ?, ?, ?)",
+                (user_id, int(message["chat_id"]), message_id, remind_at, note, utc_now()),
+            )
+            item_id, status_code = int(cursor.lastrowid), 201
+        connection.commit()
+        return jsonify({"ok": True, "id": item_id, "status": "later", "remind_at": remind_at}), status_code
+
+    @app.put("/api/chats/<int:chat_id>/draft")
+    @login_required
+    @csrf_required
+    def api_save_draft(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        payload = request.get_json(silent=True) or {}
+        body = str(payload.get("body", ""))[:4000]
+        reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
+        if reply_to_id:
+            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
+            if not reply or int(reply["chat_id"]) != chat_id:
+                return jsonify({"error": "Исходное сообщение не найдено"}), 400
+        if not body.strip() and not reply_to_id:
+            connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
+            connection.commit()
+            return jsonify({"ok": True, "deleted": True})
+        updated_at = utc_now()
+        connection.execute(
+            """
+            INSERT INTO drafts (user_id, chat_id, body, reply_to_id, updated_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, chat_id) DO UPDATE SET body = excluded.body,
+                reply_to_id = excluded.reply_to_id, updated_at = excluded.updated_at
+            """,
+            (user_id, chat_id, body, reply_to_id, updated_at),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "chat_id": chat_id, "updated_at": updated_at})
+
+    @app.delete("/api/chats/<int:chat_id>/draft")
+    @login_required
+    @csrf_required
+    def api_delete_draft(chat_id: int) -> Response:
+        connection = get_db()
+        connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (int(current_user_id()), chat_id))
+        connection.commit()
+        return jsonify({"ok": True})
+
+    def group_members_payload(connection: sqlite3.Connection, chat_id: int, user_id: int) -> tuple[dict[str, Any] | None, int]:
+        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        if not membership:
+            return None, 404
+        chat = connection.execute("SELECT id, title, kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        members = connection.execute(
+            """
+            SELECT users.id, users.username, users.display_name, users.avatar, chat_members.role, chat_members.joined_at
+            FROM chat_members JOIN users ON users.id = chat_members.user_id
+            WHERE chat_members.chat_id = ? ORDER BY chat_members.role = 'admin' DESC, users.display_name
+            """, (chat_id,),
+        ).fetchall()
+        return {"chat": dict(chat), "current_role": membership["role"], "members": [dict(member) for member in members]}, 200
+
+    @app.get("/api/chats/<int:chat_id>/members")
+    @login_required
+    def api_chat_members(chat_id: int) -> Response | tuple[Response, int]:
+        payload, status = group_members_payload(get_db(), chat_id, int(current_user_id()))
+        return (jsonify(payload), status) if payload else (jsonify({"error": "Диалог не найден"}), status)
+
+    @app.post("/api/chats/<int:chat_id>/members")
+    @login_required
+    @csrf_required
+    def api_add_chat_member(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        if not membership or membership["role"] != "admin" or not chat or chat["kind"] != "group":
+            return jsonify({"error": "Добавлять участников может администратор группы"}), 403
+        username = normalize_username(str((request.get_json(silent=True) or {}).get("username", "")))
+        member = connection.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+        if not member:
+            return jsonify({"error": "Пользователь не найден"}), 404
+        count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
+        if count >= 100:
+            return jsonify({"error": "В группе уже 100 участников"}), 409
+        connection.execute("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)", (chat_id, int(member["id"]), utc_now()))
+        connection.commit()
+        payload, _ = group_members_payload(connection, chat_id, user_id)
+        return jsonify(payload)
+
+    @app.patch("/api/chats/<int:chat_id>/members/<int:member_id>")
+    @login_required
+    @csrf_required
+    def api_update_chat_member(chat_id: int, member_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        actor = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        if not actor or actor["role"] != "admin":
+            return jsonify({"error": "Изменять роли может администратор группы"}), 403
+        role = str((request.get_json(silent=True) or {}).get("role", ""))
+        if role not in {"admin", "member"}:
+            return jsonify({"error": "Неизвестная роль"}), 400
+        if member_id == user_id and role != "admin":
+            admins = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin'", (chat_id,)).fetchone()["total"]
+            if admins <= 1:
+                return jsonify({"error": "Назначьте другого администратора перед понижением роли"}), 409
+        cursor = connection.execute("UPDATE chat_members SET role = ? WHERE chat_id = ? AND user_id = ?", (role, chat_id, member_id))
+        if not cursor.rowcount:
+            return jsonify({"error": "Участник не найден"}), 404
+        connection.commit()
+        payload, _ = group_members_payload(connection, chat_id, user_id)
+        return jsonify(payload)
+
+    @app.delete("/api/chats/<int:chat_id>/members/<int:member_id>")
+    @login_required
+    @csrf_required
+    def api_remove_chat_member(chat_id: int, member_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        actor = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        if not actor or not chat or chat["kind"] != "group":
+            return jsonify({"error": "Группа не найдена"}), 404
+        if member_id != user_id and actor["role"] != "admin":
+            return jsonify({"error": "Удалять участников может администратор группы"}), 403
+        target = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, member_id)).fetchone()
+        if not target:
+            return jsonify({"error": "Участник не найден"}), 404
+        if target["role"] == "admin":
+            admins = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin'", (chat_id,)).fetchone()["total"]
+            members = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
+            if admins <= 1 and members > 1:
+                return jsonify({"error": "Перед выходом назначьте другого администратора"}), 409
+        for table in ("drafts", "inbox_items", "chat_read_state"):
+            connection.execute(f"DELETE FROM {table} WHERE user_id = ? AND chat_id = ?", (member_id, chat_id))
+        connection.execute("DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, member_id))
+        connection.commit()
+        return jsonify({"ok": True, "left": member_id == user_id})
+
+    @app.post("/api/chats/<int:chat_id>/invites")
+    @login_required
+    @csrf_required
+    def api_create_invite(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        if not membership or membership["role"] != "admin" or not chat or chat["kind"] != "group":
+            return jsonify({"error": "Создать приглашение может администратор группы"}), 403
+        token = uuid.uuid4().hex
+        expires_at = (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="seconds")
+        connection.execute("INSERT INTO chat_invites (token, chat_id, created_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?)", (token, chat_id, user_id, expires_at, utc_now()))
+        connection.commit()
+        return jsonify({"token": token, "url": f"/#invite={token}", "expires_at": expires_at}), 201
+
+    @app.post("/api/invites/<token>/join")
+    @login_required
+    @csrf_required
+    def api_join_invite(token: str) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        invite = connection.execute("SELECT chat_id, expires_at FROM chat_invites WHERE token = ?", (token,)).fetchone()
+        if not invite or invite["expires_at"] < utc_now():
+            return jsonify({"error": "Приглашение недействительно или устарело"}), 404
+        count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (invite["chat_id"],)).fetchone()["total"]
+        if count >= 100:
+            return jsonify({"error": "В группе уже 100 участников"}), 409
+        connection.execute("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)", (int(invite["chat_id"]), user_id, utc_now()))
+        connection.commit()
+        chat = connection.execute("SELECT * FROM chats WHERE id = ?", (invite["chat_id"],)).fetchone()
+        return jsonify({"chat": chat_for_user(connection, chat, user_id)})
+
+    @app.get("/api/sessions")
+    @login_required
+    def api_sessions() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        touch_app_session(connection, user_id)
+        connection.commit()
+        current_id = request_device_id()
+        rows = connection.execute("SELECT id, label, public_key, created_at, last_seen, revoked_at FROM app_sessions WHERE user_id = ? ORDER BY last_seen DESC", (user_id,)).fetchall()
+        return jsonify({"sessions": [dict(row) | {"current": row["id"] == current_id} for row in rows]})
+
+    @app.delete("/api/sessions/<session_id>")
+    @login_required
+    @csrf_required
+    def api_revoke_session(session_id: str) -> Response | tuple[Response, int]:
+        connection = get_db()
+        cursor = connection.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (utc_now(), session_id, int(current_user_id())))
+        connection.commit()
+        return jsonify({"ok": True}) if cursor.rowcount else (jsonify({"error": "Сеанс не найден"}), 404)
+
+    @app.get("/api/export")
+    @login_required
+    def api_export() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        user = connection.execute("SELECT id, username, display_name, avatar, bio, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
+        chats = connection.execute("SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? ORDER BY chats.id", (user_id,)).fetchall()
+        messages = connection.execute(message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?)") + " ORDER BY m.id", (user_id,)).fetchall()
+        inbox = connection.execute("SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
+        drafts = connection.execute("SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at", (user_id,)).fetchall()
+        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts]})
+
+    @app.get("/api/chats/<int:chat_id>/summary")
+    @login_required
+    def api_chat_summary(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL") + " ORDER BY m.id DESC LIMIT 120", (chat_id,)).fetchall()[::-1]
+        def item(row: sqlite3.Row) -> dict[str, Any]:
+            return {"message_id": row["id"], "text": str(row["transcript"] or row["body"] or row["original_name"] or "")[:240], "sender": row["display_name"], "created_at": row["created_at"]}
+        decisions = [item(row) for row in rows if re.search(r"решил|договор|перенос|утверд|выбра|итог|будет", f"{row['body'] or ''} {row['transcript'] or ''}", re.I)][-4:]
+        actions = [item(row) for row in rows if re.search(r"\?|нужно|пожалуйста|пришл|проверь|ответ|подтверд|сдела", f"{row['body'] or ''} {row['transcript'] or ''}", re.I)][-4:]
+        files = [item(row) for row in rows if row["attachment_id"]][-4:]
+        unique_sources = {entry["message_id"] for entry in [*decisions, *actions, *files]}
+        return jsonify({"generated_at": utc_now(), "source_count": len(rows), "decisions": decisions, "actions": actions, "files": files, "other_count": max(0, len(rows) - len(unique_sources)), "method": "extractive"})
+
+    @app.post("/api/chats/<int:chat_id>/calls")
+    @login_required
+    @csrf_required
+    def api_create_call(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
+        if count != 2:
+            return jsonify({"error": "В beta звонки доступны в личных чатах"}), 409
+        mode = "video" if (request.get_json(silent=True) or {}).get("mode") == "video" else "audio"
+        call_id, now = str(uuid.uuid4()), utc_now()
+        connection.execute("UPDATE calls SET status = 'ended', ended_at = ? WHERE chat_id = ? AND status IN ('ringing', 'active')", (now, chat_id))
+        connection.execute("INSERT INTO calls (id, chat_id, initiator_id, mode, status, created_at) VALUES (?, ?, ?, ?, 'ringing', ?)", (call_id, chat_id, user_id, mode, now))
+        connection.commit()
+        return jsonify({"call": {"id": call_id, "chat_id": chat_id, "initiator_id": user_id, "mode": mode, "status": "ringing", "created_at": now}}), 201
+
+    def call_for_user(connection: sqlite3.Connection, call_id: str, user_id: int) -> sqlite3.Row | None:
+        return connection.execute(
+            """
+            SELECT calls.*, users.display_name AS initiator_name FROM calls
+            JOIN users ON users.id = calls.initiator_id
+            JOIN chat_members ON chat_members.chat_id = calls.chat_id AND chat_members.user_id = ?
+            WHERE calls.id = ?
+            """, (user_id, call_id),
+        ).fetchone()
+
+    @app.get("/api/calls/<call_id>")
+    @login_required
+    def api_call(call_id: str) -> Response | tuple[Response, int]:
+        call = call_for_user(get_db(), call_id, int(current_user_id()))
+        return jsonify({"call": dict(call)}) if call else (jsonify({"error": "Звонок не найден"}), 404)
+
+    @app.patch("/api/calls/<call_id>")
+    @login_required
+    @csrf_required
+    def api_update_call(call_id: str) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not call_for_user(connection, call_id, user_id):
+            return jsonify({"error": "Звонок не найден"}), 404
+        status = str((request.get_json(silent=True) or {}).get("status", ""))
+        if status not in {"active", "declined", "ended"}:
+            return jsonify({"error": "Неизвестный статус звонка"}), 400
+        connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ?", (status, utc_now() if status in {"declined", "ended"} else None, call_id))
+        connection.commit()
+        return jsonify({"ok": True, "status": status})
+
+    @app.route("/api/calls/<call_id>/signals", methods=["GET", "POST"])
+    @login_required
+    def api_call_signals(call_id: str) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not call_for_user(connection, call_id, user_id):
+            return jsonify({"error": "Звонок не найден"}), 404
+        if request.method == "GET":
+            after = max(0, request.args.get("after", default=0, type=int) or 0)
+            rows = connection.execute("SELECT id, sender_id, payload, created_at FROM call_signals WHERE call_id = ? AND id > ? AND sender_id != ? ORDER BY id LIMIT 100", (call_id, after, user_id)).fetchall()
+            return jsonify({"signals": [dict(row) | {"payload": json.loads(row["payload"])} for row in rows]})
+        expected, received = str(session.get("csrf_token", "")), request.headers.get("X-CSRF-Token", "")
+        if not expected or not hmac.compare_digest(expected, received):
+            return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
+        payload = request.get_json(silent=True) or {}
+        serialized = json.dumps(payload, ensure_ascii=False)
+        if len(serialized) > 24000:
+            return jsonify({"error": "Сигнал слишком большой"}), 413
+        cursor = connection.execute("INSERT INTO call_signals (call_id, sender_id, payload, created_at) VALUES (?, ?, ?, ?)", (call_id, user_id, serialized, utc_now()))
+        connection.commit()
+        return jsonify({"id": int(cursor.lastrowid)}), 201
+
     @app.get("/api/search")
     @login_required
     def api_search() -> Response:
         user_id, query, connection = int(current_user_id()), request.args.get("q", "").strip(), get_db()
         if len(query) < 2:
             return jsonify({"query": query, "results": []})
-        tokens = [token for token in query.replace("?", "").split() if len(token) > 2][:4]
-        needle = tokens[-1] if tokens else query
+        normalized = " ".join(re.findall(r"[\w]+", query.casefold(), re.UNICODE))
+        tokens = [token for token in normalized.split() if len(token) > 2][:8]
         rows = connection.execute(
-            message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND lower(m.body) LIKE lower(?)") + " ORDER BY m.created_at DESC, m.id DESC LIMIT 30",
-            (user_id, f"%{needle}%"),
+            message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND m.deleted_at IS NULL") + " ORDER BY m.created_at DESC, m.id DESC LIMIT 400",
+            (user_id,),
         ).fetchall()
-        results = []
+        ranked = []
         for row in rows:
+            haystack = f"{row['body'] or ''} {row['transcript'] or ''} {row['original_name'] or ''} {row['display_name'] or ''}".casefold()
+            score = 10 if normalized and normalized in haystack else 0
+            for token in tokens:
+                if token in haystack:
+                    score += 3
+                elif len(token) >= 5 and token[:4] in haystack:
+                    score += 1
+            if score:
+                ranked.append((score, row))
+        ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
+        results = []
+        for score, row in ranked[:30]:
             chat = connection.execute("SELECT * FROM chats WHERE id = ?", (row["chat_id"],)).fetchone()
-            results.append(serialize_message(row, user_id) | {"chat_title": chat_for_user(connection, chat, user_id)["title"]})
+            results.append(serialize_message(row, user_id) | {"score": score, "chat_title": chat_for_user(connection, chat, user_id)["title"]})
         return jsonify({"query": query, "results": results})
 
     @app.errorhandler(413)
