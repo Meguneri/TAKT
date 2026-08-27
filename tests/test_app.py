@@ -299,3 +299,6 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "width: 44px; height: 44px" in css
     assert '@media (max-width: 520px)' in css
     assert 'html[data-theme="dark"]' in css
+    assert 'html[data-theme="dark"] .app-shell { border-color: #34435c' in css
+    assert 'html[data-theme="dark"] .composer-row' in css
+    assert 'html[data-theme="dark"] .privacy-card' in css

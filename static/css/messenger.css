@@ -277,13 +277,30 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 
 html[data-theme="dark"] { color-scheme: dark; --bg: #0d1525; --surface: rgba(20,30,48,.95); --surface-solid: #182338; --soft: #202c41; --soft-blue: #22345e; --line: #2b3850; --line-strong: #39475f; --text: #edf2ff; --muted: #9eabc1; --faint: #738198; --blue: #6e8ff5; --blue-dark: #9db2ff; --navy: #e3eaff; --shadow: 0 25px 80px rgba(0,0,0,.36); }
 html[data-theme="dark"] body { background: radial-gradient(circle at 80% 7%, #1c2940 0, transparent 25%), #0c1422; }
+html[data-theme="dark"] .app-shell { border-color: #34435c; background: #141e30; }
 html[data-theme="dark"] .nav-rail { background: linear-gradient(180deg, #111a2a, #0b1220); }
 html[data-theme="dark"] .attention-summary, html[data-theme="dark"] .focus-card, html[data-theme="dark"] .search-answer { background: linear-gradient(145deg, #1c2b49, #18243a); border-color: #30415f; }
 html[data-theme="dark"] .chat-panel, html[data-theme="dark"] .message-area { background: #111b2c; }
 html[data-theme="dark"] .chat-header, html[data-theme="dark"] .composer, html[data-theme="dark"] .list-panel { background: rgba(20,30,48,.96); }
+html[data-theme="dark"] .composer-row { border-color: #34445e; background: #111b2c; }
+html[data-theme="dark"] .composer textarea::placeholder { color: #738198; }
 html[data-theme="dark"] .detail-panel { background: #131e30; }
 html[data-theme="dark"] .inbox-card.is-active, html[data-theme="dark"] .inbox-card:hover, html[data-theme="dark"] .message-bubble, html[data-theme="dark"] .chat-summary, html[data-theme="dark"] .view-card:hover, html[data-theme="dark"] .view-card.is-active, html[data-theme="dark"] .space-card { background: #182338; }
+html[data-theme="dark"] .inbox-card.is-active, html[data-theme="dark"] .view-card.is-active { border-color: #3b5073; }
 html[data-theme="dark"] .outgoing .message-bubble { color: #eef2ff; border-color: #34518b; background: #263b68; }
+html[data-theme="dark"] .privacy-card, html[data-theme="dark"] .context-card { border-color: #2f3e57; background: rgba(24,35,56,.9); }
+html[data-theme="dark"] .dialog-shell, html[data-theme="dark"] .auth-shell { border-color: #3a4962; }
+html[data-theme="dark"] .later-options button > span { background: #182338; }
+html[data-theme="dark"] .online-dot { border-color: #111a2a; }
+html[data-theme="dark"] .filter-chip.is-active { color: #b8c8ff; border-color: #3b5073; background: #22345e; }
+html[data-theme="dark"] .quick-actions .primary-mini { color: #b8c8ff; background: #263a5c; }
+html[data-theme="dark"] .summary-section { border-color: var(--line); }
+html[data-theme="dark"] .card-main > p, html[data-theme="dark"] .context-line,
+html[data-theme="dark"] .focus-card p, html[data-theme="dark"] .focus-time,
+html[data-theme="dark"] .summary-label, html[data-theme="dark"] .summary-section p,
+html[data-theme="dark"] .search-answer p, html[data-theme="dark"] .transcript p,
+html[data-theme="dark"] .private-note, html[data-theme="dark"] .form-field > span { color: var(--muted); }
+html[data-theme="dark"] .completed-mark, html[data-theme="dark"] .caught-up div { color: #7ed6c5; background: #183b39; }
 html[data-theme="dark"] .avatar-blue { color: #b8c8ff; background: #273b69; }
 html[data-theme="dark"] .avatar-lilac { color: #d1c4ff; background: #40345f; }
 html[data-theme="dark"] .avatar-peach { color: #ffd0b0; background: #52382d; }
