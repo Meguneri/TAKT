@@ -29,8 +29,10 @@
   const newChatForm = app.querySelector('[data-new-chat-form]');
   const peopleInput = app.querySelector('[data-people-input]');
   const peopleResults = app.querySelector('[data-people-results]');
+  const demoAuth = app.querySelector('[data-demo-auth]');
 
   let currentView = 'inbox';
+  let currentInboxFilter = 'all';
   let activeChatId = null;
   let pendingInboxId = null;
   let serverState = null;
@@ -103,6 +105,37 @@
     return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
   };
 
+  const formatReminder = (value) => {
+    if (!value) return '';
+    if (value.startsWith('next-session:')) return 'при следующем открытии Такта';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('ru', {
+      day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+    }).format(date);
+  };
+
+  const reminderFromOption = (option) => {
+    const now = new Date();
+    const label = option.querySelector('strong')?.textContent || 'позже';
+    if (option.dataset.laterNextSession === 'true') {
+      return { label, remindAt: `next-session:${now.toISOString()}` };
+    }
+    const target = new Date(now);
+    if (option.dataset.laterMinutes) {
+      target.setMinutes(target.getMinutes() + Number(option.dataset.laterMinutes));
+    } else if (option.dataset.laterTime === 'evening') {
+      target.setHours(19, 0, 0, 0);
+      if (target <= now) target.setDate(target.getDate() + 1);
+    } else if (option.dataset.laterTime === 'tomorrow') {
+      target.setDate(target.getDate() + 1);
+      target.setHours(9, 0, 0, 0);
+    } else {
+      return null;
+    }
+    return { label, remindAt: target.toISOString() };
+  };
+
   const showAuth = () => {
     app.classList.add('is-locked');
     if (!authDialog.open) authDialog.showModal();
@@ -125,6 +158,7 @@
 
   const establishFrontendSession = async () => {
     const sessionData = await requestJson('/api/session');
+    if (demoAuth) demoAuth.hidden = !sessionData.demo_available;
     if (!sessionData.authenticated) {
       csrfToken = '';
       showAuth();
@@ -136,7 +170,12 @@
   };
 
   const renderInbox = () => {
-    const items = serverState?.inbox || [];
+    const allItems = serverState?.inbox || [];
+    const activeItems = allItems.filter((item) => item.status === 'active');
+    const laterItems = allItems.filter((item) => item.status === 'later');
+    const items = currentInboxFilter === 'later'
+      ? laterItems
+      : activeItems.filter((item) => currentInboxFilter === 'all' || item.kind === currentInboxFilter);
     list.replaceChildren();
     const selectedChatId = activeChatId || items[0]?.chat_id;
     items.forEach((item) => {
@@ -145,30 +184,53 @@
       card.dataset.chatId = item.chat_id;
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
+      card.dataset.status = item.status;
       const avatar = make('div', `avatar avatar-${item.accent || 'blue'}`, item.avatar);
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
       heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
       main.append(heading, make('p', '', item.body || 'Новое событие'));
       const actions = make('div', 'quick-actions');
-      const reply = make('button', 'primary-mini', 'Ответить');
-      reply.type = 'button'; reply.dataset.action = 'reply';
-      const later = make('button', '', 'Позже');
-      later.type = 'button'; later.dataset.action = 'later';
       const done = make('button', '', 'Готово');
       done.type = 'button'; done.dataset.action = 'done';
-      actions.append(reply, later, done);
+      if (item.status === 'later') {
+        const reminder = make('div', 'context-line');
+        reminder.append(make('span', '', `Напомним ${formatReminder(item.remind_at)}`));
+        if (item.note) reminder.append(make('span', '', 'Есть личная заметка'));
+        main.append(reminder);
+        const restore = make('button', 'primary-mini', 'Вернуть сейчас');
+        restore.type = 'button'; restore.dataset.action = 'restore';
+        actions.append(restore, done);
+      } else {
+        const reply = make('button', 'primary-mini', 'Ответить');
+        reply.type = 'button'; reply.dataset.action = 'reply';
+        const later = make('button', '', 'Позже');
+        later.type = 'button'; later.dataset.action = 'later';
+        actions.append(reply, later, done);
+      }
       main.append(actions);
       card.append(avatar, main);
       list.append(card);
     });
-    attention.hidden = items.length === 0;
-    filterRow.hidden = items.length === 0;
-    caughtUp.hidden = items.length !== 0;
+    if (!items.length && !(currentInboxFilter === 'all' && activeItems.length === 0)) {
+      const empty = make('div', 'empty-state');
+      empty.append(make('strong', '', 'Здесь пока пусто'), make('p', '', currentInboxFilter === 'later' ? 'Отложенные сообщения появятся в этом разделе.' : 'Для этого фильтра нет сообщений.'));
+      list.append(empty);
+    }
+    attention.hidden = activeItems.length === 0;
+    filterRow.hidden = allItems.length === 0;
+    caughtUp.hidden = !(currentInboxFilter === 'all' && activeItems.length === 0);
     const count = attention.querySelector('.summary-ring strong');
-    if (count) count.textContent = String(items.length);
+    if (count) count.textContent = String(activeItems.length);
     const badge = app.querySelector('[data-view="inbox"] b');
-    if (badge) { badge.textContent = String(items.length); badge.hidden = items.length === 0; }
+    if (badge) { badge.textContent = String(activeItems.length); badge.hidden = activeItems.length === 0; }
+    const filterCounts = { all: activeItems.length, reply: activeItems.filter((item) => item.kind === 'reply').length, later: laterItems.length };
+    app.querySelectorAll('[data-filter]').forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.filter === currentInboxFilter);
+      button.setAttribute('aria-selected', String(button.dataset.filter === currentInboxFilter));
+      const filterCount = button.querySelector('[data-filter-count]');
+      if (filterCount) filterCount.textContent = String(filterCounts[button.dataset.filter] || 0);
+    });
   };
 
   const renderChats = () => {
@@ -247,7 +309,12 @@
       if (!message.attachment || (message.body && message.attachment.kind !== 'voice')) bubble.append(make('p', '', message.body));
       const meta = make('div', 'message-meta');
       meta.append(make('time', '', formatTime(message.created_at)));
-      if (message.mine) meta.append(make('span', '', '✓✓'));
+      if (message.mine) {
+        const saved = make('span', '', '✓');
+        saved.setAttribute('aria-label', 'Сохранено на сервере');
+        saved.title = 'Сохранено на сервере';
+        meta.append(saved);
+      }
       bubble.append(meta); row.append(bubble); messageArea.append(row);
     });
     if (!payload.messages.length) {
@@ -281,9 +348,9 @@
 
   const loadState = async (renderCurrent = true) => {
     serverState = await requestJson('/api/state');
-    const currentIds = new Set(serverState.inbox.map((item) => item.id));
+    const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => item.id));
     if (lastKnownInboxIds.size && document.hidden) {
-      const incoming = serverState.inbox.find((item) => !lastKnownInboxIds.has(item.id));
+      const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(item.id));
       if (incoming && Notification.permission === 'granted') new Notification(`Такт · ${incoming.title}`, { body: incoming.body || 'Новое сообщение' });
     }
     lastKnownInboxIds = currentIds;
@@ -363,6 +430,8 @@
     const card = target.closest('.inbox-card');
     pendingInboxId = Number(card?.dataset.inboxId || serverState?.inbox.find((item) => item.chat_id === activeChatId)?.id);
     if (!pendingInboxId) { showToast('Для этого сообщения напоминание уже не нужно'); return; }
+    const item = serverState?.inbox.find((candidate) => candidate.id === pendingInboxId);
+    app.querySelector('[data-later-note]').value = item?.note || '';
     laterDialog.showModal();
   };
 
@@ -431,12 +500,9 @@
     if (pollBusy || !serverState || document.hidden) return;
     pollBusy = true;
     try {
-      await loadState(true);
-      if (activeChatId) {
-        const payload = await requestJson(`/api/chats/${activeChatId}/messages`);
-        const newest = payload.messages.at(-1)?.id || 0;
-        if (newest !== lastMessageId) renderMessages(payload, true);
-      }
+      const state = await loadState(true);
+      const activeChat = state.chats.find((chat) => chat.id === activeChatId);
+      if ((activeChat?.last_message_id || 0) !== lastMessageId) await openChat(activeChatId, true);
     } catch { /* the next cycle retries */ }
     finally { pollBusy = false; }
   };
@@ -471,9 +537,14 @@
     }
     if (action === 'cancel-reply') replying.hidden = true;
     if (action === 'later') openLater(target);
+    if (action === 'restore') {
+      const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
+      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast('Сообщение возвращено во входящие')).catch((error) => showToast(error.message));
+    }
     if (action === 'done') void markDone(target);
     if (action === 'clear-all') {
-      void Promise.all([...list.querySelectorAll('.inbox-card')].map((card) => updateInbox(Number(card.dataset.inboxId), 'done')))
+      const activeIds = (serverState?.inbox || []).filter((item) => item.status === 'active').map((item) => item.id);
+      void Promise.all(activeIds.map((id) => updateInbox(id, 'done')))
         .then(() => loadState(true)).then(() => showToast('Все важные сообщения разобраны')).catch((error) => showToast(error.message));
     }
     if (action === 'attach') attachmentPopover.hidden = !attachmentPopover.hidden;
@@ -489,8 +560,8 @@
     if (viewButton) { switchView(viewButton.dataset.view); app.classList.remove('detail-open'); }
     const filter = event.target.closest('[data-filter]');
     if (filter) {
-      app.querySelectorAll('[data-filter]').forEach((item) => item.classList.toggle('is-active', item === filter));
-      list.querySelectorAll('.inbox-card').forEach((card) => { card.hidden = filter.dataset.filter !== 'all' && card.dataset.kind !== filter.dataset.filter; });
+      currentInboxFilter = filter.dataset.filter;
+      renderInbox();
     }
     const chatCard = event.target.closest('[data-chat-id]');
     if (chatCard && !event.target.closest('[data-action]')) {
@@ -503,12 +574,14 @@
     if (authTab) setAuthMode(authTab.dataset.authMode);
     const hint = event.target.closest('[data-search-query]');
     if (hint) { globalSearch.value = hint.dataset.searchQuery; void renderSearch(globalSearch.value); }
-    const laterOption = event.target.closest('[data-later-value]');
+    const laterOption = event.target.closest('[data-later-option]');
     if (laterOption) {
       const note = app.querySelector('[data-later-note]').value.trim();
+      const reminder = reminderFromOption(laterOption);
+      if (!reminder) { showToast('Не удалось определить время напоминания'); return; }
       laterDialog.close();
-      void updateInbox(pendingInboxId, 'later', note, laterOption.dataset.laterValue)
-        .then(() => loadState(true)).then(() => showToast(`Вернём во входящие: ${laterOption.dataset.laterValue}`)).catch((error) => showToast(error.message));
+      void updateInbox(pendingInboxId, 'later', note, reminder.remindAt)
+        .then(() => loadState(true)).then(() => showToast(`Вернём во входящие: ${reminder.label}`)).catch((error) => showToast(error.message));
     }
     const attachment = event.target.closest('[data-attachment]');
     if (attachment) {
@@ -517,6 +590,13 @@
     }
     const person = event.target.closest('[data-person-username]');
     if (person) addPerson(person.dataset.personUsername);
+  });
+
+  app.addEventListener('keydown', (event) => {
+    const card = event.target.closest?.('[data-chat-id]');
+    if (!card || event.target.closest('[data-action]') || !['Enter', ' '].includes(event.key)) return;
+    event.preventDefault();
+    void openChat(Number(card.dataset.chatId));
   });
 
   authForm.addEventListener('submit', async (event) => {

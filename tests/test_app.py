@@ -1,5 +1,8 @@
 import io
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from app import create_app
 
@@ -7,13 +10,15 @@ from app import create_app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def make_test_app(tmp_path: Path, database_name: str = "takt-test.sqlite3"):
-    return create_app({
+def make_test_app(tmp_path: Path, database_name: str = "takt-test.sqlite3", **overrides):
+    config = {
         "TESTING": True,
         "DATABASE": str(tmp_path / database_name),
         "UPLOAD_FOLDER": str(tmp_path / "uploads"),
         "SECRET_KEY": "test-secret",
-    })
+    }
+    config.update(overrides)
+    return create_app(config)
 
 
 def demo_login(client) -> str:
@@ -118,16 +123,100 @@ def test_messages_persist_and_csrf_is_required(tmp_path):
     assert messages[-1]["body"] == "Сообщение переживёт перезапуск"
     assert messages[-1]["mine"] is True
 
+    wrong_chat_reply = second_client.post(
+        "/api/chats/1/messages",
+        headers=auth_headers(demo_login(second_client)),
+        json={"body": "Некорректная ссылка", "reply_to_id": 4},
+    )
+    assert wrong_chat_reply.status_code == 400
+
 
 def test_inbox_status_is_private_to_current_user(tmp_path):
-    client = make_test_app(tmp_path).test_client()
+    app = make_test_app(tmp_path)
+    client = app.test_client()
     token = demo_login(client)
+    remind_at = (datetime.now(UTC) + timedelta(minutes=30)).isoformat()
     updated = client.patch(
         "/api/inbox/1", headers=auth_headers(token),
-        json={"status": "later", "note": "Проверить расходы", "remind_at": "Сегодня вечером"},
+        json={"status": "later", "note": "Проверить расходы", "remind_at": remind_at},
     )
     assert updated.status_code == 200
-    assert all(item["id"] != 1 for item in client.get("/api/state").get_json()["inbox"])
+    postponed = next(item for item in client.get("/api/state").get_json()["inbox"] if item["id"] == 1)
+    assert postponed["status"] == "later"
+    assert postponed["note"] == "Проверить расходы"
+
+    anton = app.test_client()
+    anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"})
+    assert all(item["id"] != 1 for item in anton.get("/api/state").get_json()["inbox"])
+
+
+def test_due_and_next_session_reminders_return_to_active_inbox(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    due = client.patch(
+        "/api/inbox/2", headers=auth_headers(token),
+        json={"status": "later", "remind_at": past},
+    )
+    assert due.status_code == 200
+    due_item = next(item for item in client.get("/api/state").get_json()["inbox"] if item["id"] == 2)
+    assert due_item["status"] == "active"
+    assert due_item["remind_at"] is None
+
+    next_session = client.patch(
+        "/api/inbox/3", headers=auth_headers(token),
+        json={"status": "later", "remind_at": f"next-session:{datetime.now(UTC).isoformat()}"},
+    )
+    assert next_session.status_code == 200
+    waiting = next(item for item in client.get("/api/state").get_json()["inbox"] if item["id"] == 3)
+    assert waiting["status"] == "later"
+
+    assert client.get("/api/session").status_code == 200
+    returned = next(item for item in client.get("/api/state").get_json()["inbox"] if item["id"] == 3)
+    assert returned["status"] == "active"
+
+
+def test_invalid_reminder_and_unsafe_production_defaults_are_rejected(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    invalid = client.patch(
+        "/api/inbox/1", headers=auth_headers(token),
+        json={"status": "later", "remind_at": "Сегодня вечером"},
+    )
+    assert invalid.status_code == 400
+
+    with pytest.raises(RuntimeError, match="TAKT_SECRET_KEY"):
+        create_app({
+            "TESTING": True,
+            "PRODUCTION_MODE": True,
+            "SECRET_KEY": "takt-local-development-secret-change-me",
+            "DATABASE": str(tmp_path / "unsafe.sqlite3"),
+            "UPLOAD_FOLDER": str(tmp_path / "unsafe-uploads"),
+        })
+
+    with pytest.raises(RuntimeError, match="TAKT_SECRET_KEY"):
+        create_app({
+            "TESTING": True,
+            "BIND_HOST": "0.0.0.0",
+            "SECRET_KEY": "takt-local-development-secret-change-me",
+            "DATABASE": str(tmp_path / "lan-unsafe.sqlite3"),
+            "UPLOAD_FOLDER": str(tmp_path / "lan-unsafe-uploads"),
+        })
+
+    production = make_test_app(
+        tmp_path, "production.sqlite3", PRODUCTION_MODE=True,
+        DEMO_MODE=False, SESSION_COOKIE_SECURE=True,
+    )
+    production_client = production.test_client()
+    assert production_client.post("/api/auth/demo").status_code == 404
+    assert production_client.get("/api/session").get_json()["demo_available"] is False
+    assert production.config["SESSION_COOKIE_SECURE"] is True
+    registered = production_client.post("/api/auth/register", json={
+        "display_name": "Новый пользователь", "username": "new_user", "password": "strong-pass",
+    })
+    assert registered.status_code == 201
+    assert "Secure" in registered.headers["Set-Cookie"]
 
 
 def test_file_upload_is_stored_and_access_controlled(tmp_path):
@@ -161,6 +250,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "/attachments`" in script
     assert "window.setInterval" in script
     assert "item.chat_id === selectedChatId" in script
+    assert "last_message_id" in script
+    assert "next-session:" in script
+    assert "✓✓" not in script
+    worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
+    assert "reactivateDueInbox" in worker
+    assert "last_message_id" in worker
     assert '.ui-icon' in css
     assert "font-size: 15px" in css
     assert "height: 100dvh" in css

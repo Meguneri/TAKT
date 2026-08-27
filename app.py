@@ -99,11 +99,33 @@ ALLOWED_UPLOAD_TYPES = {
     "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp",
     "text/plain", "video/mp4", "video/webm",
 }
+DEFAULT_SECRET_KEY = "takt-local-development-secret-change-me"
+NEXT_SESSION_REMINDER_PREFIX = "next-session:"
 F = TypeVar("F", bound=Callable[..., Any])
 
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def env_flag(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def normalize_reminder(value: object) -> str | None:
+    raw = str(value or "").strip()
+    if raw.startswith(NEXT_SESSION_REMINDER_PREFIX):
+        return raw[:100]
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def avatar_for(name: str) -> str:
@@ -163,7 +185,8 @@ def init_database(app: Flask) -> None:
     connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript(SCHEMA)
     migrate_database(connection)
-    seed_database(connection)
+    if app.config["DEMO_MODE"]:
+        seed_database(connection)
     connection.execute("PRAGMA optimize")
     connection.commit()
     connection.close()
@@ -237,6 +260,29 @@ def establish_session(user_id: int) -> str:
     session["csrf_token"] = secrets.token_urlsafe(32)
     session.permanent = True
     return str(session["csrf_token"])
+
+
+def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
+    cursor = connection.execute(
+        """
+        UPDATE inbox_items SET status = 'active', remind_at = NULL
+        WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
+          AND remind_at NOT LIKE ? AND remind_at <= ?
+        """,
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", utc_now()),
+    )
+    return cursor.rowcount
+
+
+def reactivate_next_session_inbox(connection: sqlite3.Connection, user_id: int) -> int:
+    cursor = connection.execute(
+        """
+        UPDATE inbox_items SET status = 'active', remind_at = NULL
+        WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
+        """,
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%"),
+    )
+    return cursor.rowcount
 
 
 def login_required(view: F) -> F:
@@ -318,20 +364,35 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
 
 
 def create_app(test_config: dict[str, object] | None = None) -> Flask:
+    production_mode = env_flag("TAKT_PRODUCTION")
+    bind_host = os.getenv("TAKT_HOST", "127.0.0.1")
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
         TESTING=False,
         DATABASE=os.getenv("TAKT_DATABASE", str(Path(app.instance_path) / "takt.sqlite3")),
         UPLOAD_FOLDER=os.getenv("TAKT_UPLOAD_FOLDER", str(Path(app.instance_path) / "uploads")),
-        SECRET_KEY=os.getenv("TAKT_SECRET_KEY", "takt-local-development-secret-change-me"),
+        SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
+        DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=env_flag("TAKT_COOKIE_SECURE", production_mode),
         PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
+        PRODUCTION_MODE=production_mode,
+        BIND_HOST=bind_host,
     )
     if test_config:
         app.config.update(test_config)
+    exposed_host = str(app.config["BIND_HOST"]).strip().lower() not in {"127.0.0.1", "localhost", "::1"}
+    if (app.config["PRODUCTION_MODE"] or exposed_host) and app.config["SECRET_KEY"] == DEFAULT_SECRET_KEY:
+        raise RuntimeError("TAKT_SECRET_KEY must be set for production or a non-loopback TAKT_HOST")
     app.teardown_appcontext(close_db)
     init_database(app)
+
+    @app.after_request
+    def secure_response(response: Response) -> Response:
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     @app.get("/")
     @app.get("/messenger")
@@ -352,15 +413,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_session() -> Response:
         user_id = current_user_id()
         if user_id is None:
-            return jsonify({"authenticated": False, "hosted_auth": False})
+            return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
         connection = get_db()
         user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
         if not user:
             session.clear()
-            return jsonify({"authenticated": False, "hosted_auth": False})
+            return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
+        reactivate_next_session_inbox(connection, user_id)
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
         connection.commit()
-        return jsonify({"authenticated": True, "hosted_auth": False, "csrf_token": session.get("csrf_token"), "user": serialize_user(user)})
+        return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user)})
 
     @app.post("/api/auth/register")
     def api_register() -> Response | tuple[Response, int]:
@@ -391,11 +453,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user = get_db().execute("SELECT id, password_hash FROM users WHERE username = ?", (username,)).fetchone()
         if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password):
             return jsonify({"error": "Неверный логин или пароль"}), 401
+        reactivate_next_session_inbox(get_db(), int(user["id"]))
+        get_db().commit()
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
 
     @app.post("/api/auth/demo")
-    def api_demo() -> Response:
-        user = get_db().execute("SELECT id FROM users WHERE username = 'alexey'").fetchone()
+    def api_demo() -> Response | tuple[Response, int]:
+        if not app.config["DEMO_MODE"]:
+            return jsonify({"error": "Демонстрационный вход отключён"}), 404
+        connection = get_db()
+        user = connection.execute("SELECT id FROM users WHERE username = 'alexey'").fetchone()
+        if not user:
+            return jsonify({"error": "Демонстрационный аккаунт недоступен"}), 404
+        reactivate_next_session_inbox(connection, int(user["id"]))
+        connection.commit()
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
 
     @app.post("/api/auth/logout")
@@ -409,11 +480,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
+        if reactivate_due_inbox(connection, user_id):
+            connection.commit()
         user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
-                   m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
+                   m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -425,7 +498,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             SELECT i.id, i.chat_id, i.kind, i.status, i.remind_at, i.note,
                    c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at
             FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
-            WHERE i.user_id = ? AND i.status = 'active' ORDER BY i.created_at DESC, i.id DESC
+            WHERE i.user_id = ? AND i.status IN ('active', 'later')
+            ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
             """, (user_id,),
         ).fetchall()
         serialized_inbox = []
@@ -523,6 +597,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if len(body) > 4000:
             return jsonify({"error": "Сообщение длиннее 4000 символов"}), 400
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
+        if reply_to_id is not None:
+            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
+            if not reply or int(reply["chat_id"]) != chat_id:
+                return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
         cursor = connection.execute(
             "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
             (chat_id, user_id, body, reply_to_id, created_at),
@@ -584,17 +662,21 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_update_inbox(item_id: int) -> Response | tuple[Response, int]:
         user_id, payload = int(current_user_id()), request.get_json(silent=True) or {}
-        if payload.get("status") not in {"active", "later", "done"}:
+        status = payload.get("status")
+        if status not in {"active", "later", "done"}:
             return jsonify({"error": "Неизвестный статус"}), 400
+        remind_at = normalize_reminder(payload.get("remind_at")) if status == "later" else None
+        if status == "later" and remind_at is None:
+            return jsonify({"error": "Выберите корректное время напоминания"}), 400
         connection = get_db()
         cursor = connection.execute(
             "UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?",
-            (payload["status"], str(payload.get("note", "")).strip()[:500], str(payload.get("remind_at", "")).strip()[:100] or None, item_id, user_id),
+            (status, str(payload.get("note", "")).strip()[:500], remind_at, item_id, user_id),
         )
         connection.commit()
         if not cursor.rowcount:
             return jsonify({"error": "Элемент входящих не найден"}), 404
-        return jsonify({"ok": True, "id": item_id, "status": payload["status"]})
+        return jsonify({"ok": True, "id": item_id, "status": status, "remind_at": remind_at})
 
     @app.get("/api/search")
     @login_required
@@ -625,4 +707,4 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    app.run(host=os.getenv("TAKT_HOST", "127.0.0.1"), port=int(os.getenv("PORT", "6768")), debug=False)
+    app.run(host=str(app.config["BIND_HOST"]), port=int(os.getenv("PORT", "6768")), debug=False)

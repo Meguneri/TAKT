@@ -32,6 +32,14 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || 'Т';
 const normalizeUsername = (value) => String(value || '').trim().toLowerCase().replace(/^@/, '');
 const validUsername = (value) => /^[\p{L}\p{N}_]{3,32}$/u.test(value);
+const NEXT_SESSION_REMINDER_PREFIX = 'next-session:';
+
+const normalizeReminder = (value) => {
+  const raw = String(value || '').trim();
+  if (raw.startsWith(NEXT_SESSION_REMINDER_PREFIX)) return raw.slice(0, 100);
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
 
 async function ensureDatabase(db) {
   await db.batch(schema.map((statement) => db.prepare(statement)));
@@ -125,10 +133,26 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   `).bind(chatId, messageId, createdAt, chatId, senderId).run();
 }
 
+async function reactivateDueInbox(db, userId) {
+  return db.prepare(`
+    UPDATE inbox_items SET status = 'active', remind_at = NULL
+    WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
+      AND remind_at NOT LIKE ? AND remind_at <= ?
+  `).bind(userId, `${NEXT_SESSION_REMINDER_PREFIX}%`, new Date().toISOString()).run();
+}
+
+async function reactivateNextSessionInbox(db, userId) {
+  return db.prepare(`
+    UPDATE inbox_items SET status = 'active', remind_at = NULL
+    WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
+  `).bind(userId, `${NEXT_SESSION_REMINDER_PREFIX}%`).run();
+}
+
 async function state(db, user) {
+  await reactivateDueInbox(db, user.id);
   const chats = await db.prepare(`
     SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
-           m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
+           m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
            COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
     FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
     LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -138,7 +162,8 @@ async function state(db, user) {
     SELECT i.id, i.chat_id, i.kind, i.status, i.remind_at, i.note,
            c.title, c.avatar, c.accent, m.body, m.created_at
     FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
-    WHERE i.user_id = ? AND i.status = 'active' ORDER BY i.created_at DESC, i.id DESC
+    WHERE i.user_id = ? AND i.status IN ('active', 'later')
+    ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
   `).bind(user.id).all();
   const chatItems = await Promise.all(chats.results.map((row) => chatForUser(db, row, user.id)));
   const inboxItems = await Promise.all(inbox.results.map(async (row) => {
@@ -162,9 +187,14 @@ async function sendMessage(request, db, chatId, user) {
   const body = String(payload.body || '').trim();
   if (!body) return json({ error: 'Сообщение не может быть пустым' }, 400);
   if (body.length > 4000) return json({ error: 'Сообщение длиннее 4000 символов' }, 400);
+  const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
+  if (replyToId !== null) {
+    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ?').bind(replyToId).first();
+    if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
+  }
   const createdAt = new Date().toISOString();
   const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
-    .bind(chatId, user.id, body, Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null, createdAt).run();
+    .bind(chatId, user.id, body, replyToId, createdAt).run();
   await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
   const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
   return json({ message: messageJson(row, user.id) }, 201);
@@ -260,10 +290,12 @@ async function getAttachment(env, attachmentId, user) {
 async function updateInbox(request, db, itemId, user) {
   const payload = await request.json().catch(() => ({}));
   if (!['active', 'later', 'done'].includes(payload.status)) return json({ error: 'Неизвестный статус' }, 400);
+  const remindAt = payload.status === 'later' ? normalizeReminder(payload.remind_at) : null;
+  if (payload.status === 'later' && !remindAt) return json({ error: 'Выберите корректное время напоминания' }, 400);
   const result = await db.prepare('UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?')
-    .bind(payload.status, String(payload.note || '').trim().slice(0, 500), String(payload.remind_at || '').trim().slice(0, 100) || null, itemId, user.id).run();
+    .bind(payload.status, String(payload.note || '').trim().slice(0, 500), remindAt, itemId, user.id).run();
   if (!result.meta.changes) return json({ error: 'Элемент входящих не найден' }, 404);
-  return json({ ok: true, id: itemId, status: payload.status });
+  return json({ ok: true, id: itemId, status: payload.status, remind_at: remindAt });
 }
 
 async function search(db, query, user) {
@@ -289,7 +321,8 @@ export default {
       await ensureDatabase(env.DB);
       if (request.method === 'GET' && url.pathname === '/api/session') {
         const user = await currentUser(request, env.DB);
-        return user ? json({ authenticated: true, hosted_auth: true, csrf_token: '', user }) : json({ authenticated: false, hosted_auth: true });
+        if (user) await reactivateNextSessionInbox(env.DB, user.id);
+        return user ? json({ authenticated: true, hosted_auth: true, demo_available: false, csrf_token: '', user }) : json({ authenticated: false, hosted_auth: true, demo_available: false });
       }
       if (url.pathname.startsWith('/api/auth/')) return json({ error: 'На опубликованном сайте вход выполняется через аккаунт площадки' }, 400);
       const userOrResponse = await requireUser(request, env.DB);

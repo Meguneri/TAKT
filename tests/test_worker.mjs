@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import worker from '../dist/server/index.js';
+
+
+test('built Sites worker serves the app with security headers', async () => {
+  const response = await worker.fetch(new Request('https://takt.test/'), {});
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(html, /Такт — всё важное остаётся/);
+  assert.doesNotMatch(html, /\{\{\s*url_for/);
+  assert.match(html, /data-later-minutes="30"/);
+  assert.doesNotMatch(html, /✓✓/);
+});
+
+
+test('built Sites worker fails closed without configured storage', async () => {
+  const response = await worker.fetch(new Request('https://takt.test/api/state'), {});
+  const payload = await response.json();
+
+  assert.equal(response.status, 503);
+  assert.equal(payload.error, 'Хранилище не подключено');
+});
+
+
+test('built Sites worker returns 404 for unknown browser routes', async () => {
+  const response = await worker.fetch(new Request('https://takt.test/unknown'), {});
+  assert.equal(response.status, 404);
+});
