@@ -632,7 +632,7 @@
     if (action === 'later') openLater(target);
     if (action === 'restore') {
       const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
-      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast('Сообщение возвращено во входящие')).catch((error) => showToast(error.message));
+      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast('Сообщение возвращено в важное')).catch((error) => showToast(error.message));
     }
     if (action === 'done') void markDone(target);
     if (action === 'clear-all') {
@@ -684,7 +684,7 @@
       if (!reminder) { showToast('Не удалось определить время напоминания'); return; }
       laterDialog.close();
       void updateInbox(pendingInboxId, 'later', note, reminder.remindAt)
-        .then(() => loadState(true)).then(() => showToast(`Вернём во входящие: ${reminder.label}`)).catch((error) => showToast(error.message));
+        .then(() => loadState(true)).then(() => showToast(`Вернём в важное: ${reminder.label}`)).catch((error) => showToast(error.message));
     }
     const attachment = event.target.closest('[data-attachment]');
     if (attachment) {
