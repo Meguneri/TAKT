@@ -395,6 +395,9 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "read_at": row["read_at"],
         "mine": row["sender_id"] == user_id, "sender": row["display_name"],
         "avatar": row["avatar"], "attachment": attachment,
+        "reply": {
+            "id": row["reply_to_id"], "body": row["reply_body"], "sender": row["reply_sender"],
+        } if row["reply_to_id"] else None,
     }
 
 
@@ -415,9 +418,13 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
 def message_select(where: str) -> str:
     return f"""
         SELECT m.*, u.display_name, u.avatar, a.original_name, a.content_type,
-               a.size AS attachment_size, a.kind AS attachment_kind
+               a.size AS attachment_size, a.kind AS attachment_kind,
+               quoted.body AS reply_body, quoted_sender.display_name AS reply_sender
         FROM messages m JOIN users u ON u.id = m.sender_id
-        LEFT JOIN attachments a ON a.id = m.attachment_id WHERE {where}
+        LEFT JOIN attachments a ON a.id = m.attachment_id
+        LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
+        LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
+        WHERE {where}
     """
 
 
@@ -425,13 +432,23 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     connection.execute(
         """
         INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
-        SELECT user_id, ?, ?, 'reply', 'active', ? FROM chat_members
-        WHERE chat_id = ? AND user_id != ?
+        SELECT cm.user_id, ?, ?, 'reply', 'active', ?
+        FROM chat_members cm
+        JOIN chats c ON c.id = cm.chat_id
+        JOIN users recipient ON recipient.id = cm.user_id
+        JOIN messages incoming ON incoming.id = ?
+        LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
+        WHERE cm.chat_id = ? AND cm.user_id != ?
+          AND (
+              c.kind = 'direct'
+              OR quoted.sender_id = cm.user_id
+              OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0
+          )
         ON CONFLICT(user_id, chat_id) WHERE status = 'active'
         DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
                       created_at = excluded.created_at, remind_at = NULL, note = ''
         """,
-        (chat_id, message_id, created_at, chat_id, sender_id),
+        (chat_id, message_id, created_at, message_id, chat_id, sender_id),
     )
 
 

@@ -37,6 +37,8 @@ test('built Sites worker serves its CSS and JavaScript without an asset binding'
   assert.match(script, /failedSendsByChat/);
   assert.match(script, /retry-message/);
   assert.match(script, /let currentView = 'chats'/);
+  assert.match(script, /reply_to_id: replySnapshot/);
+  assert.match(script, /reply-message/);
 });
 
 

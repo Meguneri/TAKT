@@ -112,9 +112,12 @@ h1, h2, h3, p { margin-top: 0; }
 .message-bubble { max-width: min(480px, 79%); padding: 12px 14px 8px; border: 1px solid var(--line); border-radius: 17px 17px 17px 5px; background: white; box-shadow: 0 4px 12px rgba(49,66,100,.035); }
 .outgoing .message-bubble { color: #1c3467; border-color: #d7e1fa; border-radius: 17px 17px 5px 17px; background: #e9f0ff; }
 .message-bubble p { margin: 0; font-size: 13px; line-height: 1.55; }
-.message-quote { margin: -3px 0 8px; padding: 6px 8px; border-left: 3px solid var(--blue); border-radius: 0 7px 7px 0; color: var(--muted); background: rgba(255,255,255,.35); font-size: 9px; }
+.message-quote { display: grid; gap: 2px; margin: -3px 0 8px; padding: 6px 8px; border-left: 3px solid var(--blue); border-radius: 0 7px 7px 0; color: var(--muted); background: rgba(255,255,255,.35); font-size: 9px; }
+.message-quote strong { color: var(--blue-dark); font-size: 10px; }
+.message-quote span { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 5px; color: #95a1b3; font-size: 9px; }
 .message-meta button { border: 0; color: inherit; background: transparent; cursor: pointer; }
+.message-reply-action { padding: 2px 4px; font-weight: 700; }
 .message-receipt { display: inline-block; min-width: 12px; letter-spacing: -.18em; padding-right: .18em; font-weight: 750; }
 .outgoing .message-meta { color: #6682bf; }
 .context-card { width: min(420px, 88%); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin: 15px 0 18px 18px; padding: 10px 11px; border: 1px solid #dfe5ef; border-radius: 14px; background: rgba(255,255,255,.72); }

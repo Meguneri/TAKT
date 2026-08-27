@@ -145,6 +145,59 @@ def test_messages_persist_and_csrf_is_required(tmp_path):
     assert wrong_chat_reply.status_code == 400
 
 
+def test_group_important_filter_and_message_replies(tmp_path):
+    app = make_test_app(tmp_path)
+    alexey = app.test_client()
+    alexey_token = demo_login(alexey)
+    created = alexey.post(
+        "/api/chats", headers=auth_headers(alexey_token),
+        json={"kind": "group", "title": "Тестовая группа", "usernames": ["anton"]},
+    )
+    assert created.status_code == 201
+    chat_id = created.get_json()["chat"]["id"]
+
+    ordinary = alexey.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(alexey_token),
+        json={"body": "Обычное сообщение для всей группы"},
+    ).get_json()["message"]
+
+    anton = app.test_client()
+    anton_login = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()
+    anton_token = anton_login["csrf_token"]
+    anton_state = anton.get("/api/state").get_json()
+    assert next(chat for chat in anton_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
+    assert not any(item["chat_id"] == chat_id for item in anton_state["inbox"])
+    anton.get(f"/api/chats/{chat_id}/messages")
+
+    anton.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(anton_token),
+        json={"body": "Обновление без обращения"},
+    )
+    alexey_state = alexey.get("/api/state").get_json()
+    assert next(chat for chat in alexey_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
+    assert not any(item["chat_id"] == chat_id for item in alexey_state["inbox"])
+
+    mentioned = anton.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(anton_token),
+        json={"body": "@alexey, посмотри, пожалуйста"},
+    )
+    assert mentioned.status_code == 201
+    important = next(item for item in alexey.get("/api/state").get_json()["inbox"] if item["chat_id"] == chat_id)
+    assert important["body"] == "@alexey, посмотри, пожалуйста"
+    alexey.patch(f"/api/inbox/{important['id']}", headers=auth_headers(alexey_token), json={"status": "done"})
+
+    replied = anton.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(anton_token),
+        json={"body": "Отвечаю на конкретное сообщение", "reply_to_id": ordinary["id"]},
+    )
+    assert replied.status_code == 201
+    assert replied.get_json()["message"]["reply"] == {
+        "id": ordinary["id"], "body": ordinary["body"], "sender": "Алексей Соколов",
+    }
+    important_reply = next(item for item in alexey.get("/api/state").get_json()["inbox"] if item["chat_id"] == chat_id)
+    assert important_reply["body"] == "Отвечаю на конкретное сообщение"
+
+
 def test_test_companion_reads_and_replies(tmp_path):
     client = make_test_app(tmp_path).test_client()
     token = demo_login(client)
@@ -329,6 +382,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "failedSendsByChat" in script
     assert "retry-message" in script
     assert "payload.reply" in script
+    assert "reply_to_id: replySnapshot" in script
+    assert "reply-message" in script
     assert "Прочитано" in script
     worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
     assert "reactivateDueInbox" in worker

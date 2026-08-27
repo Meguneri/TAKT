@@ -34,6 +34,7 @@
   let currentView = 'chats';
   let currentInboxFilter = 'all';
   let activeChatId = null;
+  let replyTarget = null;
   let pendingInboxId = null;
   let serverState = null;
   let csrfToken = '';
@@ -76,6 +77,20 @@
     toast.textContent = text;
     toast.classList.add('is-visible');
     toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 3200);
+  };
+
+  const clearReply = () => {
+    replyTarget = null;
+    replying.hidden = true;
+  };
+
+  const showReplyTarget = (message) => {
+    if (!message?.id) return;
+    replyTarget = { id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || 'сообщение') };
+    replying.querySelector('strong').textContent = `Ответ: ${replyTarget.sender}`;
+    replying.querySelector('small').textContent = replyTarget.body || 'Вложение';
+    replying.hidden = false;
+    messageInput.focus();
   };
 
   const requestJson = async (url, options = {}) => {
@@ -327,17 +342,35 @@
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
+    row.dataset.messageSender = message.sender || (message.mine ? 'Вы' : 'Собеседник');
+    row.dataset.messageBody = message.body || '';
     if (message.failed) {
       row.dataset.chatId = message.chat_id;
       row.dataset.retryBody = message.body;
+      if (message.reply?.id) {
+        row.dataset.retryReplyId = message.reply.id;
+        row.dataset.retryReplySender = message.reply.sender || '';
+        row.dataset.retryReplyBody = message.reply.body || '';
+      }
     }
     const bubble = make('div', 'message-bubble');
     if (!message.mine && chatKind === 'group') bubble.append(make('small', 'message-sender', message.sender));
+    if (message.reply) {
+      const quote = make('div', 'message-quote');
+      quote.append(make('strong', '', message.reply.sender || 'Сообщение'), make('span', '', message.reply.body || 'Вложение'));
+      bubble.append(quote);
+    }
     const attachment = messageAttachment(message);
     if (attachment) bubble.append(attachment);
     if (!message.attachment || (message.body && message.attachment.kind !== 'voice')) bubble.append(make('p', '', message.body));
     const meta = make('div', 'message-meta');
     meta.append(make('time', '', formatTime(message.created_at)));
+    if (!message.pending && !message.failed) {
+      const replyButton = make('button', 'message-reply-action', 'Ответить');
+      replyButton.type = 'button';
+      replyButton.dataset.action = 'reply-message';
+      meta.append(replyButton);
+    }
     if (message.mine) {
       if (message.failed) {
         const retry = make('button', 'message-retry', 'Повторить');
@@ -384,6 +417,7 @@
   const openChat = async (chatId, preserveScroll = false, reveal = true) => {
     if (!chatId) return;
     try {
+      if (activeChatId && activeChatId !== chatId) clearReply();
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
       activeChatId = chatId;
       const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
@@ -437,11 +471,13 @@
     const body = String(retryMessage?.body ?? messageInput.value).trim();
     const chatId = Number(retryMessage?.chatId || activeChatId);
     if (!body || !chatId) return;
+    const replySnapshot = retryMessage?.reply || replyTarget;
     const chatKind = serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct';
     const pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const pendingMessage = {
       id: pendingId, body, kind: 'text', mine: true, attachment: null,
       created_at: new Date().toISOString(), read_at: null, pending: true,
+      reply_to_id: replySnapshot?.id || null, reply: replySnapshot || null,
     };
     messageArea.querySelector('.empty-conversation')?.remove();
     messageArea.append(messageRow(pendingMessage, chatKind));
@@ -450,10 +486,12 @@
     if (!retryMessage) {
       messageInput.value = '';
       messageInput.style.height = 'auto';
-      replying.hidden = true;
+      clearReply();
     }
     try {
-      const payload = await requestJson(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ body }) });
+      const payload = await requestJson(`/api/chats/${chatId}/messages`, {
+        method: 'POST', body: JSON.stringify({ body, reply_to_id: replySnapshot?.id || null })
+      });
       if (activeChatId === chatId) {
         const pendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
         pendingRow?.replaceWith(messageRow(payload.message, chatKind));
@@ -634,10 +672,18 @@
     if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
     if (action === 'reply') {
       const card = target.closest('.inbox-card');
-      if (card?.dataset.chatId) void openChat(Number(card.dataset.chatId));
-      replying.hidden = false; messageInput.focus();
+      const item = serverState?.inbox.find((candidate) => candidate.id === Number(card?.dataset.inboxId));
+      if (card?.dataset.chatId) {
+        void openChat(Number(card.dataset.chatId)).then(() => showReplyTarget({
+          id: item?.message_id, body: item?.body, sender: item?.title,
+        }));
+      }
     }
-    if (action === 'cancel-reply') replying.hidden = true;
+    if (action === 'reply-message') {
+      const row = target.closest('.message-row');
+      showReplyTarget({ id: row?.dataset.messageId, body: row?.dataset.messageBody, sender: row?.dataset.messageSender });
+    }
+    if (action === 'cancel-reply') clearReply();
     if (action === 'later') openLater(target);
     if (action === 'restore') {
       const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
@@ -659,7 +705,9 @@
       if (chatId && body) {
         failedSendsByChat.set(chatId, (failedSendsByChat.get(chatId) || []).filter((message) => String(message.id) !== row.dataset.messageId));
         row.remove();
-        void sendMessage({ chatId, body });
+        const replyId = Number(row.dataset.retryReplyId) || null;
+        const reply = replyId ? { id: replyId, sender: row.dataset.retryReplySender || '', body: row.dataset.retryReplyBody || '' } : null;
+        void sendMessage({ chatId, body, reply });
       }
     }
     if (action === 'call') showToast('Звонки ещё не подключены');

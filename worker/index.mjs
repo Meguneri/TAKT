@@ -78,9 +78,13 @@ async function chatForUser(db, row, userId) {
 
 const messageSql = (where) => `
   SELECT m.*, u.display_name, u.avatar, a.original_name, a.content_type,
-         a.size AS attachment_size, a.kind AS attachment_kind
+         a.size AS attachment_size, a.kind AS attachment_kind,
+         quoted.body AS reply_body, quoted_sender.display_name AS reply_sender
   FROM messages m JOIN users u ON u.id = m.sender_id
-  LEFT JOIN attachments a ON a.id = m.attachment_id WHERE ${where}`;
+  LEFT JOIN attachments a ON a.id = m.attachment_id
+  LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
+  LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
+  WHERE ${where}`;
 
 const messageJson = (row, userId) => ({
   id: row.id,
@@ -93,6 +97,7 @@ const messageJson = (row, userId) => ({
   mine: row.sender_id === userId,
   sender: row.display_name,
   avatar: row.avatar,
+  reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_body, sender: row.reply_sender } : null,
   attachment: row.attachment_id ? {
     id: row.attachment_id,
     name: row.original_name,
@@ -110,11 +115,22 @@ async function isMember(db, chatId, userId) {
 async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   await db.prepare(`
     INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
-    SELECT user_id, ?, ?, 'reply', 'active', ? FROM chat_members WHERE chat_id = ? AND user_id != ?
+    SELECT cm.user_id, ?, ?, 'reply', 'active', ?
+    FROM chat_members cm
+    JOIN chats c ON c.id = cm.chat_id
+    JOIN users recipient ON recipient.id = cm.user_id
+    JOIN messages incoming ON incoming.id = ?
+    LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
+    WHERE cm.chat_id = ? AND cm.user_id != ?
+      AND (
+        c.kind = 'direct'
+        OR quoted.sender_id = cm.user_id
+        OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0
+      )
     ON CONFLICT(user_id, chat_id) WHERE status = 'active'
     DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
                   created_at = excluded.created_at, remind_at = NULL, note = ''
-  `).bind(chatId, messageId, createdAt, chatId, senderId).run();
+  `).bind(chatId, messageId, createdAt, messageId, chatId, senderId).run();
 }
 
 async function ensureTestCompanion(db, user) {
