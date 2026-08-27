@@ -24,7 +24,7 @@ test('built Sites worker serves the app with security headers', async () => {
 test('built Sites worker serves its static assets without an asset binding', async () => {
   const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
-  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260827d'), {});
+  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260827e'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
