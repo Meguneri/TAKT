@@ -16,8 +16,8 @@ await mkdir(resolve(dist, 'assets'), { recursive: true });
 let html = await readFile(templatePath, 'utf8');
 html = html
   .replaceAll("{{ url_for('messenger') }}", '/')
-  .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=[^\"']+/g, '/assets/messenger.css')
-  .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=[^\"']+/g, '/assets/messenger.js');
+  .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
+  .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1');
 
 const [stylesheet, clientScript] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),

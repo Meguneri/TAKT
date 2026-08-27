@@ -43,6 +43,7 @@
   let peopleTimer = 0;
   let pollBusy = false;
   let lastMessageId = 0;
+  const pendingSendsByChat = new Map();
   let lastKnownInboxIds = new Set();
   let recorder = null;
   let recordingStream = null;
@@ -295,6 +296,30 @@
     return link;
   };
 
+  const messageRow = (message, chatKind = 'direct') => {
+    const stateClass = message.pending ? ' is-pending' : '';
+    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${stateClass}`);
+    row.dataset.messageId = message.id;
+    const bubble = make('div', 'message-bubble');
+    if (!message.mine && chatKind === 'group') bubble.append(make('small', 'message-sender', message.sender));
+    const attachment = messageAttachment(message);
+    if (attachment) bubble.append(attachment);
+    if (!message.attachment || (message.body && message.attachment.kind !== 'voice')) bubble.append(make('p', '', message.body));
+    const meta = make('div', 'message-meta');
+    meta.append(make('time', '', formatTime(message.created_at)));
+    if (message.mine) {
+      const receiptText = message.pending ? '…' : message.read_at ? '✓✓' : '✓';
+      const receiptLabel = message.pending ? 'Отправляется' : message.read_at ? 'Прочитано' : 'Сохранено на сервере';
+      const receipt = make('span', 'message-receipt', receiptText);
+      receipt.setAttribute('aria-label', receiptLabel);
+      receipt.title = receiptLabel;
+      meta.append(receipt);
+    }
+    bubble.append(meta);
+    row.append(bubble);
+    return row;
+  };
+
   const renderMessages = (payload, preserveScroll = false) => {
     const nearBottom = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
     const oldTop = messageArea.scrollTop;
@@ -303,23 +328,7 @@
     divider.append(make('span', '', 'Переписка'));
     messageArea.append(divider);
     payload.messages.forEach((message) => {
-      const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}`);
-      row.dataset.messageId = message.id;
-      const bubble = make('div', 'message-bubble');
-      if (!message.mine && payload.chat.kind === 'group') bubble.append(make('small', 'message-sender', message.sender));
-      const attachment = messageAttachment(message);
-      if (attachment) bubble.append(attachment);
-      if (!message.attachment || (message.body && message.attachment.kind !== 'voice')) bubble.append(make('p', '', message.body));
-      const meta = make('div', 'message-meta');
-      meta.append(make('time', '', formatTime(message.created_at)));
-      if (message.mine) {
-        const receipt = make('span', 'message-receipt', message.read_at ? '✓✓' : '✓');
-        const receiptLabel = message.read_at ? 'Прочитано' : 'Сохранено на сервере';
-        receipt.setAttribute('aria-label', receiptLabel);
-        receipt.title = receiptLabel;
-        meta.append(receipt);
-      }
-      bubble.append(meta); row.append(bubble); messageArea.append(row);
+      messageArea.append(messageRow(message, payload.chat.kind));
     });
     if (!payload.messages.length) {
       const empty = make('div', 'empty-conversation');
@@ -382,13 +391,45 @@
   const sendMessage = async () => {
     const body = messageInput.value.trim();
     if (!body || !activeChatId) return;
-    messageInput.disabled = true;
+    const chatId = activeChatId;
+    const chatKind = serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct';
+    const pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const pendingMessage = {
+      id: pendingId, body, kind: 'text', mine: true, attachment: null,
+      created_at: new Date().toISOString(), read_at: null, pending: true,
+    };
+    messageArea.querySelector('.empty-conversation')?.remove();
+    messageArea.append(messageRow(pendingMessage, chatKind));
+    messageArea.scrollTop = messageArea.scrollHeight;
+    pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
+    messageInput.value = '';
+    messageInput.style.height = 'auto';
+    replying.hidden = true;
     try {
-      await requestJson(`/api/chats/${activeChatId}/messages`, { method: 'POST', body: JSON.stringify({ body }) });
-      messageInput.value = ''; messageInput.style.height = 'auto'; replying.hidden = true;
-      await Promise.all([openChat(activeChatId), loadState(currentView !== 'chats')]);
-    } catch (error) { showToast(error.message); }
-    finally { messageInput.disabled = false; messageInput.focus(); }
+      const payload = await requestJson(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ body }) });
+      if (activeChatId === chatId) {
+        const pendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
+        pendingRow?.replaceWith(messageRow(payload.message, chatKind));
+        if (payload.reply) messageArea.append(messageRow(payload.reply, chatKind));
+        lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
+        messageArea.scrollTop = messageArea.scrollHeight;
+      }
+      void loadState(currentView !== 'chats').catch(() => {});
+    } catch (error) {
+      if (activeChatId === chatId) {
+        messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.remove();
+        if (!messageInput.value) {
+          messageInput.value = body;
+          messageInput.dispatchEvent(new Event('input'));
+        }
+      }
+      showToast(`${error.message}. Текст сохранён в поле ввода.`);
+    } finally {
+      const remaining = Math.max(0, (pendingSendsByChat.get(chatId) || 1) - 1);
+      if (remaining) pendingSendsByChat.set(chatId, remaining);
+      else pendingSendsByChat.delete(chatId);
+      if (activeChatId === chatId) messageInput.focus();
+    }
   };
 
   const uploadAttachment = async (file, kind = 'file') => {
@@ -508,7 +549,7 @@
     try {
       const state = await loadState(true);
       const activeChat = state.chats.find((chat) => chat.id === activeChatId);
-      if ((activeChat?.last_message_id || 0) !== lastMessageId) await openChat(activeChatId, true);
+      if (!pendingSendsByChat.has(activeChatId) && (activeChat?.last_message_id || 0) !== lastMessageId) await openChat(activeChatId, true);
     } catch { /* the next cycle retries */ }
     finally { pollBusy = false; }
   };

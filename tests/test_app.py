@@ -148,8 +148,11 @@ def test_test_companion_reads_and_replies(tmp_path):
     )
     assert sent.status_code == 201
     outgoing = sent.get_json()["message"]
+    immediate_reply = sent.get_json()["reply"]
     assert outgoing["mine"] is True
     assert outgoing["read_at"] is not None
+    assert immediate_reply["sender"] == "Мира · тест"
+    assert immediate_reply["reply_to_id"] == outgoing["id"]
 
     thread = client.get(f"/api/chats/{companion_chat['id']}/messages").get_json()
     assert thread["chat"]["test_companion"] is True
@@ -279,13 +282,16 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script
     assert "next-session:" in script
-    assert "message.read_at ? '✓✓' : '✓'" in script
+    assert "message.pending ? '…'" in script
+    assert "pendingSendsByChat" in script
+    assert "payload.reply" in script
     assert "Прочитано" in script
     worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
     assert "reactivateDueInbox" in worker
     assert "ensureTestCompanion" in worker
     assert "respondAsTestCompanion" in worker
     assert "last_message_id" in worker
+    assert "CREATE TABLE IF NOT EXISTS users" not in worker
     assert '.ui-icon' in css
     assert "font-size: 15px" in css
     assert "height: 100dvh" in css

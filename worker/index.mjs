@@ -3,30 +3,6 @@ const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
 
-const schema = [
-  `CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, avatar TEXT NOT NULL, password_hash TEXT, platform_user_id TEXT UNIQUE, bio TEXT NOT NULL DEFAULT '', last_seen TEXT, created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')), avatar TEXT NOT NULL, accent TEXT NOT NULL DEFAULT 'blue', muted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS chat_members (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member', joined_at TEXT, PRIMARY KEY (chat_id, user_id))`,
-  `CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, uploader_id INTEGER NOT NULL REFERENCES users(id), storage_key TEXT NOT NULL UNIQUE, original_name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')), created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, sender_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')), reply_to_id INTEGER REFERENCES messages(id), attachment_id INTEGER REFERENCES attachments(id), created_at TEXT NOT NULL, read_at TEXT, edited_at TEXT)`,
-  `CREATE TABLE IF NOT EXISTS inbox_items (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE, kind TEXT NOT NULL DEFAULT 'reply', status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'later', 'done')), remind_at TEXT, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at)`,
-  `CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status)`,
-  `CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name)`,
-  `CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at)`,
-];
-
-const migrations = [
-  `ALTER TABLE users ADD COLUMN password_hash TEXT`,
-  `ALTER TABLE users ADD COLUMN platform_user_id TEXT`,
-  `ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE users ADD COLUMN last_seen TEXT`,
-  `ALTER TABLE chat_members ADD COLUMN joined_at TEXT`,
-  `ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)`,
-  `ALTER TABLE messages ADD COLUMN read_at TEXT`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL`,
-];
-
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
@@ -48,16 +24,6 @@ const normalizeReminder = (value) => {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
-async function ensureDatabase(db) {
-  await db.batch(schema.map((statement) => db.prepare(statement)));
-  for (const statement of migrations) {
-    try { await db.prepare(statement).run(); }
-    catch (error) {
-      if (!String(error?.message || error).toLowerCase().includes('duplicate column')) throw error;
-    }
-  }
-}
-
 function identityFrom(request) {
   const platformId = request.headers.get('oai-authenticated-user-id');
   const email = request.headers.get('oai-authenticated-user-email') || '';
@@ -75,8 +41,11 @@ async function currentUser(request, db) {
   if (!identity) return null;
   let user = await db.prepare('SELECT id, username, display_name, avatar FROM users WHERE platform_user_id = ?').bind(identity.platformId).first();
   if (user) {
-    await db.prepare('UPDATE users SET display_name = ?, avatar = ?, last_seen = ? WHERE id = ?').bind(identity.fullName, avatarFor(identity.fullName), new Date().toISOString(), user.id).run();
-    return { ...user, display_name: identity.fullName, avatar: avatarFor(identity.fullName) };
+    const avatar = avatarFor(identity.fullName);
+    if (user.display_name !== identity.fullName || user.avatar !== avatar) {
+      await db.prepare('UPDATE users SET display_name = ?, avatar = ? WHERE id = ?').bind(identity.fullName, avatar, user.id).run();
+    }
+    return { ...user, display_name: identity.fullName, avatar };
   }
   const emailBase = identity.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'user';
   const suffix = identity.platformId.replace(/[^a-zA-Z0-9]/g, '').slice(-7).toLowerCase();
@@ -193,7 +162,7 @@ async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
     SELECT u.id FROM users u JOIN chat_members cm ON cm.user_id = u.id
     WHERE cm.chat_id = ? AND u.platform_user_id = ? LIMIT 1
   `).bind(chatId, TEST_COMPANION_PLATFORM_ID).first();
-  if (!companion || companion.id === senderId) return false;
+  if (!companion || companion.id === senderId) return null;
   const readAt = new Date().toISOString();
   await db.prepare('UPDATE messages SET read_at = ? WHERE id = ?').bind(readAt, messageId).run();
   const replyBody = String(body).includes('?')
@@ -202,7 +171,7 @@ async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
   const reply = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
     .bind(chatId, companion.id, replyBody, messageId, readAt).run();
   await notifyMembers(db, chatId, reply.meta.last_row_id, companion.id, readAt);
-  return true;
+  return reply.meta.last_row_id;
 }
 
 async function reactivateDueInbox(db, userId) {
@@ -268,11 +237,15 @@ async function sendMessage(request, db, chatId, user) {
   const createdAt = new Date().toISOString();
   const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
     .bind(chatId, user.id, body, replyToId, createdAt).run();
-  if (!await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, body)) {
+  const companionReplyId = await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, body);
+  if (companionReplyId === null) {
     await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
   }
   const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
-  return json({ message: messageJson(row, user.id) }, 201);
+  const replyRow = companionReplyId === null
+    ? null
+    : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
+  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
 }
 
 async function users(db, query, user) {
@@ -339,7 +312,7 @@ async function uploadAttachment(request, env, chatId, user) {
     .bind(chatId, user.id, key, file.name.slice(0, 240), file.type, file.size, kind, now).run();
   const message = await env.DB.prepare('INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(chatId, user.id, kind === 'voice' ? 'Голосовое сообщение' : file.name.slice(0, 240), kind === 'voice' ? 'voice' : 'text', attachment.meta.last_row_id, now).run();
-  if (!await respondAsTestCompanion(env.DB, chatId, user.id, message.meta.last_row_id, 'вложение')) {
+  if (await respondAsTestCompanion(env.DB, chatId, user.id, message.meta.last_row_id, 'вложение') === null) {
     await notifyMembers(env.DB, chatId, message.meta.last_row_id, user.id, now);
   }
   const row = await env.DB.prepare(messageSql('m.id = ?')).bind(message.meta.last_row_id).first();
@@ -405,7 +378,6 @@ export default {
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);
-      await ensureDatabase(env.DB);
       if (request.method === 'GET' && url.pathname === '/api/session') {
         const user = await currentUser(request, env.DB);
         if (user) await reactivateNextSessionInbox(env.DB, user.id);

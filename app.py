@@ -442,7 +442,7 @@ def ensure_test_companion(connection: sqlite3.Connection, user_id: int) -> int:
 
 def respond_as_test_companion(
     connection: sqlite3.Connection, chat_id: int, sender_id: int, message_id: int, body: str
-) -> bool:
+) -> int | None:
     companion = connection.execute(
         """
         SELECT u.id FROM users u JOIN chat_members cm ON cm.user_id = u.id
@@ -451,7 +451,7 @@ def respond_as_test_companion(
         (chat_id, TEST_COMPANION_PLATFORM_ID),
     ).fetchone()
     if not companion or int(companion["id"]) == sender_id:
-        return False
+        return None
     read_at = utc_now()
     connection.execute("UPDATE messages SET read_at = ? WHERE id = ?", (read_at, message_id))
     reply_body = (
@@ -464,7 +464,7 @@ def respond_as_test_companion(
         (chat_id, int(companion["id"]), reply_body, message_id, read_at),
     )
     notify_chat_members(connection, chat_id, int(reply.lastrowid), int(companion["id"]), read_at)
-    return True
+    return int(reply.lastrowid)
 
 
 def create_app(test_config: dict[str, object] | None = None) -> Flask:
@@ -710,11 +710,19 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
             (chat_id, user_id, body, reply_to_id, created_at),
         )
-        if not respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), body):
+        companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), body)
+        if companion_reply_id is None:
             notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
-        return jsonify({"message": serialize_message(row, user_id)}), 201
+        reply_row = (
+            connection.execute(message_select("m.id = ?"), (companion_reply_id,)).fetchone()
+            if companion_reply_id is not None else None
+        )
+        return jsonify({
+            "message": serialize_message(row, user_id),
+            "reply": serialize_message(reply_row, user_id) if reply_row else None,
+        }), 201
 
     @app.post("/api/chats/<int:chat_id>/attachments")
     @login_required
@@ -743,7 +751,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", int(attachment_cursor.lastrowid), created_at),
         )
-        if not respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "вложение"):
+        if respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "вложение") is None:
             notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()

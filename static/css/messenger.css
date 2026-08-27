@@ -132,6 +132,9 @@ h1, h2, h3, p { margin-top: 0; }
 .voice-player.is-playing .waveform i { background: var(--blue); animation: voice-pulse .8s ease-in-out infinite alternate; }
 .voice-player.is-playing .waveform i:nth-child(2n) { animation-delay: -.3s; }
 @keyframes voice-pulse { to { transform: scaleY(.58); opacity: .62; } }
+.message-row.is-pending .message-bubble { opacity: .72; }
+.message-row.is-pending .message-receipt { min-width: 11px; animation: pending-pulse .8s ease-in-out infinite alternate; }
+@keyframes pending-pulse { to { opacity: .35; } }
 .transcript-toggle { margin: 8px 0 0 43px; padding: 0; border: 0; color: var(--blue-dark); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; }
 .transcript { margin: 10px 0 2px 43px; padding-top: 9px; border-top: 1px solid var(--line); }
 .transcript p { color: #506079; font-size: 11px; }
