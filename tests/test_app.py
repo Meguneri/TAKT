@@ -385,6 +385,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "receiptStatus = message.pending ? 'sending'" in script
     assert "iconMarkup('mail-open')" in script
     assert ".message-menu-trigger { position: absolute" in css
+    assert "compactText = chatKind === 'direct'" in script
+    assert ".message-row.is-compact .message-bubble" in css
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
     assert "retry-message" in script

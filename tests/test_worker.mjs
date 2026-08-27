@@ -45,6 +45,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /const state =/);
   assert.match(script, /receiptStatus = message\.pending \? 'sending'/);
   assert.match(script, /iconMarkup\('mail-open'\)/);
+  assert.match(script, /compactText = chatKind === 'direct'/);
   assert.match(script, /pendingSendsByChat/);
   assert.match(script, /failedSendsByChat/);
   assert.match(script, /retry-message/);

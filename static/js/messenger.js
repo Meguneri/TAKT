@@ -563,8 +563,9 @@
 
   const messageRow = (message, chatKind = 'direct') => {
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
+    const compactText = chatKind === 'direct' && !message.deleted && !message.failed && !message.attachment && !message.reply && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n') && String(visibleBody || '').length <= 72;
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
-    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.deleted ? ' is-deleted' : ''}${stateClass}`);
+    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
     row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
     row.dataset.messageBody = visibleBody || '';
