@@ -13,7 +13,7 @@
   <meta name="twitter:description" content="Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827r">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827s">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -36,6 +36,8 @@
     <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 2.8 8.1 7 10 4.2-1.9 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
     <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></symbol>
+    <symbol id="icon-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+    <symbol id="icon-mail-open" viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z"/><path d="m3 10 9 6 9-6"/></symbol>
   </svg>
   <div class="messenger-app" id="messenger-app">
     <div class="app-shell">
@@ -140,7 +142,7 @@
           <article class="message-row outgoing">
             <div class="message-bubble">
               <p>Да, отправлю после финальной сверки.</p>
-              <div class="message-meta"><time>10:34</time><span aria-label="Сохранено на сервере" title="Сохранено на сервере">✓</span></div>
+              <div class="message-meta"><time>10:34</time><span class="message-receipt" data-status="delivered" aria-label="Доставлено, не прочитано" title="Доставлено, не прочитано"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mail"/></svg></span></div>
             </div>
           </article>
 
@@ -355,6 +357,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827l"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827m"></script>
 </body>
 </html>

@@ -27,6 +27,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-sessions-dialog/);
   assert.match(html, /data-language-toggle/);
   assert.match(html, /data-language-label/);
+  assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
 });
 
@@ -42,7 +43,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
   const script = await scriptResponse.text();
   assert.match(script, /const state =/);
-  assert.match(script, /message\.pending \? '…'/);
+  assert.match(script, /receiptStatus = message\.pending \? 'sending'/);
+  assert.match(script, /iconMarkup\('mail-open'\)/);
   assert.match(script, /pendingSendsByChat/);
   assert.match(script, /failedSendsByChat/);
   assert.match(script, /retry-message/);

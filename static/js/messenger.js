@@ -19,7 +19,7 @@
     ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
-    ['Сохранено на сервере', 'Saved on server'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
+    ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
     ['Фото или видео', 'Photo or video'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
     ['Запись с микрофона', 'Record with microphone'], ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
@@ -609,7 +609,8 @@
     meta.append(make('time', '', formatTime(message.created_at)));
     if (message.edited_at) meta.append(make('span', 'message-edited', tr('изменено', 'edited')));
     if (!message.pending && !message.failed && !message.deleted) {
-      const menuButton = make('button', 'message-menu-trigger', '•••');
+      const menuButton = make('button', 'message-menu-trigger');
+      menuButton.innerHTML = iconMarkup('more');
       menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.setAttribute('aria-label', tr('Действия с сообщением', 'Message actions'));
       meta.append(menuButton);
     }
@@ -620,9 +621,13 @@
         retry.dataset.action = 'retry-message';
         meta.append(retry);
       }
-      const receiptText = message.pending ? '…' : message.failed ? '!' : message.read_at ? '✓✓' : '✓';
-      const receiptLabel = message.pending ? tr('Отправляется', 'Sending') : message.failed ? tr('Не отправлено', 'Not sent') : message.read_at ? tr('Прочитано', 'Read') : tr('Сохранено на сервере', 'Saved on server');
-      const receipt = make('span', 'message-receipt', receiptText);
+      const receiptStatus = message.pending ? 'sending' : message.failed ? 'failed' : message.read_at ? 'read' : 'delivered';
+      const receiptLabel = message.pending ? tr('Отправляется', 'Sending') : message.failed ? tr('Ошибка отправки', 'Send failed') : message.read_at ? tr('Прочитано', 'Read') : tr('Доставлено, не прочитано', 'Delivered, unread');
+      const receipt = make('span', 'message-receipt');
+      receipt.dataset.status = receiptStatus;
+      if (receiptStatus === 'failed') receipt.textContent = '!';
+      if (receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
+      if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
       receipt.setAttribute('aria-label', receiptLabel);
       receipt.title = receiptLabel;
       meta.append(receipt);
