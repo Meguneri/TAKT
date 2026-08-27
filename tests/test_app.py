@@ -412,4 +412,6 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"]' in css
     assert 'html[data-theme="dark"] .app-shell { border-color: #34435c' in css
     assert 'html[data-theme="dark"] .composer-row' in css
-    assert 'html[data-theme="dark"] .privacy-card' in css
+    assert 'html[data-theme="dark"] .context-card' in css
+    assert '.detail-panel' not in css
+    assert '.privacy-note' not in css

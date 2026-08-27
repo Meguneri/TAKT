@@ -13,7 +13,7 @@
   <meta name="twitter:description" content="Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827f">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827o">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827p">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -118,7 +118,6 @@
           <div class="chat-person"><strong>Антон</strong><span>в сети · уведомления спокойные</span></div>
           <div class="chat-actions">
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
-            <button class="icon-button" type="button" data-action="info" aria-label="Информация о чате"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
 
@@ -174,24 +173,8 @@
             <button class="emoji-button" type="button" data-action="emoji" aria-label="Эмодзи"><svg class="ui-icon"><use href="#icon-smile"/></svg></button>
             <button class="send-button" type="button" data-action="send" aria-label="Отправить"><svg class="ui-icon"><use href="#icon-send"/></svg></button>
           </div>
-          <p class="privacy-note"><svg class="ui-icon"><use href="#icon-shield"/></svg> История доступна только участникам этого чата.</p>
         </footer>
       </main>
-
-      <aside class="detail-panel" aria-label="Контекст переписки">
-        <header class="detail-header"><div><p class="eyebrow">Контекст</p><h2>Не потерять</h2></div><button class="icon-button" type="button" data-action="close-detail" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
-        <section class="focus-card">
-          <span class="focus-kicker">Важное</span>
-          <h3>Не потерять важное</h3>
-          <p>Отложите сообщение или отметьте его готовым — личный статус сохранится между сеансами.</p>
-          <button type="button" data-view="inbox">Открыть важное</button>
-        </section>
-        <section class="chat-summary">
-          <div class="section-heading"><h3>Сводки по чату</h3><span class="beta-label">Скоро</span></div>
-          <div class="summary-section"><span class="summary-label">Без имитации</span><p>Автоматические сводки появятся после подключения модели. Пока поиск всегда ведёт к исходным сообщениям.</p></div>
-        </section>
-        <section class="privacy-card"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span><div><strong>Приватно по умолчанию</strong><p>Личные статусы и заметки видны только вам.</p></div></section>
-      </aside>
     </div>
 
     <dialog class="search-dialog" data-search-dialog aria-labelledby="search-title">

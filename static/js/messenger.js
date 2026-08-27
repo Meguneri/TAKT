@@ -659,8 +659,6 @@
   const handleAction = (action, target) => {
     if (!action) return;
     if (action === 'mobile-back') app.classList.remove('chat-open');
-    if (action === 'info') app.classList.add('detail-open');
-    if (action === 'close-detail') app.classList.remove('detail-open');
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
@@ -721,12 +719,11 @@
     }
     if (action === 'call') showToast('Звонки ещё не подключены');
     if (action === 'summary' || action === 'refresh-summary') showToast('Автоматические сводки появятся после подключения модели');
-    if (action === 'source') app.classList.remove('detail-open');
   };
 
   app.addEventListener('click', (event) => {
     const viewButton = event.target.closest('[data-view]');
-    if (viewButton) { switchView(viewButton.dataset.view); app.classList.remove('detail-open'); }
+    if (viewButton) switchView(viewButton.dataset.view);
     const filter = event.target.closest('[data-filter]');
     if (filter) {
       currentInboxFilter = filter.dataset.filter;

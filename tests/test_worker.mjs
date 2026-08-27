@@ -18,6 +18,9 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-view="chats"/);
   assert.match(html, /data-view="inbox" aria-label="Важное"/);
   assert.doesNotMatch(html, /<small>Входящие<\/small>/);
+  assert.doesNotMatch(html, /class="detail-panel"/);
+  assert.doesNotMatch(html, /class="privacy-note"/);
+  assert.doesNotMatch(html, /data-action="info"/);
   assert.doesNotMatch(html, /✓✓/);
 });
 
