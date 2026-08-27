@@ -372,7 +372,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "/attachments`" in script
     assert "schedulePoll" in script
     assert "1000" in script
+    assert "10000" in script
     assert "visibilitychange" in script
+    assert "!document.hidden && !pendingSendsByChat" in script
     assert "matchMedia('(max-width: 820px)')" in script
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script

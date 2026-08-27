@@ -43,6 +43,7 @@
   let searchTimer = 0;
   let peopleTimer = 0;
   let pollBusy = false;
+  let pollTimer = 0;
   let lastMessageId = 0;
   const pendingSendsByChat = new Map();
   const failedSendsByChat = new Map();
@@ -629,7 +630,7 @@
   };
 
   const poll = async () => {
-    if (pollBusy || !serverState || document.hidden) return;
+    if (pollBusy || !serverState) return;
     pollBusy = true;
     try {
       const state = await loadState(true);
@@ -638,14 +639,20 @@
         ? messageArea.querySelector(`[data-message-id="${activeChat.last_sent_message_id}"] .message-receipt`)
         : null;
       const receiptNeedsRefresh = Boolean(activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== 'Прочитано');
-      if (!pendingSendsByChat.has(activeChatId) && ((activeChat?.last_message_id || 0) !== lastMessageId || receiptNeedsRefresh)) {
+      if (!document.hidden && !pendingSendsByChat.has(activeChatId) && ((activeChat?.last_message_id || 0) !== lastMessageId || receiptNeedsRefresh)) {
         await openChat(activeChatId, true, app.classList.contains('chat-open'));
       }
     } catch { /* the next cycle retries */ }
     finally { pollBusy = false; }
   };
 
-  const schedulePoll = () => window.setInterval(() => void poll(), 1000);
+  const schedulePoll = () => {
+    window.clearTimeout(pollTimer);
+    pollTimer = window.setTimeout(async () => {
+      await poll();
+      schedulePoll();
+    }, document.hidden ? 10000 : 1000);
+  };
 
   const handleAction = (action, target) => {
     if (!action) return;
@@ -822,7 +829,10 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
     if (event.key === 'Escape') { attachmentPopover.hidden = true; profilePopover.hidden = true; }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void poll(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void poll();
+    schedulePoll();
+  });
 
   try { document.documentElement.dataset.theme = localStorage.getItem('takt.theme') || 'light'; } catch {}
   setAuthMode('login');
