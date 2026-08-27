@@ -8,6 +8,7 @@ const templatePath = resolve(root, 'templates', 'messenger.html');
 const workerPath = resolve(root, 'worker', 'index.mjs');
 const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
 const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
+const faviconPath = resolve(root, 'static', 'icons', 'favicon.svg');
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
@@ -17,7 +18,8 @@ let html = await readFile(templatePath, 'utf8');
 html = html
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
-  .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1');
+  .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
+  .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1');
 
 const [stylesheet, clientScript] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
@@ -26,6 +28,7 @@ const [stylesheet, clientScript] = await Promise.all([
 
 await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
+await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
 
 const headers = {
   'cache-control': 'no-store',

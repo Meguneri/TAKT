@@ -361,6 +361,9 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
 def test_search_validation_and_frontend_capabilities(tmp_path):
     client = make_test_app(tmp_path).test_client()
     token = demo_login(client)
+    page = client.get("/")
+    assert b'rel="icon" type="image/svg+xml"' in page.data
+    assert page.data.count(b"icons/favicon.svg") == 3
     results = client.get("/api/search?q=расходами").get_json()["results"]
     assert results[0]["chat_title"] == "Антон"
     assert client.post("/api/chats/1/messages", headers=auth_headers(token), json={"body": "  "}).status_code == 400
