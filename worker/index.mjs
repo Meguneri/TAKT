@@ -2,6 +2,7 @@ const page = __PAGE_JSON__;
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
+const favicon = __FAVICON_JSON__;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -451,6 +452,11 @@ export default {
     if (url.pathname === '/assets/messenger.js') return new Response(clientScript, { headers: {
       'content-type': 'application/javascript; charset=utf-8',
       'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    } });
+    if (url.pathname === '/assets/favicon.svg') return new Response(favicon, { headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=86400',
       'x-content-type-options': 'nosniff',
     } });
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });

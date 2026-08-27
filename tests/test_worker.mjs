@@ -21,9 +21,10 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.doesNotMatch(html, /✓✓/);
 });
 
-test('built Sites worker serves its CSS and JavaScript without an asset binding', async () => {
+test('built Sites worker serves its static assets without an asset binding', async () => {
   const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
+  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260827b'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -40,6 +41,9 @@ test('built Sites worker serves its CSS and JavaScript without an asset binding'
   assert.match(script, /reply_to_id: replySnapshot/);
   assert.match(script, /reply-message/);
   assert.match(script, /document\.hidden \? 10000 : 1000/);
+  assert.equal(faviconResponse.status, 200);
+  assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+  assert.match(await faviconResponse.text(), /<svg[^>]+viewBox="0 0 512 512"/);
 });
 
 

@@ -21,9 +21,10 @@ html = html
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1');
 
-const [stylesheet, clientScript] = await Promise.all([
+const [stylesheet, clientScript, favicon] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
   readFile(clientScriptPath, 'utf8'),
+  readFile(faviconPath, 'utf8'),
 ]);
 
 await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
@@ -43,7 +44,8 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__PAGE_JSON__', JSON.stringify(html))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
-  .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript));
+  .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
+  .replace('__FAVICON_JSON__', JSON.stringify(favicon));
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
 console.log('Built Takt site into dist/');
