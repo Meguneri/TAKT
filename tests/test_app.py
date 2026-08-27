@@ -98,6 +98,7 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
         json={"body": "Сообщение между двумя аккаунтами"},
     )
     assert sent.status_code == 201
+    assert sent.get_json()["message"]["read_at"] is None
 
     anton = app.test_client()
     logged_in = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"})
@@ -106,6 +107,10 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     direct = next(chat for chat in anton_state["chats"] if chat["id"] == chat_id)
     assert direct["title"] == "Алексей Соколов"
     assert any(item["body"] == "Сообщение между двумя аккаунтами" for item in anton_state["inbox"])
+    anton.get(f"/api/chats/{chat_id}/messages")
+    alexey_thread = alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"]
+    delivered = next(message for message in alexey_thread if message["body"] == "Сообщение между двумя аккаунтами")
+    assert delivered["read_at"] is not None
 
 
 def test_messages_persist_and_csrf_is_required(tmp_path):
@@ -154,11 +159,25 @@ def test_test_companion_reads_and_replies(tmp_path):
     assert immediate_reply["sender"] == "Мира · тест"
     assert immediate_reply["reply_to_id"] == outgoing["id"]
 
+    second = client.post(
+        f"/api/chats/{companion_chat['id']}/messages",
+        headers=auth_headers(token),
+        json={"body": "И ещё одно сообщение"},
+    )
+    assert second.status_code == 201
+    active_companion_items = [
+        item for item in client.get("/api/state").get_json()["inbox"]
+        if item["chat_id"] == companion_chat["id"] and item["status"] == "active"
+    ]
+    assert len(active_companion_items) == 1
+    assert active_companion_items[0]["body"] == second.get_json()["reply"]["body"]
+
     thread = client.get(f"/api/chats/{companion_chat['id']}/messages").get_json()
     assert thread["chat"]["test_companion"] is True
     assert thread["messages"][-1]["sender"] == "Мира · тест"
-    assert thread["messages"][-1]["reply_to_id"] == outgoing["id"]
-    assert "Прочитала вопрос" in thread["messages"][-1]["body"]
+    first_reply = next(message for message in thread["messages"] if message["id"] == immediate_reply["id"])
+    assert first_reply["reply_to_id"] == outgoing["id"]
+    assert "Прочитала вопрос" in first_reply["body"]
 
 
 def test_inbox_status_is_private_to_current_user(tmp_path):
@@ -176,8 +195,23 @@ def test_inbox_status_is_private_to_current_user(tmp_path):
     assert postponed["note"] == "Проверить расходы"
 
     anton = app.test_client()
-    anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"})
+    anton_token = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()["csrf_token"]
     assert all(item["id"] != 1 for item in anton.get("/api/state").get_json()["inbox"])
+
+    incoming = anton.post(
+        "/api/chats/1/messages",
+        headers=auth_headers(anton_token),
+        json={"body": "Новое сообщение, пока старое отложено"},
+    )
+    assert incoming.status_code == 201
+    before_restore = client.get("/api/state").get_json()["inbox"]
+    assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "active"]) == 1
+    assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "later"]) == 1
+
+    restored = client.patch("/api/inbox/1", headers=auth_headers(token), json={"status": "active"})
+    assert restored.status_code == 200
+    after_restore = client.get("/api/state").get_json()["inbox"]
+    assert len([item for item in after_restore if item["chat_id"] == 1 and item["status"] == "active"]) == 1
 
 
 def test_due_and_next_session_reminders_return_to_active_inbox(tmp_path):
@@ -284,6 +318,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "next-session:" in script
     assert "message.pending ? '…'" in script
     assert "pendingSendsByChat" in script
+    assert "failedSendsByChat" in script
+    assert "retry-message" in script
     assert "payload.reply" in script
     assert "Прочитано" in script
     worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
@@ -291,7 +327,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "ensureTestCompanion" in worker
     assert "respondAsTestCompanion" in worker
     assert "last_message_id" in worker
+    assert "last_sent_read_at" in worker
     assert "CREATE TABLE IF NOT EXISTS users" not in worker
+    migration = (ROOT / "drizzle" / "0003_active_inbox_per_chat.sql").read_text(encoding="utf-8")
+    assert "idx_inbox_one_active_chat" in migration
     assert '.ui-icon' in css
     assert "font-size: 15px" in css
     assert "height: 100dvh" in css

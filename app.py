@@ -185,6 +185,17 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
+    connection.execute(
+        """
+        DELETE FROM inbox_items
+        WHERE status = 'active' AND id NOT IN (
+            SELECT MAX(id) FROM inbox_items WHERE status = 'active' GROUP BY user_id, chat_id
+        )
+        """
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'"
+    )
 
 
 def init_database(app: Flask) -> None:
@@ -273,7 +284,20 @@ def establish_session(user_id: int) -> str:
 
 
 def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
-    cursor = connection.execute(
+    superseded = connection.execute(
+        """
+        UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
+        WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at IS NOT NULL
+          AND postponed.remind_at NOT LIKE ? AND postponed.remind_at <= ?
+          AND EXISTS (
+            SELECT 1 FROM inbox_items active
+            WHERE active.user_id = postponed.user_id AND active.chat_id = postponed.chat_id
+              AND active.status = 'active'
+          )
+        """,
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", utc_now()),
+    )
+    reactivated = connection.execute(
         """
         UPDATE inbox_items SET status = 'active', remind_at = NULL
         WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
@@ -281,18 +305,30 @@ def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
         """,
         (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", utc_now()),
     )
-    return cursor.rowcount
+    return superseded.rowcount + reactivated.rowcount
 
 
 def reactivate_next_session_inbox(connection: sqlite3.Connection, user_id: int) -> int:
-    cursor = connection.execute(
+    superseded = connection.execute(
+        """
+        UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
+        WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at LIKE ?
+          AND EXISTS (
+            SELECT 1 FROM inbox_items active
+            WHERE active.user_id = postponed.user_id AND active.chat_id = postponed.chat_id
+              AND active.status = 'active'
+          )
+        """,
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%"),
+    )
+    reactivated = connection.execute(
         """
         UPDATE inbox_items SET status = 'active', remind_at = NULL
         WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
         """,
         (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%"),
     )
-    return cursor.rowcount
+    return superseded.rowcount + reactivated.rowcount
 
 
 def login_required(view: F) -> F:
@@ -370,6 +406,9 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
         SELECT user_id, ?, ?, 'reply', 'active', ? FROM chat_members
         WHERE chat_id = ? AND user_id != ?
+        ON CONFLICT(user_id, chat_id) WHERE status = 'active'
+        DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
+                      created_at = excluded.created_at, remind_at = NULL, note = ''
         """,
         (chat_id, message_id, created_at, chat_id, sender_id),
     )
@@ -592,15 +631,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
+                   (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
+                   (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
                    COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
             ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-            """, (user_id, user_id),
+            """, (user_id, user_id, user_id, user_id),
         ).fetchall()
         inbox = connection.execute(
             """
-            SELECT i.id, i.chat_id, i.kind, i.status, i.remind_at, i.note,
+            SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
                    c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at
             FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
             WHERE i.user_id = ? AND i.status IN ('active', 'later')
@@ -684,6 +725,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        connection.execute(
+            "UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
+            (utc_now(), chat_id, user_id),
+        )
+        connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
         return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows]})
@@ -784,9 +830,27 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if status == "later" and remind_at is None:
             return jsonify({"error": "Выберите корректное время напоминания"}), 400
         connection = get_db()
+        current_item = connection.execute(
+            "SELECT id, chat_id, note FROM inbox_items WHERE id = ? AND user_id = ?",
+            (item_id, user_id),
+        ).fetchone()
+        if not current_item:
+            return jsonify({"error": "Элемент входящих не найден"}), 404
+        note = str(payload.get("note", "")).strip()[:500]
+        if status == "active":
+            active_item = connection.execute(
+                "SELECT id, note FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' AND id != ? LIMIT 1",
+                (user_id, int(current_item["chat_id"]), item_id),
+            ).fetchone()
+            if active_item:
+                merged_note = note or str(current_item["note"] or "") or str(active_item["note"] or "")
+                connection.execute("UPDATE inbox_items SET note = ? WHERE id = ?", (merged_note, int(active_item["id"])))
+                connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE id = ?", (item_id,))
+                connection.commit()
+                return jsonify({"ok": True, "id": int(active_item["id"]), "status": "active", "remind_at": None})
         cursor = connection.execute(
             "UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?",
-            (status, str(payload.get("note", "")).strip()[:500], remind_at, item_id, user_id),
+            (status, note, remind_at, item_id, user_id),
         )
         connection.commit()
         if not cursor.rowcount:

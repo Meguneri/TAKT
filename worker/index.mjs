@@ -111,6 +111,9 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   await db.prepare(`
     INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
     SELECT user_id, ?, ?, 'reply', 'active', ? FROM chat_members WHERE chat_id = ? AND user_id != ?
+    ON CONFLICT(user_id, chat_id) WHERE status = 'active'
+    DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
+                  created_at = excluded.created_at, remind_at = NULL, note = ''
   `).bind(chatId, messageId, createdAt, chatId, senderId).run();
 }
 
@@ -175,18 +178,38 @@ async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
 }
 
 async function reactivateDueInbox(db, userId) {
-  return db.prepare(`
-    UPDATE inbox_items SET status = 'active', remind_at = NULL
-    WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
-      AND remind_at NOT LIKE ? AND remind_at <= ?
-  `).bind(userId, `${NEXT_SESSION_REMINDER_PREFIX}%`, new Date().toISOString()).run();
+  const prefix = `${NEXT_SESSION_REMINDER_PREFIX}%`;
+  const now = new Date().toISOString();
+  return db.batch([
+    db.prepare(`
+      UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
+      WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at IS NOT NULL
+        AND postponed.remind_at NOT LIKE ? AND postponed.remind_at <= ?
+        AND EXISTS (SELECT 1 FROM inbox_items active WHERE active.user_id = postponed.user_id
+          AND active.chat_id = postponed.chat_id AND active.status = 'active')
+    `).bind(userId, prefix, now),
+    db.prepare(`
+      UPDATE inbox_items SET status = 'active', remind_at = NULL
+      WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
+        AND remind_at NOT LIKE ? AND remind_at <= ?
+    `).bind(userId, prefix, now),
+  ]);
 }
 
 async function reactivateNextSessionInbox(db, userId) {
-  return db.prepare(`
-    UPDATE inbox_items SET status = 'active', remind_at = NULL
-    WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
-  `).bind(userId, `${NEXT_SESSION_REMINDER_PREFIX}%`).run();
+  const prefix = `${NEXT_SESSION_REMINDER_PREFIX}%`;
+  return db.batch([
+    db.prepare(`
+      UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
+      WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at LIKE ?
+        AND EXISTS (SELECT 1 FROM inbox_items active WHERE active.user_id = postponed.user_id
+          AND active.chat_id = postponed.chat_id AND active.status = 'active')
+    `).bind(userId, prefix),
+    db.prepare(`
+      UPDATE inbox_items SET status = 'active', remind_at = NULL
+      WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
+    `).bind(userId, prefix),
+  ]);
 }
 
 async function state(db, user) {
@@ -195,13 +218,15 @@ async function state(db, user) {
   const chats = await db.prepare(`
     SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
+           (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
+           (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
            COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count
     FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
     LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
     ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-  `).bind(user.id, user.id).all();
+  `).bind(user.id, user.id, user.id, user.id).all();
   const inbox = await db.prepare(`
-    SELECT i.id, i.chat_id, i.kind, i.status, i.remind_at, i.note,
+    SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
            c.title, c.avatar, c.accent, m.body, m.created_at
     FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
     WHERE i.user_id = ? AND i.status IN ('active', 'later')
@@ -218,6 +243,8 @@ async function state(db, user) {
 
 async function messages(db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  await db.prepare('UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
+    .bind(new Date().toISOString(), chatId, user.id).run();
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
   const rows = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.created_at, m.id LIMIT 500`).bind(chatId).all();
   return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.results.map((row) => messageJson(row, user.id)) });
@@ -342,8 +369,23 @@ async function updateInbox(request, db, itemId, user) {
   if (!['active', 'later', 'done'].includes(payload.status)) return json({ error: 'Неизвестный статус' }, 400);
   const remindAt = payload.status === 'later' ? normalizeReminder(payload.remind_at) : null;
   if (payload.status === 'later' && !remindAt) return json({ error: 'Выберите корректное время напоминания' }, 400);
+  const currentItem = await db.prepare('SELECT id, chat_id, note FROM inbox_items WHERE id = ? AND user_id = ?').bind(itemId, user.id).first();
+  if (!currentItem) return json({ error: 'Элемент входящих не найден' }, 404);
+  const note = String(payload.note || '').trim().slice(0, 500);
+  if (payload.status === 'active') {
+    const activeItem = await db.prepare("SELECT id, note FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' AND id != ? LIMIT 1")
+      .bind(user.id, currentItem.chat_id, itemId).first();
+    if (activeItem) {
+      const mergedNote = note || currentItem.note || activeItem.note || '';
+      await db.batch([
+        db.prepare('UPDATE inbox_items SET note = ? WHERE id = ?').bind(mergedNote, activeItem.id),
+        db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE id = ?").bind(itemId),
+      ]);
+      return json({ ok: true, id: activeItem.id, status: 'active', remind_at: null });
+    }
+  }
   const result = await db.prepare('UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?')
-    .bind(payload.status, String(payload.note || '').trim().slice(0, 500), remindAt, itemId, user.id).run();
+    .bind(payload.status, note, remindAt, itemId, user.id).run();
   if (!result.meta.changes) return json({ error: 'Элемент входящих не найден' }, 404);
   return json({ ok: true, id: itemId, status: payload.status, remind_at: remindAt });
 }

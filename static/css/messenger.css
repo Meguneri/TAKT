@@ -134,6 +134,9 @@ h1, h2, h3, p { margin-top: 0; }
 @keyframes voice-pulse { to { transform: scaleY(.58); opacity: .62; } }
 .message-row.is-pending .message-bubble { opacity: .72; }
 .message-row.is-pending .message-receipt { min-width: 11px; animation: pending-pulse .8s ease-in-out infinite alternate; }
+.message-row.is-failed .message-bubble { border-color: #e3a3ad; background: #fff2f4; }
+.message-row.is-failed .message-receipt { color: #b83a4d; letter-spacing: 0; }
+.message-retry { padding: 2px 5px; border: 0; border-radius: 6px; color: #a72c3e; background: #ffe0e5; cursor: pointer; font-size: inherit; font-weight: 750; }
 @keyframes pending-pulse { to { opacity: .35; } }
 .transcript-toggle { margin: 8px 0 0 43px; padding: 0; border: 0; color: var(--blue-dark); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; }
 .transcript { margin: 10px 0 2px 43px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -301,6 +304,8 @@ html[data-theme="dark"] .summary-label, html[data-theme="dark"] .summary-section
 html[data-theme="dark"] .search-answer p, html[data-theme="dark"] .transcript p,
 html[data-theme="dark"] .private-note, html[data-theme="dark"] .form-field > span { color: var(--muted); }
 html[data-theme="dark"] .completed-mark, html[data-theme="dark"] .caught-up div { color: #7ed6c5; background: #183b39; }
+html[data-theme="dark"] .message-row.is-failed .message-bubble { border-color: #70404b; background: #38232d; }
+html[data-theme="dark"] .message-retry { color: #ffb8c2; background: #542b36; }
 html[data-theme="dark"] .avatar-blue { color: #b8c8ff; background: #273b69; }
 html[data-theme="dark"] .avatar-lilac { color: #d1c4ff; background: #40345f; }
 html[data-theme="dark"] .avatar-peach { color: #ffd0b0; background: #52382d; }

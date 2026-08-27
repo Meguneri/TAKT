@@ -31,6 +31,8 @@ test('built Sites worker serves its CSS and JavaScript without an asset binding'
   assert.match(script, /const state =/);
   assert.match(script, /message\.pending \? '…'/);
   assert.match(script, /pendingSendsByChat/);
+  assert.match(script, /failedSendsByChat/);
+  assert.match(script, /retry-message/);
 });
 
 
