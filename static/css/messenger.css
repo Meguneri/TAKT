@@ -112,9 +112,10 @@ h1, h2, h3, p { margin-top: 0; }
 .message-bubble { max-width: min(480px, 79%); padding: 12px 14px 8px; border: 1px solid var(--line); border-radius: 17px 17px 17px 5px; background: white; box-shadow: 0 4px 12px rgba(49,66,100,.035); }
 .outgoing .message-bubble { color: #1c3467; border-color: #d7e1fa; border-radius: 17px 17px 5px 17px; background: #e9f0ff; }
 .message-bubble p { margin: 0; font-size: 13px; line-height: 1.55; }
-.message-quote { display: grid; gap: 2px; margin: -3px 0 8px; padding: 6px 8px; border-left: 3px solid var(--blue); border-radius: 0 7px 7px 0; color: var(--muted); background: rgba(255,255,255,.35); font-size: 9px; }
-.message-quote strong { color: var(--blue-dark); font-size: 10px; }
-.message-quote span { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-quote { position: relative; display: grid; gap: 1px; width: fit-content; max-width: 100%; min-width: min(180px, 100%); margin: 0 0 9px; padding: 2px 2px 2px 11px; color: var(--muted); background: transparent; font-size: 11px; line-height: 1.35; }
+.message-quote::before { content: ""; position: absolute; inset: 1px auto 1px 0; width: 3px; border-radius: 4px; background: linear-gradient(180deg, var(--blue), var(--blue-dark)); }
+.message-quote strong { overflow: hidden; color: var(--blue-dark); font-size: 11px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.message-quote span { max-width: min(360px, 60vw); overflow: hidden; font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .message-meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 5px; color: #95a1b3; font-size: 9px; }
 .message-meta button { border: 0; color: inherit; background: transparent; cursor: pointer; }
 .message-reply-action { padding: 2px 4px; font-weight: 700; }
