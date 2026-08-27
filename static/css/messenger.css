@@ -47,7 +47,6 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .rail-button small { max-width: 100%; font-size: 10.5px; line-height: 1.15; letter-spacing: -.02em; text-align: center; white-space: normal; }
 .rail-button b { position: absolute; top: 8px; right: 11px; min-width: 17px; height: 17px; padding: 0 4px; display: grid; place-items: center; border-radius: 9px; background: #688cff; color: white; font-size: 10px; }
 .rail-button:hover, .rail-button.is-active { color: white; background: rgba(255,255,255,.1); }
-.rail-button.is-active::before { content: ""; position: absolute; left: -12px; width: 3px; height: 28px; border-radius: 0 4px 4px 0; background: #86a3ff; }
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 17px; }
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
 .quiet-mode { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 12px; color: #cbd7f0; background: rgba(255,255,255,.07); }
@@ -347,7 +346,6 @@ html[data-theme="dark"] .private-note textarea { background: #131e30; }
   .brand-mark, .rail-bottom { display: none; }
   .rail-nav { flex-direction: row; justify-content: space-around; gap: 3px; }
   .rail-button { min-height: 52px; }
-  .rail-button.is-active::before { left: 50%; top: -7px; width: 28px; height: 3px; transform: translateX(-50%); border-radius: 0 0 4px 4px; }
   .rail-button b { top: 1px; right: calc(50% - 24px); }
   .list-panel { padding-bottom: 72px; }
   .list-header { padding-top: max(20px, env(safe-area-inset-top)); }
