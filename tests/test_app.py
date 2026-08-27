@@ -387,6 +387,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".message-menu-trigger { position: absolute" in css
     assert "compactText = chatKind === 'direct'" in script
     assert ".message-row.is-compact .message-bubble" in css
+    assert '.message-receipt[data-status="delivered"] { color: #6688d1; }' in css
+    assert '.message-receipt[data-status="read"] { color: #2aa89e; }' in css
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
     assert "retry-message" in script
