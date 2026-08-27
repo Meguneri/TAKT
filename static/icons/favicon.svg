@@ -1,25 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
   <defs>
-    <radialGradient id="background" cx="0" cy="0" r="1" gradientTransform="translate(152 106) rotate(47) scale(510)">
-      <stop stop-color="#183568"/>
-      <stop offset="0.55" stop-color="#171436"/>
-      <stop offset="1" stop-color="#070B16"/>
-    </radialGradient>
-    <linearGradient id="message" x1="116" y1="104" x2="408" y2="398" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7BD8FF"/>
-      <stop offset="1" stop-color="#8B78FF"/>
+    <linearGradient id="background" x1="92" y1="74" x2="428" y2="450" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#252A31"/>
+      <stop offset="1" stop-color="#171A1F"/>
     </linearGradient>
-    <filter id="glow" x="42" y="36" width="430" height="452" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="9" result="blur"/>
-      <feBlend in="SourceGraphic" in2="blur" mode="screen"/>
-    </filter>
+    <linearGradient id="tile-a" x1="156" y1="150" x2="230" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2FA8F5"/>
+      <stop offset="1" stop-color="#1687E4"/>
+    </linearGradient>
+    <linearGradient id="tile-b" x1="266" y1="150" x2="348" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1688E6"/>
+      <stop offset="1" stop-color="#0871CD"/>
+    </linearGradient>
+    <linearGradient id="tile-c" x1="156" y1="268" x2="230" y2="350" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#28B4F5"/>
+      <stop offset="1" stop-color="#1594E6"/>
+    </linearGradient>
+    <linearGradient id="tile-d" x1="266" y1="268" x2="348" y2="350" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#299EF1"/>
+      <stop offset="1" stop-color="#117ED9"/>
+    </linearGradient>
   </defs>
 
   <rect x="46" y="46" width="420" height="420" rx="116" fill="url(#background)"/>
-  <rect x="62" y="62" width="388" height="388" rx="100" stroke="#D6E8FF" stroke-opacity="0.16" stroke-width="10"/>
-
-  <g filter="url(#glow)">
-    <path d="M118 158C118 125.967 143.967 100 176 100H342C374.033 100 400 125.967 400 158V286C400 318.033 374.033 344 342 344H250L160 421L173 344C142.36 342.429 118 317.088 118 286V158Z" stroke="url(#message)" stroke-width="28" stroke-linejoin="round"/>
-    <path d="M194 289L255 163L321 289M217 245H297" stroke="#F5F7FF" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
+  <rect x="53" y="53" width="406" height="406" rx="109" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="8"/>
+  <rect x="156" y="150" width="82" height="82" rx="24" fill="url(#tile-a)"/>
+  <rect x="274" y="150" width="82" height="82" rx="24" fill="url(#tile-b)"/>
+  <rect x="156" y="268" width="82" height="82" rx="24" fill="url(#tile-c)"/>
+  <rect x="274" y="268" width="82" height="82" rx="24" fill="url(#tile-d)"/>
 </svg>
