@@ -203,6 +203,39 @@ h1, h2, h3, p { margin-top: 0; }
 .attachment-popover button div { display: grid; gap: 2px; }
 .attachment-popover strong { font-size: 11px; }
 .attachment-popover small { color: var(--muted); font-size: 9px; }
+.attachment-popover .attachment-gif { font-size: 10px; font-weight: 850; letter-spacing: -.04em; }
+.media-picker { position: absolute; right: 18px; bottom: 82px; z-index: 6; width: min(390px, calc(100% - 36px)); height: min(448px, calc(100dvh - 190px)); min-height: min(320px, calc(100dvh - 96px)); overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: var(--surface-solid); box-shadow: 0 20px 50px rgba(25,40,70,.2); }
+.media-picker:not([hidden]) { display: flex; flex-direction: column; }
+.media-picker-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 10px 10px 8px; padding: 4px; border-radius: 13px; background: var(--soft); }
+.media-picker-tabs button { min-height: 36px; padding: 0 8px; border: 0; border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; font-size: 12px; font-weight: 750; }
+.media-picker-tabs button.is-active { color: var(--text); background: var(--surface-solid); box-shadow: 0 3px 10px rgba(34,49,77,.08); }
+.media-search { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0 12px 8px; padding: 0 11px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: var(--soft); }
+.media-search .ui-icon { width: 17px; height: 17px; }
+.media-search input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 13px; }
+.media-search input::placeholder { color: var(--faint); }
+.emoji-categories { display: flex; flex: 0 0 auto; gap: 2px; margin: 0 10px 6px; overflow-x: auto; scrollbar-width: none; }
+.emoji-categories::-webkit-scrollbar { display: none; }
+.emoji-categories button { flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font-size: 16px; }
+.emoji-categories button:hover, .emoji-categories button.is-active { background: var(--soft-blue); }
+.media-results { min-height: 0; flex: 1; overflow: auto; padding: 4px 10px 10px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); align-content: start; gap: 3px; }
+.emoji-option { display: grid; place-items: center; aspect-ratio: 1; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font-size: 22px; }
+.emoji-option:hover { background: var(--soft); transform: scale(1.07); }
+.giphy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 7px; }
+.giphy-option { min-width: 0; height: 112px; overflow: hidden; padding: 0; border: 0; border-radius: 12px; background: var(--soft); cursor: pointer; }
+.giphy-option img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.giphy-grid.is-stickers .giphy-option { background: linear-gradient(45deg, var(--soft) 25%, transparent 25%, transparent 75%, var(--soft) 75%), linear-gradient(45deg, var(--soft) 25%, var(--surface-solid) 25%, var(--surface-solid) 75%, var(--soft) 75%); background-position: 0 0, 7px 7px; background-size: 14px 14px; }
+.giphy-grid.is-stickers .giphy-option img { object-fit: contain; }
+.giphy-option:hover { transform: translateY(-1px); box-shadow: 0 7px 18px rgba(30,47,80,.14); }
+.media-empty { grid-column: 1 / -1; align-self: center; margin: auto; padding: 28px 14px; color: var(--muted); text-align: center; font-size: 12px; line-height: 1.5; }
+.media-results.is-loading { display: grid; place-items: center; }
+.giphy-attribution { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; margin: 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 9px; letter-spacing: .02em; }
+.giphy-attribution > span { display: grid; grid-template-columns: repeat(2, 4px); gap: 1px; }
+.giphy-attribution i { width: 4px; height: 4px; border-radius: 1px; background: #00ccff; }
+.giphy-attribution i:nth-child(2) { background: #9933ff; }
+.giphy-attribution i:nth-child(3) { background: #00ff99; }
+.giphy-attribution i:nth-child(4) { background: #fff35c; }
+.giphy-attribution strong { color: var(--text); font-weight: 850; }
 .composer { position: relative; }
 
 dialog { padding: 0; border: 0; color: var(--text); background: transparent; }
@@ -389,6 +422,9 @@ html[data-theme="dark"] .summary-source, html[data-theme="dark"] .member-row, ht
   .message-area { padding-inline: 14px; }
   .voice-player { min-width: 225px; }
   .profile-popover { left: 14px; right: 14px; bottom: 78px; width: auto; }
+  .media-picker { right: 10px; bottom: 78px; width: calc(100% - 20px); height: min(470px, 64dvh); }
+  .emoji-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .emoji-option { font-size: 23px; }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
@@ -456,6 +492,13 @@ body { font-size: 16px; }
 .file-card div { min-width: 0; display: grid; gap: 3px; }
 .file-card strong { max-width: 260px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .file-card small { color: var(--muted); font-size: 11px; }
+.message-media { width: min(320px, 62vw); margin: 0; overflow: hidden; border-radius: 14px; background: var(--soft); }
+.message-media img { display: block; width: 100%; max-height: 390px; object-fit: contain; }
+.provider-media.is-gif img, .attachment-image img { object-fit: cover; }
+.provider-media.is-sticker { width: min(240px, 52vw); background: transparent; }
+.provider-media.is-sticker img { max-height: 280px; }
+.message-row.has-media .message-bubble { padding: 6px 6px 7px; }
+.message-row.has-media .message-meta { padding-inline: 7px; }
 
 .new-chat-shell { width: min(520px, calc(100vw - 28px)); }
 .chat-kind-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 20px 0 16px; padding: 5px; border-radius: 14px; background: var(--soft); }
@@ -507,6 +550,8 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
   .list-header-actions .icon-button { width: 44px; height: 44px; }
   .file-card { min-width: min(230px, 68vw); }
   .native-voice audio { width: min(280px, 72vw); }
+  .message-media { width: min(310px, 76vw); }
+  .provider-media.is-sticker { width: min(230px, 62vw); }
   .message-menu-trigger { opacity: 1; }
   .call-shell { width: calc(100vw - 12px); padding: 8px; border-radius: 20px; }
   .call-stage { height: 54vh; border-radius: 15px; }
@@ -629,11 +674,12 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
 .composer-row.has-content .send-button:active { transform: scale(.91); }
 .replying:not([hidden]), .transcript:not([hidden]), .group-title-field:not([hidden]), .form-error:not([hidden]) { animation: reveal-down var(--motion-ui) var(--ease-out) both; }
 
-.attachment-popover:not([hidden]), .profile-popover:not([hidden]), .header-menu:not([hidden]), .message-menu:not([hidden]) {
+.attachment-popover:not([hidden]), .media-picker:not([hidden]), .profile-popover:not([hidden]), .header-menu:not([hidden]), .message-menu:not([hidden]) {
   transform-origin: top right;
   animation: popover-enter var(--motion-fast) var(--ease-out) both;
 }
 .attachment-popover:not([hidden]) { transform-origin: bottom left; }
+.media-picker:not([hidden]) { transform-origin: bottom right; }
 .profile-popover:not([hidden]) { transform-origin: bottom left; }
 
 dialog[open]::backdrop { animation: backdrop-enter var(--motion-ui) ease both; }
@@ -669,7 +715,7 @@ dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: dial
 .toast.is-visible { box-shadow: 0 15px 36px rgba(18,32,58,.28); }
 .is-locked .app-shell { transition: filter var(--motion-panel) ease, transform var(--motion-panel) var(--ease-out); transform: scale(.995); }
 
-html.theme-transitioning :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .profile-popover, .header-menu, .message-menu) {
+html.theme-transitioning :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
   transition: background-color var(--motion-panel) ease, border-color var(--motion-panel) ease, color var(--motion-panel) ease, box-shadow var(--motion-panel) ease;
 }
 html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1.08); transition: transform var(--motion-panel) var(--ease-out); }

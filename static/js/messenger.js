@@ -24,7 +24,10 @@
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
     ['Фото или видео', 'Photo or video'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
-    ['Запись с микрофона', 'Record with microphone'], ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
+    ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
+    ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'],
+    ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
+    ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
     ['Что вы хотите найти?', 'What do you want to find?'], ['Закрыть', 'Close'], ['Например: где Антон присылал таблицу?', 'For example: where did Anton send the spreadsheet?'],
     ['Файлы по проекту', 'Project files'], ['Когда перенесли встречу?', 'When was the meeting moved?'], ['Голосовое про расходы', 'Voice message about expenses'],
@@ -108,6 +111,12 @@
   const globalSearch = app.querySelector('[data-global-search]');
   const searchResults = app.querySelector('[data-search-results]');
   const attachmentPopover = app.querySelector('[data-attachment-popover]');
+  const mediaPicker = app.querySelector('[data-media-picker]');
+  const mediaSearch = app.querySelector('[data-media-search]');
+  const mediaResults = app.querySelector('[data-media-results]');
+  const mediaTabs = [...app.querySelectorAll('[data-media-tab]')];
+  const emojiCategories = app.querySelector('[data-emoji-categories]');
+  const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
   const fileInput = app.querySelector('[data-file-input]');
   const headerAvatar = app.querySelector('.chat-header .avatar');
@@ -155,6 +164,12 @@
   let textareaFrame = 0;
   let themeTimer = 0;
   let searchRequestToken = 0;
+  let mediaRequestToken = 0;
+  let mediaSearchTimer = 0;
+  let mediaTab = 'emoji';
+  let emojiGroup = 'recent';
+  let mediaConfig = null;
+  let giphyResults = new Map();
   let peopleRequestToken = 0;
   let chatRequestToken = 0;
   let pollBusy = false;
@@ -371,6 +386,183 @@
     if (bytes < 1024) return `${bytes} ${tr('Б', 'B')}`;
     if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} ${tr('КБ', 'KB')}`;
     return `${(bytes / 1024 / 1024).toFixed(1)} ${tr('МБ', 'MB')}`;
+  };
+
+  const emojiGroups = [
+    { id: 'recent', icon: '◷', ru: 'Недавние', en: 'Recent', items: [] },
+    { id: 'faces', icon: '😀', ru: 'Эмоции', en: 'Faces', items: '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 🤗 🤔 🫡 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😮 😲 🥱 😴 🤤 😪 😵 🤐 🤢 🤮 🤧 😷 🤒 🤕'.split(' ') },
+    { id: 'gestures', icon: '👋', ru: 'Жесты', en: 'Gestures', items: '👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪'.split(' ') },
+    { id: 'hearts', icon: '❤️', ru: 'Сердца', en: 'Hearts', items: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 🩷 🩵 🩶 💔 ❤️‍🔥 ❤️‍🩹 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💌 💋 🫂'.split(' ') },
+    { id: 'people', icon: '🧑', ru: 'Люди', en: 'People', items: '👶 🧒 👦 👧 🧑 👱 👨 🧔 👩 🧓 👴 👵 👮 👷 💂 🕵️ 👩‍⚕️ 👨‍🎓 👩‍🏫 👨‍⚖️ 👩‍🌾 👨‍🍳 👩‍🔧 👨‍💻 👩‍🎨 👨‍🚀 👩‍🚒 🧙 🧚 🧛 🧜 🧝 🧞 🧟'.split(' ') },
+    { id: 'animals', icon: '🐶', ru: 'Животные', en: 'Animals', items: '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐻‍❄️ 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🐊 🐆 🦓 🦍 🐘 🦒 🦘'.split(' ') },
+    { id: 'food', icon: '🍕', ru: 'Еда', en: 'Food', items: '🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥝 🍅 🥑 🥦 🥕 🌽 🌶️ 🥐 🍞 🧀 🥚 🍳 🥞 🧇 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🥗 🍝 🍜 🍣 🍱 🍤 🍪 🎂 🍰 🍫 🍿 ☕️ 🧋 🍺 🍷'.split(' ') },
+    { id: 'activity', icon: '⚽️', ru: 'Занятия', en: 'Activity', items: '⚽️ 🏀 🏈 ⚾️ 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🥊 🥋 ⛳️ ⛸️ 🎣 🤿 🎽 🎿 🛷 🥌 🎯 🪁 🛹 🛼 🚴 🏆 🥇 🎮 🎲 🎨 🎭 🎤 🎧 🎸 🎹'.split(' ') },
+    { id: 'travel', icon: '✈️', ru: 'Места', en: 'Travel', items: '🚗 🚕 🚌 🚎 🏎️ 🚓 🚑 🚒 🚚 🚲 🛴 🚨 🚥 🚧 ⚓️ ⛵️ 🚤 🚢 ✈️ 🚀 🛸 🚁 🗺️ 🗿 🗽 🗼 🏰 🏯 🎡 🎢 ⛲️ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏕️ 🌅 🌆 🌃 🌌'.split(' ') },
+    { id: 'objects', icon: '💡', ru: 'Предметы', en: 'Objects', items: '⌚️ 📱 💻 ⌨️ 🖥️ 🖨️ 📷 🎥 📞 📺 📻 ⏰ ⌛️ 💡 🔦 🕯️ 🧯 💸 💳 💎 ⚖️ 🔧 🔨 🛠️ 🧲 🧪 🔬 💊 🩹 🔑 🎁 🎈 🎉 ✉️ 📦 📌 📎 ✏️ 🔍 🔒'.split(' ') },
+    { id: 'symbols', icon: '✨', ru: 'Символы', en: 'Symbols', items: '✨ ⭐️ 🌟 💫 ⚡️ 🔥 💥 ☀️ 🌤️ 🌈 ☁️ ❄️ ☂️ ✅ ☑️ ✔️ ❌ ❗️ ❓ 💯 ♻️ ⚠️ 🚫 🔴 🟠 🟡 🟢 🔵 🟣 ⚫️ ⚪️ 🟤 🔺 🔻 🔸 🔹 ♠️ ♥️ ♦️ ♣️ 🎵 ➕ ➖ ➗'.split(' ') },
+  ];
+  const emojiKeywords = new Map([
+    ['❤️', 'сердце любовь heart love'], ['😂', 'смех слезы laughter tears'], ['🤣', 'смешно rolling laugh'], ['😊', 'улыбка smile happy'],
+    ['😍', 'любовь глаза love eyes'], ['🥰', 'нежность love hearts'], ['😭', 'плач грусть cry sad'], ['😢', 'слеза грусть tear sad'],
+    ['😡', 'злость anger'], ['🤔', 'думаю think'], ['👍', 'да хорошо класс yes good like'], ['👎', 'нет плохо dislike no'],
+    ['🙏', 'спасибо пожалуйста thank please pray'], ['👏', 'аплодисменты clap'], ['👋', 'привет пока hello bye'], ['🔥', 'огонь fire hot'],
+    ['✨', 'блеск магия sparkle magic'], ['🎉', 'праздник party celebration'], ['✅', 'готово да done check'], ['❌', 'нет ошибка no error'],
+    ['💯', 'сто идеально perfect hundred'], ['🚀', 'ракета запуск rocket launch'], ['🎂', 'день рождения birthday cake'], ['☕️', 'кофе coffee'],
+  ]);
+
+  const recentEmoji = () => {
+    try {
+      const value = JSON.parse(localStorage.getItem('takt.emoji.recent') || '[]');
+      return Array.isArray(value) ? value.filter((item) => typeof item === 'string').slice(0, 24) : [];
+    } catch { return []; }
+  };
+
+  const rememberEmoji = (emoji) => {
+    try { localStorage.setItem('takt.emoji.recent', JSON.stringify([emoji, ...recentEmoji().filter((item) => item !== emoji)].slice(0, 24))); }
+    catch {}
+  };
+
+  const renderEmojiCategories = () => {
+    emojiCategories.replaceChildren();
+    emojiGroups.forEach((group) => {
+      if (group.id === 'recent' && !recentEmoji().length) return;
+      const button = make('button', group.id === emojiGroup ? 'is-active' : '', group.icon);
+      button.type = 'button'; button.dataset.emojiGroup = group.id;
+      button.title = currentLocale === 'en' ? group.en : group.ru;
+      button.setAttribute('aria-label', button.title);
+      emojiCategories.append(button);
+    });
+  };
+
+  const renderEmojiResults = () => {
+    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
+    let source;
+    if (query) source = emojiGroups.filter((group) => group.id !== 'recent').flatMap((group) => group.items.map((emoji) => ({ emoji, group })));
+    else {
+      let group = emojiGroups.find((candidate) => candidate.id === emojiGroup) || emojiGroups[1];
+      let items = group.id === 'recent' ? recentEmoji() : group.items;
+      if (!items.length) { group = emojiGroups[1]; items = group.items; emojiGroup = group.id; }
+      source = items.map((emoji) => ({ emoji, group }));
+    }
+    const matches = source.filter(({ emoji, group }) => {
+      if (!query) return true;
+      const haystack = `${emoji} ${group.ru} ${group.en} ${emojiKeywords.get(emoji) || ''}`.toLocaleLowerCase(currentLocale);
+      return haystack.includes(query);
+    });
+    mediaResults.replaceChildren();
+    mediaResults.className = 'media-results emoji-grid';
+    if (!matches.length) {
+      mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
+      return;
+    }
+    matches.forEach(({ emoji }) => {
+      const button = make('button', 'emoji-option', emoji);
+      button.type = 'button'; button.dataset.emojiValue = emoji; button.setAttribute('aria-label', emoji);
+      mediaResults.append(button);
+    });
+  };
+
+  const insertEmoji = (emoji) => {
+    const start = messageInput.selectionStart ?? messageInput.value.length;
+    const end = messageInput.selectionEnd ?? start;
+    messageInput.setRangeText(emoji, start, end, 'end');
+    rememberEmoji(emoji);
+    renderEmojiCategories();
+    messageInput.focus();
+    messageInput.dispatchEvent(new Event('input'));
+  };
+
+  const giphyRendition = (item, preview = false) => {
+    const images = item?.images || {};
+    const candidates = preview
+      ? ['fixed_width_small', 'fixed_width', 'fixed_height_small', 'downsized']
+      : mediaTab === 'sticker'
+        ? ['fixed_width', 'downsized', 'original']
+        : ['downsized_medium', 'downsized', 'original'];
+    for (const name of candidates) {
+      const rendition = images[name];
+      const value = rendition?.webp || rendition?.url;
+      if (typeof value === 'string' && value.startsWith('https://')) return value;
+    }
+    return '';
+  };
+
+  const renderGiphyResults = (items) => {
+    giphyResults = new Map();
+    mediaResults.replaceChildren();
+    mediaResults.className = `media-results giphy-grid${mediaTab === 'sticker' ? ' is-stickers' : ''}`;
+    items.forEach((item) => {
+      const previewUrl = giphyRendition(item, true);
+      const mediaUrl = giphyRendition(item, false);
+      if (!previewUrl || !mediaUrl || !item.id) return;
+      giphyResults.set(String(item.id), { id: String(item.id), title: String(item.title || ''), url: mediaUrl, kind: mediaTab, analytics: item.analytics?.onsent?.url || '' });
+      const button = make('button', 'giphy-option');
+      button.type = 'button'; button.dataset.giphyId = String(item.id); button.setAttribute('aria-label', item.title || tr('Отправить', 'Send'));
+      const image = document.createElement('img');
+      image.src = previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+      button.append(image); mediaResults.append(button);
+    });
+    if (!mediaResults.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
+  };
+
+  const loadGiphyResults = async () => {
+    const token = ++mediaRequestToken;
+    mediaResults.className = 'media-results is-loading';
+    mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем каталог…', 'Loading catalog…')));
+    try {
+      mediaConfig ||= await requestJson('/api/media/config');
+      if (!mediaConfig.enabled || !mediaConfig.api_key) throw new Error(tr('Каталог GIPHY пока не подключён', 'The GIPHY catalog is not connected yet'));
+      const query = mediaSearch.value.trim().slice(0, 50);
+      const endpoint = query ? 'search' : 'trending';
+      const url = new URL(`https://api.giphy.com/v1/${mediaTab === 'sticker' ? 'stickers' : 'gifs'}/${endpoint}`);
+      url.searchParams.set('api_key', mediaConfig.api_key);
+      url.searchParams.set('limit', String(mediaConfig.limit || 18));
+      url.searchParams.set('rating', mediaConfig.rating || 'g');
+      if (query) { url.searchParams.set('q', query); url.searchParams.set('lang', currentLocale); }
+      const response = await fetch(url);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(response.status === 429 ? tr('Лимит тестового каталога исчерпан. Попробуйте позже', 'The beta catalog limit has been reached. Try again later') : tr('GIPHY сейчас не отвечает', 'GIPHY is not responding right now'));
+      if (token !== mediaRequestToken || mediaTab === 'emoji') return;
+      renderGiphyResults(Array.isArray(data.data) ? data.data : []);
+    } catch (error) {
+      if (token !== mediaRequestToken || mediaTab === 'emoji') return;
+      mediaResults.className = 'media-results';
+      mediaResults.replaceChildren(make('p', 'media-empty', error.message));
+    }
+  };
+
+  const renderMediaPicker = () => {
+    mediaTabs.forEach((tab) => {
+      const active = tab.dataset.mediaTab === mediaTab;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    const providerTab = mediaTab !== 'emoji';
+    emojiCategories.hidden = providerTab;
+    giphyAttribution.hidden = !providerTab;
+    mediaSearch.placeholder = providerTab ? tr(`Найти ${mediaTab === 'sticker' ? 'стикеры' : 'GIF'}`, `Find ${mediaTab === 'sticker' ? 'stickers' : 'GIFs'}`) : tr('Найти эмодзи', 'Find emoji');
+    if (providerTab) void loadGiphyResults();
+    else { ++mediaRequestToken; renderEmojiCategories(); renderEmojiResults(); }
+  };
+
+  const openMediaPicker = (tab = 'emoji') => {
+    mediaTab = ['emoji', 'gif', 'sticker'].includes(tab) ? tab : 'emoji';
+    hidePopover(attachmentPopover);
+    showPopover(mediaPicker);
+    renderMediaPicker();
+    window.setTimeout(() => mediaSearch.focus(), 40);
+  };
+
+  const sendGiphyMedia = async (item) => {
+    if (!item || !activeChatId) return;
+    hidePopover(mediaPicker);
+    showToast(item.kind === 'sticker' ? tr('Отправляем стикер…', 'Sending sticker…') : tr('Отправляем GIF…', 'Sending GIF…'));
+    try {
+      await requestJson(`/api/chats/${activeChatId}/media`, { method: 'POST', body: JSON.stringify({ provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url }) });
+      if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
+      await Promise.all([openChat(activeChatId), loadState(false)]);
+      showToast(item.kind === 'sticker' ? tr('Стикер отправлен', 'Sticker sent') : tr('GIF отправлена', 'GIF sent'));
+    } catch (error) { showToast(error.message); }
   };
 
   const formatReminder = (value) => {
@@ -643,6 +835,14 @@
       player.append(audio);
       return player;
     }
+    if (String(message.attachment.content_type || '').startsWith('image/')) {
+      const figure = make('figure', 'message-media attachment-image');
+      const image = document.createElement('img');
+      image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
+      image.loading = 'lazy'; image.decoding = 'async';
+      figure.append(image);
+      return figure;
+    }
     const link = make('a', 'file-card');
     link.href = message.attachment.url;
     link.innerHTML = `<span>${iconMarkup('file')}</span>`;
@@ -652,11 +852,22 @@
     return link;
   };
 
+  const providerMedia = (message) => {
+    if (!message.media?.url) return null;
+    const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'}`);
+    const image = document.createElement('img');
+    image.src = message.media.url;
+    image.alt = message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF';
+    image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
+    figure.append(image);
+    return figure;
+  };
+
   const messageRow = (message, chatKind = 'direct') => {
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
-    const compactText = chatKind === 'direct' && !message.deleted && !message.failed && !message.attachment && !message.reply && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n') && String(visibleBody || '').length <= 72;
+    const compactText = chatKind === 'direct' && !message.deleted && !message.failed && !message.attachment && !message.media && !message.reply && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n') && String(visibleBody || '').length <= 72;
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
-    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
+    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
     row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
     row.dataset.messageBody = visibleBody || '';
@@ -680,7 +891,9 @@
     }
     const attachment = messageAttachment(message);
     if (attachment) bubble.append(attachment);
-    if (!message.attachment || (visibleBody && message.attachment.kind !== 'voice')) bubble.append(make('p', '', visibleBody));
+    const media = providerMedia(message);
+    if (media) bubble.append(media);
+    if (!message.media && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.transcript) {
       const toggle = make('button', 'transcript-toggle', tr('Показать расшифровку', 'Show transcript'));
       toggle.type = 'button'; toggle.dataset.action = 'transcript'; toggle.setAttribute('aria-expanded', 'false');
@@ -1374,6 +1587,7 @@
       switchView(currentView);
       if (activeChatId) void openChat(activeChatId, true, app.classList.contains('chat-open'));
     }
+    if (!mediaPicker.hidden) renderMediaPicker();
     showToast(currentLocale === 'en' ? 'English interface enabled' : 'Русский интерфейс включён');
   };
 
@@ -1436,12 +1650,9 @@
           showToast(error.message);
         });
     }
-    if (action === 'attach') togglePopover(attachmentPopover);
-    if (action === 'emoji') {
-      messageInput.value += ' ✨';
-      messageInput.focus();
-      messageInput.dispatchEvent(new Event('input'));
-    }
+    if (action === 'attach') { hidePopover(mediaPicker); togglePopover(attachmentPopover); }
+    if (action === 'emoji') mediaPicker.hidden || mediaPicker.dataset.closing === 'true' ? openMediaPicker('emoji') : hidePopover(mediaPicker);
+    if (action === 'media-picker') openMediaPicker('gif');
     if (action === 'send') void sendMessage();
     if (action === 'retry-message') {
       const row = target.closest('.message-row');
@@ -1553,6 +1764,18 @@
       attachmentPopover.hidden = true;
       if (attachment.dataset.attachment === 'voice') void startRecording(); else fileInput.click();
     }
+    const mediaTabButton = event.target.closest('[data-media-tab]');
+    if (mediaTabButton) {
+      mediaTab = mediaTabButton.dataset.mediaTab;
+      mediaSearch.value = '';
+      renderMediaPicker();
+    }
+    const emojiCategory = event.target.closest('[data-emoji-group]');
+    if (emojiCategory) { emojiGroup = emojiCategory.dataset.emojiGroup; mediaSearch.value = ''; renderEmojiCategories(); renderEmojiResults(); }
+    const emojiOption = event.target.closest('[data-emoji-value]');
+    if (emojiOption) insertEmoji(emojiOption.dataset.emojiValue);
+    const giphyOption = event.target.closest('[data-giphy-id]');
+    if (giphyOption) void sendGiphyMedia(giphyResults.get(giphyOption.dataset.giphyId));
     const person = event.target.closest('[data-person-username]');
     if (person) addPerson(person.dataset.personUsername);
   });
@@ -1624,6 +1847,12 @@
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
   });
+  mediaSearch.addEventListener('input', () => {
+    window.clearTimeout(mediaSearchTimer);
+    mediaSearchTimer = window.setTimeout(() => {
+      if (mediaTab === 'emoji') renderEmojiResults(); else void loadGiphyResults();
+    }, mediaTab === 'emoji' ? 80 : 360);
+  });
   messageInput.addEventListener('input', () => {
     window.cancelAnimationFrame(textareaFrame);
     textareaFrame = window.requestAnimationFrame(() => {
@@ -1646,13 +1875,14 @@
   callDialog.addEventListener('cancel', (event) => { event.preventDefault(); void endCurrentCall(); });
   document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
+    if (!event.target.closest('[data-media-picker], [data-action="emoji"], [data-action="media-picker"]')) hidePopover(mediaPicker);
     if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
     if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) hidePopover(messageMenu);
     if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
   });
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
-    if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(profilePopover); closeFloatingMenus(); }
+    if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); closeFloatingMenus(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void poll();

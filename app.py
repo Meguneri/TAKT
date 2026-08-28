@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+from urllib.parse import urlsplit
 
 from flask import (
     Flask,
@@ -174,6 +175,7 @@ TEST_COMPANION_GREETING = (
     "Привет! Я Мира, тестовый собеседник Такта. Напиши мне — "
     "я прочитаю сообщение и сразу отвечу."
 )
+PROVIDER_MEDIA_PREFIX = "__TAKT_GIPHY__:1:"
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -186,6 +188,31 @@ def env_flag(name: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def provider_media_from_body(body: str) -> dict[str, str] | None:
+    if not body.startswith(PROVIDER_MEDIA_PREFIX):
+        return None
+    try:
+        kind, provider_id, media_url = body[len(PROVIDER_MEDIA_PREFIX):].split(":", 2)
+        parsed = urlsplit(media_url)
+    except (ValueError, TypeError):
+        return None
+    hostname = (parsed.hostname or "").lower()
+    if kind not in {"gif", "sticker"}:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", provider_id):
+        return None
+    if parsed.scheme != "https" or not (hostname == "giphy.com" or hostname.endswith(".giphy.com")):
+        return None
+    if len(media_url) > 3000:
+        return None
+    return {"provider": "giphy", "provider_id": provider_id, "kind": kind, "url": media_url}
+
+
+def provider_media_body(kind: str, provider_id: str, media_url: str) -> str | None:
+    candidate = f"{PROVIDER_MEDIA_PREFIX}{kind}:{provider_id}:{media_url}"
+    return candidate if provider_media_from_body(candidate) else None
 
 
 def normalize_reminder(value: object) -> str | None:
@@ -501,17 +528,19 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
             "content_type": row["content_type"], "size": row["attachment_size"],
             "kind": row["attachment_kind"], "url": f"/api/attachments/{row['attachment_id']}",
         }
+    media = None if row["deleted_at"] else provider_media_from_body(str(row["body"] or ""))
+    reply_media = provider_media_from_body(str(row["reply_body"] or "")) if row["reply_to_id"] and not row["reply_deleted_at"] else None
     return {
         "id": row["id"], "chat_id": row["chat_id"],
-        "body": "Сообщение удалено" if row["deleted_at"] else row["body"], "kind": row["kind"],
+        "body": "Сообщение удалено" if row["deleted_at"] else ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else row["body"]), "kind": row["kind"],
         "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "read_at": row["read_at"],
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
         "mine": row["sender_id"] == user_id, "sender": row["display_name"],
-        "avatar": row["avatar"], "attachment": attachment, "reactions": list(reaction_map.values()),
+        "avatar": row["avatar"], "attachment": attachment, "media": media, "reactions": list(reaction_map.values()),
         "reply": {
             "id": row["reply_to_id"],
-            "body": "Сообщение удалено" if row["reply_deleted_at"] else row["reply_body"],
+            "body": "Сообщение удалено" if row["reply_deleted_at"] else ("Стикер" if reply_media and reply_media["kind"] == "sticker" else "GIF" if reply_media else row["reply_body"]),
             "sender": row["reply_sender"],
         } if row["reply_to_id"] else None,
     }
@@ -520,6 +549,9 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     result = dict(row)
     result["test_companion"] = False
+    preview_media = provider_media_from_body(str(result.get("last_message") or ""))
+    if preview_media:
+        result["last_message"] = "Стикер" if preview_media["kind"] == "sticker" else "GIF"
     if result["kind"] == "direct":
         other = connection.execute(
             "SELECT u.display_name, u.avatar, u.platform_user_id FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
@@ -671,6 +703,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         TESTING=False,
         DATABASE=os.getenv("TAKT_DATABASE", str(Path(app.instance_path) / "takt.sqlite3")),
         UPLOAD_FOLDER=os.getenv("TAKT_UPLOAD_FOLDER", str(Path(app.instance_path) / "uploads")),
+        GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
@@ -703,7 +736,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
             "form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
-            "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'"
+            "img-src 'self' data: blob: https://giphy.com https://*.giphy.com; "
+            "media-src 'self' blob: https://giphy.com https://*.giphy.com; "
+            "connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -726,6 +761,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
         connection.commit()
         return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user), "session_id": device["id"] if device else None})
+
+    @app.get("/api/media/config")
+    @login_required
+    def api_media_config() -> Response:
+        api_key = str(current_app.config.get("GIPHY_API_KEY", "")).strip()
+        return jsonify({"provider": "giphy", "enabled": bool(api_key), "api_key": api_key, "rating": "g", "limit": 18})
 
     @app.post("/api/sessions/renew")
     def api_renew_session() -> Response | tuple[Response, int]:
@@ -836,6 +877,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             chat_row = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
             chat = chat_for_user(connection, chat_row, user_id)
             data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            item_media = provider_media_from_body(str(data.get("body") or ""))
+            if item_media:
+                data["body"] = "Стикер" if item_media["kind"] == "sticker" else "GIF"
             serialized_inbox.append(data)
         drafts = connection.execute(
             """
@@ -1005,6 +1049,39 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "reply": serialize_message(reply_row, user_id) if reply_row else None,
         }), 201
 
+    @app.post("/api/chats/<int:chat_id>/media")
+    @login_required
+    @csrf_required
+    def api_send_provider_media(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        payload = request.get_json(silent=True) or {}
+        if payload.get("provider") != "giphy":
+            return jsonify({"error": "Неизвестный каталог медиа"}), 400
+        media_body = provider_media_body(
+            str(payload.get("kind", "")),
+            str(payload.get("provider_id", "")),
+            str(payload.get("url", "")),
+        )
+        if media_body is None:
+            return jsonify({"error": "Некорректная ссылка на GIF или стикер"}), 400
+        created_at = utc_now()
+        cursor = connection.execute(
+            "INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (?, ?, ?, 'text', ?)",
+            (chat_id, user_id, media_body, created_at),
+        )
+        companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "GIF")
+        if companion_reply_id is None:
+            notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        connection.commit()
+        row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
+        reply_row = connection.execute(message_select("m.id = ?"), (companion_reply_id,)).fetchone() if companion_reply_id else None
+        return jsonify({
+            "message": serialize_message(row, user_id),
+            "reply": serialize_message(reply_row, user_id) if reply_row else None,
+        }), 201
+
     @app.post("/api/chats/<int:chat_id>/attachments")
     @login_required
     @csrf_required
@@ -1052,7 +1129,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
-        return send_file(path, mimetype=row["content_type"], as_attachment=row["kind"] == "file", download_name=row["original_name"], conditional=True)
+        display_inline = row["kind"] == "voice" or str(row["content_type"]).startswith("image/")
+        return send_file(path, mimetype=row["content_type"], as_attachment=not display_inline, download_name=row["original_name"], conditional=True)
 
     @app.patch("/api/inbox/<int:item_id>")
     @login_required

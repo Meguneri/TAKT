@@ -30,6 +30,30 @@ const TEST_COMPANION_USERNAME = 'takt_test_companion';
 const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
+const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
+
+const providerMediaFromBody = (body) => {
+  const value = String(body || '');
+  if (!value.startsWith(PROVIDER_MEDIA_PREFIX)) return null;
+  const remainder = value.slice(PROVIDER_MEDIA_PREFIX.length);
+  const firstSeparator = remainder.indexOf(':');
+  const secondSeparator = remainder.indexOf(':', firstSeparator + 1);
+  if (firstSeparator < 1 || secondSeparator < 2) return null;
+  const kind = remainder.slice(0, firstSeparator);
+  const providerId = remainder.slice(firstSeparator + 1, secondSeparator);
+  const mediaUrl = remainder.slice(secondSeparator + 1);
+  let parsed;
+  try { parsed = new URL(mediaUrl); } catch { return null; }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!['gif', 'sticker'].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(providerId)) return null;
+  if (parsed.protocol !== 'https:' || !(hostname === 'giphy.com' || hostname.endsWith('.giphy.com')) || mediaUrl.length > 3000) return null;
+  return { provider: 'giphy', provider_id: providerId, kind, url: mediaUrl };
+};
+
+const providerMediaBody = (kind, providerId, mediaUrl) => {
+  const body = `${PROVIDER_MEDIA_PREFIX}${kind}:${providerId}:${mediaUrl}`;
+  return providerMediaFromBody(body) ? body : null;
+};
 
 const normalizeReminder = (value) => {
   const raw = String(value || '').trim();
@@ -105,6 +129,8 @@ async function touchSession(request, db, user, renew = false) {
 
 async function chatForUser(db, row, userId) {
   const result = { ...row, test_companion: false };
+  const previewMedia = providerMediaFromBody(result.last_message);
+  if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
   if (result.kind === 'direct') {
     const other = await db.prepare('SELECT u.display_name, u.avatar, u.platform_user_id FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
     if (other) {
@@ -139,10 +165,12 @@ const messageJson = (row, userId) => {
     current.mine ||= reaction.user_id === userId;
     reactionMap.set(reaction.emoji, current);
   });
+  const media = row.deleted_at ? null : providerMediaFromBody(row.body);
+  const replyMedia = row.reply_to_id && !row.reply_deleted_at ? providerMediaFromBody(row.reply_body) : null;
   return ({
   id: row.id,
   chat_id: row.chat_id,
-  body: row.deleted_at ? 'Сообщение удалено' : row.body,
+  body: row.deleted_at ? 'Сообщение удалено' : (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : row.body),
   kind: row.kind,
   reply_to_id: row.reply_to_id,
   created_at: row.created_at,
@@ -154,7 +182,8 @@ const messageJson = (row, userId) => {
   mine: row.sender_id === userId,
   sender: row.display_name,
   avatar: row.avatar,
-  reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_deleted_at ? 'Сообщение удалено' : row.reply_body, sender: row.reply_sender } : null,
+  reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body), sender: row.reply_sender } : null,
+  media,
   attachment: row.attachment_id && !row.deleted_at ? {
     id: row.attachment_id,
     name: row.original_name,
@@ -344,7 +373,10 @@ async function state(db, user) {
   const inboxItems = await Promise.all(inbox.results.map(async (row) => {
     const sourceChat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
     const chat = await chatForUser(db, sourceChat, user.id);
-    return { ...row, title: chat.title, avatar: chat.avatar };
+    const item = { ...row, title: chat.title, avatar: chat.avatar };
+    const itemMedia = providerMediaFromBody(item.body);
+    if (itemMedia) item.body = itemMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
+    return item;
   }));
   const callItems = await Promise.all(callRows.results.map(async (row) => {
     const sourceChat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
@@ -409,6 +441,22 @@ async function sendMessage(request, db, chatId, user) {
   const replyRow = companionReplyId === null
     ? null
     : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
+  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
+}
+
+async function sendProviderMedia(request, db, chatId, user) {
+  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const payload = await request.json().catch(() => ({}));
+  if (payload.provider !== 'giphy') return json({ error: 'Неизвестный каталог медиа' }, 400);
+  const body = providerMediaBody(String(payload.kind || ''), String(payload.provider_id || ''), String(payload.url || ''));
+  if (!body) return json({ error: 'Некорректная ссылка на GIF или стикер' }, 400);
+  const createdAt = new Date().toISOString();
+  const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (?, ?, ?, 'text', ?)")
+    .bind(chatId, user.id, body, createdAt).run();
+  const companionReplyId = await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, 'GIF');
+  if (companionReplyId === null) await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
+  const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
+  const replyRow = companionReplyId === null ? null : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
 }
 
@@ -497,7 +545,7 @@ async function getAttachment(env, attachmentId, user) {
     'content-type': row.content_type,
     'content-length': String(row.size),
     'cache-control': 'private, max-age=3600',
-    'content-disposition': `${row.kind === 'file' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
+    'content-disposition': `${row.kind === 'voice' || String(row.content_type).startsWith('image/') ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
   });
   return new Response(object.body, { headers });
 }
@@ -857,6 +905,10 @@ export default {
       const userOrResponse = await requireUser(request, env.DB);
       if (userOrResponse instanceof Response) return userOrResponse;
       const user = userOrResponse;
+      if (request.method === 'GET' && url.pathname === '/api/media/config') {
+        const apiKey = String(env.GIPHY_API_KEY || '').trim();
+        return json({ provider: 'giphy', enabled: Boolean(apiKey), api_key: apiKey, rating: 'g', limit: 18 });
+      }
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/users') return users(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'POST' && url.pathname === '/api/chats') return createChat(request, env.DB, user);
@@ -877,6 +929,8 @@ export default {
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
       if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user);
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user);
+      const mediaMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/media$/);
+      if (mediaMatch && request.method === 'POST') return sendProviderMedia(request, env.DB, Number(mediaMatch[1]), user);
       const draftMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/draft$/);
       if (draftMatch && request.method === 'PUT') return saveDraft(request, env.DB, Number(draftMatch[1]), user);
       if (draftMatch && request.method === 'DELETE') return deleteDraft(env.DB, Number(draftMatch[1]), user);

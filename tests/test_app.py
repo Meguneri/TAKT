@@ -357,6 +357,48 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert client.get(attachment["url"]).data == b"hello takt"
     assert app.test_client().get(attachment["url"]).status_code == 401
 
+    image = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={"kind": "file", "file": (io.BytesIO(b"gif89a"), "preview.gif")},
+        content_type="multipart/form-data",
+    ).get_json()["message"]["attachment"]
+    assert client.get(image["url"]).headers["Content-Disposition"].startswith("inline")
+
+
+def test_giphy_catalog_config_and_provider_messages(tmp_path):
+    app = make_test_app(tmp_path, GIPHY_API_KEY="public-test-key")
+    client = app.test_client()
+    token = demo_login(client)
+    config = client.get("/api/media/config").get_json()
+    assert config == {"provider": "giphy", "enabled": True, "api_key": "public-test-key", "rating": "g", "limit": 18}
+
+    sent = client.post(
+        "/api/chats/1/media",
+        headers=auth_headers(token),
+        json={
+            "provider": "giphy",
+            "provider_id": "xT9IgG50Fb7Mi0prBC",
+            "kind": "gif",
+            "url": "https://media3.giphy.com/media/xT9IgG50Fb7Mi0prBC/giphy.gif?cid=test",
+        },
+    )
+    assert sent.status_code == 201
+    message = sent.get_json()["message"]
+    assert message["body"] == "GIF"
+    assert message["media"]["provider"] == "giphy"
+    assert message["media"]["url"].startswith("https://media3.giphy.com/")
+    history = client.get("/api/chats/1/messages").get_json()["messages"]
+    assert any((item.get("media") or {}).get("provider_id") == "xT9IgG50Fb7Mi0prBC" for item in history)
+    assert next(chat for chat in client.get("/api/state").get_json()["chats"] if chat["id"] == 1)["last_message"] == "GIF"
+
+    rejected = client.post(
+        "/api/chats/1/media",
+        headers=auth_headers(token),
+        json={"provider": "giphy", "provider_id": "bad", "kind": "gif", "url": "https://example.com/not-giphy.gif"},
+    )
+    assert rejected.status_code == 400
+
 
 def test_search_validation_and_frontend_capabilities(tmp_path):
     client = make_test_app(tmp_path).test_client()
@@ -403,6 +445,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "reply-message" in script
     assert "Прочитано" in script
     assert "takt.locale" in script
+    assert "data-media-picker" in page.get_data(as_text=True)
+    assert "api.giphy.com/v1" in script
+    assert "takt.emoji.recent" in script
+    assert "Powered by" in page.get_data(as_text=True)
+    assert ".giphy-grid" in css
+    assert ".message-media" in css
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)

@@ -11,6 +11,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.match(response.headers.get('content-security-policy'), /api\.giphy\.com/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.match(response.headers.get('permissions-policy'), /camera=\(self\)/);
   assert.match(html, /Такт — всё важное остаётся/);
@@ -27,6 +28,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-sessions-dialog/);
   assert.match(html, /data-language-toggle/);
   assert.match(html, /data-language-label/);
+  assert.match(html, /data-media-picker/);
+  assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
 });
@@ -61,6 +64,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /toggleReaction/);
   assert.match(script, /takt\.locale/);
   assert.match(script, /English interface enabled/);
+  assert.match(script, /api\.giphy\.com\/v1/);
+  assert.match(script, /takt\.emoji\.recent/);
+  assert.match(script, /sendGiphyMedia/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();

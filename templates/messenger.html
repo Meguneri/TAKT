@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260828a">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260828a">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828z">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828aa">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -173,7 +173,19 @@
             <button type="button" data-attachment="photo"><span><svg class="ui-icon"><use href="#icon-image"/></svg></span><div><strong>Фото или видео</strong><small>До 16 МБ</small></div></button>
             <button type="button" data-attachment="file"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><div><strong>Файл</strong><small>До 16 МБ</small></div></button>
             <button type="button" data-attachment="voice"><span><svg class="ui-icon"><use href="#icon-mic"/></svg></span><div><strong>Голосовое</strong><small>Запись с микрофона</small></div></button>
+            <button type="button" data-action="media-picker"><span class="attachment-gif">GIF</span><div><strong>GIF и стикеры</strong><small>Каталог GIPHY</small></div></button>
           </div>
+          <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
+            <header class="media-picker-tabs" role="tablist" aria-label="Тип содержимого">
+              <button class="is-active" type="button" role="tab" aria-selected="true" data-media-tab="emoji">Эмодзи</button>
+              <button type="button" role="tab" aria-selected="false" data-media-tab="gif">GIF</button>
+              <button type="button" role="tab" aria-selected="false" data-media-tab="sticker">Стикеры</button>
+            </header>
+            <label class="media-search"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" maxlength="50" autocomplete="off" placeholder="Найти эмодзи" aria-label="Поиск эмодзи, GIF и стикеров" data-media-search></label>
+            <nav class="emoji-categories" aria-label="Категории эмодзи" data-emoji-categories></nav>
+            <div class="media-results" data-media-results></div>
+            <p class="giphy-attribution" hidden data-giphy-attribution><span aria-hidden="true"><i></i><i></i><i></i><i></i></span>Powered by <strong>GIPHY</strong></p>
+          </section>
           <div class="replying" hidden data-replying><span></span><div><strong>Ответ Антону</strong><small>Сможешь сегодня прислать итоговую таблицу?</small></div><button type="button" data-action="cancel-reply">×</button></div>
           <div class="composer-row">
             <button class="attach-button" type="button" data-action="attach" aria-label="Вложение"><svg class="ui-icon"><use href="#icon-paperclip"/></svg></button>
@@ -362,6 +374,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828b"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828c"></script>
 </body>
 </html>
