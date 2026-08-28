@@ -601,6 +601,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
     assert "rotate(12deg) scale(1.08)" not in css
     assert "const profileAvatar" in script
+    assert "Тёмная тема включена" not in script
+    assert "Светлая тема включена" not in script
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)

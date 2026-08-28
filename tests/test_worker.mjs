@@ -180,6 +180,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /activeChatIsVisible/);
   assert.match(script, /visibleChat\.unread_count = 0/);
   assert.match(script, /document\.startViewTransition/);
+  assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /RTCPeerConnection/);
   assert.match(script, /prepareDeviceKey/);
   assert.match(script, /\/draft/);

@@ -2270,7 +2270,6 @@
         themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
       }
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
-      showToast(dark ? tr('Тёмная тема включена', 'Dark theme enabled') : tr('Светлая тема включена', 'Light theme enabled'));
     }
     if (action === 'profile') togglePopover(profilePopover);
     if (action === 'language') toggleLocale();
