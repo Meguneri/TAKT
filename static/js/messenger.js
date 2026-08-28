@@ -1577,9 +1577,14 @@
     const bubble = make('div', 'message-bubble');
     if (!message.mine && chatKind === 'group') bubble.append(make('small', 'message-sender', message.sender));
     if (message.reply) {
-      const quote = make('div', 'message-quote');
+      const quote = make('button', 'message-quote');
+      quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
+      quote.setAttribute('aria-label', tr('Перейти к исходному сообщению', 'Go to original message'));
       const replyBody = message.reply.body === 'Сообщение удалено' ? tr('Сообщение удалено', 'Message deleted') : message.reply.body;
-      quote.append(make('strong', '', message.reply.sender || tr('Сообщение', 'Message')), make('span', '', replyBody || tr('Вложение', 'Attachment')));
+      const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
+      const quoteCopy = make('span', 'message-quote-copy');
+      quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', replyBody || tr('Вложение', 'Attachment')));
+      quote.append(quoteIcon, quoteCopy);
       bubble.append(quote);
     }
     const attachment = messageAttachment(message);
@@ -2534,6 +2539,15 @@
     if (action === 'reply-message') {
       const row = target.closest('.message-row');
       showReplyTarget({ id: row?.dataset.messageId, body: row?.dataset.messageBody, sender: row?.dataset.messageSender });
+    }
+    if (action === 'jump-reply') {
+      const replyId = String(target.closest('[data-reply-id]')?.dataset.replyId || '');
+      const source = replyId ? messageArea.querySelector(`[data-message-id="${replyId}"]`) : null;
+      if (source) {
+        source.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
+        source.classList.remove('is-reply-focus'); void source.offsetWidth; source.classList.add('is-reply-focus');
+        window.setTimeout(() => source.classList.remove('is-reply-focus'), 900);
+      } else showToast(tr('Исходное сообщение находится выше в истории', 'The original message is earlier in the history'));
     }
     if (action === 'cancel-reply') { clearReply(); scheduleDraftSave(); }
     if (action === 'later') openLater(target);

@@ -14,11 +14,15 @@ const manifestPath = resolve(root, 'static', 'manifest.webmanifest');
 const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
 const appIcon192Path = resolve(root, 'static', 'icons', 'app-icon-192.png');
 const appIcon512Path = resolve(root, 'static', 'icons', 'app-icon-512.png');
+const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
+const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
+const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
+await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
 
 let html = await readFile(templatePath, 'utf8');
 html = html
@@ -29,7 +33,7 @@ html = html
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1');
 
-const [stylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512] = await Promise.all([
+const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
   readFile(clientScriptPath, 'utf8'),
   readFile(serviceWorkerPath, 'utf8'),
@@ -38,7 +42,11 @@ const [stylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, a
   readFile(appIcon180Path),
   readFile(appIcon192Path),
   readFile(appIcon512Path),
+  readFile(onestCyrillicExtPath),
+  readFile(onestCyrillicPath),
+  readFile(onestLatinPath),
 ]);
+const stylesheet = rawStylesheet.replaceAll('../fonts/onest/', '/assets/fonts/onest/');
 
 await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
@@ -48,6 +56,9 @@ await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
 await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
 await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
 await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
+await cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
+await cp(onestCyrillicPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic.woff2'));
+await cp(onestLatinPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-latin.woff2'));
 
 const headers = {
   'cache-control': 'no-store',
@@ -68,7 +79,10 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__MANIFEST_JSON__', JSON.stringify(manifest))
   .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))
   .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
-  .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')));
+  .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')))
+  .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
+  .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))
+  .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')));
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
 console.log('Built Takt site into dist/');

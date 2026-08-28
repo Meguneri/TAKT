@@ -149,6 +149,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
+  const fontResponse = await worker.fetch(new Request('https://takt.test/assets/fonts/onest/onest-cyrillic.woff2'), {});
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260827g'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260828a'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260828a'), {});
@@ -184,6 +185,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /let currentView = 'chats'/);
   assert.match(script, /reply_to_id: replySnapshot/);
   assert.match(script, /reply-message/);
+  assert.match(script, /jump-reply/);
+  assert.match(script, /message-quote-icon/);
   assert.match(script, /realtimeConnected \? \(document\.hidden \? 60000 : 15000\)/);
   assert.match(script, /\/api\/events\?after=/);
   assert.match(script, /scheduleTyping/);
@@ -206,6 +209,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /\/api\/media\/favorites/);
   assert.match(script, /favoriteMedia/);
   assert.match(script, /openMediaViewer/);
+  assert.equal(fontResponse.status, 200);
+  assert.equal(fontResponse.headers.get('content-type'), 'font/woff2');
+  assert.equal(Buffer.from(await fontResponse.arrayBuffer()).subarray(0, 4).toString('ascii'), 'wOF2');
   assert.match(script, /closeMediaViewer/);
   assert.match(script, /Boolean\(message\.media\)/);
   assert.match(script, /menuMessage\.media/);

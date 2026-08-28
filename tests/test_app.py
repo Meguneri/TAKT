@@ -598,6 +598,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".message-menu-trigger { position: absolute" in css
     assert "isCompactMessage" in script
     assert ".message-row.is-compact .message-bubble" in css
+    assert '@font-face' in css and 'font-family: "Onest"' in css
+    assert ".message-quote-copy" in css
+    assert 'id="icon-reply"' in page.get_data(as_text=True)
     assert '.message-receipt[data-status="delivered"] { color: #6688d1; }' in css
     assert '.message-receipt[data-status="read"] { color: #2aa89e; }' in css
     assert "pendingSendsByChat" in script
@@ -606,6 +609,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "payload.reply" in script
     assert "reply_to_id: replySnapshot" in script
     assert "reply-message" in script
+    assert "jump-reply" in script
+    assert "message-quote-icon" in script
     assert "Прочитано" in script
     assert "takt.locale" in script
     assert "data-media-picker" in page.get_data(as_text=True)

@@ -8,6 +8,9 @@ const manifest = __MANIFEST_JSON__;
 const appIcon180 = __APP_ICON_180_JSON__;
 const appIcon192 = __APP_ICON_192_JSON__;
 const appIcon512 = __APP_ICON_512_JSON__;
+const onestCyrillicExt = __ONEST_CYRILLIC_EXT_FONT_JSON__;
+const onestCyrillic = __ONEST_CYRILLIC_FONT_JSON__;
+const onestLatin = __ONEST_LATIN_FONT_JSON__;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -18,6 +21,14 @@ const png = (base64) => new Response(Uint8Array.from(atob(base64), (character) =
   headers: {
     'content-type': 'image/png',
     'cache-control': 'public, max-age=86400',
+    'x-content-type-options': 'nosniff',
+  }
+});
+
+const woff2 = (base64) => new Response(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)), {
+  headers: {
+    'content-type': 'font/woff2',
+    'cache-control': 'public, max-age=31536000, immutable',
     'x-content-type-options': 'nosniff',
   }
 });
@@ -1255,6 +1266,9 @@ export default {
     if (url.pathname === '/assets/icons/app-icon-180.png') return png(appIcon180);
     if (url.pathname === '/assets/icons/app-icon-192.png') return png(appIcon192);
     if (url.pathname === '/assets/icons/app-icon-512.png') return png(appIcon512);
+    if (url.pathname === '/assets/fonts/onest/onest-cyrillic-ext.woff2') return woff2(onestCyrillicExt);
+    if (url.pathname === '/assets/fonts/onest/onest-cyrillic.woff2') return woff2(onestCyrillic);
+    if (url.pathname === '/assets/fonts/onest/onest-latin.woff2') return woff2(onestLatin);
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);
