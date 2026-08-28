@@ -96,8 +96,11 @@
   const attention = app.querySelector('[data-attention-summary]');
   const filterRow = app.querySelector('[data-filter-row]');
   const caughtUp = app.querySelector('[data-caught-up]');
+  const chatPanel = app.querySelector('.chat-panel');
   const messageArea = app.querySelector('.message-area');
   const messageInput = app.querySelector('[data-message-input]');
+  const composerRow = app.querySelector('.composer-row');
+  const sendButton = app.querySelector('.send-button');
   const replying = app.querySelector('[data-replying]');
   const toast = app.querySelector('[data-toast]');
   const laterDialog = app.querySelector('[data-later-dialog]');
@@ -149,6 +152,11 @@
   let toastTimer = 0;
   let searchTimer = 0;
   let peopleTimer = 0;
+  let textareaFrame = 0;
+  let themeTimer = 0;
+  let searchRequestToken = 0;
+  let peopleRequestToken = 0;
+  let chatRequestToken = 0;
   let pollBusy = false;
   let pollTimer = 0;
   let lastMessageId = 0;
@@ -173,6 +181,8 @@
   let pendingIceCandidates = [];
   let devicePublicKey = '';
   const messagesById = new Map();
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const activeAnimations = new WeakMap();
 
   const deviceId = (() => {
     try {
@@ -196,6 +206,18 @@
     calls: { title: tr('Звонки', 'Calls'), eyebrow: tr('Аудио и видео', 'Audio and video') },
   });
 
+  const listStateSignature = (state, view = currentView) => {
+    if (!state) return '';
+    const data = view === 'inbox'
+      ? state.inbox
+      : view === 'calls'
+        ? state.calls
+        : view === 'spaces'
+          ? state.chats.filter((chat) => chat.kind === 'group')
+          : state.chats;
+    return JSON.stringify([view, currentInboxFilter, currentLocale, data]);
+  };
+
   const make = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -204,6 +226,64 @@
   };
 
   const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
+
+  const playMotion = (element, keyframes, options = {}) => {
+    if (!element || motionPreference.matches || typeof element.animate !== 'function') return null;
+    activeAnimations.get(element)?.cancel();
+    const animation = element.animate(keyframes, {
+      duration: 180,
+      easing: 'cubic-bezier(.16, 1, .3, 1)',
+      ...options,
+    });
+    activeAnimations.set(element, animation);
+    const clear = () => { if (activeAnimations.get(element) === animation) activeAnimations.delete(element); };
+    animation.addEventListener('finish', clear, { once: true });
+    animation.addEventListener('cancel', clear, { once: true });
+    return animation;
+  };
+
+  const animateCollection = (element = list) => playMotion(element, [
+    { opacity: .58, transform: 'translateY(4px)' },
+    { opacity: 1, transform: 'translateY(0)' },
+  ], { duration: 170 });
+
+  const animateMessage = (row, incoming = false) => playMotion(row, [
+    { opacity: 0, transform: `translateY(6px) translateX(${incoming ? '-3px' : '3px'}) scale(.99)` },
+    { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
+  ], { duration: 190 });
+
+  const showPopover = (popover) => {
+    popover.getAnimations().forEach((animation) => animation.cancel());
+    delete popover.dataset.closing;
+    popover.hidden = false;
+  };
+
+  const hidePopover = (popover) => {
+    if (!popover || popover.hidden) return;
+    if (motionPreference.matches || typeof popover.animate !== 'function') { popover.hidden = true; return; }
+    popover.getAnimations().forEach((animation) => animation.cancel());
+    popover.dataset.closing = 'true';
+    const animation = popover.animate([
+      { opacity: 1, transform: 'translateY(0) scale(1)' },
+      { opacity: 0, transform: 'translateY(3px) scale(.985)' },
+    ], { duration: 100, easing: 'cubic-bezier(.4, 0, 1, 1)' });
+    animation.addEventListener('finish', () => {
+      if (popover.dataset.closing === 'true') popover.hidden = true;
+      delete popover.dataset.closing;
+      animation.cancel();
+    }, { once: true });
+  };
+
+  const togglePopover = (popover) => {
+    if (popover.hidden || popover.dataset.closing === 'true') showPopover(popover); else hidePopover(popover);
+  };
+
+  const syncComposerState = () => {
+    const hasContent = Boolean(messageInput.value.trim());
+    composerRow.classList.toggle('has-content', hasContent);
+    sendButton.disabled = !hasContent;
+    sendButton.setAttribute('aria-disabled', String(!hasContent));
+  };
 
   const prepareDeviceKey = async () => {
     if (!crypto.subtle || !window.indexedDB) return;
@@ -524,6 +604,7 @@
   };
 
   const switchView = (view) => {
+    const viewChanged = currentView !== view;
     currentView = view;
     listHeader.dataset.listView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
@@ -541,6 +622,13 @@
     } else {
       title.textContent = views[view].title; eyebrow.textContent = views[view].eyebrow;
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderCalls();
+    }
+    if (viewChanged) {
+      animateCollection(list);
+      playMotion(listHeader.firstElementChild, [
+        { opacity: .55, transform: 'translateY(3px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ], { duration: 160 });
     }
   };
 
@@ -595,7 +683,7 @@
     if (!message.attachment || (visibleBody && message.attachment.kind !== 'voice')) bubble.append(make('p', '', visibleBody));
     if (message.transcript) {
       const toggle = make('button', 'transcript-toggle', tr('Показать расшифровку', 'Show transcript'));
-      toggle.type = 'button'; toggle.dataset.action = 'transcript';
+      toggle.type = 'button'; toggle.dataset.action = 'transcript'; toggle.setAttribute('aria-expanded', 'false');
       const transcript = make('div', 'transcript'); transcript.hidden = true; transcript.dataset.transcript = '';
       transcript.append(make('p', '', message.transcript));
       bubble.append(toggle, transcript);
@@ -697,9 +785,21 @@
 
   const openChat = async (chatId, preserveScroll = false, reveal = true) => {
     if (!chatId) return;
+    const previousChatId = activeChatId;
+    const chatChanged = Number(previousChatId) !== Number(chatId);
+    const requestToken = ++chatRequestToken;
+    if (chatChanged) {
+      if (previousChatId) void persistDraft(previousChatId).catch(() => {});
+      activeChatId = chatId;
+      chatPanel.classList.add('is-loading');
+      if (reveal) app.classList.add('chat-open');
+      if (currentView === 'inbox') renderInbox();
+      if (currentView === 'chats') renderChats();
+      if (currentView === 'spaces') renderSpaces();
+    } else if (reveal) app.classList.add('chat-open');
     try {
-      if (activeChatId && activeChatId !== chatId) await persistDraft(activeChatId).catch(() => {});
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
+      if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
       if (stateChat) stateChat.unread_count = 0;
@@ -713,15 +813,35 @@
       app.querySelector('.chat-panel').setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${payload.chat.title}`);
       renderMessages(payload, preserveScroll);
       if (!preserveScroll) applyDraft(chatId);
-      if (reveal) app.classList.add('chat-open');
+      if (chatChanged && !preserveScroll) {
+        animateCollection(messageArea);
+        playMotion(app.querySelector('.chat-person'), [
+          { opacity: .55, transform: 'translateX(4px)' },
+          { opacity: 1, transform: 'translateX(0)' },
+        ], { duration: 170 });
+      }
       if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
       if (currentView === 'spaces') renderSpaces();
-    } catch (error) { showToast(error.message); }
+    } catch (error) {
+      if (requestToken !== chatRequestToken) return;
+      if (chatChanged) {
+        activeChatId = previousChatId;
+        if (currentView === 'inbox') renderInbox();
+        if (currentView === 'chats') renderChats();
+        if (currentView === 'spaces') renderSpaces();
+      }
+      showToast(error.message);
+    } finally {
+      if (requestToken === chatRequestToken) chatPanel.classList.remove('is-loading');
+    }
   };
 
   const loadState = async (renderCurrent = true) => {
-    serverState = await requestJson('/api/state');
+    const previousSignature = listStateSignature(serverState);
+    const nextState = await requestJson('/api/state');
+    const listChanged = previousSignature !== listStateSignature(nextState);
+    serverState = nextState;
     syncAttentionIndicator();
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
     if (lastKnownInboxIds.size && document.hidden) {
@@ -733,7 +853,7 @@
       });
     }
     lastKnownInboxIds = currentIds;
-    if (renderCurrent) switchView(currentView);
+    if (renderCurrent && listChanged) switchView(currentView);
     const profileName = profilePopover.querySelector('header strong');
     const profileHandle = profilePopover.querySelector('header span');
     const avatars = app.querySelectorAll('.user-avatar');
@@ -773,22 +893,34 @@
       reply_to_id: replySnapshot?.id || null, reply: replySnapshot || null,
     };
     messageArea.querySelector('.empty-conversation')?.remove();
-    messageArea.append(messageRow(pendingMessage, chatKind));
+    const pendingRow = messageRow(pendingMessage, chatKind);
+    messageArea.append(pendingRow);
+    animateMessage(pendingRow);
     messageArea.scrollTop = messageArea.scrollHeight;
     pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
     if (!retryMessage) {
       messageInput.value = '';
       messageInput.style.height = 'auto';
       clearReply();
+      syncComposerState();
     }
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`, {
         method: 'POST', body: JSON.stringify({ body, reply_to_id: replySnapshot?.id || null, client_id: clientId })
       });
       if (activeChatId === chatId) {
-        const pendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
-        pendingRow?.replaceWith(messageRow(payload.message, chatKind));
-        if (payload.reply) messageArea.append(messageRow(payload.reply, chatKind));
+        const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
+        const settledRow = messageRow(payload.message, chatKind);
+        currentPendingRow?.replaceWith(settledRow);
+        playMotion(settledRow, [
+          { opacity: .7, transform: 'scale(.99)' },
+          { opacity: 1, transform: 'scale(1)' },
+        ], { duration: 130 });
+        if (payload.reply) {
+          const replyRow = messageRow(payload.reply, chatKind);
+          messageArea.append(replyRow);
+          animateMessage(replyRow, true);
+        }
         lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
         messageArea.scrollTop = messageArea.scrollHeight;
       }
@@ -803,7 +935,13 @@
       failedMessages.push(failedMessage);
       failedSendsByChat.set(chatId, failedMessages);
       if (activeChatId === chatId) {
-        messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(messageRow(failedMessage, chatKind));
+        const failedRow = messageRow(failedMessage, chatKind);
+        messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(failedRow);
+        playMotion(failedRow, [
+          { transform: 'translateX(3px)' },
+          { transform: 'translateX(-2px)' },
+          { transform: 'translateX(0)' },
+        ], { duration: 180 });
       }
       showToast(`${error.message}. ${tr('Сообщение сохранено — нажмите «Повторить».', 'The message was saved — press “Retry”.')}`);
     } finally {
@@ -886,8 +1024,9 @@
     const card = target.closest('.inbox-card');
     const id = Number(card?.dataset.inboxId || serverState?.inbox.find((item) => item.chat_id === activeChatId)?.id);
     if (!id) { showToast(tr('Всё уже разобрано', 'Everything is already handled')); return; }
+    card?.classList.add('is-resolving');
     try { await updateInbox(id, 'done'); await loadState(true); showToast(tr('Отмечено как готовое', 'Marked as done')); }
-    catch (error) { showToast(error.message); }
+    catch (error) { card?.classList.remove('is-resolving'); showToast(error.message); }
   };
 
   const openSearch = () => {
@@ -896,11 +1035,15 @@
   };
 
   const renderSearch = async (query) => {
+    const requestToken = ++searchRequestToken;
     if (query.trim().length < 2) {
+      searchResults.classList.remove('is-loading');
       searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>${tr('Введите хотя бы два символа.', 'Enter at least two characters.')}</p></div>`; return;
     }
+    searchResults.classList.add('is-loading');
     try {
       const data = await requestJson(`/api/search?q=${encodeURIComponent(query)}`);
+      if (requestToken !== searchRequestToken) return;
       searchResults.replaceChildren();
       if (!data.results.length) {
         searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>${tr('В доступных вам чатах ничего не найдено.', 'Nothing was found in your chats.')}</p></div>`; return;
@@ -914,14 +1057,25 @@
         card.append(avatar, copy, make('time', '', formatTime(result.created_at)));
         searchResults.append(card);
       });
-    } catch (error) { showToast(error.message); }
+      animateCollection(searchResults);
+    } catch (error) {
+      if (requestToken === searchRequestToken) showToast(error.message);
+    } finally {
+      if (requestToken === searchRequestToken) searchResults.classList.remove('is-loading');
+    }
   };
 
   const renderPeople = async () => {
+    const requestToken = ++peopleRequestToken;
     const query = peopleInput.value.split(',').at(-1).trim().replace(/^@/, '');
-    if (!query) { peopleResults.innerHTML = `<p>${tr('Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.')}</p>`; return; }
+    if (!query) {
+      peopleResults.classList.remove('is-loading');
+      peopleResults.innerHTML = `<p>${tr('Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.')}</p>`; return;
+    }
+    peopleResults.classList.add('is-loading');
     try {
       const data = await requestJson(`/api/users?q=${encodeURIComponent(query)}`);
+      if (requestToken !== peopleRequestToken) return;
       peopleResults.replaceChildren();
       if (!data.users.length) { peopleResults.append(make('p', '', tr('Никого не нашли. Проверьте логин.', 'No one was found. Check the username.'))); return; }
       data.users.forEach((user) => {
@@ -931,7 +1085,12 @@
         const copy = make('span'); copy.append(make('strong', '', user.display_name), make('small', '', `@${user.username}`));
         button.append(copy); peopleResults.append(button);
       });
-    } catch (error) { showToast(error.message); }
+      animateCollection(peopleResults);
+    } catch (error) {
+      if (requestToken === peopleRequestToken) showToast(error.message);
+    } finally {
+      if (requestToken === peopleRequestToken) peopleResults.classList.remove('is-loading');
+    }
   };
 
   const addPerson = (username) => {
@@ -948,7 +1107,7 @@
     const width = 210;
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
     const top = Math.max(8, Math.min(window.innerHeight - 280, rect.bottom + 6));
-    popover.style.left = `${left}px`; popover.style.top = `${top}px`; popover.hidden = false;
+    popover.style.left = `${left}px`; popover.style.top = `${top}px`; showPopover(popover);
   };
 
   const openMessageMenu = (target) => {
@@ -961,7 +1120,7 @@
   };
 
   const closeFloatingMenus = () => {
-    messageMenu.hidden = true; headerMenu.hidden = true;
+    hidePopover(messageMenu); hidePopover(headerMenu);
   };
 
   const toggleReaction = async (messageId, emoji) => {
@@ -970,7 +1129,13 @@
       messagesById.set(String(messageId), data.message);
       const oldRow = messageArea.querySelector(`[data-message-id="${messageId}"]`);
       const chatKind = serverState?.chats.find((chat) => chat.id === activeChatId)?.kind || 'direct';
-      oldRow?.replaceWith(messageRow(data.message, chatKind));
+      const updatedRow = messageRow(data.message, chatKind);
+      oldRow?.replaceWith(updatedRow);
+      playMotion(updatedRow.querySelector('.message-bubble'), [
+        { transform: 'scale(.985)' },
+        { transform: 'scale(1.012)' },
+        { transform: 'scale(1)' },
+      ], { duration: 170 });
     } catch (error) { showToast(error.message); }
   };
 
@@ -1220,11 +1385,14 @@
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'quiet') {
       const dark = document.documentElement.dataset.theme !== 'dark';
+      window.clearTimeout(themeTimer);
+      document.documentElement.classList.add('theme-transitioning');
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      themeTimer = window.setTimeout(() => document.documentElement.classList.remove('theme-transitioning'), 260);
       try { localStorage.setItem('takt.theme', dark ? 'dark' : 'light'); } catch {}
       showToast(dark ? tr('Тёмная тема включена', 'Dark theme enabled') : tr('Светлая тема включена', 'Light theme enabled'));
     }
-    if (action === 'profile') profilePopover.hidden = !profilePopover.hidden;
+    if (action === 'profile') togglePopover(profilePopover);
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
@@ -1261,11 +1429,19 @@
     if (action === 'done') void markDone(target);
     if (action === 'clear-all') {
       const activeIds = (serverState?.inbox || []).filter((item) => item.status === 'active').map((item) => item.id);
+      list.querySelectorAll('.inbox-card').forEach((card) => card.classList.add('is-resolving'));
       void Promise.all(activeIds.map((id) => updateInbox(id, 'done')))
-        .then(() => loadState(true)).then(() => showToast(tr('Все важные сообщения разобраны', 'All important messages are handled'))).catch((error) => showToast(error.message));
+        .then(() => loadState(true)).then(() => showToast(tr('Все важные сообщения разобраны', 'All important messages are handled'))).catch((error) => {
+          list.querySelectorAll('.inbox-card').forEach((card) => card.classList.remove('is-resolving'));
+          showToast(error.message);
+        });
     }
-    if (action === 'attach') attachmentPopover.hidden = !attachmentPopover.hidden;
-    if (action === 'emoji') { messageInput.value += ' ✨'; messageInput.focus(); }
+    if (action === 'attach') togglePopover(attachmentPopover);
+    if (action === 'emoji') {
+      messageInput.value += ' ✨';
+      messageInput.focus();
+      messageInput.dispatchEvent(new Event('input'));
+    }
     if (action === 'send') void sendMessage();
     if (action === 'retry-message') {
       const row = target.closest('.message-row');
@@ -1285,8 +1461,8 @@
     if (action === 'menu-copy') { if (menuMessage) void navigator.clipboard.writeText(menuMessage.body).then(() => showToast(tr('Сообщение скопировано', 'Message copied'))).catch(() => showToast(tr('Не удалось скопировать', 'Could not copy the message'))); closeFloatingMenus(); }
     if (action === 'menu-edit') openEditMessage();
     if (action === 'menu-delete') void deleteSelectedMessage();
-    if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
-    if (action === 'chat-menu') { headerMenu.hidden ? positionPopover(headerMenu, target) : (headerMenu.hidden = true); }
+    if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.setAttribute('aria-expanded', String(!transcript.hidden)); target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
+    if (action === 'chat-menu') { headerMenu.hidden ? positionPopover(headerMenu, target) : hidePopover(headerMenu); }
     if (action === 'summary' || action === 'refresh-summary') void openSummary();
     if (action === 'group-info') void openGroup();
     if (action === 'call') configureCallDialog(null, false, true);
@@ -1312,7 +1488,12 @@
       summaryDialog.close();
       void openChat(chatId).then(() => {
         const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
-        row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        row?.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
+        playMotion(row?.querySelector('.message-bubble'), [
+          { transform: 'scale(1)', boxShadow: '0 0 0 rgba(79,115,237,0)' },
+          { transform: 'scale(1.012)', boxShadow: '0 0 0 4px rgba(79,115,237,.13)' },
+          { transform: 'scale(1)', boxShadow: '0 0 0 rgba(79,115,237,0)' },
+        ], { duration: 420 });
       });
       return;
     }
@@ -1341,6 +1522,7 @@
     if (filter) {
       currentInboxFilter = filter.dataset.filter;
       renderInbox();
+      animateCollection(list);
     }
     const chatCard = event.target.closest('[data-chat-id]');
     if (chatCard && !event.target.closest('[data-action]')) {
@@ -1443,9 +1625,13 @@
     searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
   });
   messageInput.addEventListener('input', () => {
-    messageInput.style.height = 'auto';
-    messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
-    messageInput.style.overflowY = messageInput.scrollHeight > 120 ? 'auto' : 'hidden';
+    window.cancelAnimationFrame(textareaFrame);
+    textareaFrame = window.requestAnimationFrame(() => {
+      messageInput.style.height = 'auto';
+      messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
+      messageInput.style.overflowY = messageInput.scrollHeight > 120 ? 'auto' : 'hidden';
+    });
+    syncComposerState();
     scheduleDraftSave();
   });
   messageInput.addEventListener('keydown', (event) => {
@@ -1459,14 +1645,14 @@
   authDialog.addEventListener('cancel', (event) => event.preventDefault());
   callDialog.addEventListener('cancel', (event) => { event.preventDefault(); void endCurrentCall(); });
   document.addEventListener('click', (event) => {
-    if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) attachmentPopover.hidden = true;
-    if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) profilePopover.hidden = true;
-    if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) messageMenu.hidden = true;
-    if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) headerMenu.hidden = true;
+    if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
+    if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
+    if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) hidePopover(messageMenu);
+    if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
   });
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
-    if (event.key === 'Escape') { attachmentPopover.hidden = true; profilePopover.hidden = true; closeFloatingMenus(); }
+    if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(profilePopover); closeFloatingMenus(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void poll();
@@ -1474,6 +1660,7 @@
   });
 
   try { document.documentElement.dataset.theme = localStorage.getItem('takt.theme') || 'light'; } catch {}
+  syncComposerState();
   setAuthMode('login');
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];

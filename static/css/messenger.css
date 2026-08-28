@@ -17,6 +17,12 @@
   --lilac: #9476df;
   --peach: #f0a878;
   --shadow: 0 22px 70px rgba(39, 54, 85, .14), 0 3px 14px rgba(39, 54, 85, .06);
+  --motion-instant: 90ms;
+  --motion-fast: 140ms;
+  --motion-ui: 180ms;
+  --motion-panel: 240ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -24,9 +30,9 @@
 .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ui-icon { width: 21px; height: 21px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 html, body { height: 100%; min-height: 0; }
-body { margin: 0; overflow: hidden; background: radial-gradient(circle at 80% 8%, #fff 0, transparent 27%), linear-gradient(145deg, #f8f9fc 0%, var(--bg) 70%); color: var(--text); }
+body { margin: 0; overflow: hidden; background: radial-gradient(circle at 80% 8%, #fff 0, transparent 27%), linear-gradient(145deg, #f8f9fc 0%, var(--bg) 70%); color: var(--text); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 button, textarea, input { font: inherit; }
-button { color: inherit; }
+button { color: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 237, .25); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
@@ -508,4 +514,183 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
   .nav-rail { transition: transform .22s ease; }
   .chat-panel { z-index: 14; }
   .messenger-app.chat-open .nav-rail { transform: translateY(110%); }
+}
+
+/* Motion system: short, interruptible transitions inspired by native macOS UI. */
+@keyframes app-enter {
+  from { opacity: 0; transform: translateY(5px) scale(.997); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dialog-enter {
+  from { opacity: 0; transform: translateY(10px) scale(.975); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes popover-enter {
+  from { opacity: 0; transform: translateY(5px) scale(.975); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes reveal-down {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes indeterminate-progress {
+  from { transform: translateX(-115%); }
+  to { transform: translateX(260%); }
+}
+
+.app-shell { animation: app-enter var(--motion-panel) var(--ease-out); }
+.inbox-list, .message-area, .people-results, .dialog-shell { overscroll-behavior: contain; scrollbar-gutter: stable; }
+
+:where(
+  .icon-button, .quiet-mode, .user-avatar, .rail-button,
+  .attach-button, .emoji-button, .send-button, .mobile-back,
+  .quick-actions button, .summary-link, .filter-chip,
+  .context-card button, .transcript-toggle, .message-reaction,
+  .attachment-popover button, .profile-popover > button,
+  .header-menu > button, .message-menu > button,
+  .reaction-picker button, .search-hints button, .search-source,
+  .later-options button, .summary-source, .person-result,
+  .member-row button, .session-row button, .group-actions button,
+  .member-add button, .primary-action, .demo-action, .auth-tabs button,
+  .auth-language-toggle, .call-actions button, .call-card > button
+) {
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) ease,
+    color var(--motion-ui) ease,
+    background-color var(--motion-ui) ease,
+    border-color var(--motion-ui) ease,
+    box-shadow var(--motion-ui) var(--ease-out),
+    filter var(--motion-ui) ease;
+}
+
+:where(
+  .icon-button, .quiet-mode, .user-avatar, .rail-button,
+  .attach-button, .emoji-button, .send-button, .mobile-back,
+  .quick-actions button, .filter-chip, .context-card button,
+  .message-reaction, .attachment-popover button,
+  .profile-popover > button, .header-menu > button,
+  .message-menu > button, .reaction-picker button,
+  .search-hints button, .search-source, .later-options button,
+  .summary-source, .person-result, .member-row button,
+  .session-row button, .group-actions button, .member-add button,
+  .primary-action, .demo-action, .auth-tabs button,
+  .auth-language-toggle, .call-actions button, .call-card > button
+):active:not(:disabled) { transform: scale(.96); transition-duration: var(--motion-instant); }
+
+.rail-button { transition-property: transform, color, background-color, box-shadow; }
+.rail-button:hover { transform: translateY(-1px); }
+.rail-icon, .rail-button small { transition: transform var(--motion-ui) var(--ease-out), opacity var(--motion-ui) ease; }
+.rail-button.is-active .rail-icon { transform: translateY(-1px) scale(1.06); }
+.rail-button.is-active small { transform: translateY(1px); }
+.quiet-mode:hover, .user-avatar:hover { transform: translateY(-1px); background-color: rgba(255,255,255,.13); }
+
+.icon-button:hover, .mobile-back:hover { transform: translateY(-1px); box-shadow: 0 5px 13px rgba(35,52,83,.08); }
+.icon-button:active, .mobile-back:active { transform: scale(.94); }
+.important-shortcut b, .view-card-count { transition: transform var(--motion-ui) var(--ease-out), opacity var(--motion-ui) ease; }
+.important-shortcut:hover b { transform: scale(1.08); }
+
+.inbox-card, .view-card, .space-card, .call-card {
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) ease,
+    background-color var(--motion-ui) ease,
+    border-color var(--motion-ui) ease,
+    box-shadow var(--motion-ui) var(--ease-out);
+}
+.inbox-card:hover, .view-card:hover { transform: translateX(2px); }
+.inbox-card:active, .view-card:active, .space-card:active { transform: scale(.992); transition-duration: var(--motion-instant); }
+.inbox-card.is-resolving { opacity: .45; transform: translateX(8px) scale(.99); pointer-events: none; }
+.inbox-card.is-active::before, .view-card.is-active::before { transition: inset var(--motion-ui) var(--ease-out), opacity var(--motion-ui) ease; }
+
+.message-row { transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-out); }
+.message-bubble {
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) ease,
+    background-color var(--motion-ui) ease,
+    border-color var(--motion-ui) ease,
+    box-shadow var(--motion-ui) var(--ease-out);
+}
+.message-row:hover .message-bubble { box-shadow: 0 6px 18px rgba(49,66,100,.055); }
+.message-menu-trigger { transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) ease; }
+.message-reaction:hover { transform: translateY(-1px); border-color: #b9caf5; }
+.message-reaction:active { transform: scale(.94); }
+.message-receipt[data-status="read"] .ui-icon { animation: reveal-down var(--motion-ui) var(--ease-out); }
+
+.composer-row { transition: border-color var(--motion-ui) ease, background-color var(--motion-ui) ease, box-shadow var(--motion-ui) var(--ease-out); }
+.composer-row:focus-within { border-color: color-mix(in srgb, var(--blue) 62%, var(--line-strong)); box-shadow: 0 0 0 3px rgba(79,115,237,.11), 0 5px 18px rgba(49,71,111,.055); }
+.attach-button:hover, .emoji-button:hover { color: var(--blue-dark); background: var(--soft-blue); }
+.send-button { opacity: .62; transform: scale(.93); filter: saturate(.75); }
+.send-button:disabled { cursor: default; }
+.composer-row.has-content .send-button { opacity: 1; transform: scale(1); filter: saturate(1); }
+.composer-row.has-content .send-button:hover { transform: translateY(-1px) scale(1.03); box-shadow: 0 8px 18px rgba(59,93,200,.25); }
+.composer-row.has-content .send-button:active { transform: scale(.91); }
+.replying:not([hidden]), .transcript:not([hidden]), .group-title-field:not([hidden]), .form-error:not([hidden]) { animation: reveal-down var(--motion-ui) var(--ease-out) both; }
+
+.attachment-popover:not([hidden]), .profile-popover:not([hidden]), .header-menu:not([hidden]), .message-menu:not([hidden]) {
+  transform-origin: top right;
+  animation: popover-enter var(--motion-fast) var(--ease-out) both;
+}
+.attachment-popover:not([hidden]) { transform-origin: bottom left; }
+.profile-popover:not([hidden]) { transform-origin: bottom left; }
+
+dialog[open]::backdrop { animation: backdrop-enter var(--motion-ui) ease both; }
+dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: dialog-enter var(--motion-panel) var(--ease-out) both; }
+.dialog-header > button:hover { color: var(--text); transform: rotate(3deg) scale(1.03); }
+.search-field, .form-field input, .form-field textarea, .private-note textarea, .member-add input {
+  transition: border-color var(--motion-ui) ease, background-color var(--motion-ui) ease, box-shadow var(--motion-ui) var(--ease-out);
+}
+.search-field:focus-within { border-color: var(--blue); background: var(--surface-solid); box-shadow: 0 0 0 3px rgba(79,115,237,.11); }
+.search-source:hover, .summary-source:hover, .person-result:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(35,52,83,.065); }
+.later-options button:hover { transform: translateX(2px); }
+.search-results.is-loading, .people-results.is-loading { opacity: .55; transition: opacity var(--motion-fast) ease; }
+
+.chat-panel, .chat-header { position: relative; }
+.chat-panel::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  top: 75px;
+  left: 0;
+  width: 42%;
+  height: 2px;
+  border-radius: 2px;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--blue), transparent);
+}
+.chat-panel.is-loading::after { opacity: .72; animation: indeterminate-progress .9s ease-in-out infinite; }
+.chat-panel.is-loading .message-area { opacity: .72; }
+.chat-panel .message-area { transition: opacity var(--motion-fast) ease; }
+
+.toast { transition: opacity var(--motion-ui) ease, transform var(--motion-ui) var(--ease-out), box-shadow var(--motion-ui) ease; }
+.toast.is-visible { box-shadow: 0 15px 36px rgba(18,32,58,.28); }
+.is-locked .app-shell { transition: filter var(--motion-panel) ease, transform var(--motion-panel) var(--ease-out); transform: scale(.995); }
+
+html.theme-transitioning :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .profile-popover, .header-menu, .message-menu) {
+  transition: background-color var(--motion-panel) ease, border-color var(--motion-panel) ease, color var(--motion-panel) ease, box-shadow var(--motion-panel) ease;
+}
+html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1.08); transition: transform var(--motion-panel) var(--ease-out); }
+
+@media (max-width: 820px) {
+  .chat-panel { position: fixed; transition: transform var(--motion-panel) var(--ease-out); }
+  .chat-panel::after { top: 71px; }
+}
+
+@media (hover: none) {
+  .inbox-card:hover, .view-card:hover, .icon-button:hover, .mobile-back:hover,
+  .search-source:hover, .summary-source:hover, .person-result:hover,
+  .later-options button:hover { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .app-shell, dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: none !important; }
 }

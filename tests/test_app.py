@@ -405,6 +405,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "takt.locale" in script
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
+    assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
+    assert "syncComposerState" in script
+    assert "requestToken !== chatRequestToken" in script
+    assert "prefers-reduced-motion: reduce" in css
     assert 'grid-template-areas: "eyebrow actions" "title title"' in css
     assert '.list-header[data-list-view="spaces"] h1' not in css
     worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
