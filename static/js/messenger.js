@@ -152,6 +152,7 @@
   const mediaViewer = app.querySelector('[data-media-viewer]');
   const mediaViewerStage = app.querySelector('[data-media-viewer-stage]');
   const mediaViewerImage = app.querySelector('[data-media-viewer-image]');
+  const mediaViewerVideo = app.querySelector('[data-media-viewer-video]');
   const mediaViewerTitle = app.querySelector('[data-media-viewer-title]');
   const mediaViewerMeta = app.querySelector('[data-media-viewer-meta]');
   const mediaViewerCounter = app.querySelector('[data-media-viewer-counter]');
@@ -220,7 +221,7 @@
   let viewerIndex = -1;
   let viewerSource = null;
   let viewerPointerStart = null;
-  let viewerLastTap = 0;
+  let viewerSuppressClick = false;
   let viewerRenderToken = 0;
   const messagesById = new Map();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -1121,6 +1122,20 @@
       open.append(image); figure.append(open);
       return figure;
     }
+    if (String(message.attachment.content_type || '').startsWith('video/')) {
+      const figure = make('figure', 'message-media attachment-video');
+      const open = make('button', 'message-media-open');
+      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
+      open.dataset.mediaPreviewUrl = ''; open.dataset.mediaKind = 'video';
+      open.dataset.mediaTitle = message.attachment.name || tr('Видео', 'Video');
+      open.dataset.mediaDownload = message.attachment.name || 'takt-video';
+      open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
+      const video = document.createElement('video');
+      video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
+      const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
+      open.append(video, play); figure.append(open);
+      return figure;
+    }
     const link = make('a', 'file-card');
     link.href = message.attachment.url;
     link.innerHTML = `<span>${iconMarkup('file')}</span>`;
@@ -1192,18 +1207,18 @@
     };
   };
 
-  const animateViewerImageFrom = (source) => {
+  const animateViewerMediaFrom = (source, target) => {
     if (!source || motionPreference.matches) return;
-    const sourceImage = source.querySelector('img');
-    const sourceRect = sourceImage?.getBoundingClientRect();
-    const targetRect = mediaViewerImage.getBoundingClientRect();
+    const sourceMedia = source.querySelector('img, video');
+    const sourceRect = sourceMedia?.getBoundingClientRect();
+    const targetRect = target?.getBoundingClientRect();
     if (!sourceRect?.width || !targetRect.width) return;
     const scale = Math.max(.08, Math.min(1, Math.min(sourceRect.width / targetRect.width, sourceRect.height / targetRect.height)));
     const sourceX = sourceRect.left + sourceRect.width / 2;
     const sourceY = sourceRect.top + sourceRect.height / 2;
     const targetX = targetRect.left + targetRect.width / 2;
     const targetY = targetRect.top + targetRect.height / 2;
-    playMotion(mediaViewerImage, [
+    playMotion(target, [
       { opacity: .72, transform: `translate(${sourceX - targetX}px, ${sourceY - targetY}px) scale(${scale})` },
       { opacity: 1, transform: 'translate(0, 0) scale(1)' },
     ], { duration: motionValue('--motion-long', 320), easing: easingValue('--ease-enter', 'cubic-bezier(.05, .7, .1, 1)') });
@@ -1213,20 +1228,31 @@
     const item = viewerItems[viewerIndex];
     if (!item) return;
     const token = ++viewerRenderToken;
+    const isVideo = item.kind === 'video';
+    mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
+    mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
+    mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src');
     mediaViewerStage.classList.add('is-loading');
     mediaViewerStage.classList.remove('has-error');
     mediaViewerStage.setAttribute('aria-busy', 'true');
     mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
+    mediaViewerStage.classList.toggle('is-video', isVideo);
     mediaViewerStage.classList.remove('is-zoomed');
-    mediaViewerImage.hidden = false;
+    mediaViewerImage.setAttribute('aria-pressed', 'false');
+    mediaViewerImage.setAttribute('aria-label', tr('Увеличить медиа', 'Zoom in'));
+    if (isVideo) mediaViewerImage.removeAttribute('src');
+    mediaViewerImage.hidden = isVideo;
+    mediaViewerVideo.hidden = !isVideo;
     mediaViewerError.hidden = true;
     mediaViewerImage.alt = item.title;
     mediaViewerTitle.textContent = item.title || tr('Медиа', 'Media');
-    mediaViewerMeta.textContent = item.kind === 'sticker' ? tr('Стикер', 'Sticker') : item.kind === 'gif' ? 'GIF' : tr('Изображение', 'Image');
+    mediaViewerMeta.textContent = item.kind === 'sticker' ? tr('Стикер', 'Sticker') : item.kind === 'gif' ? 'GIF' : isVideo ? tr('Видео', 'Video') : tr('Изображение', 'Image');
     mediaViewerCounter.textContent = `${viewerIndex + 1} / ${viewerItems.length}`;
-    mediaViewerHint.textContent = item.providerId
-      ? `Powered by GIPHY · ${tr('двойное нажатие — увеличить', 'double click to zoom')}`
-      : tr('Двойное нажатие — увеличить', 'Double click to zoom');
+    mediaViewerHint.textContent = isVideo
+      ? tr('Двойное нажатие — полноэкранный режим', 'Double click for fullscreen')
+      : item.providerId
+        ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
+        : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
     mediaViewerOpen.href = item.url;
     mediaViewerDownload.disabled = false;
     mediaViewerFavorite.hidden = !item.providerId;
@@ -1237,6 +1263,7 @@
     const previous = mediaViewer.querySelector('[data-action="viewer-previous"]');
     const next = mediaViewer.querySelector('[data-action="viewer-next"]');
     previous.disabled = viewerIndex <= 0; next.disabled = viewerIndex >= viewerItems.length - 1;
+    const viewerMedia = isVideo ? mediaViewerVideo : mediaViewerImage;
     let revealed = false;
     let attemptedOriginal = false;
     const reveal = () => {
@@ -1247,15 +1274,15 @@
       mediaViewerError.hidden = true;
       if (revealed) return;
       revealed = true;
-      if (animateFromSource) animateViewerImageFrom(item.trigger);
-      else if (direction) playMotion(mediaViewerImage, [
+      if (animateFromSource) animateViewerMediaFrom(item.trigger, viewerMedia);
+      else if (direction) playMotion(viewerMedia, [
         { opacity: .45, transform: `translateX(${direction > 0 ? '18px' : '-18px'}) scale(.99)` },
         { opacity: 1, transform: 'translateX(0) scale(1)' },
       ], { duration: motionValue('--motion-base', 200) });
     };
     const showError = () => {
       if (token !== viewerRenderToken) return;
-      if (!attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
+      if (!isVideo && !attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
         attemptedOriginal = true;
         mediaViewerImage.src = item.url;
         return;
@@ -1264,14 +1291,21 @@
       mediaViewerStage.classList.add('has-error');
       mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerImage.hidden = true;
+      mediaViewerVideo.hidden = true;
       mediaViewerError.textContent = tr('Не удалось загрузить медиа', 'Could not load this media');
       mediaViewerError.hidden = false;
     };
-    mediaViewerImage.onload = reveal;
-    mediaViewerImage.onerror = showError;
-    mediaViewerImage.src = item.previewUrl || item.url;
-    if (mediaViewerImage.complete) reveal();
-    if (item.previewUrl && item.previewUrl !== item.url) {
+    if (isVideo) {
+      mediaViewerVideo.onloadeddata = reveal;
+      mediaViewerVideo.onerror = showError;
+      mediaViewerVideo.src = item.url; mediaViewerVideo.load();
+    } else {
+      mediaViewerImage.onload = reveal;
+      mediaViewerImage.onerror = showError;
+      mediaViewerImage.src = item.previewUrl || item.url;
+      if (mediaViewerImage.complete && mediaViewerImage.naturalWidth) reveal();
+    }
+    if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {
       const full = new Image();
       full.decoding = 'async'; full.referrerPolicy = 'no-referrer';
       full.addEventListener('load', () => {
@@ -1335,8 +1369,10 @@
       delete mediaViewer.dataset.closing;
       mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
       mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
+      mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
+      mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
-      mediaViewerStage.classList.remove('is-loading', 'is-zoomed', 'has-error');
+      mediaViewerStage.classList.remove('is-loading', 'is-zoomed', 'is-video', 'has-error');
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
     };
     const shell = mediaViewer.querySelector('.media-viewer-shell');
@@ -1403,8 +1439,9 @@
   const messageRow = (message, chatKind = 'direct') => {
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
     const compactText = isCompactMessage(message, chatKind, visibleBody);
+    const visualAttachment = String(message.attachment?.content_type || '').startsWith('image/') || String(message.attachment?.content_type || '').startsWith('video/');
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
-    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
+    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
     row.dataset.messageSignature = messageSignature(message);
     row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
@@ -2512,27 +2549,41 @@
   authDialog.addEventListener('cancel', (event) => event.preventDefault());
   callDialog.addEventListener('cancel', (event) => { event.preventDefault(); void endCurrentCall(); });
   mediaViewer.addEventListener('cancel', (event) => { event.preventDefault(); closeMediaViewer(); });
-  mediaViewer.addEventListener('click', (event) => { if (event.target === mediaViewer) closeMediaViewer(); });
-  const toggleViewerZoom = () => mediaViewerStage.classList.toggle('is-zoomed');
-  mediaViewerImage.addEventListener('dblclick', toggleViewerZoom);
+  const toggleViewerZoom = () => {
+    const zoomed = mediaViewerStage.classList.toggle('is-zoomed');
+    mediaViewerImage.setAttribute('aria-pressed', String(zoomed));
+    mediaViewerImage.setAttribute('aria-label', zoomed ? tr('Уменьшить медиа', 'Zoom out') : tr('Увеличить медиа', 'Zoom in'));
+  };
+  mediaViewer.addEventListener('click', (event) => {
+    if (viewerSuppressClick) { viewerSuppressClick = false; return; }
+    if (event.target.closest?.('.media-viewer-actions, .media-viewer-nav')) return;
+    if (event.target === mediaViewerImage) { toggleViewerZoom(); return; }
+    if (event.target === mediaViewerVideo) return;
+    closeMediaViewer();
+  });
+  mediaViewerVideo.addEventListener('dblclick', () => {
+    if (typeof mediaViewerVideo.requestFullscreen === 'function') void mediaViewerVideo.requestFullscreen().catch(() => {});
+    else if (typeof mediaViewerVideo.webkitEnterFullscreen === 'function') mediaViewerVideo.webkitEnterFullscreen();
+  });
+  mediaViewerImage.addEventListener('keydown', (event) => {
+    if (!['Enter', ' '].includes(event.key)) return;
+    event.preventDefault(); toggleViewerZoom();
+  });
   mediaViewerStage.addEventListener('pointerdown', (event) => {
     viewerPointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
-    try { mediaViewerStage.setPointerCapture(event.pointerId); } catch {}
   });
   mediaViewerStage.addEventListener('pointerup', (event) => {
     if (!viewerPointerStart || viewerPointerStart.id !== event.pointerId) return;
     const dx = event.clientX - viewerPointerStart.x; const dy = event.clientY - viewerPointerStart.y;
     viewerPointerStart = null;
-    try { mediaViewerStage.releasePointerCapture(event.pointerId); } catch {}
     if (mediaViewerStage.classList.contains('is-zoomed')) return;
-    if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && event.pointerType === 'touch') {
-      const now = performance.now();
-      if (now - viewerLastTap < 320) { toggleViewerZoom(); viewerLastTap = 0; }
-      else viewerLastTap = now;
-      return;
+    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      viewerSuppressClick = true; window.setTimeout(() => { viewerSuppressClick = false; }, 400);
+      navigateMediaViewer(dx < 0 ? 1 : -1);
+    } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+      viewerSuppressClick = true; window.setTimeout(() => { viewerSuppressClick = false; }, 400);
+      closeMediaViewer();
     }
-    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) navigateMediaViewer(dx < 0 ? 1 : -1);
-    else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.4) closeMediaViewer();
   });
   mediaViewerStage.addEventListener('pointercancel', () => { viewerPointerStart = null; });
   document.addEventListener('click', (event) => {

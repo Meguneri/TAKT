@@ -560,6 +560,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "data-media-picker" in page.get_data(as_text=True)
     assert 'data-media-tab="favorite"' in page.get_data(as_text=True)
     assert "data-media-viewer" in page.get_data(as_text=True)
+    assert "data-media-viewer-video" in page.get_data(as_text=True)
     assert "api.giphy.com/v1" in script
     assert "/api/media/favorites" in script
     assert "openMediaViewer" in script
@@ -572,6 +573,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "optimisticMessagesByChat" in script
     assert "syncMessageRowState" in script
     assert "downloadViewerMedia" in script
+    assert "event.target === mediaViewerImage" in script
+    assert "mediaViewerVideo.requestFullscreen" in script
+    assert "attachment-video" in script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
     assert "Powered by" in page.get_data(as_text=True)
@@ -579,6 +583,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".message-media" in css
     assert ".provider-media.is-loading" in css
     assert ".media-viewer" in css
+    assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)

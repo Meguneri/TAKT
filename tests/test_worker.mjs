@@ -189,6 +189,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /optimisticMessagesByChat/);
   assert.match(script, /syncMessageRowState/);
   assert.match(script, /downloadViewerMedia/);
+  assert.match(script, /event\.target === mediaViewerImage/);
+  assert.match(script, /mediaViewerVideo\.requestFullscreen/);
+  assert.match(script, /attachment-video/);
   assert.doesNotMatch(script, /Отправляем GIF/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');

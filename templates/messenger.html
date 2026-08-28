@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260828a">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260828a">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828ad">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828ae">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -338,11 +338,12 @@
         </header>
         <button class="media-viewer-nav is-previous" type="button" data-action="viewer-previous" aria-label="Предыдущее медиа"><svg class="ui-icon"><use href="#icon-chevron-left"/></svg></button>
         <div class="media-viewer-stage" data-media-viewer-stage>
-          <img alt="" draggable="false" data-media-viewer-image>
+          <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
+          <video controls playsinline preload="metadata" data-media-viewer-video hidden></video>
           <p class="media-viewer-error" data-media-viewer-error hidden>Не удалось загрузить медиа</p>
         </div>
         <button class="media-viewer-nav is-next" type="button" data-action="viewer-next" aria-label="Следующее медиа"><svg class="ui-icon"><use href="#icon-chevron-right"/></svg></button>
-        <footer><span data-media-viewer-counter></span><small data-media-viewer-hint>Двойное нажатие — увеличить</small></footer>
+        <footer><span data-media-viewer-counter></span><small data-media-viewer-hint>Нажмите медиа, чтобы увеличить</small></footer>
       </section>
     </dialog>
 
@@ -402,6 +403,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828g"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828h"></script>
 </body>
 </html>
