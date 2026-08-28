@@ -591,9 +591,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "var(--motion-panel)" in css
     assert "document.startViewTransition" in script
     assert "theme-gradient-transition" in script
-    assert "theme-gradient-reveal" in css
-    assert "linear-gradient(45deg" in css
-    assert "animation: theme-gradient-reveal 460ms" in css
+    assert "theme-diagonal-reveal" in css
+    assert "linear-gradient(135deg" in css
+    assert "animation: theme-diagonal-reveal 500ms" in css
+    assert "mask-size: 300% 300%" in css
+    assert "mask-position: 100% 100%" in css
     assert "body *::before, body *::after" in css
     assert "display: grid; place-items: center; flex: 0 0 auto" in css
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css

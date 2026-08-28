@@ -156,9 +156,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.media-viewer/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(css, /theme-gradient-reveal/);
-  assert.match(css, /linear-gradient\(45deg/);
-  assert.match(css, /animation: theme-gradient-reveal 460ms/);
+  assert.match(css, /theme-diagonal-reveal/);
+  assert.match(css, /linear-gradient\(135deg/);
+  assert.match(css, /animation: theme-diagonal-reveal 500ms/);
+  assert.match(css, /mask-size: 300% 300%/);
+  assert.match(css, /mask-position: 100% 100%/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
   assert.doesNotMatch(css, /rotate\(12deg\) scale\(1\.08\)/);
   assert.equal(scriptResponse.status, 200);
