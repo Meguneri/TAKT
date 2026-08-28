@@ -25,7 +25,7 @@
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
     ['Фото или видео', 'Photo or video'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
     ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
-    ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'],
+    ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
@@ -54,6 +54,8 @@
     ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Копировать', 'Copy'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
+    ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
+    ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
     ['Ответ Антону', 'Reply to Anton'], ['Демо:', 'Demo:'], ['· пароль', '· password'],
   ]);
@@ -147,6 +149,17 @@
   const callStatus = app.querySelector('[data-call-status]');
   const callTitle = app.querySelector('[data-call-title]');
   const callAvatar = app.querySelector('[data-call-avatar]');
+  const mediaViewer = app.querySelector('[data-media-viewer]');
+  const mediaViewerStage = app.querySelector('[data-media-viewer-stage]');
+  const mediaViewerImage = app.querySelector('[data-media-viewer-image]');
+  const mediaViewerTitle = app.querySelector('[data-media-viewer-title]');
+  const mediaViewerMeta = app.querySelector('[data-media-viewer-meta]');
+  const mediaViewerCounter = app.querySelector('[data-media-viewer-counter]');
+  const mediaViewerHint = app.querySelector('[data-media-viewer-hint]');
+  const mediaViewerFavorite = app.querySelector('[data-viewer-favorite]');
+  const mediaViewerOpen = app.querySelector('[data-viewer-open]');
+  const mediaViewerDownload = app.querySelector('[data-viewer-download]');
+  const mediaViewerError = app.querySelector('[data-media-viewer-error]');
 
   let currentView = 'chats';
   let currentInboxFilter = 'all';
@@ -170,12 +183,19 @@
   let emojiGroup = 'recent';
   let mediaConfig = null;
   let giphyResults = new Map();
+  let favoriteMedia = new Map();
+  let favoritesLoaded = false;
+  let favoritesUserId = null;
+  let favoriteLoadPromise = null;
+  let favoriteRequestToken = 0;
+  const favoriteMutations = new Set();
   let peopleRequestToken = 0;
   let chatRequestToken = 0;
   let pollBusy = false;
   let pollTimer = 0;
   let lastMessageId = 0;
   const pendingSendsByChat = new Map();
+  const optimisticMessagesByChat = new Map();
   const failedSendsByChat = new Map();
   let lastKnownInboxIds = new Set();
   let recorder = null;
@@ -195,9 +215,43 @@
   let lastSignalId = 0;
   let pendingIceCandidates = [];
   let devicePublicKey = '';
+  let renderedChatId = null;
+  let viewerItems = [];
+  let viewerIndex = -1;
+  let viewerSource = null;
+  let viewerPointerStart = null;
+  let viewerLastTap = 0;
+  let viewerRenderToken = 0;
   const messagesById = new Map();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const activeAnimations = new WeakMap();
+  const loadFullMediaImage = (image) => {
+    const fullUrl = image?.dataset.fullMediaUrl;
+    if (!fullUrl || image.dataset.fullMediaLoading === 'true') return;
+    image.dataset.fullMediaLoading = 'true';
+    const requestToken = `${Date.now()}-${Math.random()}`;
+    image.dataset.fullMediaRequest = requestToken;
+    const fullImage = new Image();
+    fullImage.decoding = 'async'; fullImage.referrerPolicy = 'no-referrer';
+    fullImage.addEventListener('load', () => {
+      if (image.isConnected && image.dataset.fullMediaRequest === requestToken && image.dataset.fullMediaVisible !== 'false') image.src = fullUrl;
+      delete image.dataset.fullMediaLoading;
+    }, { once: true });
+    fullImage.addEventListener('error', () => { delete image.dataset.fullMediaLoading; }, { once: true });
+    fullImage.src = fullUrl;
+  };
+  const mediaFullObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      entry.target.dataset.fullMediaVisible = String(entry.isIntersecting);
+      if (entry.isIntersecting) {
+        if (!motionPreference.matches) loadFullMediaImage(entry.target);
+        return;
+      }
+      const previewUrl = entry.target.dataset.previewMediaUrl;
+      if (previewUrl && entry.target.src !== previewUrl) entry.target.src = previewUrl;
+    });
+  }, { root: messageArea, rootMargin: '260px 0px' }) : null;
+  const releaseObservedMedia = (root) => root?.querySelectorAll?.('[data-full-media-url]').forEach((image) => mediaFullObserver?.unobserve(image));
 
   const deviceId = (() => {
     try {
@@ -242,12 +296,22 @@
 
   const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
 
+  const motionValue = (name, fallback) => {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    if (!value) return fallback;
+    if (value.endsWith('ms')) return Number.parseFloat(value) || fallback;
+    if (value.endsWith('s')) return (Number.parseFloat(value) || 0) * 1000 || fallback;
+    return fallback;
+  };
+
+  const easingValue = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
   const playMotion = (element, keyframes, options = {}) => {
     if (!element || motionPreference.matches || typeof element.animate !== 'function') return null;
     activeAnimations.get(element)?.cancel();
     const animation = element.animate(keyframes, {
-      duration: 180,
-      easing: 'cubic-bezier(.16, 1, .3, 1)',
+      duration: motionValue('--motion-short', 160),
+      easing: easingValue('--ease-enter', 'cubic-bezier(.05, .7, .1, 1)'),
       ...options,
     });
     activeAnimations.set(element, animation);
@@ -266,6 +330,13 @@
     { opacity: 0, transform: `translateY(6px) translateX(${incoming ? '-3px' : '3px'}) scale(.99)` },
     { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
   ], { duration: 190 });
+
+  const scrollConversationToEnd = (smooth = false) => {
+    window.requestAnimationFrame(() => messageArea.scrollTo({
+      top: messageArea.scrollHeight,
+      behavior: smooth && !motionPreference.matches ? 'smooth' : 'auto',
+    }));
+  };
 
   const showPopover = (popover) => {
     popover.getAnimations().forEach((animation) => animation.cancel());
@@ -472,41 +543,161 @@
     messageInput.dispatchEvent(new Event('input'));
   };
 
-  const giphyRendition = (item, preview = false) => {
+  const giphyRendition = (item, preview = false, kind = mediaTab) => {
     const images = item?.images || {};
     const candidates = preview
-      ? ['fixed_width_small', 'fixed_width', 'fixed_height_small', 'downsized']
-      : mediaTab === 'sticker'
+      ? motionPreference.matches
+        ? ['fixed_width_small_still', 'fixed_height_small_still', 'fixed_width_still', 'fixed_width_small', 'fixed_width']
+        : ['fixed_width_small', 'fixed_width', 'fixed_height_small', 'downsized']
+      : kind === 'sticker'
         ? ['fixed_width', 'downsized', 'original']
         : ['downsized_medium', 'downsized', 'original'];
     for (const name of candidates) {
       const rendition = images[name];
       const value = rendition?.webp || rendition?.url;
-      if (typeof value === 'string' && value.startsWith('https://')) return value;
+      if (typeof value === 'string' && value.startsWith('https://')) return {
+        url: value,
+        width: Number(rendition.width) || null,
+        height: Number(rendition.height) || null,
+      };
     }
-    return '';
+    return null;
   };
 
-  const renderGiphyResults = (items) => {
+  const giphyPoster = (item) => {
+    const images = item?.images || {};
+    for (const name of ['fixed_width_small_still', 'fixed_height_small_still', 'fixed_width_still', 'original_still']) {
+      const rendition = images[name];
+      const value = rendition?.url;
+      if (typeof value === 'string' && value.startsWith('https://')) return {
+        url: value, width: Number(rendition.width) || null, height: Number(rendition.height) || null,
+      };
+    }
+    return null;
+  };
+
+  const normalizeGiphyItem = (item, kind) => {
+    const preview = giphyRendition(item, true, kind);
+    const poster = giphyPoster(item) || preview;
+    const media = giphyRendition(item, false, kind);
+    if (!preview?.url || !media?.url || !item?.id) return null;
+    return {
+      id: String(item.id), title: String(item.title || ''), url: media.url, previewUrl: poster.url,
+      catalogPreviewUrl: preview.url, kind, width: media.width || poster.width, height: media.height || poster.height,
+      analytics: item.analytics?.onsent?.url || '',
+    };
+  };
+
+  const favoriteItem = (item) => ({
+    id: String(item.provider_id), title: String(item.title || ''), url: String(item.url || ''),
+    previewUrl: String(item.preview_url || item.url || ''), kind: item.kind === 'sticker' ? 'sticker' : 'gif',
+    width: Number(item.width) || null, height: Number(item.height) || null, analytics: '',
+  });
+
+  const syncFavoriteButtons = (providerId) => {
+    const active = favoriteMedia.has(String(providerId));
+    app.querySelectorAll(`[data-favorite-id="${providerId}"]`).forEach((button) => {
+      button.classList.toggle('is-favorite', active);
+      button.setAttribute('aria-pressed', String(active));
+      button.setAttribute('aria-label', active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites'));
+      button.title = button.getAttribute('aria-label');
+    });
+    if (mediaViewer.open && viewerItems[viewerIndex]?.providerId === String(providerId)) {
+      mediaViewerFavorite.classList.toggle('is-favorite', active);
+      mediaViewerFavorite.setAttribute('aria-pressed', String(active));
+      const label = mediaViewerFavorite.querySelector('span');
+      if (label) label.textContent = active ? tr('В избранном', 'Favorited') : tr('В избранное', 'Add to favorites');
+    }
+  };
+
+  const renderGiphyTiles = (items) => {
     giphyResults = new Map();
     mediaResults.replaceChildren();
-    mediaResults.className = `media-results giphy-grid${mediaTab === 'sticker' ? ' is-stickers' : ''}`;
+    mediaResults.className = `media-results giphy-grid${items.every((item) => item.kind === 'sticker') && items.length ? ' is-stickers' : ''}`;
     items.forEach((item) => {
-      const previewUrl = giphyRendition(item, true);
-      const mediaUrl = giphyRendition(item, false);
-      if (!previewUrl || !mediaUrl || !item.id) return;
-      giphyResults.set(String(item.id), { id: String(item.id), title: String(item.title || ''), url: mediaUrl, previewUrl, kind: mediaTab, analytics: item.analytics?.onsent?.url || '' });
+      if (!item?.previewUrl || !item?.url || !item.id) return;
+      giphyResults.set(String(item.id), item);
+      const tile = make('div', `giphy-tile${item.kind === 'sticker' ? ' is-sticker' : ''}`);
       const button = make('button', 'giphy-option');
       button.type = 'button'; button.dataset.giphyId = String(item.id); button.setAttribute('aria-label', item.title || tr('Отправить', 'Send'));
       const image = document.createElement('img');
-      image.src = previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
-      button.append(image); mediaResults.append(button);
+      image.src = item.catalogPreviewUrl || item.previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+      if (item.width && item.height) image.style.aspectRatio = `${item.width} / ${item.height}`;
+      const favorite = make('button', 'giphy-favorite');
+      favorite.type = 'button'; favorite.dataset.favoriteId = String(item.id); favorite.innerHTML = iconMarkup('star');
+      button.append(image); tile.append(button, favorite); mediaResults.append(tile); syncFavoriteButtons(item.id);
     });
     if (!mediaResults.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
   };
 
+  const renderGiphyResults = (items, kind) => renderGiphyTiles(items.map((item) => normalizeGiphyItem(item, kind)).filter(Boolean));
+
+  const loadFavoriteMedia = (force = false) => {
+    if (favoritesLoaded && !force) return Promise.resolve(favoriteMedia);
+    if (favoriteLoadPromise && !force) return favoriteLoadPromise;
+    const userId = favoritesUserId;
+    const token = ++favoriteRequestToken;
+    const promise = requestJson('/api/media/favorites').then((payload) => {
+      if (token !== favoriteRequestToken || userId !== favoritesUserId) return favoriteMedia;
+      const nextFavorites = new Map((payload.favorites || []).map((item) => [String(item.provider_id), favoriteItem(item)]));
+      favoriteMutations.forEach((id) => {
+        if (favoriteMedia.has(id)) nextFavorites.set(id, favoriteMedia.get(id));
+        else nextFavorites.delete(id);
+      });
+      favoriteMedia = nextFavorites;
+      favoritesLoaded = true;
+      return favoriteMedia;
+    }).finally(() => {
+      if (favoriteLoadPromise === promise) favoriteLoadPromise = null;
+    });
+    favoriteLoadPromise = promise;
+    return promise;
+  };
+
+  const renderFavoriteResults = () => {
+    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
+    const items = [...favoriteMedia.values()].filter((item) => !query || `${item.title} ${item.kind}`.toLocaleLowerCase(currentLocale).includes(query));
+    renderGiphyTiles(items);
+    if (!items.length) {
+      const empty = make('div', 'media-empty favorite-empty');
+      empty.innerHTML = iconMarkup('star');
+      empty.append(make('strong', '', query ? tr('В избранном ничего не найдено', 'Nothing found in favorites') : tr('Здесь появятся любимые GIF и стикеры', 'Favorite GIFs and stickers will appear here')));
+      mediaResults.replaceChildren(empty);
+    }
+  };
+
+  const toggleMediaFavorite = async (item) => {
+    if (!item?.id || favoriteMutations.has(String(item.id))) return;
+    try { await loadFavoriteMedia(); }
+    catch (error) { showToast(error.message); return; }
+    const id = String(item.id);
+    const previous = favoriteMedia.get(id) || null;
+    favoriteMutations.add(id);
+    if (previous) favoriteMedia.delete(id); else favoriteMedia.set(id, item);
+    syncFavoriteButtons(id);
+    if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
+    try {
+      if (previous) await requestJson(`/api/media/favorites/giphy/${id}`, { method: 'DELETE' });
+      else {
+        const payload = await requestJson(`/api/media/favorites/giphy/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ kind: item.kind, url: item.url, preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160), width: item.width, height: item.height }),
+        });
+        favoriteMedia.set(id, favoriteItem(payload.favorite));
+      }
+      syncFavoriteButtons(id);
+      showToast(previous ? tr('Убрано из избранного', 'Removed from favorites') : tr('Сохранено в избранное', 'Added to favorites'));
+    } catch (error) {
+      if (previous) favoriteMedia.set(id, previous); else favoriteMedia.delete(id);
+      syncFavoriteButtons(id);
+      if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
+      showToast(error.message);
+    } finally { favoriteMutations.delete(id); }
+  };
+
   const loadGiphyResults = async () => {
     const token = ++mediaRequestToken;
+    const requestedTab = mediaTab;
     mediaResults.className = 'media-results is-loading';
     mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем каталог…', 'Loading catalog…')));
     try {
@@ -514,7 +705,7 @@
       if (!mediaConfig.enabled || !mediaConfig.api_key) throw new Error(tr('Каталог GIPHY пока не подключён', 'The GIPHY catalog is not connected yet'));
       const query = mediaSearch.value.trim().slice(0, 50);
       const endpoint = query ? 'search' : 'trending';
-      const url = new URL(`https://api.giphy.com/v1/${mediaTab === 'sticker' ? 'stickers' : 'gifs'}/${endpoint}`);
+      const url = new URL(`https://api.giphy.com/v1/${requestedTab === 'sticker' ? 'stickers' : 'gifs'}/${endpoint}`);
       url.searchParams.set('api_key', mediaConfig.api_key);
       url.searchParams.set('limit', String(mediaConfig.limit || 18));
       url.searchParams.set('rating', mediaConfig.rating || 'g');
@@ -522,10 +713,10 @@
       const response = await fetch(url);
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(response.status === 429 ? tr('Лимит тестового каталога исчерпан. Попробуйте позже', 'The beta catalog limit has been reached. Try again later') : tr('GIPHY сейчас не отвечает', 'GIPHY is not responding right now'));
-      if (token !== mediaRequestToken || mediaTab === 'emoji') return;
-      renderGiphyResults(Array.isArray(data.data) ? data.data : []);
+      if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
+      renderGiphyResults(Array.isArray(data.data) ? data.data : [], requestedTab);
     } catch (error) {
-      if (token !== mediaRequestToken || mediaTab === 'emoji') return;
+      if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
       mediaResults.className = 'media-results';
       mediaResults.replaceChildren(make('p', 'media-empty', error.message));
     }
@@ -536,17 +727,30 @@
       const active = tab.dataset.mediaTab === mediaTab;
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
     });
     const providerTab = mediaTab !== 'emoji';
     emojiCategories.hidden = providerTab;
     giphyAttribution.hidden = !providerTab;
-    mediaSearch.placeholder = providerTab ? tr(`Найти ${mediaTab === 'sticker' ? 'стикеры' : 'GIF'}`, `Find ${mediaTab === 'sticker' ? 'stickers' : 'GIFs'}`) : tr('Найти эмодзи', 'Find emoji');
-    if (providerTab) void loadGiphyResults();
+    mediaSearch.placeholder = mediaTab === 'favorite'
+      ? tr('Поиск в избранном', 'Search favorites')
+      : providerTab ? tr(`Найти ${mediaTab === 'sticker' ? 'стикеры' : 'GIF'}`, `Find ${mediaTab === 'sticker' ? 'stickers' : 'GIFs'}`) : tr('Найти эмодзи', 'Find emoji');
+    if (mediaTab === 'favorite') {
+      ++mediaRequestToken;
+      const requestedTab = mediaTab;
+      mediaResults.className = 'media-results is-loading';
+      mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем избранное…', 'Loading favorites…')));
+      void loadFavoriteMedia().then(() => {
+        if (mediaTab === requestedTab && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
+      }).catch((error) => {
+        if (mediaTab === requestedTab && mediaPicker && !mediaPicker.hidden) mediaResults.replaceChildren(make('p', 'media-empty', error.message));
+      });
+    } else if (providerTab) void loadGiphyResults();
     else { ++mediaRequestToken; renderEmojiCategories(); renderEmojiResults(); }
   };
 
   const openMediaPicker = (tab = 'emoji') => {
-    mediaTab = ['emoji', 'gif', 'sticker'].includes(tab) ? tab : 'emoji';
+    mediaTab = ['emoji', 'gif', 'sticker', 'favorite'].includes(tab) ? tab : 'emoji';
     hidePopover(attachmentPopover);
     showPopover(mediaPicker);
     renderMediaPicker();
@@ -564,28 +768,49 @@
       kind: 'text',
       mine: true,
       attachment: null,
-      media: { provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.previewUrl || item.url, preview_url: item.previewUrl || item.url },
+      media: {
+        provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
+        preview_url: item.previewUrl || item.url, title: item.title || '', width: item.width, height: item.height,
+      },
       created_at: new Date().toISOString(),
+      client_id: pendingId,
       read_at: null,
       pending: true,
     };
+    const optimisticForChat = optimisticMessagesByChat.get(chatId) || new Map();
+    optimisticForChat.set(pendingId, pendingMessage);
+    optimisticMessagesByChat.set(chatId, optimisticForChat);
     hidePopover(mediaPicker);
     messageArea.querySelector('.empty-conversation')?.remove();
     const pendingRow = messageRow(pendingMessage, chatKind);
     messageArea.append(pendingRow);
     animateMessage(pendingRow);
-    messageArea.scrollTop = messageArea.scrollHeight;
+    scrollConversationToEnd(true);
     pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
     try {
-      const payload = await requestJson(`/api/chats/${chatId}/media`, { method: 'POST', body: JSON.stringify({ provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url }) });
+      const payload = await requestJson(`/api/chats/${chatId}/media`, {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
+          preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160),
+          width: item.width, height: item.height, client_id: pendingId,
+        }),
+      });
+      optimisticForChat.delete(pendingId);
+      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
       if (activeChatId === chatId) {
         const settledMessage = {
           ...payload.message,
-          media: payload.message.media ? { ...payload.message.media, preview_url: item.previewUrl || item.url } : payload.message.media,
+          media: payload.message.media ? {
+            ...payload.message.media, preview_url: item.previewUrl || item.url, title: item.title || '', width: item.width, height: item.height,
+          } : payload.message.media,
         };
         const settledRow = messageRow(settledMessage, chatKind);
-        messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(settledRow);
-        playMotion(settledRow, [
+        const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
+        const existingSettledRow = messageArea.querySelector(`[data-message-id="${payload.message.id}"]`);
+        if (currentPendingRow) currentPendingRow.replaceWith(settledRow);
+        else if (!existingSettledRow) messageArea.append(settledRow);
+        playMotion(currentPendingRow || !existingSettledRow ? settledRow : existingSettledRow, [
           { opacity: .72, transform: 'scale(.99)' },
           { opacity: 1, transform: 'scale(1)' },
         ], { duration: 130 });
@@ -595,11 +820,13 @@
           animateMessage(replyRow, true);
         }
         lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
-        messageArea.scrollTop = messageArea.scrollHeight;
+        scrollConversationToEnd(true);
       }
       if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
       void loadState(true).catch(() => {});
     } catch (error) {
+      optimisticForChat.delete(pendingId);
+      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
       if (activeChatId === chatId) messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.remove();
       showToast(`${error.message}. ${item.kind === 'sticker' ? tr('Стикер не отправлен', 'Sticker was not sent') : tr('GIF не отправлена', 'GIF was not sent')}`);
     } finally {
@@ -882,10 +1109,16 @@
     }
     if (String(message.attachment.content_type || '').startsWith('image/')) {
       const figure = make('figure', 'message-media attachment-image');
+      const open = make('button', 'message-media-open');
+      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
+      open.dataset.mediaPreviewUrl = message.attachment.url; open.dataset.mediaKind = 'image';
+      open.dataset.mediaTitle = message.attachment.name || tr('Изображение', 'Image');
+      open.dataset.mediaDownload = message.attachment.name || 'takt-media';
+      open.setAttribute('aria-label', tr('Открыть изображение', 'Open image'));
       const image = document.createElement('img');
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
       image.loading = 'lazy'; image.decoding = 'async';
-      figure.append(image);
+      open.append(image); figure.append(open);
       return figure;
     }
     const link = make('a', 'file-card');
@@ -900,11 +1133,19 @@
   const providerMedia = (message) => {
     if (!message.media?.url) return null;
     const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'} is-loading`);
+    const open = make('button', 'message-media-open');
+    open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.media.url;
+    open.dataset.mediaPreviewUrl = message.media.preview_url || message.media.url;
+    open.dataset.mediaKind = message.media.kind || 'gif'; open.dataset.providerId = message.media.provider_id || '';
+    open.dataset.mediaTitle = message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
+    if (message.media.width) open.dataset.mediaWidth = message.media.width;
+    if (message.media.height) open.dataset.mediaHeight = message.media.height;
+    open.setAttribute('aria-label', message.media.kind === 'sticker' ? tr('Открыть стикер', 'Open sticker') : tr('Открыть GIF', 'Open GIF'));
     const image = document.createElement('img');
     const previewUrl = message.media.preview_url || '';
     const initialUrl = previewUrl || message.media.url;
     image.alt = message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF';
-    image.loading = 'eager'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
+    image.loading = message.pending ? 'eager' : 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
     image.addEventListener('load', () => {
       figure.classList.remove('is-loading', 'is-unavailable');
       image.hidden = false;
@@ -917,22 +1158,255 @@
       if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', tr('GIF пока не загрузилась', 'GIF is not available yet')));
     });
     image.src = initialUrl;
-    figure.append(image);
+    if (message.media.width && message.media.height) figure.style.aspectRatio = `${message.media.width} / ${message.media.height}`;
+    open.append(image); figure.append(open);
     if (previewUrl && previewUrl !== message.media.url) {
-      const fullImage = new Image();
-      fullImage.decoding = 'async';
-      fullImage.addEventListener('load', () => { image.src = message.media.url; }, { once: true });
-      fullImage.src = message.media.url;
+      image.dataset.fullMediaUrl = message.media.url;
+      image.dataset.previewMediaUrl = previewUrl;
+      if (!motionPreference.matches) {
+        if (message.pending || !mediaFullObserver) { image.dataset.fullMediaVisible = 'true'; loadFullMediaImage(image); }
+        else mediaFullObserver.observe(image);
+      }
     }
     return figure;
   };
 
+  const mediaItemsInConversation = () => [...messageArea.querySelectorAll('[data-open-media]')].map((trigger) => ({
+    trigger,
+    url: trigger.dataset.mediaUrl,
+    previewUrl: trigger.dataset.mediaPreviewUrl || trigger.dataset.mediaUrl,
+    kind: trigger.dataset.mediaKind || 'image',
+    title: trigger.dataset.mediaTitle || tr('Медиа', 'Media'),
+    providerId: trigger.dataset.providerId || '',
+    width: Number(trigger.dataset.mediaWidth) || null,
+    height: Number(trigger.dataset.mediaHeight) || null,
+    download: trigger.dataset.mediaDownload || '',
+  })).filter((item) => item.url);
+
+  const viewerFavoriteItem = () => {
+    const item = viewerItems[viewerIndex];
+    if (!item?.providerId) return null;
+    return {
+      id: item.providerId, title: item.title, url: item.url, previewUrl: item.previewUrl,
+      kind: item.kind === 'sticker' ? 'sticker' : 'gif', width: item.width, height: item.height,
+    };
+  };
+
+  const animateViewerImageFrom = (source) => {
+    if (!source || motionPreference.matches) return;
+    const sourceImage = source.querySelector('img');
+    const sourceRect = sourceImage?.getBoundingClientRect();
+    const targetRect = mediaViewerImage.getBoundingClientRect();
+    if (!sourceRect?.width || !targetRect.width) return;
+    const scale = Math.max(.08, Math.min(1, Math.min(sourceRect.width / targetRect.width, sourceRect.height / targetRect.height)));
+    const sourceX = sourceRect.left + sourceRect.width / 2;
+    const sourceY = sourceRect.top + sourceRect.height / 2;
+    const targetX = targetRect.left + targetRect.width / 2;
+    const targetY = targetRect.top + targetRect.height / 2;
+    playMotion(mediaViewerImage, [
+      { opacity: .72, transform: `translate(${sourceX - targetX}px, ${sourceY - targetY}px) scale(${scale})` },
+      { opacity: 1, transform: 'translate(0, 0) scale(1)' },
+    ], { duration: motionValue('--motion-long', 320), easing: easingValue('--ease-enter', 'cubic-bezier(.05, .7, .1, 1)') });
+  };
+
+  const renderMediaViewer = (direction = 0, animateFromSource = false) => {
+    const item = viewerItems[viewerIndex];
+    if (!item) return;
+    const token = ++viewerRenderToken;
+    mediaViewerStage.classList.add('is-loading');
+    mediaViewerStage.classList.remove('has-error');
+    mediaViewerStage.setAttribute('aria-busy', 'true');
+    mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
+    mediaViewerStage.classList.remove('is-zoomed');
+    mediaViewerImage.hidden = false;
+    mediaViewerError.hidden = true;
+    mediaViewerImage.alt = item.title;
+    mediaViewerTitle.textContent = item.title || tr('Медиа', 'Media');
+    mediaViewerMeta.textContent = item.kind === 'sticker' ? tr('Стикер', 'Sticker') : item.kind === 'gif' ? 'GIF' : tr('Изображение', 'Image');
+    mediaViewerCounter.textContent = `${viewerIndex + 1} / ${viewerItems.length}`;
+    mediaViewerHint.textContent = item.providerId
+      ? `Powered by GIPHY · ${tr('двойное нажатие — увеличить', 'double click to zoom')}`
+      : tr('Двойное нажатие — увеличить', 'Double click to zoom');
+    mediaViewerOpen.href = item.url;
+    mediaViewerDownload.disabled = false;
+    mediaViewerFavorite.hidden = !item.providerId;
+    if (item.providerId) {
+      mediaViewerFavorite.dataset.favoriteId = item.providerId;
+      syncFavoriteButtons(item.providerId);
+    } else delete mediaViewerFavorite.dataset.favoriteId;
+    const previous = mediaViewer.querySelector('[data-action="viewer-previous"]');
+    const next = mediaViewer.querySelector('[data-action="viewer-next"]');
+    previous.disabled = viewerIndex <= 0; next.disabled = viewerIndex >= viewerItems.length - 1;
+    let revealed = false;
+    let attemptedOriginal = false;
+    const reveal = () => {
+      if (token !== viewerRenderToken) return;
+      mediaViewerStage.classList.remove('is-loading');
+      mediaViewerStage.setAttribute('aria-busy', 'false');
+      mediaViewerStage.classList.remove('has-error');
+      mediaViewerError.hidden = true;
+      if (revealed) return;
+      revealed = true;
+      if (animateFromSource) animateViewerImageFrom(item.trigger);
+      else if (direction) playMotion(mediaViewerImage, [
+        { opacity: .45, transform: `translateX(${direction > 0 ? '18px' : '-18px'}) scale(.99)` },
+        { opacity: 1, transform: 'translateX(0) scale(1)' },
+      ], { duration: motionValue('--motion-base', 200) });
+    };
+    const showError = () => {
+      if (token !== viewerRenderToken) return;
+      if (!attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
+        attemptedOriginal = true;
+        mediaViewerImage.src = item.url;
+        return;
+      }
+      mediaViewerStage.classList.remove('is-loading');
+      mediaViewerStage.classList.add('has-error');
+      mediaViewerStage.setAttribute('aria-busy', 'false');
+      mediaViewerImage.hidden = true;
+      mediaViewerError.textContent = tr('Не удалось загрузить медиа', 'Could not load this media');
+      mediaViewerError.hidden = false;
+    };
+    mediaViewerImage.onload = reveal;
+    mediaViewerImage.onerror = showError;
+    mediaViewerImage.src = item.previewUrl || item.url;
+    if (mediaViewerImage.complete) reveal();
+    if (item.previewUrl && item.previewUrl !== item.url) {
+      const full = new Image();
+      full.decoding = 'async'; full.referrerPolicy = 'no-referrer';
+      full.addEventListener('load', () => {
+        if (token !== viewerRenderToken) return;
+        attemptedOriginal = true;
+        mediaViewerImage.src = item.url;
+      }, { once: true });
+      full.src = item.url;
+    }
+  };
+
+  const downloadViewerMedia = async () => {
+    const item = viewerItems[viewerIndex];
+    if (!item?.url || mediaViewerDownload.disabled) return;
+    mediaViewerDownload.disabled = true;
+    try {
+      const response = await fetch(item.url);
+      if (!response.ok) throw new Error('download');
+      const blob = await response.blob();
+      const extension = ({
+        'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png',
+        'video/mp4': 'mp4', 'video/webm': 'webm',
+      })[blob.type] || (item.kind === 'gif' ? 'gif' : 'jpg');
+      const baseName = String(item.download || item.title || `takt-${item.kind}`)
+        .replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl; link.download = `${baseName}.${extension}`;
+      document.body.append(link); link.click(); link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      const link = document.createElement('a');
+      link.href = item.url; link.target = '_blank'; link.rel = 'noopener'; link.click();
+      showToast(tr('Браузер открыл оригинал: источник запретил прямое скачивание', 'The original was opened because the source blocked direct download'));
+    } finally { mediaViewerDownload.disabled = false; }
+  };
+
+  const openMediaViewer = (trigger) => {
+    viewerItems = mediaItemsInConversation();
+    viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
+    if (viewerIndex < 0) return;
+    viewerSource = trigger;
+    document.body.classList.add('media-viewer-open');
+    mediaViewer.showModal();
+    renderMediaViewer(0, true);
+  };
+
+  const navigateMediaViewer = (direction) => {
+    const nextIndex = Math.max(0, Math.min(viewerItems.length - 1, viewerIndex + direction));
+    if (nextIndex === viewerIndex) return;
+    viewerIndex = nextIndex; viewerSource = viewerItems[viewerIndex].trigger;
+    renderMediaViewer(direction);
+  };
+
+  const closeMediaViewer = () => {
+    if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
+    mediaViewer.dataset.closing = 'true';
+    const finish = () => {
+      if (!mediaViewer.open) return;
+      mediaViewer.close(); document.body.classList.remove('media-viewer-open');
+      delete mediaViewer.dataset.closing;
+      mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
+      mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
+      mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
+      mediaViewerStage.classList.remove('is-loading', 'is-zoomed', 'has-error');
+      viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
+    };
+    const shell = mediaViewer.querySelector('.media-viewer-shell');
+    const animation = playMotion(shell, [
+      { opacity: 1, transform: 'scale(1)' },
+      { opacity: 0, transform: 'scale(.985)' },
+    ], { duration: motionValue('--motion-fast', 120), easing: easingValue('--ease-exit', 'cubic-bezier(.3, 0, .8, .15)') });
+    if (animation) animation.finished.then(finish).catch(finish); else finish();
+  };
+
+  const messageSignature = (message) => JSON.stringify({
+    id: message.id, body: message.body, kind: message.kind, mine: message.mine,
+    edited_at: message.edited_at, deleted_at: message.deleted_at,
+    deleted: message.deleted, pending: message.pending, failed: message.failed,
+    attachment: message.attachment,
+    media: message.media ? {
+      provider: message.media.provider, provider_id: message.media.provider_id,
+      kind: message.media.kind, url: message.media.url, preview_url: message.media.preview_url,
+      title: message.media.title, width: message.media.width, height: message.media.height,
+    } : null,
+    reply: message.reply, transcript: message.transcript,
+  });
+
+  const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
+    && !message.deleted && !message.failed && !message.attachment && !message.media && !message.reply
+    && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n')
+    && String(visibleBody || '').length <= 72;
+
+  const messageReactions = (message) => {
+    if (!message.reactions?.length) return null;
+    const reactions = make('div', 'message-reactions');
+    message.reactions.forEach((reaction) => {
+      const button = make('button', `message-reaction${reaction.mine ? ' is-mine' : ''}`, `${reaction.emoji} ${reaction.count}`);
+      button.type = 'button'; button.dataset.messageReaction = reaction.emoji; button.dataset.messageId = message.id;
+      reactions.append(button);
+    });
+    return reactions;
+  };
+
+  const syncMessageRowState = (row, message, chatKind = 'direct') => {
+    if (!row) return;
+    const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
+    row.dataset.messageSignature = messageSignature(message);
+    row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
+    const bubble = row.querySelector('.message-bubble');
+    const oldReactions = bubble?.querySelector('.message-reactions');
+    const nextReactions = messageReactions(message);
+    if (nextReactions && oldReactions) oldReactions.replaceWith(nextReactions);
+    else if (nextReactions) bubble?.insertBefore(nextReactions, bubble.querySelector('.message-meta'));
+    else oldReactions?.remove();
+    const receipt = row.querySelector('.message-receipt');
+    if (receipt && message.mine) {
+      const receiptStatus = message.pending ? 'sending' : message.failed ? 'failed' : message.read_at ? 'read' : 'delivered';
+      const receiptLabel = message.pending ? tr('Отправляется', 'Sending') : message.failed ? tr('Ошибка отправки', 'Send failed') : message.read_at ? tr('Прочитано', 'Read') : tr('Доставлено, не прочитано', 'Delivered, unread');
+      receipt.dataset.status = receiptStatus;
+      receipt.textContent = receiptStatus === 'failed' ? '!' : '';
+      if (receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
+      if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
+      receipt.setAttribute('aria-label', receiptLabel); receipt.title = receiptLabel;
+    }
+    if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
+  };
+
   const messageRow = (message, chatKind = 'direct') => {
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
-    const compactText = chatKind === 'direct' && !message.deleted && !message.failed && !message.attachment && !message.media && !message.reply && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n') && String(visibleBody || '').length <= 72;
+    const compactText = isCompactMessage(message, chatKind, visibleBody);
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
+    row.dataset.messageSignature = messageSignature(message);
     row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
     row.dataset.messageBody = visibleBody || '';
     if (message.failed) {
@@ -965,15 +1439,8 @@
       transcript.append(make('p', '', message.transcript));
       bubble.append(toggle, transcript);
     }
-    if (message.reactions?.length) {
-      const reactions = make('div', 'message-reactions');
-      message.reactions.forEach((reaction) => {
-        const button = make('button', `message-reaction${reaction.mine ? ' is-mine' : ''}`, `${reaction.emoji} ${reaction.count}`);
-        button.type = 'button'; button.dataset.messageReaction = reaction.emoji; button.dataset.messageId = message.id;
-        reactions.append(button);
-      });
-      bubble.append(reactions);
-    }
+    const reactions = messageReactions(message);
+    if (reactions) bubble.append(reactions);
     const meta = make('div', 'message-meta');
     meta.append(make('time', '', formatTime(message.created_at)));
     if (message.edited_at) meta.append(make('span', 'message-edited', tr('изменено', 'edited')));
@@ -1007,29 +1474,75 @@
     return row;
   };
 
-  const renderMessages = (payload, preserveScroll = false) => {
+  const renderMessages = (payload, preserveScroll = false, force = false) => {
     const nearBottom = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
     const oldTop = messageArea.scrollTop;
-    messageArea.replaceChildren();
+    const areaRect = messageArea.getBoundingClientRect();
+    const areaTop = areaRect.top;
+    const anchor = document.elementsFromPoint(areaRect.left + areaRect.width / 2, Math.min(areaRect.bottom - 2, areaRect.top + 44))
+      .map((element) => element.closest?.('.message-row')).find(Boolean) || null;
+    const anchorOffset = anchor ? anchor.getBoundingClientRect().top - areaTop : 0;
+    const sameConversation = !force && renderedChatId === Number(payload.chat.id);
+    const chatId = Number(payload.chat.id);
+    const settledClientIds = new Set(payload.messages.map((message) => message.client_id).filter(Boolean));
+    const optimisticMessages = [...(optimisticMessagesByChat.get(chatId)?.values() || [])]
+      .filter((message) => !settledClientIds.has(message.client_id));
+    const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])];
+    const newRows = [];
     messagesById.clear();
-    const divider = make('div', 'date-divider');
-    divider.append(make('span', '', tr('Переписка', 'Conversation')));
-    messageArea.append(divider);
-    payload.messages.forEach((message) => {
-      messageArea.append(messageRow(message, payload.chat.kind));
-    });
-    const failedMessages = failedSendsByChat.get(Number(payload.chat.id)) || [];
-    failedMessages.forEach((message) => messageArea.append(messageRow(message, payload.chat.kind)));
-    if (!payload.messages.length && !failedMessages.length) {
+
+    if (!sameConversation) {
+      releaseObservedMedia(messageArea);
+      messageArea.replaceChildren();
+      const divider = make('div', 'date-divider');
+      divider.append(make('span', '', tr('Переписка', 'Conversation')));
+      messageArea.append(divider);
+      combinedMessages.forEach((message) => messageArea.append(messageRow(message, payload.chat.kind)));
+    } else {
+      messageArea.querySelector('.empty-conversation')?.remove();
+      let divider = messageArea.querySelector('.date-divider');
+      if (!divider) {
+        divider = make('div', 'date-divider'); divider.append(make('span', '', tr('Переписка', 'Conversation')));
+        messageArea.prepend(divider);
+      }
+      const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
+      const desiredIds = new Set(combinedMessages.map((message) => String(message.id)));
+      let cursor = divider.nextSibling;
+      combinedMessages.forEach((message) => {
+        const id = String(message.id);
+        const existing = existingRows.get(id);
+        let row = existing;
+        if (!existing || existing.dataset.messageSignature !== messageSignature(message)) {
+          row = messageRow(message, payload.chat.kind);
+          if (existing) {
+            const replacesCursor = existing === cursor;
+            releaseObservedMedia(existing);
+            existing.replaceWith(row);
+            if (replacesCursor) cursor = row;
+          } else newRows.push(row);
+        } else syncMessageRowState(existing, message, payload.chat.kind);
+        if (row !== cursor) messageArea.insertBefore(row, cursor);
+        cursor = row.nextSibling;
+      });
+      existingRows.forEach((row, id) => {
+        if (!desiredIds.has(id)) { releaseObservedMedia(row); row.remove(); }
+      });
+    }
+
+    if (!combinedMessages.length) {
       const empty = make('div', 'empty-conversation');
       const emptyIcon = make('span');
       emptyIcon.innerHTML = iconMarkup('chat');
       empty.append(emptyIcon, make('strong', '', tr('Начните разговор', 'Start a conversation')), make('p', '', tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
       messageArea.append(empty);
     }
+    renderedChatId = Number(payload.chat.id);
     lastMessageId = payload.messages.at(-1)?.id || 0;
-    if (!preserveScroll || nearBottom) messageArea.scrollTop = messageArea.scrollHeight;
+    if (!preserveScroll) scrollConversationToEnd(false);
+    else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
+    else if (anchor?.isConnected) messageArea.scrollTop = oldTop + (anchor.getBoundingClientRect().top - areaTop - anchorOffset);
     else messageArea.scrollTop = oldTop;
+    newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
   };
 
   const persistDraft = async (chatId = activeChatId) => {
@@ -1088,7 +1601,7 @@
         : payload.chat.kind === 'group' ? `${payload.chat.member_count || stateChat?.member_count || ''} ${tr('участников', 'members')}` : tr('личный чат', 'direct chat');
       app.querySelector('[data-group-action]').hidden = payload.chat.kind !== 'group';
       app.querySelector('.chat-panel').setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${payload.chat.title}`);
-      renderMessages(payload, preserveScroll);
+      renderMessages(payload, preserveScroll, chatChanged);
       if (!preserveScroll) applyDraft(chatId);
       if (chatChanged && !preserveScroll) {
         animateCollection(messageArea);
@@ -1146,6 +1659,11 @@
 
   const bootAuthenticated = async () => {
     const state = await loadState(true);
+    if (favoritesUserId !== state.current_user.id) {
+      ++favoriteRequestToken; favoriteLoadPromise = null;
+      favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
+    }
+    void loadFavoriteMedia().catch(() => {});
     if (state.chats.length) {
       const revealChat = !window.matchMedia('(max-width: 820px)').matches;
       await openChat(activeChatId || state.chats[0].id, false, revealChat);
@@ -1169,11 +1687,14 @@
       created_at: new Date().toISOString(), read_at: null, pending: true,
       reply_to_id: replySnapshot?.id || null, reply: replySnapshot || null,
     };
+    const optimisticForChat = optimisticMessagesByChat.get(chatId) || new Map();
+    optimisticForChat.set(pendingId, pendingMessage);
+    optimisticMessagesByChat.set(chatId, optimisticForChat);
     messageArea.querySelector('.empty-conversation')?.remove();
     const pendingRow = messageRow(pendingMessage, chatKind);
     messageArea.append(pendingRow);
     animateMessage(pendingRow);
-    messageArea.scrollTop = messageArea.scrollHeight;
+    scrollConversationToEnd(true);
     pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
     if (!retryMessage) {
       messageInput.value = '';
@@ -1185,11 +1706,15 @@
       const payload = await requestJson(`/api/chats/${chatId}/messages`, {
         method: 'POST', body: JSON.stringify({ body, reply_to_id: replySnapshot?.id || null, client_id: clientId })
       });
+      optimisticForChat.delete(pendingId);
+      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
       if (activeChatId === chatId) {
         const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
         const settledRow = messageRow(payload.message, chatKind);
-        currentPendingRow?.replaceWith(settledRow);
-        playMotion(settledRow, [
+        const existingSettledRow = messageArea.querySelector(`[data-message-id="${payload.message.id}"]`);
+        if (currentPendingRow) currentPendingRow.replaceWith(settledRow);
+        else if (!existingSettledRow) messageArea.append(settledRow);
+        playMotion(currentPendingRow || !existingSettledRow ? settledRow : existingSettledRow, [
           { opacity: .7, transform: 'scale(.99)' },
           { opacity: 1, transform: 'scale(1)' },
         ], { duration: 130 });
@@ -1199,7 +1724,7 @@
           animateMessage(replyRow, true);
         }
         lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
-        messageArea.scrollTop = messageArea.scrollHeight;
+        scrollConversationToEnd(true);
       }
       void loadState(true).catch(() => {});
       const drafts = serverState?.drafts || [];
@@ -1207,13 +1732,17 @@
       if (draftIndex >= 0) drafts.splice(draftIndex, 1);
       void requestJson(`/api/chats/${chatId}/draft`, { method: 'DELETE' }).catch(() => {});
     } catch (error) {
+      optimisticForChat.delete(pendingId);
+      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
       const failedMessage = { ...pendingMessage, chat_id: chatId, pending: false, failed: true };
       const failedMessages = failedSendsByChat.get(chatId) || [];
       failedMessages.push(failedMessage);
       failedSendsByChat.set(chatId, failedMessages);
       if (activeChatId === chatId) {
         const failedRow = messageRow(failedMessage, chatKind);
-        messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(failedRow);
+        const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
+        if (currentPendingRow) currentPendingRow.replaceWith(failedRow);
+        else messageArea.append(failedRow);
         playMotion(failedRow, [
           { transform: 'translateX(3px)' },
           { transform: 'translateX(-2px)' },
@@ -1392,7 +1921,14 @@
     const message = messagesById.get(String(row?.dataset.messageId));
     if (!message || message.deleted) return;
     menuMessage = message;
-    messageMenu.querySelectorAll('[data-own-message]').forEach((button) => { button.hidden = !message.mine || Boolean(message.attachment); });
+    messageMenu.querySelector('[data-edit-own-message]').hidden = !message.mine || Boolean(message.attachment) || Boolean(message.media);
+    messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
+    const mediaAction = messageMenu.querySelector('[data-media-message]');
+    mediaAction.hidden = !message.media?.provider_id;
+    if (message.media?.provider_id) {
+      const active = favoriteMedia.has(String(message.media.provider_id));
+      mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
+    }
     positionPopover(messageMenu, target);
   };
 
@@ -1404,11 +1940,10 @@
     try {
       const data = await requestJson(`/api/messages/${messageId}/reactions`, { method: 'PUT', body: JSON.stringify({ emoji }) });
       messagesById.set(String(messageId), data.message);
-      const oldRow = messageArea.querySelector(`[data-message-id="${messageId}"]`);
       const chatKind = serverState?.chats.find((chat) => chat.id === activeChatId)?.kind || 'direct';
-      const updatedRow = messageRow(data.message, chatKind);
-      oldRow?.replaceWith(updatedRow);
-      playMotion(updatedRow.querySelector('.message-bubble'), [
+      const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
+      syncMessageRowState(row, data.message, chatKind);
+      playMotion(row?.querySelector('.message-reactions') || row?.querySelector('.message-bubble'), [
         { transform: 'scale(.985)' },
         { transform: 'scale(1.012)' },
         { transform: 'scale(1)' },
@@ -1417,7 +1952,7 @@
   };
 
   const openEditMessage = () => {
-    if (!menuMessage?.mine || menuMessage.attachment) return;
+    if (!menuMessage?.mine || menuMessage.attachment || menuMessage.media) return;
     editingMessageId = Number(menuMessage.id);
     app.querySelector('[data-edit-message-input]').value = menuMessage.body;
     app.querySelector('[data-edit-message-error]').hidden = true;
@@ -1649,6 +2184,7 @@
     profilePopover.hidden = true;
     if (serverState) {
       switchView(currentView);
+      renderedChatId = null;
       if (activeChatId) void openChat(activeChatId, true, app.classList.contains('chat-open'));
     }
     if (!mediaPicker.hidden) renderMediaPicker();
@@ -1681,7 +2217,11 @@
     }
     if (action === 'logout') {
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
-      else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => { serverState = null; csrfToken = ''; profilePopover.hidden = true; showAuth(); });
+      else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
+        serverState = null; csrfToken = ''; ++favoriteRequestToken; favoriteLoadPromise = null;
+        favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
+        optimisticMessagesByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
+      });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
     if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
@@ -1734,6 +2274,15 @@
     if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void navigator.clipboard.writeText(menuMessage.body).then(() => showToast(tr('Сообщение скопировано', 'Message copied'))).catch(() => showToast(tr('Не удалось скопировать', 'Could not copy the message'))); closeFloatingMenus(); }
+    if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
+      const stored = favoriteMedia.get(String(menuMessage.media.provider_id));
+      const item = stored || {
+        id: String(menuMessage.media.provider_id), title: menuMessage.media.title || menuMessage.body || 'GIF',
+        url: menuMessage.media.url, previewUrl: menuMessage.media.preview_url || menuMessage.media.url,
+        kind: menuMessage.media.kind || 'gif', width: menuMessage.media.width || null, height: menuMessage.media.height || null,
+      };
+      closeFloatingMenus(); void toggleMediaFavorite(item);
+    }
     if (action === 'menu-edit') openEditMessage();
     if (action === 'menu-delete') void deleteSelectedMessage();
     if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.setAttribute('aria-expanded', String(!transcript.hidden)); target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
@@ -1750,6 +2299,11 @@
     if (action === 'close-summary') summaryDialog.close();
     if (action === 'close-group') groupDialog.close();
     if (action === 'close-sessions') sessionsDialog.close();
+    if (action === 'close-media-viewer') closeMediaViewer();
+    if (action === 'viewer-previous') navigateMediaViewer(-1);
+    if (action === 'viewer-next') navigateMediaViewer(1);
+    if (action === 'viewer-favorite') { const item = viewerFavoriteItem(); if (item) void toggleMediaFavorite(item); }
+    if (action === 'viewer-download') void downloadViewerMedia();
     if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied')))).catch((error) => showToast(error.message));
     if (action === 'leave-group') {
       if (window.confirm(tr('Выйти из этого пространства?', 'Leave this space?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из пространства', 'You left the space')); }).catch((error) => showToast(error.message));
@@ -1757,6 +2311,14 @@
   };
 
   app.addEventListener('click', (event) => {
+    const favoriteButton = event.target.closest('.giphy-favorite[data-favorite-id]');
+    if (favoriteButton) {
+      const item = giphyResults.get(favoriteButton.dataset.favoriteId) || favoriteMedia.get(favoriteButton.dataset.favoriteId);
+      if (item) void toggleMediaFavorite(item);
+      return;
+    }
+    const mediaTrigger = event.target.closest('[data-open-media]');
+    if (mediaTrigger) { openMediaViewer(mediaTrigger); return; }
     const summarySource = event.target.closest('[data-summary-message-id]');
     if (summarySource) {
       const chatId = Number(summarySource.dataset.chatId); const messageId = summarySource.dataset.summaryMessageId;
@@ -1845,6 +2407,16 @@
   });
 
   app.addEventListener('keydown', (event) => {
+    const mediaTabButton = event.target.closest?.('[data-media-tab]');
+    if (mediaTabButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const currentIndex = mediaTabs.indexOf(mediaTabButton);
+      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? mediaTabs.length - 1
+        : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + mediaTabs.length) % mediaTabs.length;
+      const nextTab = mediaTabs[nextIndex];
+      mediaTab = nextTab.dataset.mediaTab; mediaSearch.value = ''; renderMediaPicker(); nextTab.focus();
+      return;
+    }
     const card = event.target.closest?.('[data-chat-id]');
     if (!card || event.target.closest('[data-action]') || !['Enter', ' '].includes(event.key)) return;
     event.preventDefault();
@@ -1914,8 +2486,10 @@
   mediaSearch.addEventListener('input', () => {
     window.clearTimeout(mediaSearchTimer);
     mediaSearchTimer = window.setTimeout(() => {
-      if (mediaTab === 'emoji') renderEmojiResults(); else void loadGiphyResults();
-    }, mediaTab === 'emoji' ? 80 : 360);
+      if (mediaTab === 'emoji') renderEmojiResults();
+      else if (mediaTab === 'favorite') renderFavoriteResults();
+      else void loadGiphyResults();
+    }, mediaTab === 'emoji' || mediaTab === 'favorite' ? 80 : 360);
   });
   messageInput.addEventListener('input', () => {
     window.cancelAnimationFrame(textareaFrame);
@@ -1937,6 +2511,30 @@
   });
   authDialog.addEventListener('cancel', (event) => event.preventDefault());
   callDialog.addEventListener('cancel', (event) => { event.preventDefault(); void endCurrentCall(); });
+  mediaViewer.addEventListener('cancel', (event) => { event.preventDefault(); closeMediaViewer(); });
+  mediaViewer.addEventListener('click', (event) => { if (event.target === mediaViewer) closeMediaViewer(); });
+  const toggleViewerZoom = () => mediaViewerStage.classList.toggle('is-zoomed');
+  mediaViewerImage.addEventListener('dblclick', toggleViewerZoom);
+  mediaViewerStage.addEventListener('pointerdown', (event) => {
+    viewerPointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    try { mediaViewerStage.setPointerCapture(event.pointerId); } catch {}
+  });
+  mediaViewerStage.addEventListener('pointerup', (event) => {
+    if (!viewerPointerStart || viewerPointerStart.id !== event.pointerId) return;
+    const dx = event.clientX - viewerPointerStart.x; const dy = event.clientY - viewerPointerStart.y;
+    viewerPointerStart = null;
+    try { mediaViewerStage.releasePointerCapture(event.pointerId); } catch {}
+    if (mediaViewerStage.classList.contains('is-zoomed')) return;
+    if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && event.pointerType === 'touch') {
+      const now = performance.now();
+      if (now - viewerLastTap < 320) { toggleViewerZoom(); viewerLastTap = 0; }
+      else viewerLastTap = now;
+      return;
+    }
+    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) navigateMediaViewer(dx < 0 ? 1 : -1);
+    else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.4) closeMediaViewer();
+  });
+  mediaViewerStage.addEventListener('pointercancel', () => { viewerPointerStart = null; });
   document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
     if (!event.target.closest('[data-media-picker], [data-action="emoji"], [data-action="media-picker"]')) hidePopover(mediaPicker);
@@ -1945,6 +2543,12 @@
     if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
   });
   document.addEventListener('keydown', (event) => {
+    if (mediaViewer.open) {
+      if (event.key === 'ArrowLeft') { event.preventDefault(); navigateMediaViewer(-1); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); navigateMediaViewer(1); }
+      if (event.key === 'Escape') { event.preventDefault(); closeMediaViewer(); }
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
     if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); closeFloatingMenus(); }
   });

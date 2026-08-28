@@ -373,21 +373,35 @@ def test_giphy_catalog_config_and_provider_messages(tmp_path):
     config = client.get("/api/media/config").get_json()
     assert config == {"provider": "giphy", "enabled": True, "api_key": "public-test-key", "rating": "g", "limit": 18}
 
-    sent = client.post(
-        "/api/chats/1/media",
-        headers=auth_headers(token),
-        json={
-            "provider": "giphy",
-            "provider_id": "xT9IgG50Fb7Mi0prBC",
-            "kind": "gif",
-            "url": "https://media3.giphy.com/media/xT9IgG50Fb7Mi0prBC/giphy.gif?cid=test",
-        },
-    )
+    media_payload = {
+        "provider": "giphy",
+        "provider_id": "xT9IgG50Fb7Mi0prBC",
+        "kind": "gif",
+        "url": "https://media3.giphy.com/media/xT9IgG50Fb7Mi0prBC/giphy.gif?cid=test",
+        "preview_url": "https://media3.giphy.com/media/xT9IgG50Fb7Mi0prBC/200w.gif?cid=test",
+        "title": "Smooth test GIF",
+        "width": 320,
+        "height": 180,
+        "client_id": "stable-giphy-send-1",
+    }
+    sent = client.post("/api/chats/1/media", headers=auth_headers(token), json=media_payload)
     assert sent.status_code == 201
     message = sent.get_json()["message"]
     assert message["body"] == "GIF"
     assert message["media"]["provider"] == "giphy"
     assert message["media"]["url"].startswith("https://media3.giphy.com/")
+    assert message["media"]["preview_url"].endswith("200w.gif?cid=test")
+    assert message["media"]["title"] == "Smooth test GIF"
+    assert (message["media"]["width"], message["media"]["height"]) == (320, 180)
+    assert message["client_id"] == "stable-giphy-send-1"
+    duplicate = client.post("/api/chats/1/media", headers=auth_headers(token), json=media_payload)
+    assert duplicate.status_code == 200
+    assert duplicate.get_json()["message"]["id"] == message["id"]
+    assert client.patch(
+        f"/api/messages/{message['id']}",
+        headers=auth_headers(token),
+        json={"body": "GIF нельзя превращать в текст редактированием"},
+    ).status_code == 409
     history = client.get("/api/chats/1/messages").get_json()["messages"]
     assert any((item.get("media") or {}).get("provider_id") == "xT9IgG50Fb7Mi0prBC" for item in history)
     assert next(chat for chat in client.get("/api/state").get_json()["chats"] if chat["id"] == 1)["last_message"] == "GIF"
@@ -398,6 +412,104 @@ def test_giphy_catalog_config_and_provider_messages(tmp_path):
         json={"provider": "giphy", "provider_id": "bad", "kind": "gif", "url": "https://example.com/not-giphy.gif"},
     )
     assert rejected.status_code == 400
+
+
+def test_media_favorites_are_persistent_idempotent_scoped_and_exported(tmp_path):
+    app = make_test_app(tmp_path)
+    anonymous = app.test_client()
+    assert anonymous.get("/api/media/favorites").status_code == 401
+
+    alexey = app.test_client()
+    alexey_token = demo_login(alexey)
+    alexey_headers = auth_headers(alexey_token)
+    gif_id = "xT9IgG50Fb7Mi0prBC"
+    gif_path = f"/api/media/favorites/giphy/{gif_id}"
+    gif_payload = {
+        "kind": "gif",
+        "url": f"https://media3.giphy.com/media/{gif_id}/giphy.gif?cid=test",
+        "preview_url": f"https://media3.giphy.com/media/{gif_id}/200w.gif?cid=test",
+        "title": "Takt favorite GIF",
+        "width": 320,
+        "height": 180,
+    }
+
+    assert alexey.put(gif_path, json=gif_payload).status_code == 403
+    created = alexey.put(gif_path, headers=alexey_headers, json=gif_payload)
+    assert created.status_code == 200
+    assert created.get_json()["favorite"] | {"created_at": None} == {
+        "provider": "giphy",
+        "provider_id": gif_id,
+        "kind": "gif",
+        "url": gif_payload["url"],
+        "preview_url": gif_payload["preview_url"],
+        "title": gif_payload["title"],
+        "width": 320,
+        "height": 180,
+        "created_at": None,
+    }
+
+    # PUT is an upsert: saving the same provider item twice must not duplicate it.
+    updated_payload = gif_payload | {"title": "Updated favorite", "width": 360}
+    updated = alexey.put(gif_path, headers=alexey_headers, json=updated_payload)
+    assert updated.status_code == 200
+    assert updated.get_json()["favorite"]["title"] == "Updated favorite"
+    assert updated.get_json()["favorite"]["width"] == 360
+    assert [item["provider_id"] for item in alexey.get("/api/media/favorites").get_json()["favorites"]] == [gif_id]
+
+    sticker_id = "sticker_favorite_01"
+    sticker_payload = {
+        "kind": "sticker",
+        "url": f"https://media.giphy.com/media/{sticker_id}/giphy.gif",
+        "preview_url": f"https://media.giphy.com/media/{sticker_id}/200w.gif",
+        "title": "Sticker",
+    }
+    assert alexey.put(
+        f"/api/media/favorites/giphy/{sticker_id}",
+        headers=alexey_headers,
+        json=sticker_payload,
+    ).status_code == 200
+    assert [item["provider_id"] for item in alexey.get("/api/media/favorites?kind=gif").get_json()["favorites"]] == [gif_id]
+    assert [item["provider_id"] for item in alexey.get("/api/media/favorites?kind=sticker").get_json()["favorites"]] == [sticker_id]
+    assert alexey.get("/api/media/favorites?kind=video").status_code == 400
+
+    assert alexey.put(
+        "/api/media/favorites/giphy/bad.id",
+        headers=alexey_headers,
+        json=gif_payload,
+    ).status_code == 400
+    assert alexey.put(
+        "/api/media/favorites/giphy/bad_url",
+        headers=alexey_headers,
+        json=gif_payload | {"url": "https://example.com/not-giphy.gif"},
+    ).status_code == 400
+    assert alexey.put(
+        "/api/media/favorites/giphy/bad_preview",
+        headers=alexey_headers,
+        json=gif_payload | {"preview_url": "https://example.com/not-giphy.gif"},
+    ).status_code == 400
+
+    anton = app.test_client()
+    anton_token = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()["csrf_token"]
+    assert anton.get("/api/media/favorites").get_json()["favorites"] == []
+    other_user_delete = anton.delete(gif_path, headers=auth_headers(anton_token))
+    assert other_user_delete.status_code == 200
+    assert other_user_delete.get_json()["deleted"] is False
+    assert len(alexey.get("/api/media/favorites").get_json()["favorites"]) == 2
+
+    exported = alexey.get("/api/export").get_json()
+    assert {item["provider_id"] for item in exported["media_favorites"]} == {gif_id, sticker_id}
+
+    # A new app process using the same SQLite database must see the saved items.
+    restarted = make_test_app(tmp_path).test_client()
+    restarted_token = demo_login(restarted)
+    assert {item["provider_id"] for item in restarted.get("/api/media/favorites").get_json()["favorites"]} == {gif_id, sticker_id}
+
+    deleted = restarted.delete(gif_path, headers=auth_headers(restarted_token))
+    assert deleted.status_code == 200
+    assert deleted.get_json() == {"ok": True, "deleted": True}
+    deleted_again = restarted.delete(gif_path, headers=auth_headers(restarted_token))
+    assert deleted_again.get_json() == {"ok": True, "deleted": False}
+    assert [item["provider_id"] for item in restarted.get("/api/media/favorites").get_json()["favorites"]] == [sticker_id]
 
 
 def test_search_validation_and_frontend_capabilities(tmp_path):
@@ -433,7 +545,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "receiptStatus = message.pending ? 'sending'" in script
     assert "iconMarkup('mail-open')" in script
     assert ".message-menu-trigger { position: absolute" in css
-    assert "compactText = chatKind === 'direct'" in script
+    assert "isCompactMessage" in script
     assert ".message-row.is-compact .message-bubble" in css
     assert '.message-receipt[data-status="delivered"] { color: #6688d1; }' in css
     assert '.message-receipt[data-status="read"] { color: #2aa89e; }' in css
@@ -446,16 +558,28 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Прочитано" in script
     assert "takt.locale" in script
     assert "data-media-picker" in page.get_data(as_text=True)
+    assert 'data-media-tab="favorite"' in page.get_data(as_text=True)
+    assert "data-media-viewer" in page.get_data(as_text=True)
     assert "api.giphy.com/v1" in script
+    assert "/api/media/favorites" in script
+    assert "openMediaViewer" in script
+    assert "closeMediaViewer" in script
+    assert "favoriteMedia" in script
     assert "takt.emoji.recent" in script
     assert "pending-media-" in script
     assert "preview_url: item.previewUrl" in script
-    assert "image.loading = 'eager'" in script
+    assert "message.pending ? 'eager' : 'lazy'" in script
+    assert "optimisticMessagesByChat" in script
+    assert "syncMessageRowState" in script
+    assert "downloadViewerMedia" in script
+    assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
     assert "Powered by" in page.get_data(as_text=True)
     assert ".giphy-grid" in css
     assert ".message-media" in css
     assert ".provider-media.is-loading" in css
+    assert ".media-viewer" in css
+    assert "var(--motion-panel)" in css
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
@@ -493,9 +617,15 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "prepareDeviceKey" in script
     assert "toggleReaction" in script
     assert "persistDraft" in script
+    assert "Boolean(message.media)" in script
+    assert "menuMessage.media" in script
     complete_migration = (ROOT / "drizzle" / "0005_complete_messaging.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS message_reactions" in complete_migration
     assert "CREATE TABLE IF NOT EXISTS calls" in complete_migration
+    favorites_migration = (ROOT / "drizzle" / "0006_media_favorites.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS media_favorites" in favorites_migration
+    assert "PRIMARY KEY (user_id, provider, provider_id)" in favorites_migration
+    assert "idx_media_favorites_user_created" in favorites_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

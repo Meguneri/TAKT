@@ -148,6 +148,19 @@ CREATE TABLE IF NOT EXISTS call_signals (
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS media_favorites (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('gif', 'sticker')),
+    url TEXT NOT NULL,
+    preview_url TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    width INTEGER,
+    height INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider, provider_id)
+);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id);
 CREATE INDEX IF NOT EXISTS idx_reactions_message ON message_reactions(message_id);
@@ -156,6 +169,7 @@ CREATE INDEX IF NOT EXISTS idx_invites_chat ON chat_invites(chat_id, expires_at)
 CREATE INDEX IF NOT EXISTS idx_sessions_user_seen ON app_sessions(user_id, last_seen);
 CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
+CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
@@ -176,6 +190,7 @@ TEST_COMPANION_GREETING = (
     "я прочитаю сообщение и сразу отвечу."
 )
 PROVIDER_MEDIA_PREFIX = "__TAKT_GIPHY__:1:"
+PROVIDER_MEDIA_V2_PREFIX = "__TAKT_GIPHY__:2:"
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -190,28 +205,93 @@ def env_flag(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def provider_media_from_body(body: str) -> dict[str, str] | None:
-    if not body.startswith(PROVIDER_MEDIA_PREFIX):
+def valid_giphy_url(value: object) -> str | None:
+    media_url = str(value or "").strip()
+    if not media_url or len(media_url) > 3000:
         return None
     try:
-        kind, provider_id, media_url = body[len(PROVIDER_MEDIA_PREFIX):].split(":", 2)
         parsed = urlsplit(media_url)
     except (ValueError, TypeError):
         return None
     hostname = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (hostname == "giphy.com" or hostname.endswith(".giphy.com")):
+        return None
+    return media_url
+
+
+def provider_media_from_body(body: str) -> dict[str, Any] | None:
+    value = str(body or "")
+    preview_url: str | None = None
+    title = ""
+    width: int | None = None
+    height: int | None = None
+    if value.startswith(PROVIDER_MEDIA_V2_PREFIX):
+        try:
+            payload = json.loads(value[len(PROVIDER_MEDIA_V2_PREFIX):])
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        kind = str(payload.get("kind", ""))
+        provider_id = str(payload.get("provider_id", ""))
+        media_url = str(payload.get("url", ""))
+        preview_url = valid_giphy_url(payload.get("preview_url"))
+        if payload.get("preview_url") and preview_url is None:
+            return None
+        title = str(payload.get("title", "")).strip()[:160]
+        for key in ("width", "height"):
+            raw_dimension = payload.get(key)
+            if raw_dimension is None:
+                continue
+            if isinstance(raw_dimension, bool):
+                return None
+            try:
+                dimension = int(raw_dimension)
+            except (TypeError, ValueError):
+                return None
+            try:
+                exact_dimension = float(raw_dimension) == dimension
+            except (TypeError, ValueError):
+                exact_dimension = False
+            if not exact_dimension or dimension < 1 or dimension > 8192:
+                return None
+            if key == "width":
+                width = dimension
+            else:
+                height = dimension
+    elif value.startswith(PROVIDER_MEDIA_PREFIX):
+        try:
+            kind, provider_id, media_url = value[len(PROVIDER_MEDIA_PREFIX):].split(":", 2)
+        except (ValueError, TypeError):
+            return None
+    else:
+        return None
     if kind not in {"gif", "sticker"}:
         return None
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", provider_id):
         return None
-    if parsed.scheme != "https" or not (hostname == "giphy.com" or hostname.endswith(".giphy.com")):
+    media_url = valid_giphy_url(media_url)
+    if media_url is None:
         return None
-    if len(media_url) > 3000:
-        return None
-    return {"provider": "giphy", "provider_id": provider_id, "kind": kind, "url": media_url}
+    return {
+        "provider": "giphy", "provider_id": provider_id, "kind": kind, "url": media_url,
+        "preview_url": preview_url or media_url, "title": title, "width": width, "height": height,
+    }
 
 
-def provider_media_body(kind: str, provider_id: str, media_url: str) -> str | None:
-    candidate = f"{PROVIDER_MEDIA_PREFIX}{kind}:{provider_id}:{media_url}"
+def provider_media_body(
+    kind: str, provider_id: str, media_url: str, preview_url: object = None,
+    title: object = "", width: object = None, height: object = None,
+) -> str | None:
+    candidate = PROVIDER_MEDIA_V2_PREFIX + json.dumps({
+        "kind": kind,
+        "provider_id": provider_id,
+        "url": media_url,
+        "preview_url": preview_url or media_url,
+        "title": str(title or "").strip()[:160],
+        "width": width,
+        "height": height,
+    }, ensure_ascii=False, separators=(",", ":"))
     return candidate if provider_media_from_body(candidate) else None
 
 
@@ -536,7 +616,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "read_at": row["read_at"],
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
-        "mine": row["sender_id"] == user_id, "sender": row["display_name"],
+        "mine": row["sender_id"] == user_id, "sender": row["display_name"], "client_id": row["client_id"],
         "avatar": row["avatar"], "attachment": attachment, "media": media, "reactions": list(reaction_map.values()),
         "reply": {
             "id": row["reply_to_id"],
@@ -767,6 +847,81 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_media_config() -> Response:
         api_key = str(current_app.config.get("GIPHY_API_KEY", "")).strip()
         return jsonify({"provider": "giphy", "enabled": bool(api_key), "api_key": api_key, "rating": "g", "limit": 18})
+
+    @app.get("/api/media/favorites")
+    @login_required
+    def api_media_favorites() -> Response | tuple[Response, int]:
+        kind = str(request.args.get("kind", "")).strip()
+        if kind and kind not in {"gif", "sticker"}:
+            return jsonify({"error": "Неизвестный тип медиа"}), 400
+        connection = get_db()
+        parameters: tuple[object, ...] = (int(current_user_id()),)
+        condition = "user_id = ?"
+        if kind:
+            condition += " AND kind = ?"
+            parameters += (kind,)
+        rows = connection.execute(
+            f"SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE {condition} ORDER BY created_at DESC",
+            parameters,
+        ).fetchall()
+        return jsonify({"favorites": [dict(row) for row in rows]})
+
+    @app.route("/api/media/favorites/giphy/<provider_id>", methods=["PUT", "DELETE"])
+    @login_required
+    @csrf_required
+    def api_media_favorite(provider_id: str) -> Response | tuple[Response, int]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", provider_id):
+            return jsonify({"error": "Некорректный идентификатор медиа"}), 400
+        user_id, connection = int(current_user_id()), get_db()
+        if request.method == "DELETE":
+            cursor = connection.execute(
+                "DELETE FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?",
+                (user_id, provider_id),
+            )
+            connection.commit()
+            return jsonify({"ok": True, "deleted": bool(cursor.rowcount)})
+
+        payload = request.get_json(silent=True) or {}
+        kind = str(payload.get("kind", ""))
+        media_url = valid_giphy_url(payload.get("url"))
+        preview_url = valid_giphy_url(payload.get("preview_url") or media_url)
+        title = str(payload.get("title", "")).strip()
+        if kind not in {"gif", "sticker"} or media_url is None or preview_url is None:
+            return jsonify({"error": "Некорректные данные GIF или стикера"}), 400
+        if len(title) > 160:
+            return jsonify({"error": "Название медиа слишком длинное"}), 400
+
+        dimensions: dict[str, int | None] = {}
+        for field in ("width", "height"):
+            raw_value = payload.get(field)
+            if raw_value in (None, ""):
+                dimensions[field] = None
+                continue
+            try:
+                value = int(raw_value)
+            except (TypeError, ValueError):
+                return jsonify({"error": "Некорректный размер медиа"}), 400
+            if isinstance(raw_value, bool) or (isinstance(raw_value, float) and not raw_value.is_integer()) or not 1 <= value <= 4096:
+                return jsonify({"error": "Некорректный размер медиа"}), 400
+            dimensions[field] = value
+
+        created_at = utc_now()
+        connection.execute(
+            """INSERT INTO media_favorites
+               (user_id, provider, provider_id, kind, url, preview_url, title, width, height, created_at)
+               VALUES (?, 'giphy', ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, provider, provider_id) DO UPDATE SET
+                 kind = excluded.kind, url = excluded.url, preview_url = excluded.preview_url,
+                 title = excluded.title, width = excluded.width, height = excluded.height,
+                 created_at = excluded.created_at""",
+            (user_id, provider_id, kind, media_url, preview_url, title, dimensions["width"], dimensions["height"], created_at),
+        )
+        connection.commit()
+        row = connection.execute(
+            "SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?",
+            (user_id, provider_id),
+        ).fetchone()
+        return jsonify({"favorite": dict(row)})
 
     @app.post("/api/sessions/renew")
     def api_renew_session() -> Response | tuple[Response, int]:
@@ -1063,13 +1218,22 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             str(payload.get("kind", "")),
             str(payload.get("provider_id", "")),
             str(payload.get("url", "")),
+            payload.get("preview_url"),
+            payload.get("title", ""),
+            payload.get("width"),
+            payload.get("height"),
         )
         if media_body is None:
             return jsonify({"error": "Некорректная ссылка на GIF или стикер"}), 400
+        client_id = str(payload.get("client_id", "")).strip()[:80] or None
+        if client_id:
+            existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
+            if existing:
+                return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
         created_at = utc_now()
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (?, ?, ?, 'text', ?)",
-            (chat_id, user_id, media_body, created_at),
+            "INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
+            (chat_id, user_id, media_body, client_id, created_at),
         )
         companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "GIF")
         if companion_reply_id is None:
@@ -1176,11 +1340,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_edit_message(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        current = connection.execute("SELECT chat_id, sender_id, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
+        current = connection.execute("SELECT chat_id, sender_id, body, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
         if not current or int(current["sender_id"]) != user_id or not require_membership(connection, int(current["chat_id"]), user_id):
             return jsonify({"error": "Сообщение не найдено"}), 404
         if current["deleted_at"]:
             return jsonify({"error": "Удалённое сообщение нельзя изменить"}), 409
+        if provider_media_from_body(str(current["body"] or "")):
+            return jsonify({"error": "GIF и стикеры нельзя изменить как текст"}), 409
         body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
         if not 1 <= len(body) <= 4000:
             return jsonify({"error": "Текст должен содержать от 1 до 4000 символов"}), 400
@@ -1445,7 +1611,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         messages = connection.execute(message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?)") + " ORDER BY m.id", (user_id,)).fetchall()
         inbox = connection.execute("SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
         drafts = connection.execute("SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at", (user_id,)).fetchall()
-        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts]})
+        favorites = connection.execute("SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at", (user_id,)).fetchall()
+        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts], "media_favorites": [dict(row) for row in favorites]})
 
     @app.get("/api/chats/<int:chat_id>/summary")
     @login_required

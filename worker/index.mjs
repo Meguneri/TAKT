@@ -31,27 +31,67 @@ const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
+const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
 
-const providerMediaFromBody = (body) => {
-  const value = String(body || '');
-  if (!value.startsWith(PROVIDER_MEDIA_PREFIX)) return null;
-  const remainder = value.slice(PROVIDER_MEDIA_PREFIX.length);
-  const firstSeparator = remainder.indexOf(':');
-  const secondSeparator = remainder.indexOf(':', firstSeparator + 1);
-  if (firstSeparator < 1 || secondSeparator < 2) return null;
-  const kind = remainder.slice(0, firstSeparator);
-  const providerId = remainder.slice(firstSeparator + 1, secondSeparator);
-  const mediaUrl = remainder.slice(secondSeparator + 1);
+const validGiphyUrl = (value) => {
+  const mediaUrl = String(value || '').trim();
+  if (!mediaUrl || mediaUrl.length > 3000) return null;
   let parsed;
   try { parsed = new URL(mediaUrl); } catch { return null; }
   const hostname = parsed.hostname.toLowerCase();
-  if (!['gif', 'sticker'].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(providerId)) return null;
-  if (parsed.protocol !== 'https:' || !(hostname === 'giphy.com' || hostname.endsWith('.giphy.com')) || mediaUrl.length > 3000) return null;
-  return { provider: 'giphy', provider_id: providerId, kind, url: mediaUrl };
+  if (parsed.protocol !== 'https:' || !(hostname === 'giphy.com' || hostname.endsWith('.giphy.com'))) return null;
+  return mediaUrl;
 };
 
-const providerMediaBody = (kind, providerId, mediaUrl) => {
-  const body = `${PROVIDER_MEDIA_PREFIX}${kind}:${providerId}:${mediaUrl}`;
+const providerMediaFromBody = (body) => {
+  const value = String(body || '');
+  let kind;
+  let providerId;
+  let mediaUrl;
+  let previewUrl = null;
+  let title = '';
+  let width = null;
+  let height = null;
+  if (value.startsWith(PROVIDER_MEDIA_V2_PREFIX)) {
+    let payload;
+    try { payload = JSON.parse(value.slice(PROVIDER_MEDIA_V2_PREFIX.length)); } catch { return null; }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    kind = String(payload.kind || '');
+    providerId = String(payload.provider_id || '');
+    mediaUrl = String(payload.url || '');
+    previewUrl = validGiphyUrl(payload.preview_url);
+    if (payload.preview_url && !previewUrl) return null;
+    title = String(payload.title || '').trim().slice(0, 160);
+    const normalizeDimension = (input) => {
+      if (input === null || input === undefined || input === '') return null;
+      const number = Number(input);
+      return Number.isInteger(number) && number >= 1 && number <= 8192 ? number : NaN;
+    };
+    width = normalizeDimension(payload.width);
+    height = normalizeDimension(payload.height);
+    if (Number.isNaN(width) || Number.isNaN(height)) return null;
+  } else if (value.startsWith(PROVIDER_MEDIA_PREFIX)) {
+    const remainder = value.slice(PROVIDER_MEDIA_PREFIX.length);
+    const firstSeparator = remainder.indexOf(':');
+    const secondSeparator = remainder.indexOf(':', firstSeparator + 1);
+    if (firstSeparator < 1 || secondSeparator < 2) return null;
+    kind = remainder.slice(0, firstSeparator);
+    providerId = remainder.slice(firstSeparator + 1, secondSeparator);
+    mediaUrl = remainder.slice(secondSeparator + 1);
+  } else return null;
+  if (!['gif', 'sticker'].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(providerId)) return null;
+  const validatedUrl = validGiphyUrl(mediaUrl);
+  return validatedUrl ? {
+    provider: 'giphy', provider_id: providerId, kind, url: validatedUrl,
+    preview_url: previewUrl || validatedUrl, title, width, height,
+  } : null;
+};
+
+const providerMediaBody = (kind, providerId, mediaUrl, previewUrl = null, title = '', width = null, height = null) => {
+  const body = `${PROVIDER_MEDIA_V2_PREFIX}${JSON.stringify({
+    kind, provider_id: providerId, url: mediaUrl, preview_url: previewUrl || mediaUrl,
+    title: String(title || '').trim().slice(0, 160), width, height,
+  })}`;
   return providerMediaFromBody(body) ? body : null;
 };
 
@@ -182,6 +222,7 @@ const messageJson = (row, userId) => {
   mine: row.sender_id === userId,
   sender: row.display_name,
   avatar: row.avatar,
+  client_id: row.client_id || null,
   reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body), sender: row.reply_sender } : null,
   media,
   attachment: row.attachment_id && !row.deleted_at ? {
@@ -448,16 +489,70 @@ async function sendProviderMedia(request, db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const payload = await request.json().catch(() => ({}));
   if (payload.provider !== 'giphy') return json({ error: 'Неизвестный каталог медиа' }, 400);
-  const body = providerMediaBody(String(payload.kind || ''), String(payload.provider_id || ''), String(payload.url || ''));
+  const body = providerMediaBody(
+    String(payload.kind || ''), String(payload.provider_id || ''), String(payload.url || ''),
+    payload.preview_url, payload.title, payload.width, payload.height,
+  );
   if (!body) return json({ error: 'Некорректная ссылка на GIF или стикер' }, 400);
+  const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
+  if (clientId) {
+    const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
+    if (existing) return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
+  }
   const createdAt = new Date().toISOString();
-  const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (?, ?, ?, 'text', ?)")
-    .bind(chatId, user.id, body, createdAt).run();
+  const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
+    .bind(chatId, user.id, body, clientId, createdAt).run();
   const companionReplyId = await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, 'GIF');
   if (companionReplyId === null) await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
   const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
   const replyRow = companionReplyId === null ? null : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
+}
+
+async function mediaFavorites(db, url, user) {
+  const kind = String(url.searchParams.get('kind') || '').trim();
+  if (kind && !['gif', 'sticker'].includes(kind)) return json({ error: 'Неизвестный тип медиа' }, 400);
+  const query = kind
+    ? db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND kind = ? ORDER BY created_at DESC").bind(user.id, kind)
+    : db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? ORDER BY created_at DESC").bind(user.id);
+  const rows = await query.all();
+  return json({ favorites: rows.results });
+}
+
+async function updateMediaFavorite(request, db, providerId, user) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(providerId)) return json({ error: 'Некорректный идентификатор медиа' }, 400);
+  if (request.method === 'DELETE') {
+    const result = await db.prepare("DELETE FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?").bind(user.id, providerId).run();
+    return json({ ok: true, deleted: Boolean(result.meta.changes) });
+  }
+
+  const payload = await request.json().catch(() => ({}));
+  const kind = String(payload.kind || '');
+  const mediaUrl = validGiphyUrl(payload.url);
+  const previewUrl = validGiphyUrl(payload.preview_url || mediaUrl);
+  const title = String(payload.title || '').trim();
+  if (!['gif', 'sticker'].includes(kind) || !mediaUrl || !previewUrl) return json({ error: 'Некорректные данные GIF или стикера' }, 400);
+  if (title.length > 160) return json({ error: 'Название медиа слишком длинное' }, 400);
+  const dimension = (value) => {
+    if (value === undefined || value === null || value === '') return null;
+    const number = Number(value);
+    return Number.isInteger(number) && number >= 1 && number <= 4096 ? number : Number.NaN;
+  };
+  const width = dimension(payload.width);
+  const height = dimension(payload.height);
+  if (Number.isNaN(width) || Number.isNaN(height)) return json({ error: 'Некорректный размер медиа' }, 400);
+  const createdAt = new Date().toISOString();
+  await db.prepare(`
+    INSERT INTO media_favorites
+      (user_id, provider, provider_id, kind, url, preview_url, title, width, height, created_at)
+    VALUES (?, 'giphy', ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, provider, provider_id) DO UPDATE SET
+      kind = excluded.kind, url = excluded.url, preview_url = excluded.preview_url,
+      title = excluded.title, width = excluded.width, height = excluded.height,
+      created_at = excluded.created_at
+  `).bind(user.id, providerId, kind, mediaUrl, previewUrl, title, width, height, createdAt).run();
+  const favorite = await db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?").bind(user.id, providerId).first();
+  return json({ favorite });
 }
 
 async function users(db, query, user) {
@@ -577,9 +672,10 @@ async function updateInbox(request, db, itemId, user) {
 }
 
 async function updateMessage(request, db, messageId, user) {
-  const current = await db.prepare('SELECT chat_id, sender_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
+  const current = await db.prepare('SELECT chat_id, sender_id, body, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
   if (!current || current.sender_id !== user.id || !await isMember(db, current.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
   if (current.deleted_at) return json({ error: 'Удалённое сообщение нельзя изменить' }, 409);
+  if (providerMediaFromBody(current.body)) return json({ error: 'GIF и стикеры нельзя изменить как текст' }, 409);
   const payload = await request.json().catch(() => ({}));
   const body = String(payload.body || '').trim();
   if (!body || body.length > 4000) return json({ error: 'Текст должен содержать от 1 до 4000 символов' }, 400);
@@ -763,7 +859,8 @@ async function exportUserData(db, user) {
   const messages = await db.prepare(`${messageSql('m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?)')} ORDER BY m.id`).bind(user.id).all();
   const inbox = await db.prepare('SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id').bind(user.id).all();
   const drafts = await db.prepare('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at').bind(user.id).all();
-  return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results });
+  const favorites = await db.prepare('SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at').bind(user.id).all();
+  return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results });
 }
 
 const summaryItem = (row) => ({ message_id: row.id, text: String(row.transcript || row.body || row.original_name || '').slice(0, 240), sender: row.display_name, created_at: row.created_at });
@@ -909,12 +1006,15 @@ export default {
         const apiKey = String(env.GIPHY_API_KEY || '').trim();
         return json({ provider: 'giphy', enabled: Boolean(apiKey), api_key: apiKey, rating: 'g', limit: 18 });
       }
+      if (request.method === 'GET' && url.pathname === '/api/media/favorites') return mediaFavorites(env.DB, url, user);
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/users') return users(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'POST' && url.pathname === '/api/chats') return createChat(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'GET' && url.pathname === '/api/sessions') return sessions(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/export') return exportUserData(env.DB, user);
+      const mediaFavoriteMatch = url.pathname.match(/^\/api\/media\/favorites\/giphy\/([a-zA-Z0-9_-]+)$/);
+      if (mediaFavoriteMatch && ['PUT', 'DELETE'].includes(request.method)) return updateMediaFavorite(request, env.DB, mediaFavoriteMatch[1], user);
       const sessionMatch = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
       if (sessionMatch && request.method === 'DELETE') return revokeSession(env.DB, sessionMatch[1], user);
       const inviteJoinMatch = url.pathname.match(/^\/api\/invites\/([a-zA-Z0-9]+)\/join$/);

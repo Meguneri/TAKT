@@ -4,6 +4,110 @@ import test from 'node:test';
 import worker from '../dist/server/index.js';
 
 
+class MemoryD1 {
+  constructor() {
+    this.users = [];
+    this.favorites = [];
+    this.nextUserId = 1;
+  }
+
+  prepare(source) {
+    const sql = source.replace(/\s+/g, ' ').trim();
+    const database = this;
+    return {
+      args: [],
+      bind(...args) {
+        this.args = args;
+        return this;
+      },
+      async first() {
+        if (sql.includes('FROM users WHERE platform_user_id = ?')) {
+          const user = database.users.find((item) => item.platform_user_id === this.args[0]);
+          return user ? {
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            avatar: user.avatar,
+          } : null;
+        }
+        if (sql.includes('FROM users WHERE username = ?')) {
+          return database.users.some((item) => item.username === this.args[0]) ? { ok: 1 } : null;
+        }
+        if (sql.includes("FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?")) {
+          const [userId, providerId] = this.args;
+          return database.favorites.find((item) => item.user_id === userId && item.provider === 'giphy' && item.provider_id === providerId) || null;
+        }
+        throw new Error(`Unsupported MemoryD1 first(): ${sql}`);
+      },
+      async all() {
+        if (sql.includes('FROM media_favorites WHERE user_id = ?')) {
+          const [userId, kind] = this.args;
+          const favorites = database.favorites
+            .filter((item) => item.user_id === userId && (!sql.includes('AND kind = ?') || item.kind === kind))
+            .sort((left, right) => sql.includes('DESC')
+              ? right.created_at.localeCompare(left.created_at)
+              : left.created_at.localeCompare(right.created_at));
+          return { results: favorites.map(({ user_id: _userId, ...item }) => ({ ...item })) };
+        }
+        if (sql.startsWith('SELECT chats.* FROM chats')) return { results: [] };
+        if (sql.startsWith('SELECT m.*')) return { results: [] };
+        if (sql.startsWith('SELECT * FROM inbox_items')) return { results: [] };
+        if (sql.startsWith('SELECT * FROM drafts')) return { results: [] };
+        throw new Error(`Unsupported MemoryD1 all(): ${sql}`);
+      },
+      async run() {
+        if (sql.startsWith('INSERT INTO users ')) {
+          const [username, displayName, avatar, platformUserId, lastSeen, createdAt] = this.args;
+          const id = database.nextUserId++;
+          database.users.push({
+            id,
+            username,
+            display_name: displayName,
+            avatar,
+            platform_user_id: platformUserId,
+            last_seen: lastSeen,
+            created_at: createdAt,
+          });
+          return { meta: { last_row_id: id, changes: 1 } };
+        }
+        if (sql.startsWith('UPDATE users SET display_name')) {
+          const [displayName, avatar, id] = this.args;
+          const user = database.users.find((item) => item.id === id);
+          if (user) Object.assign(user, { display_name: displayName, avatar });
+          return { meta: { changes: user ? 1 : 0 } };
+        }
+        if (sql.startsWith('INSERT INTO media_favorites')) {
+          const [userId, providerId, kind, url, previewUrl, title, width, height, createdAt] = this.args;
+          const existing = database.favorites.find((item) => item.user_id === userId && item.provider === 'giphy' && item.provider_id === providerId);
+          const favorite = {
+            user_id: userId,
+            provider: 'giphy',
+            provider_id: providerId,
+            kind,
+            url,
+            preview_url: previewUrl,
+            title,
+            width,
+            height,
+            created_at: createdAt,
+          };
+          if (existing) Object.assign(existing, favorite);
+          else database.favorites.push(favorite);
+          return { meta: { changes: 1 } };
+        }
+        if (sql.startsWith('DELETE FROM media_favorites')) {
+          const [userId, providerId] = this.args;
+          const previousLength = database.favorites.length;
+          database.favorites = database.favorites.filter((item) => !(item.user_id === userId && item.provider === 'giphy' && item.provider_id === providerId));
+          return { meta: { changes: previousLength - database.favorites.length } };
+        }
+        throw new Error(`Unsupported MemoryD1 run(): ${sql}`);
+      },
+    };
+  }
+}
+
+
 test('built Sites worker serves the app with security headers', async () => {
   const response = await worker.fetch(new Request('https://takt.test/'), {});
   const html = await response.text();
@@ -29,6 +133,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-language-toggle/);
   assert.match(html, /data-language-label/);
   assert.match(html, /data-media-picker/);
+  assert.match(html, /data-media-tab="favorite"/);
+  assert.match(html, /data-media-viewer/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
@@ -43,14 +149,18 @@ test('built Sites worker serves its static assets without an asset binding', asy
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
-  assert.match(await cssResponse.text(), /\.messenger-app/);
+  const css = await cssResponse.text();
+  assert.match(css, /\.messenger-app/);
+  assert.match(css, /\.media-viewer/);
+  assert.match(css, /var\(--motion-panel\)/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.equal(scriptResponse.status, 200);
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
   const script = await scriptResponse.text();
   assert.match(script, /const state =/);
   assert.match(script, /receiptStatus = message\.pending \? 'sending'/);
   assert.match(script, /iconMarkup\('mail-open'\)/);
-  assert.match(script, /compactText = chatKind === 'direct'/);
+  assert.match(script, /isCompactMessage/);
   assert.match(script, /pendingSendsByChat/);
   assert.match(script, /failedSendsByChat/);
   assert.match(script, /retry-message/);
@@ -67,9 +177,18 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /api\.giphy\.com\/v1/);
   assert.match(script, /takt\.emoji\.recent/);
   assert.match(script, /sendGiphyMedia/);
+  assert.match(script, /\/api\/media\/favorites/);
+  assert.match(script, /favoriteMedia/);
+  assert.match(script, /openMediaViewer/);
+  assert.match(script, /closeMediaViewer/);
+  assert.match(script, /Boolean\(message\.media\)/);
+  assert.match(script, /menuMessage\.media/);
   assert.match(script, /pending-media-/);
   assert.match(script, /preview_url: item\.previewUrl/);
-  assert.match(script, /image\.loading = 'eager'/);
+  assert.match(script, /message\.pending \? 'eager' : 'lazy'/);
+  assert.match(script, /optimisticMessagesByChat/);
+  assert.match(script, /syncMessageRowState/);
+  assert.match(script, /downloadViewerMedia/);
   assert.doesNotMatch(script, /Отправляем GIF/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
@@ -91,6 +210,75 @@ test('built Sites worker fails closed without configured storage', async () => {
 
   assert.equal(response.status, 503);
   assert.equal(payload.error, 'Хранилище не подключено');
+});
+
+
+test('built Sites worker persists media favorites with D1 user scoping and idempotency', async () => {
+  const database = new MemoryD1();
+  const request = (path, { method = 'GET', body, userId = 'platform-alexey', fullName = 'Алексей Соколов' } = {}) => {
+    const headers = new Headers({
+      'oai-authenticated-user-id': userId,
+      'oai-authenticated-user-email': `${userId}@example.test`,
+      'oai-authenticated-user-full-name': encodeURIComponent(fullName),
+      'oai-authenticated-user-full-name-encoding': 'percent',
+    });
+    if (body !== undefined) headers.set('content-type', 'application/json');
+    return worker.fetch(new Request(`https://takt.test${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: database });
+  };
+  const gifId = 'xT9IgG50Fb7Mi0prBC';
+  const favoritePath = `/api/media/favorites/giphy/${gifId}`;
+  const payload = {
+    kind: 'gif',
+    url: `https://media3.giphy.com/media/${gifId}/giphy.gif`,
+    preview_url: `https://media3.giphy.com/media/${gifId}/200w.gif`,
+    title: 'Favorite GIF',
+    width: 320,
+    height: 180,
+  };
+
+  const created = await request(favoritePath, { method: 'PUT', body: payload });
+  assert.equal(created.status, 200);
+  assert.equal((await created.json()).favorite.provider_id, gifId);
+
+  const updated = await request(favoritePath, { method: 'PUT', body: { ...payload, title: 'Updated', width: 360 } });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).favorite.title, 'Updated');
+  const aliceFavorites = await (await request('/api/media/favorites')).json();
+  assert.equal(aliceFavorites.favorites.length, 1);
+  assert.equal(aliceFavorites.favorites[0].width, 360);
+
+  const bobFavorites = await (await request('/api/media/favorites', {
+    userId: 'platform-anton',
+    fullName: 'Антон Петров',
+  })).json();
+  assert.deepEqual(bobFavorites.favorites, []);
+  const bobDelete = await request(favoritePath, {
+    method: 'DELETE',
+    userId: 'platform-anton',
+    fullName: 'Антон Петров',
+  });
+  assert.deepEqual(await bobDelete.json(), { ok: true, deleted: false });
+  assert.equal((await (await request('/api/media/favorites')).json()).favorites.length, 1);
+
+  const invalidUrl = await request('/api/media/favorites/giphy/invalid_url', {
+    method: 'PUT',
+    body: { ...payload, url: 'https://example.com/not-giphy.gif' },
+  });
+  assert.equal(invalidUrl.status, 400);
+  const invalidId = await request('/api/media/favorites/giphy/bad.id', { method: 'PUT', body: payload });
+  assert.ok(invalidId.status >= 400);
+
+  const exported = await (await request('/api/export')).json();
+  assert.deepEqual(exported.media_favorites.map((item) => item.provider_id), [gifId]);
+
+  const removed = await request(favoritePath, { method: 'DELETE' });
+  assert.deepEqual(await removed.json(), { ok: true, deleted: true });
+  const removedAgain = await request(favoritePath, { method: 'DELETE' });
+  assert.deepEqual(await removedAgain.json(), { ok: true, deleted: false });
 });
 
 

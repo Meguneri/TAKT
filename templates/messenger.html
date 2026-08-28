@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260828a">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260828a">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828ab">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828ad">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -43,6 +43,11 @@
     <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></symbol>
     <symbol id="icon-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
     <symbol id="icon-mail-open" viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z"/><path d="m3 10 9 6 9-6"/></symbol>
+    <symbol id="icon-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></symbol>
+    <symbol id="icon-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
   </svg>
   <div class="messenger-app" id="messenger-app">
     <div class="app-shell">
@@ -180,6 +185,7 @@
               <button class="is-active" type="button" role="tab" aria-selected="true" data-media-tab="emoji">Эмодзи</button>
               <button type="button" role="tab" aria-selected="false" data-media-tab="gif">GIF</button>
               <button type="button" role="tab" aria-selected="false" data-media-tab="sticker">Стикеры</button>
+              <button type="button" role="tab" aria-selected="false" data-media-tab="favorite">Избранное</button>
             </header>
             <label class="media-search"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" maxlength="50" autocomplete="off" placeholder="Найти эмодзи" aria-label="Поиск эмодзи, GIF и стикеров" data-media-search></label>
             <nav class="emoji-categories" aria-label="Категории эмодзи" data-emoji-categories></nav>
@@ -319,6 +325,27 @@
       </section>
     </dialog>
 
+    <dialog class="media-viewer" data-media-viewer aria-labelledby="media-viewer-title">
+      <section class="media-viewer-shell">
+        <header class="media-viewer-header">
+          <div class="media-viewer-copy"><strong id="media-viewer-title" data-media-viewer-title>Медиа</strong><span data-media-viewer-meta></span></div>
+          <div class="media-viewer-actions">
+            <button type="button" data-action="viewer-favorite" data-viewer-favorite hidden><svg class="ui-icon"><use href="#icon-star"/></svg><span>В избранное</span></button>
+            <a target="_blank" rel="noopener" data-viewer-open><svg class="ui-icon"><use href="#icon-expand"/></svg><span>Открыть оригинал</span></a>
+            <button type="button" data-action="viewer-download" data-viewer-download><svg class="ui-icon"><use href="#icon-download"/></svg><span>Скачать</span></button>
+            <button class="media-viewer-close" type="button" data-action="close-media-viewer" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+          </div>
+        </header>
+        <button class="media-viewer-nav is-previous" type="button" data-action="viewer-previous" aria-label="Предыдущее медиа"><svg class="ui-icon"><use href="#icon-chevron-left"/></svg></button>
+        <div class="media-viewer-stage" data-media-viewer-stage>
+          <img alt="" draggable="false" data-media-viewer-image>
+          <p class="media-viewer-error" data-media-viewer-error hidden>Не удалось загрузить медиа</p>
+        </div>
+        <button class="media-viewer-nav is-next" type="button" data-action="viewer-next" aria-label="Следующее медиа"><svg class="ui-icon"><use href="#icon-chevron-right"/></svg></button>
+        <footer><span data-media-viewer-counter></span><small data-media-viewer-hint>Двойное нажатие — увеличить</small></footer>
+      </section>
+    </dialog>
+
     <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
       <form class="auth-shell" data-auth-form>
         <button class="auth-language-toggle" type="button" data-action="language" data-language-toggle>English</button>
@@ -367,13 +394,14 @@
       <button type="button" data-action="menu-reply">Ответить</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
-      <button type="button" data-action="menu-edit" data-own-message>Изменить</button>
-      <button type="button" class="danger-action" data-action="menu-delete" data-own-message>Удалить</button>
+      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
+      <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
+      <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
     </div>
 
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828e"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828g"></script>
 </body>
 </html>
