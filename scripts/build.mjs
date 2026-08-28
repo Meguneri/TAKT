@@ -9,27 +9,42 @@ const workerPath = resolve(root, 'worker', 'index.mjs');
 const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
 const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
 const faviconPath = resolve(root, 'static', 'icons', 'favicon.svg');
+const manifestPath = resolve(root, 'static', 'manifest.webmanifest');
+const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
+const appIcon192Path = resolve(root, 'static', 'icons', 'app-icon-192.png');
+const appIcon512Path = resolve(root, 'static', 'icons', 'app-icon-512.png');
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
+await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
 
 let html = await readFile(templatePath, 'utf8');
 html = html
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
-  .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1');
+  .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1')
+  .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
+  .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1');
 
-const [stylesheet, clientScript, favicon] = await Promise.all([
+const [stylesheet, clientScript, favicon, manifest, appIcon180, appIcon192, appIcon512] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
   readFile(clientScriptPath, 'utf8'),
   readFile(faviconPath, 'utf8'),
+  readFile(manifestPath, 'utf8'),
+  readFile(appIcon180Path),
+  readFile(appIcon192Path),
+  readFile(appIcon512Path),
 ]);
 
 await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
+await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
+await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
+await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
+await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
 
 const headers = {
   'cache-control': 'no-store',
@@ -45,7 +60,11 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
-  .replace('__FAVICON_JSON__', JSON.stringify(favicon));
+  .replace('__FAVICON_JSON__', JSON.stringify(favicon))
+  .replace('__MANIFEST_JSON__', JSON.stringify(manifest))
+  .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))
+  .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
+  .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')));
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
 console.log('Built Takt site into dist/');

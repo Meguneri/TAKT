@@ -3,10 +3,22 @@ const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
 const favicon = __FAVICON_JSON__;
+const manifest = __MANIFEST_JSON__;
+const appIcon180 = __APP_ICON_180_JSON__;
+const appIcon192 = __APP_ICON_192_JSON__;
+const appIcon512 = __APP_ICON_512_JSON__;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+});
+
+const png = (base64) => new Response(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)), {
+  headers: {
+    'content-type': 'image/png',
+    'cache-control': 'public, max-age=86400',
+    'x-content-type-options': 'nosniff',
+  }
 });
 
 const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || 'Т';
@@ -816,6 +828,14 @@ export default {
       'cache-control': 'public, max-age=86400',
       'x-content-type-options': 'nosniff',
     } });
+    if (url.pathname === '/assets/manifest.webmanifest') return new Response(manifest, { headers: {
+      'content-type': 'application/manifest+json; charset=utf-8',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    } });
+    if (url.pathname === '/assets/icons/app-icon-180.png') return png(appIcon180);
+    if (url.pathname === '/assets/icons/app-icon-192.png') return png(appIcon192);
+    if (url.pathname === '/assets/icons/app-icon-512.png') return png(appIcon512);
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);

@@ -364,6 +364,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     page = client.get("/")
     assert b'rel="icon" type="image/svg+xml"' in page.data
     assert page.data.count(b"icons/favicon.svg") == 3
+    assert b'rel="manifest"' in page.data
+    assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
+    manifest = client.get("/static/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert b"icons/app-icon-192.png" in manifest.data
+    assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]
     assert results[0]["chat_title"] == "Антон"
     assert client.post("/api/chats/1/messages", headers=auth_headers(token), json={"body": "  "}).status_code == 400

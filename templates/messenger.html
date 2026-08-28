@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f6fb">
+  <meta name="application-name" content="Такт">
+  <meta name="apple-mobile-web-app-title" content="Такт">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="description" content="Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Такт — всё важное остаётся">
@@ -12,7 +15,9 @@
   <meta name="twitter:title" content="Такт — всё важное остаётся">
   <meta name="twitter:description" content="Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.">
   <title>Такт — всё важное остаётся</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260828a">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260828a">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260827u">
 </head>
 <body>
@@ -42,7 +47,7 @@
   <div class="messenger-app" id="messenger-app">
     <div class="app-shell">
       <aside class="nav-rail" aria-label="Основная навигация">
-        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g" alt="" width="40" height="40"></a>
+        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a" alt="" width="40" height="40"></a>
         <nav class="rail-nav">
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Пространства</small></button>
@@ -305,7 +310,7 @@
     <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
       <form class="auth-shell" data-auth-form>
         <button class="auth-language-toggle" type="button" data-action="language" data-language-toggle>English</button>
-        <div class="auth-brand" aria-hidden="true"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260827g" alt="" width="50" height="50"></div>
+        <div class="auth-brand" aria-hidden="true"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a" alt="" width="50" height="50"></div>
         <p class="eyebrow">Спокойный мессенджер</p>
         <h2 id="auth-title">Войти в Такт</h2>
         <p class="auth-lead">Переписка, важные входящие и файлы — в одном тихом ритме.</p>
@@ -357,6 +362,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260827n"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828a"></script>
 </body>
 </html>

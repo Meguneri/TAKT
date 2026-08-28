@@ -2,6 +2,9 @@
   const app = document.querySelector('#messenger-app');
   if (!app) return;
 
+  const appIconUrl = document.querySelector('link[rel="apple-touch-icon"]')?.href
+    || document.querySelector('link[rel="icon"]')?.href;
+
   let currentLocale = (() => {
     try { return localStorage.getItem('takt.locale') === 'en' ? 'en' : 'ru'; }
     catch { return 'ru'; }
@@ -723,7 +726,11 @@
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
     if (lastKnownInboxIds.size && document.hidden) {
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
-      if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, { body: incoming.body || tr('Новое сообщение', 'New message') });
+      if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, {
+        body: incoming.body || tr('Новое сообщение', 'New message'),
+        icon: appIconUrl,
+        badge: appIconUrl,
+      });
     }
     lastKnownInboxIds = currentIds;
     if (renderCurrent) switchView(currentView);
