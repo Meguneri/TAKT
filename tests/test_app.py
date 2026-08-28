@@ -405,7 +405,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "takt.locale" in script
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
-    assert '.list-header[data-list-view="spaces"] h1 { overflow: visible' in css
+    assert 'grid-template-areas: "eyebrow actions" "title title"' in css
+    assert '.list-header[data-list-view="spaces"] h1' not in css
     worker = (ROOT / "worker" / "index.mjs").read_text(encoding="utf-8")
     assert "reactivateDueInbox" in worker
     assert "ensureTestCompanion" in worker
