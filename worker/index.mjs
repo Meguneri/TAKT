@@ -639,6 +639,8 @@ async function messages(db, chatId, user) {
         last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
         updated_at = excluded.updated_at
     `).bind(user.id, chatId, readAt, chatId),
+    db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'")
+      .bind(user.id, chatId),
   ]);
   if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
     await emitChatEvent(db, chatId, 'read', {

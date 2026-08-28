@@ -74,7 +74,7 @@
             <h1 data-view-title>Чаты</h1>
           </div>
           <div class="list-header-actions">
-            <button class="icon-button important-shortcut" type="button" data-view="inbox" aria-label="Важное" title="Важное">
+            <button class="icon-button important-shortcut" type="button" data-view="inbox" aria-label="Входящие" title="Входящие">
               <svg class="ui-icon"><use href="#icon-inbox"/></svg><b data-attention-badge>4</b>
             </button>
             <button class="icon-button" type="button" data-action="new-chat" aria-label="Новый чат"><svg class="ui-icon"><use href="#icon-plus"/></svg></button>
@@ -88,7 +88,7 @@
           <button type="button" data-action="clear-all">Разобрать</button>
         </div>
 
-        <div class="filter-row" role="tablist" aria-label="Фильтр важных сообщений" hidden data-filter-row>
+        <div class="filter-row" role="tablist" aria-label="Фильтр входящих сообщений" hidden data-filter-row>
           <button class="filter-chip is-active" type="button" role="tab" aria-selected="true" data-filter="all">Все <span data-filter-count>4</span></button>
           <button class="filter-chip" type="button" role="tab" aria-selected="false" data-filter="reply">Ответить <span data-filter-count>0</span></button>
           <button class="filter-chip" type="button" role="tab" aria-selected="false" data-filter="later">Позже <span data-filter-count>0</span></button>
@@ -122,7 +122,7 @@
         </div>
 
         <div class="caught-up" hidden data-caught-up>
-          <div>✓</div><strong>Всё важное разобрано</strong><span>Можно спокойно вернуться к своим делам</span>
+          <div>✓</div><strong>Новых входящих нет</strong><span>Можно спокойно вернуться к своим делам</span>
         </div>
       </section>
 
@@ -406,6 +406,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828l"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829b"></script>
 </body>
 </html>

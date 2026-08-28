@@ -113,6 +113,7 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     anton.get(f"/api/chats/{chat_id}/messages")
     read_state = anton.get("/api/state").get_json()
     assert next(chat for chat in read_state["chats"] if chat["id"] == chat_id)["unread_count"] == 0
+    assert not any(item["chat_id"] == chat_id for item in read_state["inbox"])
     alexey_thread = alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"]
     delivered = next(message for message in alexey_thread if message["body"] == "Сообщение между двумя аккаунтами")
     assert delivered["read_at"] is not None
@@ -306,6 +307,11 @@ def test_inbox_status_is_private_to_current_user(tmp_path):
     before_restore = client.get("/api/state").get_json()["inbox"]
     assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "active"]) == 1
     assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "later"]) == 1
+
+    client.get("/api/chats/1/messages")
+    after_read = client.get("/api/state").get_json()["inbox"]
+    assert not any(item["chat_id"] == 1 and item["status"] == "active" for item in after_read)
+    assert any(item["id"] == 1 and item["status"] == "later" for item in after_read)
 
     restored = client.patch("/api/inbox/1", headers=auth_headers(token), json={"status": "active"})
     assert restored.status_code == 200
@@ -651,6 +657,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Светлая тема включена" not in script
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
+    assert 'data-view="inbox" aria-label="Входящие"' in page.get_data(as_text=True)
+    assert "closeReadInboxItems(chatId)" in script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "requestToken !== chatRequestToken" in script

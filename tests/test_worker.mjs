@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import worker, { encryptWebPushPayload, vapidAuthorization } from '../dist/server/index.js';
+
+const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 
 
 class MemoryD1 {
@@ -124,7 +127,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-view="chats"/);
   assert.match(html, /<small>Группы<\/small>/);
   assert.doesNotMatch(html, /Пространств/);
-  assert.match(html, /data-view="inbox" aria-label="Важное"/);
+  assert.match(html, /data-view="inbox" aria-label="Входящие"/);
   assert.doesNotMatch(html, /<small>Входящие<\/small>/);
   assert.doesNotMatch(html, /class="detail-panel"/);
   assert.doesNotMatch(html, /class="privacy-note"/);
@@ -187,6 +190,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /syncPushSubscription/);
   assert.match(script, /activeChatIsVisible/);
   assert.match(script, /visibleChat\.unread_count = 0/);
+  assert.match(script, /closeReadInboxItems\(chatId\)/);
+  assert.match(workerSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
   assert.match(script, /document\.startViewTransition/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /RTCPeerConnection/);

@@ -1295,6 +1295,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, chat_id, read_at, chat_id),
         )
+        connection.execute(
+            "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'",
+            (user_id, chat_id),
+        )
         if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
             emit_chat_event(connection, chat_id, "read", {
                 "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,

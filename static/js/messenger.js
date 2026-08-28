@@ -15,10 +15,10 @@
     ['Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.', 'Takt is a calm messenger where important things stay and noise does not.'],
     ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
     ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
-    ['Режим тишины', 'Quiet mode'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Важное', 'Important'],
+    ['Режим тишины', 'Quiet mode'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
-    ['Разобрать', 'Review'], ['Фильтр важных сообщений', 'Important message filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
-    ['Непрочитано одно сообщение', 'One unread message'], ['Всё важное разобрано', 'All important messages are handled'],
+    ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
+    ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
     ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
@@ -1030,6 +1030,13 @@
     });
   };
 
+  const closeReadInboxItems = (chatId) => {
+    for (const item of serverState?.inbox || []) {
+      if (item.chat_id === chatId && item.status === 'active') item.status = 'done';
+    }
+    syncAttentionIndicator();
+  };
+
   const renderInbox = () => {
     const allItems = serverState?.inbox || [];
     const activeItems = allItems.filter((item) => item.status === 'active');
@@ -1080,15 +1087,15 @@
       const isCaughtUp = currentInboxFilter === 'all' && activeItems.length === 0;
       empty.append(
         emptyIcon,
-        make('strong', '', isCaughtUp ? tr('Всё важное разобрано', 'All important messages are handled') : tr('Здесь пока пусто', 'Nothing here yet')),
+        make('strong', '', isCaughtUp ? tr('Новых входящих нет', 'No new messages') : tr('Здесь пока пусто', 'Nothing here yet')),
         make('p', '', isCaughtUp
-          ? tr('Новые вопросы и сообщения, требующие ответа, появятся здесь.', 'New questions and messages that need a reply will appear here.')
+          ? tr('Новые сообщения появятся здесь и исчезнут после прочтения.', 'New messages appear here and leave after you read them.')
           : currentInboxFilter === 'later' ? tr('Отложенные сообщения появятся в этом разделе.', 'Reminded messages will appear here.') : tr('Для этого фильтра нет сообщений.', 'There are no messages for this filter.'))
       );
       list.append(empty);
     }
     attention.hidden = true;
-    filterRow.hidden = allItems.length === 0;
+    filterRow.hidden = activeItems.length === 0 && laterItems.length === 0;
     list.hidden = false;
     caughtUp.hidden = true;
     const count = attention.querySelector('.summary-ring strong');
@@ -1185,9 +1192,9 @@
     listHeader.dataset.listView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
     const views = staticViews();
-    app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? tr('Важное', 'Important') : view === 'chats' ? tr('Чаты', 'Chats') : views[view]?.title || tr('Раздел', 'Section'));
+    app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? tr('Входящие', 'Inbox') : view === 'chats' ? tr('Чаты', 'Chats') : views[view]?.title || tr('Раздел', 'Section'));
     if (view === 'inbox') {
-      title.textContent = tr('Важное', 'Important'); eyebrow.textContent = tr('Требует ответа', 'Needs a reply');
+      title.textContent = tr('Входящие', 'Inbox'); eyebrow.textContent = tr('Новые сообщения', 'New messages');
       renderInbox();
     } else if (view === 'chats') {
       title.textContent = tr('Чаты', 'Chats'); eyebrow.textContent = tr('Все разговоры', 'All conversations');
@@ -1849,6 +1856,7 @@
       activeChatId = chatId;
       const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
       if (stateChat) stateChat.unread_count = 0;
+      closeReadInboxItems(chatId);
       headerAvatar.childNodes[0].nodeValue = payload.chat.avatar;
       headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
       headerName.textContent = payload.chat.title;
@@ -2535,14 +2543,14 @@
     if (action === 'later') openLater(target);
     if (action === 'restore') {
       const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
-      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast(tr('Сообщение возвращено в важное', 'Message returned to Important'))).catch((error) => showToast(error.message));
+      if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast(tr('Сообщение возвращено во входящие', 'Message returned to Inbox'))).catch((error) => showToast(error.message));
     }
     if (action === 'done') void markDone(target);
     if (action === 'clear-all') {
       const activeIds = (serverState?.inbox || []).filter((item) => item.status === 'active').map((item) => item.id);
       list.querySelectorAll('.inbox-card').forEach((card) => card.classList.add('is-resolving'));
       void Promise.all(activeIds.map((id) => updateInbox(id, 'done')))
-        .then(() => loadState(true)).then(() => showToast(tr('Все важные сообщения разобраны', 'All important messages are handled'))).catch((error) => {
+        .then(() => loadState(true)).then(() => showToast(tr('Все входящие разобраны', 'All inbox messages are handled'))).catch((error) => {
           list.querySelectorAll('.inbox-card').forEach((card) => card.classList.remove('is-resolving'));
           showToast(error.message);
         });
@@ -2675,7 +2683,7 @@
         ? updateInbox(pendingInboxId, 'later', note, reminder.remindAt)
         : requestJson(`/api/messages/${pendingLaterMessageId}/later`, { method: 'POST', body: JSON.stringify({ note, remind_at: reminder.remindAt }) });
       void operation
-        .then(() => loadState(true)).then(() => showToast(`${tr('Вернём в важное', 'Back to Important')}: ${reminder.label}`)).catch((error) => showToast(error.message));
+        .then(() => loadState(true)).then(() => showToast(`${tr('Вернём во входящие', 'Back to Inbox')}: ${reminder.label}`)).catch((error) => showToast(error.message));
       pendingInboxId = null; pendingLaterMessageId = null;
     }
     const attachment = event.target.closest('[data-attachment]');
