@@ -122,6 +122,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.doesNotMatch(html, /\{\{\s*url_for/);
   assert.match(html, /data-later-minutes="30"/);
   assert.match(html, /data-view="chats"/);
+  assert.match(html, /<small>Группы<\/small>/);
+  assert.doesNotMatch(html, /Пространств/);
   assert.match(html, /data-view="inbox" aria-label="Важное"/);
   assert.doesNotMatch(html, /<small>Входящие<\/small>/);
   assert.doesNotMatch(html, /class="detail-panel"/);
@@ -154,6 +156,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.media-viewer/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /theme-gradient-reveal/);
   assert.equal(scriptResponse.status, 200);
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
   const script = await scriptResponse.text();
@@ -168,6 +171,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /reply_to_id: replySnapshot/);
   assert.match(script, /reply-message/);
   assert.match(script, /document\.hidden \? 10000 : 1000/);
+  assert.match(script, /activeChatIsVisible/);
+  assert.match(script, /visibleChat\.unread_count = 0/);
+  assert.match(script, /document\.startViewTransition/);
   assert.match(script, /RTCPeerConnection/);
   assert.match(script, /prepareDeviceKey/);
   assert.match(script, /\/draft/);

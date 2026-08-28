@@ -520,6 +520,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert page.data.count(b"icons/favicon.svg") == 3
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
+    assert b">\xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd1\x8b<" in page.data
+    assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
     assert manifest.status_code == 200
     assert b"icons/app-icon-192.png" in manifest.data
@@ -538,6 +540,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "10000" in script
     assert "visibilitychange" in script
     assert "!document.hidden && !pendingSendsByChat" in script
+    assert "activeChatIsVisible" in script
+    assert "visibleChat.unread_count = 0" in script
     assert "matchMedia('(max-width: 820px)')" in script
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script
@@ -585,6 +589,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".media-viewer" in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
+    assert "document.startViewTransition" in script
+    assert "theme-gradient-transition" in script
+    assert "theme-gradient-reveal" in css
+    assert "body *::before, body *::after" in css
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)

@@ -799,10 +799,37 @@ dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: dial
 .toast.is-visible { box-shadow: 0 15px 36px rgba(18,32,58,.28); }
 .is-locked .app-shell { transition: filter var(--motion-panel) ease, transform var(--motion-panel) var(--ease-out); transform: scale(.995); }
 
-html.theme-transitioning :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
+html.theme-transitioning:not(.theme-gradient-transition) :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
   transition: background-color var(--motion-panel) ease, border-color var(--motion-panel) ease, color var(--motion-panel) ease, box-shadow var(--motion-panel) ease;
 }
+html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, body *::before, body *::after) {
+  transition-property: color, background-color, border-color, box-shadow, fill, stroke;
+  transition-duration: var(--motion-panel);
+  transition-timing-function: var(--ease-standard);
+  transition-delay: 0s;
+}
 html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1.08); transition: transform var(--motion-panel) var(--ease-out); }
+
+@supports (view-transition-name: root) {
+  @property --theme-reveal {
+    syntax: "<percentage>";
+    inherits: false;
+    initial-value: 0%;
+  }
+
+  html.theme-gradient-transition::view-transition-old(root),
+  html.theme-gradient-transition::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  html.theme-gradient-transition::view-transition-old(root) { z-index: 1; }
+  html.theme-gradient-transition::view-transition-new(root) {
+    z-index: 2;
+    animation: theme-gradient-reveal 420ms var(--ease-enter) both;
+    -webkit-mask-image: radial-gradient(circle at var(--theme-origin-x, 50%) var(--theme-origin-y, 50%), #000 0, #000 calc(var(--theme-reveal) - 7%), rgba(0,0,0,.72) calc(var(--theme-reveal) - 2%), transparent calc(var(--theme-reveal) + 7%));
+    mask-image: radial-gradient(circle at var(--theme-origin-x, 50%) var(--theme-origin-y, 50%), #000 0, #000 calc(var(--theme-reveal) - 7%), rgba(0,0,0,.72) calc(var(--theme-reveal) - 2%), transparent calc(var(--theme-reveal) + 7%));
+  }
+}
 
 @media (max-width: 820px) {
   .chat-panel { position: fixed; transition: transform var(--motion-panel) var(--ease-out); }
@@ -832,6 +859,11 @@ html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1
   0% { transform: scale(.86); }
   65% { transform: scale(1.08); }
   100% { transform: scale(1); }
+}
+
+@keyframes theme-gradient-reveal {
+  from { --theme-reveal: 0%; }
+  to { --theme-reveal: 115%; }
 }
 
 @keyframes media-viewer-enter {

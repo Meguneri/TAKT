@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260828a">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260828a">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828ae">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828af">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -55,7 +55,7 @@
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a" alt="" width="40" height="40"></a>
         <nav class="rail-nav">
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
-          <button class="rail-button" type="button" data-view="spaces" aria-label="Пространства"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Пространства</small></button>
+          <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
         </nav>
         <div class="rail-bottom">
@@ -281,7 +281,7 @@
     <dialog class="group-dialog" data-group-dialog aria-labelledby="group-title">
       <section class="dialog-shell group-shell">
         <header class="dialog-header">
-          <div><p class="eyebrow">Пространство</p><h2 id="group-title">Участники</h2></div>
+          <div><p class="eyebrow">Группа</p><h2 id="group-title">Участники</h2></div>
           <button type="button" data-action="close-group" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
         <div class="member-list" data-member-list></div>
@@ -292,7 +292,7 @@
         <p class="form-error" hidden data-group-error></p>
         <div class="group-actions">
           <button type="button" data-action="create-invite">Скопировать приглашение</button>
-          <button type="button" class="danger-action" data-action="leave-group">Выйти из пространства</button>
+          <button type="button" class="danger-action" data-action="leave-group">Выйти из группы</button>
         </div>
       </section>
     </dialog>
@@ -403,6 +403,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828h"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260828i"></script>
 </body>
 </html>

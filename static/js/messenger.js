@@ -14,7 +14,7 @@
     ['Такт — всё важное остаётся', 'Takt — everything important stays'],
     ['Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.', 'Takt is a calm messenger where important things stay and noise does not.'],
     ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
-    ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Пространства', 'Spaces'], ['Звонки', 'Calls'],
+    ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
     ['Режим тишины', 'Quiet mode'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Важное', 'Important'],
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
     ['Разобрать', 'Review'], ['Фильтр важных сообщений', 'Important message filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
@@ -41,8 +41,8 @@
     ['Логины участников', 'Member usernames'], ['Начните вводить имя или @логин', 'Enter a name or @username'],
     ['Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.'], ['Создать чат', 'Create chat'],
     ['Изменить текст', 'Edit text'], ['Текст', 'Text'], ['Сохранить', 'Save'], ['По исходным сообщениям', 'From original messages'],
-    ['Кратко о разговоре', 'Conversation summary'], ['Пространство', 'Space'], ['Участники', 'Members'], ['@логин нового участника', '@username of new member'],
-    ['Добавить', 'Add'], ['Скопировать приглашение', 'Copy invite link'], ['Выйти из пространства', 'Leave space'],
+    ['Кратко о разговоре', 'Conversation summary'], ['Участники', 'Members'], ['@логин нового участника', '@username of new member'],
+    ['Добавить', 'Add'], ['Скопировать приглашение', 'Copy invite link'], ['Выйти из группы', 'Leave group'],
     ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
     ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
     ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
@@ -177,6 +177,7 @@
   let peopleTimer = 0;
   let textareaFrame = 0;
   let themeTimer = 0;
+  let themeTransitionToken = 0;
   let searchRequestToken = 0;
   let mediaRequestToken = 0;
   let mediaSearchTimer = 0;
@@ -272,7 +273,7 @@
   })();
 
   const staticViews = () => ({
-    spaces: { title: tr('Пространства', 'Spaces'), eyebrow: tr('Группы до 100 участников', 'Groups of up to 100 members') },
+    spaces: { title: tr('Группы', 'Groups'), eyebrow: tr('До 100 участников', 'Up to 100 members') },
     calls: { title: tr('Звонки', 'Calls'), eyebrow: tr('Аудио и видео', 'Audio and video') },
   });
 
@@ -1033,7 +1034,7 @@
     const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group');
     if (!spaces.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет пространств', 'No spaces yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
+      empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет групп', 'No groups yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
       list.append(empty); return;
     }
     spaces.forEach((space) => {
@@ -1667,6 +1668,11 @@
   const loadState = async (renderCurrent = true) => {
     const previousSignature = listStateSignature(serverState);
     const nextState = await requestJson('/api/state');
+    const activeChatIsVisible = !document.hidden && app.classList.contains('chat-open') && activeChatId;
+    if (activeChatIsVisible) {
+      const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);
+      if (visibleChat) visibleChat.unread_count = 0;
+    }
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
     syncAttentionIndicator();
@@ -2235,12 +2241,39 @@
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'quiet') {
-      const dark = document.documentElement.dataset.theme !== 'dark';
+      const root = document.documentElement;
+      const dark = root.dataset.theme !== 'dark';
+      const nextTheme = dark ? 'dark' : 'light';
+      const triggerRect = target?.getBoundingClientRect();
+      const originX = triggerRect ? triggerRect.left + triggerRect.width / 2 : window.innerWidth / 2;
+      const originY = triggerRect ? triggerRect.top + triggerRect.height / 2 : window.innerHeight / 2;
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      const transitionToken = ++themeTransitionToken;
+      const applyTheme = () => {
+        root.dataset.theme = nextTheme;
+        if (themeMeta) themeMeta.content = dark ? '#0d1525' : '#f4f6fb';
+      };
+      const finishThemeTransition = () => {
+        if (transitionToken !== themeTransitionToken) return;
+        root.classList.remove('theme-transitioning', 'theme-gradient-transition');
+        window.clearTimeout(themeTimer);
+      };
+
       window.clearTimeout(themeTimer);
-      document.documentElement.classList.add('theme-transitioning');
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      themeTimer = window.setTimeout(() => document.documentElement.classList.remove('theme-transitioning'), 260);
-      try { localStorage.setItem('takt.theme', dark ? 'dark' : 'light'); } catch {}
+      root.style.setProperty('--theme-origin-x', `${originX}px`);
+      root.style.setProperty('--theme-origin-y', `${originY}px`);
+      root.classList.add('theme-transitioning');
+      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
+        root.classList.add('theme-gradient-transition');
+        const transition = document.startViewTransition(applyTheme);
+        transition.finished.finally(finishThemeTransition);
+        themeTimer = window.setTimeout(finishThemeTransition, 700);
+      } else {
+        void document.body.offsetWidth;
+        applyTheme();
+        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
+      }
+      try { localStorage.setItem('takt.theme', nextTheme); } catch {}
       showToast(dark ? tr('Тёмная тема включена', 'Dark theme enabled') : tr('Светлая тема включена', 'Light theme enabled'));
     }
     if (action === 'profile') togglePopover(profilePopover);
@@ -2343,7 +2376,7 @@
     if (action === 'viewer-download') void downloadViewerMedia();
     if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied')))).catch((error) => showToast(error.message));
     if (action === 'leave-group') {
-      if (window.confirm(tr('Выйти из этого пространства?', 'Leave this space?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из пространства', 'You left the space')); }).catch((error) => showToast(error.message));
+      if (window.confirm(tr('Выйти из этой группы?', 'Leave this group?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из группы', 'You left the group')); }).catch((error) => showToast(error.message));
     }
   };
 
@@ -2608,13 +2641,18 @@
     schedulePoll();
   });
 
-  try { document.documentElement.dataset.theme = localStorage.getItem('takt.theme') || 'light'; } catch {}
+  try {
+    const savedTheme = localStorage.getItem('takt.theme') || 'light';
+    document.documentElement.dataset.theme = savedTheme;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.content = savedTheme === 'dark' ? '#0d1525' : '#f4f6fb';
+  } catch {}
   syncComposerState();
   setAuthMode('login');
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
-      try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await openChat(data.chat.id); showToast(tr('Вы присоединились к пространству', 'You joined the space')); }
+      try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await openChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
       catch (error) { showToast(error.message); }
     }
   }).catch(() => showAuth());
