@@ -1692,7 +1692,8 @@
     const avatars = app.querySelectorAll('.user-avatar');
     profileName.textContent = serverState.current_user.display_name;
     profileHandle.textContent = `@${serverState.current_user.username}`;
-    avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = serverState.current_user.avatar; });
+    const profileAvatar = String(serverState.current_user.avatar || serverState.current_user.display_name || '?').trim().slice(0, 2).toUpperCase() || '?';
+    avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = profileAvatar; });
     const sessionCount = profilePopover.querySelector('[data-action="sessions"] b');
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
     if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
@@ -2244,9 +2245,6 @@
       const root = document.documentElement;
       const dark = root.dataset.theme !== 'dark';
       const nextTheme = dark ? 'dark' : 'light';
-      const triggerRect = target?.getBoundingClientRect();
-      const originX = triggerRect ? triggerRect.left + triggerRect.width / 2 : window.innerWidth / 2;
-      const originY = triggerRect ? triggerRect.top + triggerRect.height / 2 : window.innerHeight / 2;
       const themeMeta = document.querySelector('meta[name="theme-color"]');
       const transitionToken = ++themeTransitionToken;
       const applyTheme = () => {
@@ -2260,8 +2258,6 @@
       };
 
       window.clearTimeout(themeTimer);
-      root.style.setProperty('--theme-origin-x', `${originX}px`);
-      root.style.setProperty('--theme-origin-y', `${originY}px`);
       root.classList.add('theme-transitioning');
       if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
         root.classList.add('theme-gradient-transition');

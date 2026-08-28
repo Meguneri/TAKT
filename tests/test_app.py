@@ -592,7 +592,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "document.startViewTransition" in script
     assert "theme-gradient-transition" in script
     assert "theme-gradient-reveal" in css
+    assert "linear-gradient(45deg" in css
+    assert "animation: theme-gradient-reveal 460ms" in css
     assert "body *::before, body *::after" in css
+    assert "display: grid; place-items: center; flex: 0 0 auto" in css
+    assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
+    assert "rotate(12deg) scale(1.08)" not in css
+    assert "const profileAvatar" in script
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)

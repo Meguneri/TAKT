@@ -63,7 +63,7 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 17px; }
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
 .quiet-mode { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 12px; color: #cbd7f0; background: rgba(255,255,255,.07); }
-.user-avatar { position: relative; width: 43px; height: 43px; border-radius: 50%; color: #243552; background: #dfe7fb; font-weight: 800; font-size: 12px; }
+.user-avatar { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 43px; height: 43px; padding: 0; border-radius: 50%; color: #243552; background: #dfe7fb; font-weight: 800; font-size: 12px; line-height: 1; }
 .online-dot { position: absolute; right: 0; bottom: 1px; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #40bd83; }
 
 .list-panel, .chat-panel { min-width: 0; min-height: 0; background: rgba(255,255,255,.79); }
@@ -428,6 +428,8 @@ html[data-theme="dark"] .context-card { border-color: #2f3e57; background: rgba(
 html[data-theme="dark"] .dialog-shell, html[data-theme="dark"] .auth-shell { border-color: #3a4962; }
 html[data-theme="dark"] .later-options button > span { background: #182338; }
 html[data-theme="dark"] .online-dot { border-color: #111a2a; }
+html[data-theme="dark"] .user-avatar { color: #c9d6ff; background: #263a5c; }
+html[data-theme="dark"] .profile-popover header .user-avatar { color: #a5e7e1; background: #244743; }
 html[data-theme="dark"] .filter-chip.is-active { color: #b8c8ff; border-color: #3b5073; background: #22345e; }
 html[data-theme="dark"] .quick-actions .primary-mini { color: #b8c8ff; background: #263a5c; }
 html[data-theme="dark"] .card-main > p, html[data-theme="dark"] .context-line,
@@ -808,8 +810,6 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   transition-timing-function: var(--ease-standard);
   transition-delay: 0s;
 }
-html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1.08); transition: transform var(--motion-panel) var(--ease-out); }
-
 @supports (view-transition-name: root) {
   @property --theme-reveal {
     syntax: "<percentage>";
@@ -825,9 +825,9 @@ html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1
   html.theme-gradient-transition::view-transition-old(root) { z-index: 1; }
   html.theme-gradient-transition::view-transition-new(root) {
     z-index: 2;
-    animation: theme-gradient-reveal 420ms var(--ease-enter) both;
-    -webkit-mask-image: radial-gradient(circle at var(--theme-origin-x, 50%) var(--theme-origin-y, 50%), #000 0, #000 calc(var(--theme-reveal) - 7%), rgba(0,0,0,.72) calc(var(--theme-reveal) - 2%), transparent calc(var(--theme-reveal) + 7%));
-    mask-image: radial-gradient(circle at var(--theme-origin-x, 50%) var(--theme-origin-y, 50%), #000 0, #000 calc(var(--theme-reveal) - 7%), rgba(0,0,0,.72) calc(var(--theme-reveal) - 2%), transparent calc(var(--theme-reveal) + 7%));
+    animation: theme-gradient-reveal 460ms var(--ease-enter) both;
+    -webkit-mask-image: linear-gradient(45deg, #000 0, #000 calc(var(--theme-reveal) - 6%), rgba(0,0,0,.72) calc(var(--theme-reveal) - 1.5%), transparent calc(var(--theme-reveal) + 6%));
+    mask-image: linear-gradient(45deg, #000 0, #000 calc(var(--theme-reveal) - 6%), rgba(0,0,0,.72) calc(var(--theme-reveal) - 1.5%), transparent calc(var(--theme-reveal) + 6%));
   }
 }
 
@@ -863,7 +863,7 @@ html.theme-transitioning .quiet-mode .ui-icon { transform: rotate(12deg) scale(1
 
 @keyframes theme-gradient-reveal {
   from { --theme-reveal: 0%; }
-  to { --theme-reveal: 115%; }
+  to { --theme-reveal: 108%; }
 }
 
 @keyframes media-viewer-enter {
