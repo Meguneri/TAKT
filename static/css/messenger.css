@@ -37,7 +37,7 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .brand-mark { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 30px; border-radius: 15px; text-decoration: none; transition: transform .18s ease, filter .18s ease; }
 .brand-mark:hover { transform: translateY(-1px); filter: brightness(1.08); }
 .brand-mark:focus-visible { outline: 3px solid rgba(103,183,255,.65); outline-offset: 3px; }
-.brand-mark img { display: block; width: 40px; height: 40px; }
+.brand-mark img { display: block; width: 24px; height: 24px; }
 .rail-nav { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .rail-button { position: relative; display: grid; grid-template-rows: 30px auto; align-content: center; justify-items: center; gap: 4px; width: 100%; min-height: 70px; padding: 8px 3px; border: 0; border-radius: 16px; color: #9daccc; background: transparent; cursor: pointer; }
 .rail-icon { display: grid; place-items: center; width: 30px; height: 30px; }
@@ -484,7 +484,7 @@ body { font-size: 16px; }
 .profile-popover > button .language-code { display: inline-grid; place-items: center; color: var(--blue-dark); font-size: 9px; font-weight: 800; letter-spacing: .04em; }
 .profile-popover > button [data-language-label] { width: auto; color: inherit; font-size: inherit; }
 .auth-brand { width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 20px; }
-.auth-brand img { display: block; width: 50px; height: 50px; }
+.auth-brand img { display: block; width: 32px; height: 32px; }
 .auth-shell h2 { margin: 5px 0 8px; font-size: clamp(27px, 5vw, 34px); letter-spacing: -.045em; }
 .auth-lead { max-width: 330px; margin: 0 auto; color: var(--muted); font-size: 14px; line-height: 1.55; }
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 22px 0 6px; padding: 5px; border-radius: 14px; background: var(--soft); }
