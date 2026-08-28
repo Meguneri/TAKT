@@ -845,27 +845,101 @@ dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: dial
 .toast.is-visible { box-shadow: 0 15px 36px rgba(18,32,58,.28); }
 .is-locked .app-shell { transition: filter var(--motion-panel) ease, transform var(--motion-panel) var(--ease-out); transform: scale(.995); }
 
-html.theme-transitioning :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
+html.theme-transitioning:not(.theme-gradient-transition) :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
   transition: background-color var(--motion-panel) ease, border-color var(--motion-panel) ease, color var(--motion-panel) ease, box-shadow var(--motion-panel) ease;
 }
-html.theme-transitioning :where(body, body *, body *::before, body *::after) {
-  transition-property: color, background-color, border-color, box-shadow, fill, stroke, transform;
+html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, body *::before, body *::after) {
+  transition-property: color, background-color, border-color, box-shadow, fill, stroke;
   transition-duration: var(--motion-panel);
   transition-timing-function: var(--ease-standard);
   transition-delay: 0s;
 }
-html.theme-gradient-transition body::after {
-  content: "";
-  position: fixed;
-  z-index: 2147483646;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(135deg, transparent 42%, rgba(116,147,241,.08) 46%, rgba(151,177,255,.23) 50%, rgba(255,255,255,.16) 53%, transparent 58%);
-  background-size: 300% 300%;
-  will-change: background-position, opacity;
-  animation: theme-diagonal-wave 500ms var(--ease-enter) both;
+@supports (view-transition-name: root) {
+  html.theme-gradient-transition .brand-icon img { view-transition-name: takt-brand-icon; }
+  html.theme-gradient-transition .rail-button[data-view="chats"] .rail-icon { view-transition-name: takt-chats-icon; }
+  html.theme-gradient-transition .rail-button[data-view="spaces"] .rail-icon { view-transition-name: takt-groups-icon; }
+  html.theme-gradient-transition .rail-button[data-view="calls"] .rail-icon { view-transition-name: takt-calls-icon; }
+  html.theme-gradient-transition .quiet-mode .ui-icon { view-transition-name: takt-theme-icon; }
+  html.theme-gradient-transition .important-shortcut .ui-icon { view-transition-name: takt-inbox-icon; }
+  html.theme-gradient-transition [data-action="new-chat"] .ui-icon { view-transition-name: takt-new-chat-icon; }
+  html.theme-gradient-transition [data-action="search"] .ui-icon { view-transition-name: takt-search-icon; }
+  html.theme-gradient-transition .chat-actions [data-action="call"] .ui-icon { view-transition-name: takt-call-icon; }
+  html.theme-gradient-transition .chat-actions [data-action="chat-menu"] .ui-icon { view-transition-name: takt-chat-menu-icon; }
+  html.theme-gradient-transition .attach-button .ui-icon { view-transition-name: takt-attach-icon; }
+  html.theme-gradient-transition .emoji-button .ui-icon { view-transition-name: takt-emoji-icon; }
+  html.theme-gradient-transition .send-button .ui-icon { view-transition-name: takt-send-icon; }
+
+  html.theme-gradient-transition::view-transition-group(root) { animation: none; }
+  html.theme-gradient-transition::view-transition-image-pair(root) { isolation: isolate; }
+  html.theme-gradient-transition::view-transition-old(root),
+  html.theme-gradient-transition::view-transition-new(root) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: left top;
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  html.theme-gradient-transition::view-transition-old(root) { z-index: 1; }
+  html.theme-gradient-transition::view-transition-new(root) {
+    z-index: 2;
+    animation: theme-diagonal-reveal 500ms var(--ease-enter) both;
+    -webkit-mask-image: linear-gradient(135deg, #000 0 43%, rgba(0,0,0,.72) 48%, transparent 56% 100%);
+    mask-image: linear-gradient(135deg, #000 0 43%, rgba(0,0,0,.72) 48%, transparent 56% 100%);
+    -webkit-mask-size: 300% 300%;
+    mask-size: 300% 300%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+  }
+
+  html.theme-gradient-transition::view-transition-group(takt-brand-icon),
+  html.theme-gradient-transition::view-transition-group(takt-chats-icon),
+  html.theme-gradient-transition::view-transition-group(takt-groups-icon),
+  html.theme-gradient-transition::view-transition-group(takt-calls-icon),
+  html.theme-gradient-transition::view-transition-group(takt-theme-icon),
+  html.theme-gradient-transition::view-transition-group(takt-inbox-icon),
+  html.theme-gradient-transition::view-transition-group(takt-new-chat-icon),
+  html.theme-gradient-transition::view-transition-group(takt-search-icon),
+  html.theme-gradient-transition::view-transition-group(takt-call-icon),
+  html.theme-gradient-transition::view-transition-group(takt-chat-menu-icon),
+  html.theme-gradient-transition::view-transition-group(takt-attach-icon),
+  html.theme-gradient-transition::view-transition-group(takt-emoji-icon),
+  html.theme-gradient-transition::view-transition-group(takt-send-icon) {
+    animation: none;
+  }
+  html.theme-gradient-transition::view-transition-old(takt-brand-icon),
+  html.theme-gradient-transition::view-transition-old(takt-chats-icon),
+  html.theme-gradient-transition::view-transition-old(takt-groups-icon),
+  html.theme-gradient-transition::view-transition-old(takt-calls-icon),
+  html.theme-gradient-transition::view-transition-old(takt-theme-icon),
+  html.theme-gradient-transition::view-transition-old(takt-inbox-icon),
+  html.theme-gradient-transition::view-transition-old(takt-new-chat-icon),
+  html.theme-gradient-transition::view-transition-old(takt-search-icon),
+  html.theme-gradient-transition::view-transition-old(takt-call-icon),
+  html.theme-gradient-transition::view-transition-old(takt-chat-menu-icon),
+  html.theme-gradient-transition::view-transition-old(takt-attach-icon),
+  html.theme-gradient-transition::view-transition-old(takt-emoji-icon),
+  html.theme-gradient-transition::view-transition-old(takt-send-icon) {
+    animation: theme-control-fade-out 500ms linear both;
+    mix-blend-mode: normal;
+  }
+  html.theme-gradient-transition::view-transition-new(takt-brand-icon),
+  html.theme-gradient-transition::view-transition-new(takt-chats-icon),
+  html.theme-gradient-transition::view-transition-new(takt-groups-icon),
+  html.theme-gradient-transition::view-transition-new(takt-calls-icon),
+  html.theme-gradient-transition::view-transition-new(takt-theme-icon),
+  html.theme-gradient-transition::view-transition-new(takt-inbox-icon),
+  html.theme-gradient-transition::view-transition-new(takt-new-chat-icon),
+  html.theme-gradient-transition::view-transition-new(takt-search-icon),
+  html.theme-gradient-transition::view-transition-new(takt-call-icon),
+  html.theme-gradient-transition::view-transition-new(takt-chat-menu-icon),
+  html.theme-gradient-transition::view-transition-new(takt-attach-icon),
+  html.theme-gradient-transition::view-transition-new(takt-emoji-icon),
+  html.theme-gradient-transition::view-transition-new(takt-send-icon) {
+    animation: theme-control-fade-in 500ms linear both;
+    mix-blend-mode: normal;
+  }
 }
-html[data-theme="dark"].theme-gradient-transition body::after { background-image: linear-gradient(135deg, transparent 42%, rgba(81,111,198,.08) 46%, rgba(103,139,242,.2) 50%, rgba(183,204,255,.1) 53%, transparent 58%); }
 
 @media (max-width: 820px) {
   .chat-panel { position: fixed; transition: transform var(--motion-panel) var(--ease-out); }
@@ -902,12 +976,13 @@ html[data-theme="dark"].theme-gradient-transition body::after { background-image
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes theme-diagonal-wave {
-  0% { opacity: 0; background-position: 100% 100%; }
-  12% { opacity: 1; }
-  88% { opacity: 1; }
-  100% { opacity: 0; background-position: 0 0; }
+@keyframes theme-diagonal-reveal {
+  from { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; }
+  to { -webkit-mask-position: 0 0; mask-position: 0 0; }
 }
+
+@keyframes theme-control-fade-out { to { opacity: 0; } }
+@keyframes theme-control-fade-in { from { opacity: 0; } }
 
 @keyframes reply-focus {
   0%, 100% { box-shadow: 0 4px 12px rgba(49,66,100,.035); }
