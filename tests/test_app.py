@@ -640,9 +640,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "body *::before, body *::after" in css
     assert "display: grid; place-items: center; flex: 0 0 auto" in css
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
-    assert "background: linear-gradient(180deg, #f3f6fd 0%, #e7edf8 100%)" in css
+    assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
+    assert 'class="brand-name">Такт</span>' in page.get_data(as_text=True)
+    assert ".rail-nav, html[data-theme=\"dark\"] .rail-bottom" in css
     assert "rotate(12deg) scale(1.08)" not in css
     assert "const profileAvatar" in script
     assert "Тёмная тема включена" not in script

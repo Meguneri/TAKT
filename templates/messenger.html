@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260828a">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260828a">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260828aj">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829a">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -52,7 +52,10 @@
   <div class="messenger-app" id="messenger-app">
     <div class="app-shell">
       <aside class="nav-rail" aria-label="Основная навигация">
-        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a" alt="" width="40" height="40"></a>
+        <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">
+          <span class="brand-icon"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260828a" alt="" width="40" height="40"></span>
+          <span class="brand-name">Такт</span>
+        </a>
         <nav class="rail-nav">
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
