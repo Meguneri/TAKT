@@ -555,14 +555,55 @@
 
   const sendGiphyMedia = async (item) => {
     if (!item || !activeChatId) return;
+    const chatId = Number(activeChatId);
+    const chatKind = serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct';
+    const pendingId = `pending-media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const pendingMessage = {
+      id: pendingId,
+      body: item.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF',
+      kind: 'text',
+      mine: true,
+      attachment: null,
+      media: { provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url },
+      created_at: new Date().toISOString(),
+      read_at: null,
+      pending: true,
+    };
     hidePopover(mediaPicker);
-    showToast(item.kind === 'sticker' ? tr('Отправляем стикер…', 'Sending sticker…') : tr('Отправляем GIF…', 'Sending GIF…'));
+    messageArea.querySelector('.empty-conversation')?.remove();
+    const pendingRow = messageRow(pendingMessage, chatKind);
+    messageArea.append(pendingRow);
+    animateMessage(pendingRow);
+    messageArea.scrollTop = messageArea.scrollHeight;
+    pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
     try {
-      await requestJson(`/api/chats/${activeChatId}/media`, { method: 'POST', body: JSON.stringify({ provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url }) });
+      const payload = await requestJson(`/api/chats/${chatId}/media`, { method: 'POST', body: JSON.stringify({ provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url }) });
+      if (activeChatId === chatId) {
+        const settledRow = messageRow(payload.message, chatKind);
+        messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(settledRow);
+        playMotion(settledRow, [
+          { opacity: .72, transform: 'scale(.99)' },
+          { opacity: 1, transform: 'scale(1)' },
+        ], { duration: 130 });
+        if (payload.reply) {
+          const replyRow = messageRow(payload.reply, chatKind);
+          messageArea.append(replyRow);
+          animateMessage(replyRow, true);
+        }
+        lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
+        messageArea.scrollTop = messageArea.scrollHeight;
+      }
       if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
-      await Promise.all([openChat(activeChatId), loadState(false)]);
-      showToast(item.kind === 'sticker' ? tr('Стикер отправлен', 'Sticker sent') : tr('GIF отправлена', 'GIF sent'));
-    } catch (error) { showToast(error.message); }
+      void loadState(true).catch(() => {});
+    } catch (error) {
+      if (activeChatId === chatId) messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.remove();
+      showToast(`${error.message}. ${item.kind === 'sticker' ? tr('Стикер не отправлен', 'Sticker was not sent') : tr('GIF не отправлена', 'GIF was not sent')}`);
+    } finally {
+      const remaining = Math.max(0, (pendingSendsByChat.get(chatId) || 1) - 1);
+      if (remaining) pendingSendsByChat.set(chatId, remaining);
+      else pendingSendsByChat.delete(chatId);
+      if (activeChatId === chatId) messageInput.focus();
+    }
   };
 
   const formatReminder = (value) => {

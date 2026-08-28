@@ -67,6 +67,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /api\.giphy\.com\/v1/);
   assert.match(script, /takt\.emoji\.recent/);
   assert.match(script, /sendGiphyMedia/);
+  assert.match(script, /pending-media-/);
+  assert.doesNotMatch(script, /Отправляем GIF/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();

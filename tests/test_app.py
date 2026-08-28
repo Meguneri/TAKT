@@ -448,6 +448,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "data-media-picker" in page.get_data(as_text=True)
     assert "api.giphy.com/v1" in script
     assert "takt.emoji.recent" in script
+    assert "pending-media-" in script
+    assert "Отправляем GIF" not in script
     assert "Powered by" in page.get_data(as_text=True)
     assert ".giphy-grid" in css
     assert ".message-media" in css
