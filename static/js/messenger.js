@@ -2493,17 +2493,13 @@
       };
 
       window.clearTimeout(themeTimer);
+      root.classList.remove('theme-gradient-transition');
+      void document.body.offsetWidth;
       root.classList.add('theme-transitioning');
-      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
-        root.classList.add('theme-gradient-transition');
-        const transition = document.startViewTransition(applyTheme);
-        transition.finished.finally(finishThemeTransition);
-        themeTimer = window.setTimeout(finishThemeTransition, 700);
-      } else {
-        void document.body.offsetWidth;
-        applyTheme();
-        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
-      }
+      if (!motionPreference.matches) root.classList.add('theme-gradient-transition');
+      void document.body.offsetWidth;
+      applyTheme();
+      themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 540);
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
     }
     if (action === 'profile') togglePopover(profilePopover);
