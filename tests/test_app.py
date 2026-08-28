@@ -118,6 +118,47 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     assert delivered["read_at"] is not None
 
 
+def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
+    app = make_test_app(tmp_path)
+    alexey = app.test_client()
+    alexey_token = demo_login(alexey)
+    anton = app.test_client()
+    anton_token = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()["csrf_token"]
+    chat_id = 1
+
+    anton_cursor = anton.get("/api/state").get_json()["event_cursor"]
+    alexey_cursor = alexey.get("/api/state").get_json()["event_cursor"]
+    sent = alexey.post(
+        f"/api/chats/{chat_id}/messages",
+        headers=auth_headers(alexey_token),
+        json={"body": "Событие приходит без секундного опроса", "client_id": "realtime-message-1"},
+    )
+    message_id = sent.get_json()["message"]["id"]
+    incoming = anton.get(f"/api/events?after={anton_cursor}&wait=0").get_json()
+    message_event = next(event for event in incoming["events"] if event["kind"] == "message")
+    assert message_event["chat_id"] == chat_id
+    assert message_event["payload"]["message_id"] == message_id
+
+    typing = anton.post(
+        f"/api/chats/{chat_id}/typing", headers=auth_headers(anton_token), json={"typing": True},
+    )
+    assert typing.status_code == 200
+    alexey_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()
+    assert any(event["kind"] == "typing" and event["payload"]["typing"] for event in alexey_events["events"])
+    alexey_cursor = alexey_events["cursor"]
+
+    anton.get(f"/api/chats/{chat_id}/messages")
+    read_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()["events"]
+    assert any(
+        event["kind"] == "read" and event["payload"]["last_read_message_id"] >= message_id
+        for event in read_events
+    )
+
+    presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={})
+    assert presence.status_code == 200
+    assert presence.get_json()["online"] is True
+
+
 def test_messages_persist_and_csrf_is_required(tmp_path):
     database = "persistent.sqlite3"
     first_app = make_test_app(tmp_path, database)
@@ -652,6 +693,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS media_favorites" in favorites_migration
     assert "PRIMARY KEY (user_id, provider, provider_id)" in favorites_migration
     assert "idx_media_favorites_user_created" in favorites_migration
+    realtime_migration = (ROOT / "drizzle" / "0007_realtime_presence_push.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS realtime_events" in realtime_migration
+    assert "CREATE TABLE IF NOT EXISTS chat_typing_state" in realtime_migration
+    assert "CREATE TABLE IF NOT EXISTS push_subscriptions" in realtime_migration
+    assert "idx_realtime_events_user_cursor" in realtime_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

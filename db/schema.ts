@@ -112,6 +112,30 @@ export const schemaStatements = [
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, provider, provider_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS realtime_events (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'chat', 'read', 'typing', 'presence', 'call')),
+    payload TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS chat_typing_state (
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (chat_id, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS inbox_items (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -140,6 +164,10 @@ export const schemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id)`,
   `CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_realtime_events_user_cursor ON realtime_events(user_id, id)`,
+  `CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at)`,
   `CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'`,
   `CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name)`,

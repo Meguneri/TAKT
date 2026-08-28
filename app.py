@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from functools import wraps
@@ -101,6 +102,30 @@ CREATE TABLE IF NOT EXISTS chat_read_state (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
 );
+CREATE TABLE IF NOT EXISTS realtime_events (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'chat', 'read', 'typing', 'presence', 'call')),
+    payload TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_typing_state (
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (chat_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS message_reactions (
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -167,6 +192,10 @@ CREATE INDEX IF NOT EXISTS idx_reactions_message ON message_reactions(message_id
 CREATE INDEX IF NOT EXISTS idx_drafts_user_updated ON drafts(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_invites_chat ON chat_invites(chat_id, expires_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_user_seen ON app_sessions(user_id, last_seen);
+CREATE INDEX IF NOT EXISTS idx_realtime_events_user_cursor ON realtime_events(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at);
 CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC);
@@ -634,12 +663,23 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
         result["last_message"] = "Стикер" if preview_media["kind"] == "sticker" else "GIF"
     if result["kind"] == "direct":
         other = connection.execute(
-            "SELECT u.display_name, u.avatar, u.platform_user_id FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
+            "SELECT u.id, u.display_name, u.avatar, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
             (result["id"], user_id),
         ).fetchone()
         if other:
             result["title"], result["avatar"] = other["display_name"], other["avatar"]
             result["test_companion"] = other["platform_user_id"] == TEST_COMPANION_PLATFORM_ID
+            result["peer_user_id"] = int(other["id"])
+            result["last_seen"] = other["last_seen"]
+            seen_at = datetime.fromisoformat(str(other["last_seen"]).replace("Z", "+00:00")) if other["last_seen"] else None
+            result["online"] = result["test_companion"] or bool(seen_at and seen_at >= datetime.now(UTC) - timedelta(seconds=45))
+    else:
+        threshold = (datetime.now(UTC) - timedelta(seconds=45)).isoformat(timespec="seconds")
+        online = connection.execute(
+            "SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND u.last_seen > ?",
+            (result["id"], threshold),
+        ).fetchone()
+        result["online_count"] = int(online["total"] if online else 0)
     return result
 
 
@@ -657,6 +697,38 @@ def message_select(where: str) -> str:
         LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
         WHERE {where}
     """
+
+
+def emit_chat_event(
+    connection: sqlite3.Connection, chat_id: int, kind: str, payload: dict[str, Any], excluded_user_id: int | None = None
+) -> None:
+    members = connection.execute("SELECT user_id FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchall()
+    created_at = utc_now()
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))[:12000]
+    connection.executemany(
+        "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+        [
+            (int(member["user_id"]), chat_id, kind, serialized, created_at)
+            for member in members if excluded_user_id is None or int(member["user_id"]) != excluded_user_id
+        ],
+    )
+
+
+def emit_presence_event(connection: sqlite3.Connection, user_id: int, online: bool = True) -> None:
+    user = connection.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+    memberships = connection.execute(
+        """
+        SELECT other.user_id, other.chat_id FROM chat_members mine
+        JOIN chat_members other ON other.chat_id = mine.chat_id AND other.user_id != mine.user_id
+        WHERE mine.user_id = ?
+        """, (user_id,),
+    ).fetchall()
+    now = utc_now()
+    payload = json.dumps({"user_id": user_id, "name": user["display_name"] if user else "", "online": online, "last_seen": now}, ensure_ascii=False)
+    connection.executemany(
+        "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'presence', ?, ?)",
+        [(int(item["user_id"]), int(item["chat_id"]), payload, now) for item in memberships],
+    )
 
 
 def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id: int, sender_id: int, created_at: str) -> None:
@@ -681,6 +753,14 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         """,
         (chat_id, message_id, created_at, message_id, chat_id, sender_id),
     )
+    sender = connection.execute("SELECT display_name FROM users WHERE id = ?", (sender_id,)).fetchone()
+    message = connection.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()
+    media = provider_media_from_body(str(message["body"] if message else ""))
+    body = "Стикер" if media and media["kind"] == "sticker" else "GIF" if media else str(message["body"] if message else "")[:240]
+    emit_chat_event(connection, chat_id, "message", {
+        "message_id": message_id, "sender_id": sender_id,
+        "sender": sender["display_name"] if sender else "", "body": body,
+    }, sender_id)
 
 
 def ensure_test_companion(connection: sqlite3.Connection, user_id: int) -> int:
@@ -824,6 +904,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
+    @app.get("/service-worker.js")
+    def service_worker() -> Response:
+        response = make_response(current_app.send_static_file("js/service-worker.js"))
+        response.headers["Content-Type"] = "application/javascript; charset=utf-8"
+        response.headers["Cache-Control"] = "no-cache"
+        response.headers["Service-Worker-Allowed"] = "/"
+        return response
+
     @app.get("/api/session")
     def api_session() -> Response:
         user_id = current_user_id()
@@ -847,6 +935,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_media_config() -> Response:
         api_key = str(current_app.config.get("GIPHY_API_KEY", "")).strip()
         return jsonify({"provider": "giphy", "enabled": bool(api_key), "api_key": api_key, "rating": "g", "limit": 18})
+
+    @app.get("/api/push/config")
+    @login_required
+    def api_push_config() -> Response:
+        return jsonify({"enabled": False, "public_key": "", "reason": "Background push is provided by the published Sites worker"})
 
     @app.get("/api/media/favorites")
     @login_required
@@ -989,6 +1082,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
+        cursor_row = connection.execute("SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?", (user_id,)).fetchone()
         ensure_test_companion(connection, user_id)
         reactivate_due_inbox(connection, user_id)
         connection.commit()
@@ -1073,7 +1167,46 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "calls": serialized_calls,
             "incoming_call": incoming_call,
             "session_count": session_count,
+            "event_cursor": int(cursor_row["cursor"] if cursor_row else 0),
         })
+
+    @app.get("/api/events")
+    @login_required
+    def api_events() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        after = max(0, request.args.get("after", default=0, type=int) or 0)
+        wait_ms = min(25000, max(0, request.args.get("wait", default=20000, type=int) or 0))
+        deadline = time.monotonic() + wait_ms / 1000
+        rows: list[sqlite3.Row] = []
+        while True:
+            rows = connection.execute(
+                "SELECT id, chat_id, kind, payload, created_at FROM realtime_events WHERE user_id = ? AND id > ? ORDER BY id LIMIT 100",
+                (user_id, after),
+            ).fetchall()
+            if rows or time.monotonic() >= deadline:
+                break
+            time.sleep(0.25)
+        events = [dict(row) | {"payload": json.loads(row["payload"] or "{}")} for row in rows]
+        return jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
+
+    @app.post("/api/presence")
+    @login_required
+    @csrf_required
+    def api_presence() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        previous = connection.execute("SELECT last_seen FROM users WHERE id = ?", (user_id,)).fetchone()
+        now = utc_now()
+        connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, user_id))
+        previous_at = None
+        if previous and previous["last_seen"]:
+            try:
+                previous_at = datetime.fromisoformat(str(previous["last_seen"]).replace("Z", "+00:00"))
+            except ValueError:
+                previous_at = None
+        if not previous_at or previous_at < datetime.now(UTC) - timedelta(seconds=35):
+            emit_presence_event(connection, user_id)
+        connection.commit()
+        return jsonify({"ok": True, "online": True, "last_seen": now})
 
     @app.get("/api/users")
     @login_required
@@ -1144,6 +1277,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
         read_at = utc_now()
+        previous_read = connection.execute(
+            "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
+        ).fetchone()
+        latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
         connection.execute(
             "UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
             (read_at, chat_id, user_id),
@@ -1158,10 +1295,41 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, chat_id, read_at, chat_id),
         )
+        if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
+            emit_chat_event(connection, chat_id, "read", {
+                "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
+            }, user_id)
         connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
         return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows]})
+
+    @app.post("/api/chats/<int:chat_id>/typing")
+    @login_required
+    @csrf_required
+    def api_typing(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        typing = bool((request.get_json(silent=True) or {}).get("typing"))
+        now = datetime.now(UTC)
+        expires_at = (now + timedelta(seconds=6.5)).isoformat(timespec="milliseconds")
+        if typing:
+            connection.execute(
+                """
+                INSERT INTO chat_typing_state (chat_id, user_id, expires_at) VALUES (?, ?, ?)
+                ON CONFLICT(chat_id, user_id) DO UPDATE SET expires_at = excluded.expires_at
+                """, (chat_id, user_id, expires_at),
+            )
+        else:
+            connection.execute("DELETE FROM chat_typing_state WHERE chat_id = ? AND user_id = ?", (chat_id, user_id))
+        user = connection.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+        emit_chat_event(connection, chat_id, "typing", {
+            "user_id": user_id, "name": user["display_name"] if user else "", "typing": typing,
+            "expires_at": expires_at if typing else now.isoformat(timespec="milliseconds"),
+        }, user_id)
+        connection.commit()
+        return jsonify({"ok": True, "typing": typing, "expires_at": expires_at if typing else None})
 
     @app.post("/api/chats/<int:chat_id>/messages")
     @login_required
@@ -1351,6 +1519,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not 1 <= len(body) <= 4000:
             return jsonify({"error": "Текст должен содержать от 1 до 4000 символов"}), 400
         connection.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, utc_now(), message_id))
+        emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-edited", "message_id": message_id}, user_id)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)})
@@ -1367,6 +1536,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.execute("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?", (utc_now(), message_id))
             connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
             connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?", (message_id,))
+            emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-deleted", "message_id": message_id}, user_id)
             connection.commit()
         return jsonify({"ok": True, "id": message_id})
 
@@ -1389,6 +1559,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.execute("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user_id, emoji))
         else:
             connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, utc_now()))
+        emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id}, user_id)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)})
@@ -1643,6 +1814,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         call_id, now = str(uuid.uuid4()), utc_now()
         connection.execute("UPDATE calls SET status = 'ended', ended_at = ? WHERE chat_id = ? AND status IN ('ringing', 'active')", (now, chat_id))
         connection.execute("INSERT INTO calls (id, chat_id, initiator_id, mode, status, created_at) VALUES (?, ?, ?, ?, 'ringing', ?)", (call_id, chat_id, user_id, mode, now))
+        emit_chat_event(connection, chat_id, "call", {"call_id": call_id, "status": "ringing", "mode": mode, "initiator_id": user_id}, user_id)
         connection.commit()
         return jsonify({"call": {"id": call_id, "chat_id": chat_id, "initiator_id": user_id, "mode": mode, "status": "ringing", "created_at": now}}), 201
 
@@ -1667,12 +1839,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_update_call(call_id: str) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        if not call_for_user(connection, call_id, user_id):
+        call = call_for_user(connection, call_id, user_id)
+        if not call:
             return jsonify({"error": "Звонок не найден"}), 404
         status = str((request.get_json(silent=True) or {}).get("status", ""))
         if status not in {"active", "declined", "ended"}:
             return jsonify({"error": "Неизвестный статус звонка"}), 400
         connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ?", (status, utc_now() if status in {"declined", "ended"} else None, call_id))
+        emit_chat_event(connection, int(call["chat_id"]), "call", {"call_id": call_id, "status": status}, user_id)
         connection.commit()
         return jsonify({"ok": True, "status": status})
 
@@ -1680,7 +1854,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_call_signals(call_id: str) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        if not call_for_user(connection, call_id, user_id):
+        call = call_for_user(connection, call_id, user_id)
+        if not call:
             return jsonify({"error": "Звонок не найден"}), 404
         if request.method == "GET":
             after = max(0, request.args.get("after", default=0, type=int) or 0)
@@ -1694,6 +1869,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if len(serialized) > 24000:
             return jsonify({"error": "Сигнал слишком большой"}), 413
         cursor = connection.execute("INSERT INTO call_signals (call_id, sender_id, payload, created_at) VALUES (?, ?, ?, ?)", (call_id, user_id, serialized, utc_now()))
+        emit_chat_event(connection, int(call["chat_id"]), "call", {"call_id": call_id, "signal_id": int(cursor.lastrowid)}, user_id)
         connection.commit()
         return jsonify({"id": int(cursor.lastrowid)}), 201
 

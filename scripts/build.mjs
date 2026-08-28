@@ -8,6 +8,7 @@ const templatePath = resolve(root, 'templates', 'messenger.html');
 const workerPath = resolve(root, 'worker', 'index.mjs');
 const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
 const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
+const serviceWorkerPath = resolve(root, 'static', 'js', 'service-worker.js');
 const faviconPath = resolve(root, 'static', 'icons', 'favicon.svg');
 const manifestPath = resolve(root, 'static', 'manifest.webmanifest');
 const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
@@ -28,9 +29,10 @@ html = html
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1');
 
-const [stylesheet, clientScript, favicon, manifest, appIcon180, appIcon192, appIcon512] = await Promise.all([
+const [stylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
   readFile(clientScriptPath, 'utf8'),
+  readFile(serviceWorkerPath, 'utf8'),
   readFile(faviconPath, 'utf8'),
   readFile(manifestPath, 'utf8'),
   readFile(appIcon180Path),
@@ -40,6 +42,7 @@ const [stylesheet, clientScript, favicon, manifest, appIcon180, appIcon192, appI
 
 await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
+await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
 await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
 await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
 await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
@@ -60,6 +63,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
+  .replace('__SERVICE_WORKER_JSON__', JSON.stringify(serviceWorker))
   .replace('__FAVICON_JSON__', JSON.stringify(favicon))
   .replace('__MANIFEST_JSON__', JSON.stringify(manifest))
   .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))

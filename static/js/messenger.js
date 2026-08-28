@@ -195,6 +195,19 @@
   let chatRequestToken = 0;
   let pollBusy = false;
   let pollTimer = 0;
+  let realtimeCursor = 0;
+  let realtimeAbort = null;
+  let realtimeRunning = false;
+  let realtimeConnected = false;
+  let realtimeRetryMs = 500;
+  let presenceTimer = 0;
+  let typingTimer = 0;
+  let typingExpiryTimer = 0;
+  let serviceWorkerRegistration = null;
+  let backgroundPushEnabled = false;
+  let localTypingChatId = null;
+  let lastTypingSentAt = 0;
+  const remoteTypingByChat = new Map();
   let lastMessageId = 0;
   const pendingSendsByChat = new Map();
   const optimisticMessagesByChat = new Map();
@@ -448,10 +461,107 @@
     return data;
   };
 
+  const pushKeyBytes = (value) => {
+    const source = String(value || '').replaceAll('-', '+').replaceAll('_', '/');
+    const padded = source + '='.repeat((4 - source.length % 4) % 4);
+    return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+  };
+
+  const syncPushSubscription = async (interactive = false) => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      if (interactive) throw new Error(tr('Фоновые уведомления не поддерживаются этим браузером', 'Background notifications are not supported by this browser'));
+      return false;
+    }
+    const config = await requestJson('/api/push/config');
+    if (!config.enabled || !config.public_key) {
+      if (interactive) throw new Error(tr('Фоновые уведомления ещё не подключены на сервере', 'Background notifications are not configured on the server yet'));
+      return false;
+    }
+    let permission = Notification.permission;
+    if (interactive && permission === 'default') permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
+      return false;
+    }
+    serviceWorkerRegistration ||= await navigator.serviceWorker.register('/service-worker.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    let subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await serviceWorkerRegistration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: pushKeyBytes(config.public_key),
+      });
+    }
+    await requestJson('/api/push/subscription', {
+      method: 'PUT',
+      body: JSON.stringify({ subscription: subscription.toJSON() }),
+    });
+    backgroundPushEnabled = true;
+    return true;
+  };
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'takt-open-chat' && event.data.chat_id) {
+        void openChat(Number(event.data.chat_id));
+      } else if (event.data?.type === 'takt-push') {
+        void poll();
+      }
+    });
+  }
+
   const formatTime = (value) => {
     if (!value) return '';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(currentLocale, { hour: '2-digit', minute: '2-digit' }).format(date);
+  };
+
+  const formatPresence = (chat) => {
+    if (!chat) return tr('личный чат', 'direct chat');
+    if (chat.test_companion) return tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately');
+    if (chat.kind === 'group') {
+      const online = Number(chat.online_count || 0);
+      const members = Number(chat.member_count || 0);
+      return online > 0
+        ? online + ' ' + tr('в сети', 'online') + ' · ' + members + ' ' + tr('участников', 'members')
+        : members + ' ' + tr('участников', 'members');
+    }
+    if (chat.online) return tr('в сети', 'online');
+    if (!chat.last_seen) return tr('не в сети', 'offline');
+    const seen = new Date(chat.last_seen);
+    if (Number.isNaN(seen.getTime())) return tr('не в сети', 'offline');
+    const elapsed = Date.now() - seen.getTime();
+    if (elapsed < 90000) return tr('был(а) в сети только что', 'last seen just now');
+    if (elapsed < 3600000) return tr('был(а) в сети', 'last seen') + ' ' + Math.max(1, Math.round(elapsed / 60000)) + ' ' + tr('мин назад', 'min ago');
+    return tr('был(а) в сети', 'last seen') + ' ' + formatTime(chat.last_seen);
+  };
+
+  const activeRemoteTypers = (chatId) => {
+    const entries = remoteTypingByChat.get(Number(chatId));
+    if (!entries) return [];
+    const now = Date.now();
+    for (const [userId, item] of entries) {
+      if (!item.typing || Date.parse(item.expires_at || '') <= now) entries.delete(userId);
+    }
+    if (!entries.size) remoteTypingByChat.delete(Number(chatId));
+    return [...entries.values()];
+  };
+
+  const refreshHeaderStatus = () => {
+    const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
+    if (!chat) return;
+    const typers = activeRemoteTypers(activeChatId);
+    headerStatus.classList.toggle('is-typing', typers.length > 0);
+    headerStatus.textContent = typers.length
+      ? (chat.kind === 'group'
+        ? typers.slice(0, 2).map((item) => item.name).join(', ') + ' ' + tr('печатает…', 'typing…')
+        : tr('печатает…', 'typing…'))
+      : formatPresence(chat);
+    window.clearTimeout(typingExpiryTimer);
+    if (typers.length) {
+      const nextExpiry = Math.min(...typers.map((item) => Date.parse(item.expires_at || '') || Date.now()));
+      typingExpiryTimer = window.setTimeout(refreshHeaderStatus, Math.max(50, nextExpiry - Date.now() + 40));
+    }
   };
 
   const formatSize = (bytes) => {
@@ -1583,6 +1693,113 @@
     newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
   };
 
+  const wait = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+
+  const publishTyping = async (chatId, typing) => {
+    const targetChatId = Number(chatId);
+    if (!targetChatId || !serverState) return;
+    try {
+      await requestJson('/api/chats/' + targetChatId + '/typing', {
+        method: 'POST',
+        body: JSON.stringify({ typing: Boolean(typing) }),
+        keepalive: !typing,
+      });
+    } catch { /* typing is intentionally best-effort */ }
+  };
+
+  const stopTyping = (chatId = localTypingChatId) => {
+    window.clearTimeout(typingTimer);
+    typingTimer = 0;
+    if (!chatId) return;
+    const targetChatId = Number(chatId);
+    if (Number(localTypingChatId) === targetChatId) localTypingChatId = null;
+    lastTypingSentAt = 0;
+    void publishTyping(targetChatId, false);
+  };
+
+  const scheduleTyping = () => {
+    const chatId = Number(activeChatId);
+    if (!chatId || !messageInput.value.trim()) {
+      stopTyping();
+      return;
+    }
+    const now = Date.now();
+    if (Number(localTypingChatId) !== chatId || now - lastTypingSentAt > 3000) {
+      if (localTypingChatId && Number(localTypingChatId) !== chatId) stopTyping(localTypingChatId);
+      localTypingChatId = chatId;
+      lastTypingSentAt = now;
+      void publishTyping(chatId, true);
+    }
+    window.clearTimeout(typingTimer);
+    typingTimer = window.setTimeout(() => stopTyping(chatId), 1800);
+  };
+
+  const heartbeatPresence = async () => {
+    window.clearTimeout(presenceTimer);
+    if (!serverState) return;
+    try {
+      await requestJson('/api/presence', { method: 'POST', body: '{}' });
+    } catch { /* the realtime reconnect loop also detects connectivity */ }
+    presenceTimer = window.setTimeout(heartbeatPresence, document.hidden ? 40000 : 22000);
+  };
+
+  const handleRealtimeEvents = async (events) => {
+    if (!events.length || !serverState) return;
+    let refreshState = false;
+    let refreshConversation = false;
+    let callSignal = false;
+    for (const event of events) {
+      realtimeCursor = Math.max(realtimeCursor, Number(event.id || 0));
+      if (event.kind === 'typing') {
+        const chatId = Number(event.chat_id);
+        const userId = Number(event.payload?.user_id);
+        const entries = remoteTypingByChat.get(chatId) || new Map();
+        if (event.payload?.typing) entries.set(userId, event.payload);
+        else entries.delete(userId);
+        if (entries.size) remoteTypingByChat.set(chatId, entries);
+        else remoteTypingByChat.delete(chatId);
+        if (chatId === Number(activeChatId)) refreshHeaderStatus();
+        continue;
+      }
+      if (event.kind === 'call') callSignal = true;
+      refreshState = true;
+      if (Number(event.chat_id) === Number(activeChatId) && ['message', 'chat', 'read'].includes(event.kind)) {
+        refreshConversation = true;
+      }
+    }
+    if (refreshState) await loadState(true);
+    if (refreshConversation && !document.hidden && !pendingSendsByChat.has(activeChatId)) {
+      await openChat(activeChatId, true, app.classList.contains('chat-open'));
+    }
+    if (callSignal && currentCall) void pollCallSignals();
+  };
+
+  const startRealtime = () => {
+    if (realtimeRunning) return;
+    realtimeRunning = true;
+    void (async () => {
+      while (realtimeRunning && serverState) {
+        realtimeAbort = new AbortController();
+        try {
+          const payload = await requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
+            signal: realtimeAbort.signal,
+          });
+          realtimeConnected = true;
+          realtimeRetryMs = 500;
+          realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
+          await handleRealtimeEvents(payload.events || []);
+        } catch (error) {
+          if (!realtimeRunning || error?.name === 'AbortError') break;
+          realtimeConnected = false;
+          await wait(realtimeRetryMs + Math.round(Math.random() * 250));
+          realtimeRetryMs = Math.min(10000, realtimeRetryMs * 2);
+        }
+      }
+      realtimeConnected = false;
+      realtimeAbort = null;
+    })();
+  };
+
   const persistDraft = async (chatId = activeChatId) => {
     if (!chatId || !serverState) return;
     const body = chatId === activeChatId ? messageInput.value : (serverState.drafts || []).find((draft) => draft.chat_id === chatId)?.body || '';
@@ -1617,6 +1834,7 @@
     const chatChanged = Number(previousChatId) !== Number(chatId);
     const requestToken = ++chatRequestToken;
     if (chatChanged) {
+      if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
       chatPanel.classList.add('is-loading');
@@ -1634,9 +1852,10 @@
       headerAvatar.childNodes[0].nodeValue = payload.chat.avatar;
       headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
       headerName.textContent = payload.chat.title;
-      headerStatus.textContent = payload.chat.test_companion
-        ? tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately')
-        : payload.chat.kind === 'group' ? `${payload.chat.member_count || stateChat?.member_count || ''} ${tr('участников', 'members')}` : tr('личный чат', 'direct chat');
+      const presenceChat = { ...stateChat, ...payload.chat };
+      if (stateChat) Object.assign(stateChat, presenceChat);
+      headerStatus.textContent = formatPresence(presenceChat);
+      refreshHeaderStatus();
       app.querySelector('[data-group-action]').hidden = payload.chat.kind !== 'group';
       app.querySelector('.chat-panel').setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${payload.chat.title}`);
       renderMessages(payload, preserveScroll, chatChanged);
@@ -1668,6 +1887,7 @@
   const loadState = async (renderCurrent = true) => {
     const previousSignature = listStateSignature(serverState);
     const nextState = await requestJson('/api/state');
+    realtimeCursor = Math.max(realtimeCursor, Number(nextState.event_cursor || 0));
     const activeChatIsVisible = !document.hidden && app.classList.contains('chat-open') && activeChatId;
     if (activeChatIsVisible) {
       const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);
@@ -1677,7 +1897,7 @@
     serverState = nextState;
     syncAttentionIndicator();
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
-    if (lastKnownInboxIds.size && document.hidden) {
+    if (lastKnownInboxIds.size && document.hidden && !backgroundPushEnabled) {
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
       if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, {
         body: incoming.body || tr('Новое сообщение', 'New message'),
@@ -1698,6 +1918,7 @@
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
     if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
     if (serverState.incoming_call && (!currentCall || currentCall.id !== serverState.incoming_call.id)) showIncomingCall(serverState.incoming_call);
+    refreshHeaderStatus();
     return serverState;
   };
 
@@ -1715,12 +1936,18 @@
     else {
       messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
     }
+    startRealtime();
+    void heartbeatPresence();
+    if ('Notification' in window && Notification.permission === 'granted') {
+      void syncPushSubscription(false).catch(() => {});
+    }
   };
 
   const sendMessage = async (retryMessage = null) => {
     const body = String(retryMessage?.body ?? messageInput.value).trim();
     const chatId = Number(retryMessage?.chatId || activeChatId);
     if (!body || !chatId) return;
+    stopTyping(chatId);
     const replySnapshot = retryMessage?.reply || replyTarget;
     const clientId = retryMessage?.clientId || crypto.randomUUID();
     const chatKind = serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct';
@@ -2217,7 +2444,7 @@
     pollTimer = window.setTimeout(async () => {
       await poll();
       schedulePoll();
-    }, document.hidden ? 10000 : 1000);
+    }, realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
   const toggleLocale = () => {
@@ -2277,8 +2504,9 @@
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
     if (action === 'export') void exportData();
     if (action === 'notifications') {
-      if (!('Notification' in window)) showToast(tr('Уведомления не поддерживаются', 'Notifications are not supported'));
-      else void Notification.requestPermission().then((value) => showToast(value === 'granted' ? tr('Уведомления включены', 'Notifications enabled') : tr('Уведомления не разрешены', 'Notifications were not allowed')));
+      void syncPushSubscription(true)
+        .then(() => showToast(tr('Фоновые уведомления включены', 'Background notifications enabled')))
+        .catch((error) => showToast(error.message));
     }
     if (action === 'logout') {
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
@@ -2565,7 +2793,9 @@
     });
     syncComposerState();
     scheduleDraftSave();
+    scheduleTyping();
   });
+  messageInput.addEventListener('blur', () => stopTyping());
   messageInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   });
@@ -2632,8 +2862,17 @@
     if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); closeFloatingMenus(); }
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void poll();
+    if (!document.hidden) {
+      void poll();
+      void heartbeatPresence();
+      if (!realtimeRunning) startRealtime();
+    }
     schedulePoll();
+  });
+  window.addEventListener('pagehide', () => {
+    stopTyping();
+    realtimeRunning = false;
+    realtimeAbort?.abort();
   });
 
   try {
@@ -2649,6 +2888,11 @@
     if (invite && serverState) {
       try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await openChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
       catch (error) { showToast(error.message); }
+    }
+    const linkedChat = Number(location.hash.match(/^#chat=(\d+)$/)?.[1] || 0);
+    if (linkedChat && serverState?.chats.some((chat) => Number(chat.id) === linkedChat)) {
+      history.replaceState(null, '', '/');
+      await openChat(linkedChat);
     }
   }).catch(() => showAuth());
   schedulePoll();

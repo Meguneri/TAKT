@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import worker from '../dist/server/index.js';
+import worker, { encryptWebPushPayload, vapidAuthorization } from '../dist/server/index.js';
 
 
 class MemoryD1 {
@@ -145,6 +145,7 @@ test('built Sites worker serves the app with security headers', async () => {
 test('built Sites worker serves its static assets without an asset binding', async () => {
   const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
+  const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260827g'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260828a'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260828a'), {});
@@ -178,7 +179,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /let currentView = 'chats'/);
   assert.match(script, /reply_to_id: replySnapshot/);
   assert.match(script, /reply-message/);
-  assert.match(script, /document\.hidden \? 10000 : 1000/);
+  assert.match(script, /realtimeConnected \? \(document\.hidden \? 60000 : 15000\)/);
+  assert.match(script, /\/api\/events\?after=/);
+  assert.match(script, /scheduleTyping/);
+  assert.match(script, /syncPushSubscription/);
   assert.match(script, /activeChatIsVisible/);
   assert.match(script, /visibleChat\.unread_count = 0/);
   assert.match(script, /document\.startViewTransition/);
@@ -208,6 +212,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /mediaViewerVideo\.requestFullscreen/);
   assert.match(script, /attachment-video/);
   assert.doesNotMatch(script, /Отправляем GIF/);
+  assert.equal(serviceWorkerResponse.status, 200);
+  assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');
+  assert.match(await serviceWorkerResponse.text(), /showNotification/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();
@@ -303,4 +310,35 @@ test('built Sites worker persists media favorites with D1 user scoping and idemp
 test('built Sites worker returns 404 for unknown browser routes', async () => {
   const response = await worker.fetch(new Request('https://takt.test/unknown'), {});
   assert.equal(response.status, 404);
+});
+
+test('Web Push payload encryption and VAPID authorization use valid P-256 material', async () => {
+  const receiver = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const receiverPublic = new Uint8Array(await crypto.subtle.exportKey('raw', receiver.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  const encoded = (bytes) => Buffer.from(bytes).toString('base64url');
+  const encrypted = await encryptWebPushPayload({
+    p256dh: encoded(receiverPublic),
+    auth: encoded(auth),
+  }, { title: 'Такт', body: 'Новое сообщение', chat_id: 1 });
+  assert.equal(encrypted.length > 16 + 5 + 65 + 16, true);
+  assert.equal(new DataView(encrypted.buffer, encrypted.byteOffset + 16, 4).getUint32(0), 4096);
+  assert.equal(encrypted[20], 65);
+  assert.equal(encrypted[21], 4);
+
+  const vapidKeys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const publicRaw = new Uint8Array(await crypto.subtle.exportKey('raw', vapidKeys.publicKey));
+  const privateJwk = await crypto.subtle.exportKey('jwk', vapidKeys.privateKey);
+  const authorization = await vapidAuthorization({
+    VAPID_PUBLIC_KEY: encoded(publicRaw),
+    VAPID_PRIVATE_KEY: privateJwk.d,
+    VAPID_SUBJECT: 'mailto:test@example.test',
+  }, 'https://push.example.test/subscription/1');
+  const match = authorization.match(/^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/);
+  assert.ok(match);
+  const unsigned = match[1] + '.' + match[2];
+  const signature = Buffer.from(match[3], 'base64url');
+  assert.equal(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, vapidKeys.publicKey, signature, new TextEncoder().encode(unsigned)), true);
+  const claims = JSON.parse(Buffer.from(match[2], 'base64url').toString());
+  assert.equal(claims.aud, 'https://push.example.test');
 });

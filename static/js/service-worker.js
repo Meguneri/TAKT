@@ -1,0 +1,35 @@
+self.addEventListener('push', (event) => {
+  event.waitUntil((async () => {
+    let payload = {};
+    try { payload = event.data?.json() || {}; } catch { payload = { body: event.data?.text() || '' }; }
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const visibleWindow = windows.find((client) => client.visibilityState === 'visible');
+    if (visibleWindow) {
+      visibleWindow.postMessage({ type: 'takt-push', payload });
+      return;
+    }
+    await self.registration.showNotification(payload.title || 'Такт', {
+      body: payload.body || 'Новое сообщение',
+      icon: '/assets/icons/app-icon-192.png',
+      badge: '/assets/icons/app-icon-192.png',
+      tag: payload.chat_id ? 'takt-chat-' + payload.chat_id : 'takt-message',
+      renotify: true,
+      data: { chat_id: payload.chat_id || null, url: payload.url || '/' },
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const chatId = event.notification.data?.chat_id;
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const existing = windows[0];
+    if (existing) {
+      await existing.focus();
+      existing.postMessage({ type: 'takt-open-chat', chat_id: chatId });
+      return;
+    }
+    await self.clients.openWindow(chatId ? '/#chat=' + chatId : '/');
+  })());
+});

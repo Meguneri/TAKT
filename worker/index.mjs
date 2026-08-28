@@ -2,6 +2,7 @@ const page = __PAGE_JSON__;
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
+const serviceWorker = __SERVICE_WORKER_JSON__;
 const favicon = __FAVICON_JSON__;
 const manifest = __MANIFEST_JSON__;
 const appIcon180 = __APP_ICON_180_JSON__;
@@ -32,6 +33,98 @@ const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый с�
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
+
+const textEncoder = new TextEncoder();
+const base64UrlToBytes = (value) => {
+  const source = String(value || '').replaceAll('-', '+').replaceAll('_', '/');
+  const padded = source + '='.repeat((4 - source.length % 4) % 4);
+  return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+};
+const bytesToBase64Url = (value) => {
+  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+};
+const joinBytes = (...parts) => {
+  const arrays = parts.map((part) => part instanceof Uint8Array ? part : new Uint8Array(part));
+  const joined = new Uint8Array(arrays.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  arrays.forEach((part) => { joined.set(part, offset); offset += part.length; });
+  return joined;
+};
+const hmacSha256 = async (keyBytes, data) => {
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
+};
+const hkdfExpand = async (prk, info, length) => (await hmacSha256(prk, joinBytes(info, new Uint8Array([1])))).slice(0, length);
+
+async function encryptWebPushPayload(subscription, payload) {
+  const receiverPublic = base64UrlToBytes(subscription.p256dh);
+  const authSecret = base64UrlToBytes(subscription.auth);
+  if (receiverPublic.length !== 65 || receiverPublic[0] !== 4 || authSecret.length !== 16) {
+    throw new Error('Invalid push subscription keys');
+  }
+  const receiverKey = await crypto.subtle.importKey('raw', receiverPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const senderKeys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const senderPublic = new Uint8Array(await crypto.subtle.exportKey('raw', senderKeys.publicKey));
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: receiverKey }, senderKeys.privateKey, 256));
+  const authPrk = await hmacSha256(authSecret, sharedSecret);
+  const keyInfo = joinBytes(textEncoder.encode('WebPush: info\0'), receiverPublic, senderPublic);
+  const ikm = await hkdfExpand(authPrk, keyInfo, 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const contentPrk = await hmacSha256(salt, ikm);
+  const contentKey = await hkdfExpand(contentPrk, textEncoder.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdfExpand(contentPrk, textEncoder.encode('Content-Encoding: nonce\0'), 12);
+  const aesKey = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
+  const plaintext = joinBytes(textEncoder.encode(JSON.stringify(payload)), new Uint8Array([2]));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aesKey, plaintext));
+  const recordHeader = new Uint8Array(5);
+  new DataView(recordHeader.buffer).setUint32(0, 4096);
+  recordHeader[4] = senderPublic.length;
+  return joinBytes(salt, recordHeader, senderPublic, ciphertext);
+}
+
+async function vapidAuthorization(env, endpoint) {
+  const publicBytes = base64UrlToBytes(env.VAPID_PUBLIC_KEY);
+  const privateBytes = base64UrlToBytes(env.VAPID_PRIVATE_KEY);
+  if (publicBytes.length !== 65 || publicBytes[0] !== 4 || privateBytes.length !== 32) throw new Error('Invalid VAPID key pair');
+  const key = await crypto.subtle.importKey('jwk', {
+    kty: 'EC', crv: 'P-256',
+    x: bytesToBase64Url(publicBytes.slice(1, 33)),
+    y: bytesToBase64Url(publicBytes.slice(33, 65)),
+    d: bytesToBase64Url(privateBytes),
+    ext: true,
+  }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const header = bytesToBase64Url(textEncoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const audience = new URL(endpoint).origin;
+  const claims = bytesToBase64Url(textEncoder.encode(JSON.stringify({
+    aud: audience,
+    exp: Math.floor(Date.now() / 1000) + 43200,
+    sub: String(env.VAPID_SUBJECT || 'mailto:notifications@aestryon.com'),
+  })));
+  const unsigned = header + '.' + claims;
+  const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, textEncoder.encode(unsigned));
+  return 'vapid t=' + unsigned + '.' + bytesToBase64Url(signature) + ', k=' + env.VAPID_PUBLIC_KEY;
+}
+
+async function sendWebPush(env, subscription, payload) {
+  const body = await encryptWebPushPayload(subscription, payload);
+  const authorization = await vapidAuthorization(env, subscription.endpoint);
+  return fetch(subscription.endpoint, {
+    method: 'POST',
+    headers: {
+      authorization,
+      'content-encoding': 'aes128gcm',
+      'content-type': 'application/octet-stream',
+      ttl: '60',
+      urgency: 'normal',
+    },
+    body,
+  });
+}
 
 const validGiphyUrl = (value) => {
   const mediaUrl = String(value || '').trim();
@@ -172,12 +265,19 @@ async function chatForUser(db, row, userId) {
   const previewMedia = providerMediaFromBody(result.last_message);
   if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
   if (result.kind === 'direct') {
-    const other = await db.prepare('SELECT u.display_name, u.avatar, u.platform_user_id FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
+    const other = await db.prepare('SELECT u.id, u.display_name, u.avatar, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
     if (other) {
       result.title = other.display_name;
       result.avatar = other.avatar;
       result.test_companion = other.platform_user_id === TEST_COMPANION_PLATFORM_ID;
+      result.peer_user_id = other.id;
+      result.last_seen = other.last_seen || null;
+      result.online = result.test_companion || (Date.parse(other.last_seen || '') > Date.now() - 45000);
     }
+  } else {
+    const online = await db.prepare('SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND u.last_seen > ?')
+      .bind(result.id, new Date(Date.now() - 45000).toISOString()).first();
+    result.online_count = Number(online?.total || 0);
   }
   return result;
 }
@@ -245,6 +345,82 @@ async function memberRole(db, chatId, userId) {
   return db.prepare('SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?').bind(chatId, userId).first();
 }
 
+const eventPayload = (value) => JSON.stringify(value || {}).slice(0, 12000);
+
+async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = null) {
+  const members = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ?').bind(chatId).all();
+  const now = new Date().toISOString();
+  const targets = members.results.filter((member) => excludedUserId === null || member.user_id !== excludedUserId);
+  if (!targets.length) return;
+  await db.batch(targets.map((member) => db.prepare(
+    'INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind(member.user_id, chatId, kind, eventPayload(payload), now)));
+}
+
+async function emitPresenceEvent(db, user, online = true) {
+  const memberships = await db.prepare(`
+    SELECT other.user_id, other.chat_id FROM chat_members mine
+    JOIN chat_members other ON other.chat_id = mine.chat_id AND other.user_id != mine.user_id
+    WHERE mine.user_id = ?
+  `).bind(user.id).all();
+  if (!memberships.results.length) return;
+  const now = new Date().toISOString();
+  const payload = eventPayload({ user_id: user.id, name: user.display_name, online, last_seen: now });
+  await db.batch(memberships.results.map((membership) => db.prepare(
+    'INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind(membership.user_id, membership.chat_id, 'presence', payload, now)));
+}
+
+async function realtimeEvents(db, url, user) {
+  const after = Math.max(0, Number.parseInt(url.searchParams.get('after') || '0', 10) || 0);
+  const waitMs = Math.min(25000, Math.max(0, Number.parseInt(url.searchParams.get('wait') || '20000', 10) || 0));
+  const deadline = Date.now() + waitMs;
+  let rows;
+  do {
+    rows = await db.prepare(`
+      SELECT id, chat_id, kind, payload, created_at FROM realtime_events
+      WHERE user_id = ? AND id > ? ORDER BY id LIMIT 100
+    `).bind(user.id, after).all();
+    if (rows.results.length || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  } while (true);
+  const events = rows.results.map((row) => {
+    let payload = {};
+    try { payload = JSON.parse(row.payload || '{}'); } catch { payload = {}; }
+    return { id: row.id, chat_id: row.chat_id, kind: row.kind, payload, created_at: row.created_at };
+  });
+  return json({ events, cursor: events.at(-1)?.id || after, connected: true });
+}
+
+async function updatePresence(db, user) {
+  const previous = await db.prepare('SELECT last_seen FROM users WHERE id = ?').bind(user.id).first();
+  const now = new Date().toISOString();
+  await db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').bind(now, user.id).run();
+  const previousTime = Date.parse(previous?.last_seen || '') || 0;
+  if (Date.now() - previousTime > 35000) await emitPresenceEvent(db, user, true);
+  return json({ ok: true, online: true, last_seen: now });
+}
+
+async function updateTyping(request, db, chatId, user) {
+  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const payload = await request.json().catch(() => ({}));
+  const typing = Boolean(payload.typing);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 6500).toISOString();
+  if (typing) {
+    await db.prepare(`
+      INSERT INTO chat_typing_state (chat_id, user_id, expires_at) VALUES (?, ?, ?)
+      ON CONFLICT(chat_id, user_id) DO UPDATE SET expires_at = excluded.expires_at
+    `).bind(chatId, user.id, expiresAt).run();
+  } else {
+    await db.prepare('DELETE FROM chat_typing_state WHERE chat_id = ? AND user_id = ?').bind(chatId, user.id).run();
+  }
+  await emitChatEvent(db, chatId, 'typing', {
+    user_id: user.id, name: user.display_name, typing, expires_at: typing ? expiresAt : now.toISOString(),
+  }, user.id);
+  return json({ ok: true, typing, expires_at: typing ? expiresAt : null });
+}
+
 async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   await db.prepare(`
     INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
@@ -264,6 +440,15 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
                   created_at = excluded.created_at, remind_at = NULL, note = ''
   `).bind(chatId, messageId, createdAt, messageId, chatId, senderId).run();
+  const sender = await db.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first();
+  const message = await db.prepare('SELECT body FROM messages WHERE id = ?').bind(messageId).first();
+  const media = providerMediaFromBody(message?.body || '');
+  await emitChatEvent(db, chatId, 'message', {
+    message_id: messageId,
+    sender_id: senderId,
+    sender: sender?.display_name || '',
+    body: media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240),
+  }, senderId);
 }
 
 async function ensureTestCompanion(db, user) {
@@ -362,6 +547,7 @@ async function reactivateNextSessionInbox(db, userId) {
 }
 
 async function state(db, user) {
+  const cursorRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?').bind(user.id).first();
   await ensureTestCompanion(db, user);
   await reactivateDueInbox(db, user.id);
   const chats = await db.prepare(`
@@ -433,12 +619,16 @@ async function state(db, user) {
     calls: callItems,
     incoming_call: incomingCall,
     session_count: sessionCount.total,
+    event_cursor: Number(cursorRow?.cursor || 0),
   });
 }
 
 async function messages(db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const readAt = new Date().toISOString();
+  const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
+    .bind(user.id, chatId).first();
+  const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?').bind(chatId).first();
   await db.batch([
     db.prepare('UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
       .bind(readAt, chatId, user.id),
@@ -450,12 +640,17 @@ async function messages(db, chatId, user) {
         updated_at = excluded.updated_at
     `).bind(user.id, chatId, readAt, chatId),
   ]);
+  if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
+    await emitChatEvent(db, chatId, 'read', {
+      user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
+    }, user.id);
+  }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
   const rows = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.created_at, m.id LIMIT 500`).bind(chatId).all();
   return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.results.map((row) => messageJson(row, user.id)) });
 }
 
-async function sendMessage(request, db, chatId, user) {
+async function sendMessage(request, db, chatId, user, runtime = null) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const payload = await request.json().catch(() => ({}));
   const body = String(payload.body || '').trim();
@@ -482,10 +677,15 @@ async function sendMessage(request, db, chatId, user) {
   const replyRow = companionReplyId === null
     ? null
     : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
+  if (runtime?.context && runtime?.env) {
+    const pushes = [sendPushForMessage(runtime.env, chatId, result.meta.last_row_id, user.id)];
+    if (replyRow) pushes.push(sendPushForMessage(runtime.env, chatId, companionReplyId, replyRow.sender_id));
+    runtime.context.waitUntil(Promise.allSettled(pushes));
+  }
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
 }
 
-async function sendProviderMedia(request, db, chatId, user) {
+async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const payload = await request.json().catch(() => ({}));
   if (payload.provider !== 'giphy') return json({ error: 'Неизвестный каталог медиа' }, 400);
@@ -506,6 +706,11 @@ async function sendProviderMedia(request, db, chatId, user) {
   if (companionReplyId === null) await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
   const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
   const replyRow = companionReplyId === null ? null : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
+  if (runtime?.context && runtime?.env) {
+    const pushes = [sendPushForMessage(runtime.env, chatId, result.meta.last_row_id, user.id)];
+    if (replyRow) pushes.push(sendPushForMessage(runtime.env, chatId, companionReplyId, replyRow.sender_id));
+    runtime.context.waitUntil(Promise.allSettled(pushes));
+  }
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
 }
 
@@ -555,6 +760,60 @@ async function updateMediaFavorite(request, db, providerId, user) {
   return json({ favorite });
 }
 
+const validPushKey = (value, maxLength = 256) => /^[A-Za-z0-9_-]+$/.test(value) && value.length <= maxLength;
+
+async function savePushSubscription(request, db, user) {
+  const payload = await request.json().catch(() => ({}));
+  const subscription = payload.subscription || payload;
+  const endpoint = String(subscription.endpoint || '').trim();
+  const p256dh = String(subscription.keys?.p256dh || '').trim();
+  const auth = String(subscription.keys?.auth || '').trim();
+  let parsedEndpoint;
+  try { parsedEndpoint = new URL(endpoint); } catch { return json({ error: 'Некорректная подписка на уведомления' }, 400); }
+  if (parsedEndpoint.protocol !== 'https:' || endpoint.length > 2000 || !validPushKey(p256dh) || !validPushKey(auth, 128)) {
+    return json({ error: 'Некорректная подписка на уведомления' }, 400);
+  }
+  const requestedDeviceId = request.headers.get('x-takt-device-id') || '';
+  const deviceId = validDeviceId(requestedDeviceId) ? requestedDeviceId : crypto.randomUUID();
+  const now = new Date().toISOString();
+  await db.prepare('INSERT INTO push_subscriptions (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, device_id = excluded.device_id, p256dh = excluded.p256dh, auth = excluded.auth, last_used_at = excluded.last_used_at')
+    .bind(user.id, deviceId, endpoint, p256dh, auth, now, now).run();
+  return json({ ok: true, enabled: true });
+}
+
+async function deletePushSubscription(request, db, user) {
+  const payload = await request.json().catch(() => ({}));
+  const endpoint = String(payload.endpoint || '').trim();
+  if (!endpoint) return json({ error: 'Подписка не указана' }, 400);
+  await db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').bind(user.id, endpoint).run();
+  return json({ ok: true, enabled: false });
+}
+
+async function sendPushForMessage(env, chatId, messageId, senderId) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
+  const [message, chat, sender, subscriptions] = await Promise.all([
+    env.DB.prepare('SELECT body FROM messages WHERE id = ?').bind(messageId).first(),
+    env.DB.prepare('SELECT title, kind FROM chats WHERE id = ?').bind(chatId).first(),
+    env.DB.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first(),
+    env.DB.prepare('SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth FROM push_subscriptions ps JOIN chat_members cm ON cm.user_id = ps.user_id WHERE cm.chat_id = ? AND cm.user_id != ?').bind(chatId, senderId).all(),
+  ]);
+  const media = providerMediaFromBody(message?.body || '');
+  const senderName = sender?.display_name || 'Такт';
+  const body = media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || 'Новое сообщение').slice(0, 240);
+  const title = chat?.kind === 'group' ? senderName + ' · ' + chat.title : senderName;
+  const payload = { title, body, chat_id: chatId, message_id: messageId, url: '/#chat=' + chatId };
+  await Promise.allSettled(subscriptions.results.map(async (subscription) => {
+    try {
+      const response = await sendWebPush(env, subscription, payload);
+      if (response.status === 404 || response.status === 410) {
+        await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subscription.id).run();
+      } else if (response.ok) {
+        await env.DB.prepare('UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?').bind(new Date().toISOString(), subscription.id).run();
+      }
+    } catch { /* a later message retries this endpoint */ }
+  }));
+}
+
 async function users(db, query, user) {
   const cleaned = query.trim();
   if (!cleaned) return json({ users: [] });
@@ -601,7 +860,7 @@ async function createChat(request, db, user) {
   return json({ chat: await chatForUser(db, chat, user.id), existing: false }, 201);
 }
 
-async function uploadAttachment(request, env, chatId, user) {
+async function uploadAttachment(request, env, chatId, user, context = null) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   if (!await isMember(env.DB, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const form = await request.formData();
@@ -624,6 +883,7 @@ async function uploadAttachment(request, env, chatId, user) {
     await notifyMembers(env.DB, chatId, message.meta.last_row_id, user.id, now);
   }
   const row = await env.DB.prepare(messageSql('m.id = ?')).bind(message.meta.last_row_id).first();
+  if (context) context.waitUntil(sendPushForMessage(env, chatId, message.meta.last_row_id, user.id));
   return json({ message: messageJson(row, user.id) }, 201);
 }
 
@@ -681,6 +941,7 @@ async function updateMessage(request, db, messageId, user) {
   if (!body || body.length > 4000) return json({ error: 'Текст должен содержать от 1 до 4000 символов' }, 400);
   const editedAt = new Date().toISOString();
   await db.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ? AND sender_id = ?').bind(body, editedAt, messageId, user.id).run();
+  await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-edited', message_id: messageId }, user.id);
   const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
   return json({ message: messageJson(row, user.id) });
 }
@@ -695,6 +956,7 @@ async function deleteMessage(db, messageId, user) {
       db.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(messageId),
       db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?").bind(messageId),
     ]);
+    await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-deleted', message_id: messageId }, user.id);
   }
   return json({ ok: true, id: messageId });
 }
@@ -708,6 +970,7 @@ async function toggleReaction(request, db, messageId, user) {
   const existing = await db.prepare('SELECT 1 AS ok FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).first();
   if (existing) await db.prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).run();
   else await db.prepare('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
+  await emitChatEvent(db, message.chat_id, 'chat', { action: 'reaction', message_id: messageId }, user.id);
   const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
   return json({ message: messageJson(row, user.id) });
 }
@@ -893,6 +1156,7 @@ async function createCall(request, db, chatId, user) {
   await db.prepare("UPDATE calls SET status = 'ended', ended_at = ? WHERE chat_id = ? AND status IN ('ringing', 'active')").bind(now, chatId).run();
   const id = crypto.randomUUID();
   await db.prepare("INSERT INTO calls (id, chat_id, initiator_id, mode, status, created_at) VALUES (?, ?, ?, ?, 'ringing', ?)").bind(id, chatId, user.id, mode, now).run();
+  await emitChatEvent(db, chatId, 'call', { call_id: id, status: 'ringing', mode, initiator_id: user.id }, user.id);
   return json({ call: { id, chat_id: chatId, initiator_id: user.id, mode, status: 'ringing', created_at: now } }, 201);
 }
 
@@ -914,6 +1178,7 @@ async function updateCall(request, db, callId, user) {
   if (!['active', 'declined', 'ended'].includes(status)) return json({ error: 'Неизвестный статус звонка' }, 400);
   const endedAt = ['declined', 'ended'].includes(status) ? new Date().toISOString() : null;
   await db.prepare('UPDATE calls SET status = ?, ended_at = ? WHERE id = ?').bind(status, endedAt, callId).run();
+  await emitChatEvent(db, call.chat_id, 'call', { call_id: callId, status }, user.id);
   return json({ ok: true, status });
 }
 
@@ -929,6 +1194,7 @@ async function callSignals(request, db, callId, user, url) {
   const serialized = JSON.stringify(payload);
   if (serialized.length > 24000) return json({ error: 'Сигнал слишком большой' }, 413);
   const result = await db.prepare('INSERT INTO call_signals (call_id, sender_id, payload, created_at) VALUES (?, ?, ?, ?)').bind(callId, user.id, serialized, new Date().toISOString()).run();
+  await emitChatEvent(db, call.chat_id, 'call', { call_id: callId, signal_id: result.meta.last_row_id }, user.id);
   return json({ id: result.meta.last_row_id }, 201);
 }
 
@@ -956,7 +1222,7 @@ async function search(db, query, user) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, context) {
     const url = new URL(request.url);
     if (url.pathname === '/assets/messenger.css') return new Response(stylesheet, { headers: {
       'content-type': 'text/css; charset=utf-8',
@@ -966,6 +1232,12 @@ export default {
     if (url.pathname === '/assets/messenger.js') return new Response(clientScript, { headers: {
       'content-type': 'application/javascript; charset=utf-8',
       'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    } });
+    if (url.pathname === '/service-worker.js') return new Response(serviceWorker, { headers: {
+      'content-type': 'application/javascript; charset=utf-8',
+      'cache-control': 'no-cache',
+      'service-worker-allowed': '/',
       'x-content-type-options': 'nosniff',
     } });
     if (url.pathname === '/assets/favicon.svg') return new Response(favicon, { headers: {
@@ -1007,7 +1279,14 @@ export default {
         return json({ provider: 'giphy', enabled: Boolean(apiKey), api_key: apiKey, rating: 'g', limit: 18 });
       }
       if (request.method === 'GET' && url.pathname === '/api/media/favorites') return mediaFavorites(env.DB, url, user);
+      if (request.method === 'GET' && url.pathname === '/api/push/config') {
+        return json({ enabled: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), public_key: String(env.VAPID_PUBLIC_KEY || '') });
+      }
+      if (request.method === 'PUT' && url.pathname === '/api/push/subscription') return savePushSubscription(request, env.DB, user);
+      if (request.method === 'DELETE' && url.pathname === '/api/push/subscription') return deletePushSubscription(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
+      if (request.method === 'GET' && url.pathname === '/api/events') return realtimeEvents(env.DB, url, user);
+      if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/users') return users(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'POST' && url.pathname === '/api/chats') return createChat(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user);
@@ -1028,9 +1307,11 @@ export default {
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
       if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user);
-      if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user);
+      if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
+      const typingMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/typing$/);
+      if (typingMatch && request.method === 'POST') return updateTyping(request, env.DB, Number(typingMatch[1]), user);
       const mediaMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/media$/);
-      if (mediaMatch && request.method === 'POST') return sendProviderMedia(request, env.DB, Number(mediaMatch[1]), user);
+      if (mediaMatch && request.method === 'POST') return sendProviderMedia(request, env.DB, Number(mediaMatch[1]), user, { env, context });
       const draftMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/draft$/);
       if (draftMatch && request.method === 'PUT') return saveDraft(request, env.DB, Number(draftMatch[1]), user);
       if (draftMatch && request.method === 'DELETE') return deleteDraft(env.DB, Number(draftMatch[1]), user);
@@ -1052,7 +1333,7 @@ export default {
       const signalMatch = url.pathname.match(/^\/api\/calls\/([a-f0-9-]+)\/signals$/i);
       if (signalMatch && ['GET', 'POST'].includes(request.method)) return callSignals(request, env.DB, signalMatch[1], user, url);
       const uploadMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/attachments$/);
-      if (uploadMatch && request.method === 'POST') return uploadAttachment(request, env, Number(uploadMatch[1]), user);
+      if (uploadMatch && request.method === 'POST') return uploadAttachment(request, env, Number(uploadMatch[1]), user, context);
       const attachmentMatch = url.pathname.match(/^\/api\/attachments\/(\d+)$/);
       if (attachmentMatch && request.method === 'GET') return getAttachment(env, Number(attachmentMatch[1]), user);
       const inboxMatch = url.pathname.match(/^\/api\/inbox\/(\d+)$/);
@@ -1063,3 +1344,5 @@ export default {
     return new Response(page, { headers: pageHeaders });
   }
 };
+
+export { encryptWebPushPayload, vapidAuthorization };
