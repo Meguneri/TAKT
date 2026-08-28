@@ -175,10 +175,10 @@ h1, h2, h3, p { margin-top: 0; }
 .transcript-tags span { padding: 4px 6px; border-radius: 6px; color: #5f739b; background: #f1f4f9; font-size: 9px; }
 
 .composer { flex: 0 0 auto; padding: 10px 18px 12px; border-top: 1px solid var(--line); background: white; }
-.composer-row { display: flex; align-items: flex-end; gap: 8px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 17px; background: #fbfcfe; }
-.composer textarea { flex: 1; min-height: 34px; max-height: 100px; overflow-y: hidden; padding: 8px 4px 5px; resize: none; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; line-height: 1.5; }
+.composer-row { display: flex; align-items: flex-end; gap: 6px; padding: 6px 7px; border: 1px solid var(--line-strong); border-radius: 18px; background: #fbfcfe; }
+.composer textarea { flex: 1; min-height: 36px; max-height: 100px; overflow-y: hidden; padding: 7px 5px 6px; resize: none; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; line-height: 1.5; }
 .composer textarea::placeholder { color: #a1abb9; }
-.attach-button, .emoji-button, .send-button { flex: 0 0 auto; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 11px; cursor: pointer; }
+.attach-button, .emoji-button, .send-button { flex: 0 0 auto; display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 12px; cursor: pointer; }
 .attach-button, .emoji-button { color: #75839a; background: transparent; font-size: 19px; }
 .send-button { color: white; background: linear-gradient(145deg, #6385f1, #4167df); box-shadow: 0 6px 14px rgba(59,93,200,.2); }
 .replying { display: flex; align-items: center; gap: 8px; padding: 7px 10px; }
@@ -622,9 +622,9 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
 .composer-row { transition: border-color var(--motion-ui) ease, background-color var(--motion-ui) ease, box-shadow var(--motion-ui) var(--ease-out); }
 .composer-row:focus-within { border-color: color-mix(in srgb, var(--blue) 62%, var(--line-strong)); box-shadow: 0 0 0 3px rgba(79,115,237,.11), 0 5px 18px rgba(49,71,111,.055); }
 .attach-button:hover, .emoji-button:hover { color: var(--blue-dark); background: var(--soft-blue); }
-.send-button { opacity: .62; transform: scale(.93); filter: saturate(.75); }
+.send-button { opacity: .62; transform: none; filter: saturate(.75); }
 .send-button:disabled { cursor: default; }
-.composer-row.has-content .send-button { opacity: 1; transform: scale(1); filter: saturate(1); }
+.composer-row.has-content .send-button { opacity: 1; transform: none; filter: saturate(1); }
 .composer-row.has-content .send-button:hover { transform: translateY(-1px) scale(1.03); box-shadow: 0 8px 18px rgba(59,93,200,.25); }
 .composer-row.has-content .send-button:active { transform: scale(.91); }
 .replying:not([hidden]), .transcript:not([hidden]), .group-title-field:not([hidden]), .form-error:not([hidden]) { animation: reveal-down var(--motion-ui) var(--ease-out) both; }
