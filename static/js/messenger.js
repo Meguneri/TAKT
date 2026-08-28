@@ -495,7 +495,7 @@
       const previewUrl = giphyRendition(item, true);
       const mediaUrl = giphyRendition(item, false);
       if (!previewUrl || !mediaUrl || !item.id) return;
-      giphyResults.set(String(item.id), { id: String(item.id), title: String(item.title || ''), url: mediaUrl, kind: mediaTab, analytics: item.analytics?.onsent?.url || '' });
+      giphyResults.set(String(item.id), { id: String(item.id), title: String(item.title || ''), url: mediaUrl, previewUrl, kind: mediaTab, analytics: item.analytics?.onsent?.url || '' });
       const button = make('button', 'giphy-option');
       button.type = 'button'; button.dataset.giphyId = String(item.id); button.setAttribute('aria-label', item.title || tr('Отправить', 'Send'));
       const image = document.createElement('img');
@@ -564,7 +564,7 @@
       kind: 'text',
       mine: true,
       attachment: null,
-      media: { provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url },
+      media: { provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.previewUrl || item.url, preview_url: item.previewUrl || item.url },
       created_at: new Date().toISOString(),
       read_at: null,
       pending: true,
@@ -579,7 +579,11 @@
     try {
       const payload = await requestJson(`/api/chats/${chatId}/media`, { method: 'POST', body: JSON.stringify({ provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url }) });
       if (activeChatId === chatId) {
-        const settledRow = messageRow(payload.message, chatKind);
+        const settledMessage = {
+          ...payload.message,
+          media: payload.message.media ? { ...payload.message.media, preview_url: item.previewUrl || item.url } : payload.message.media,
+        };
+        const settledRow = messageRow(settledMessage, chatKind);
         messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.replaceWith(settledRow);
         playMotion(settledRow, [
           { opacity: .72, transform: 'scale(.99)' },
@@ -895,12 +899,31 @@
 
   const providerMedia = (message) => {
     if (!message.media?.url) return null;
-    const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'}`);
+    const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'} is-loading`);
     const image = document.createElement('img');
-    image.src = message.media.url;
+    const previewUrl = message.media.preview_url || '';
+    const initialUrl = previewUrl || message.media.url;
     image.alt = message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF';
-    image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
+    image.loading = 'eager'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
+    image.addEventListener('load', () => {
+      figure.classList.remove('is-loading', 'is-unavailable');
+      image.hidden = false;
+      figure.querySelector('.media-unavailable')?.remove();
+    });
+    image.addEventListener('error', () => {
+      figure.classList.remove('is-loading');
+      figure.classList.add('is-unavailable');
+      image.hidden = true;
+      if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', tr('GIF пока не загрузилась', 'GIF is not available yet')));
+    });
+    image.src = initialUrl;
     figure.append(image);
+    if (previewUrl && previewUrl !== message.media.url) {
+      const fullImage = new Image();
+      fullImage.decoding = 'async';
+      fullImage.addEventListener('load', () => { image.src = message.media.url; }, { once: true });
+      fullImage.src = message.media.url;
+    }
     return figure;
   };
 

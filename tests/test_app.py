@@ -449,10 +449,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "api.giphy.com/v1" in script
     assert "takt.emoji.recent" in script
     assert "pending-media-" in script
+    assert "preview_url: item.previewUrl" in script
+    assert "image.loading = 'eager'" in script
     assert "Отправляем GIF" not in script
     assert "Powered by" in page.get_data(as_text=True)
     assert ".giphy-grid" in css
     assert ".message-media" in css
+    assert ".provider-media.is-loading" in css
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
