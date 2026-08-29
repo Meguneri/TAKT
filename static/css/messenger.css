@@ -648,7 +648,7 @@ body { font-size: 14px; }
   .chat-person strong { font-size: 16px; }
   .chat-person span { font-size: 12.5px; }
   .chat-actions { gap: 9px; }
-  .message-area { padding: 24px max(28px, 4.5%); }
+  .message-area { padding: 24px clamp(24px, 1.8vw, 36px); }
   .date-divider { gap: 11px; margin-bottom: 21px; font-size: 10.5px; }
   .date-divider::before, .date-divider::after { width: 64px; }
   .message-row { margin-bottom: 10px; }
