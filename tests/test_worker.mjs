@@ -257,6 +257,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.brand-mark img \{ display: block; width: 29px; height: 29px; \}/);
   assert.match(css, /\.brand-name \{ font-size: 10\.5px; font-weight: 800/);
   assert.match(css, /\.brand-name \{ font-size: 13\.5px; \}/);
+  assert.match(css, /\.view-card \.avatar \{ width: 35px; height: 35px; border-radius: 50%; \}/);
+  assert.match(css, /\.view-card \.avatar\.is-group \{ border-radius: 11px; \}/);
+  assert.match(css, /\.chat-header \.avatar\.is-group \{ border-radius: 11px; \}/);
   assert.match(css, /grid-template-columns: 68px minmax\(276px, 304px\) minmax\(500px, 1fr\)/);
   assert.match(css, /width: min\(2360px, 100%\)/);
   assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) clamp\(340px, 16\.5vw, 420px\)/);
@@ -280,6 +283,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
   assert.match(script, /const themeSequence = \['dark', 'cosmos', 'light'\]/);
   assert.match(script, /setThemePickerOpen/);
+  assert.match(script, /chat\.kind === 'group' \? 'is-group' : 'is-person'/);
+  assert.match(script, /payload\.chat\.kind === 'group' \? 'is-group' : 'is-person'/);
   assert.match(script, /action === 'set-theme'/);
   assert.match(script, /scheduleCosmosParallax/);
   assert.match(script, /buildCosmosStars/);

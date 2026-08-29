@@ -1848,7 +1848,8 @@
       const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
-      const avatar = makeAvatar(`avatar avatar-${chat.accent || 'blue'}`, chat.avatar, chat.title);
+      card.dataset.kind = chat.kind;
+      const avatar = makeAvatar(`avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
@@ -1880,7 +1881,7 @@
     spaces.forEach((space) => {
       const card = make('article', `view-card${space.id === activeChatId ? ' is-active' : ''}`);
       card.tabIndex = 0; card.dataset.chatId = space.id;
-      const avatar = makeAvatar(`avatar avatar-${space.accent || 'blue'}`, space.avatar, space.title);
+      const avatar = makeAvatar(`avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
@@ -2646,7 +2647,7 @@
       const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
       if (stateChat) stateChat.unread_count = 0;
       closeReadInboxItems(chatId);
-      headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
+      headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'} ${payload.chat.kind === 'group' ? 'is-group' : 'is-person'}`;
       setAvatar(headerAvatar, payload.chat.avatar, payload.chat.title);
       headerName.textContent = payload.chat.title;
       const presenceChat = { ...stateChat, ...payload.chat };

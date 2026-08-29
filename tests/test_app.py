@@ -1014,6 +1014,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".brand-mark img { display: block; width: 29px; height: 29px; }" in css
     assert ".brand-name { font-size: 10.5px; font-weight: 800" in css
     assert ".brand-name { font-size: 13.5px; }" in css
+    assert ".view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }" in css
+    assert ".view-card .avatar.is-group { border-radius: 11px; }" in css
+    assert ".chat-header .avatar.is-group { border-radius: 11px; }" in css
+    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
+    assert "payload.chat.kind === 'group' ? 'is-group' : 'is-person'" in script
     assert "grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr)" in css
     assert "width: min(2360px, 100%)" in css
     assert "grid-template-columns: clamp(84px, 3.8vw, 96px) clamp(340px, 16.5vw, 420px)" in css

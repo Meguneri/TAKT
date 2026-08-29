@@ -187,6 +187,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-panel { display: flex; flex-direction: column; background: #fbfcfe; border-right: 1px solid var(--line); }
 .chat-header { flex: 0 0 auto; min-height: 54px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.86); }
 .chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }
+.chat-header .avatar.is-group { border-radius: 11px; }
 .chat-person { display: grid; gap: 1px; margin-left: 8px; }
 .chat-person strong { font-size: 14px; }
 .chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
@@ -535,7 +536,8 @@ body.media-viewer-open { overscroll-behavior: none; }
 .view-card.is-active { position: relative; border-color: #cbd9f7; background: #f0f4ff; box-shadow: 0 7px 22px rgba(49,71,111,.09); }
 .view-card.is-active::before { content: ""; position: absolute; left: -1px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 4px 4px 0; background: var(--blue); }
 .view-card + .view-card { margin-top: 3px; }
-.view-card .avatar { width: 35px; height: 35px; border-radius: 11px; }
+.view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }
+.view-card .avatar.is-group { border-radius: 11px; }
 .view-card-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
 .view-card-heading { display: flex; justify-content: space-between; gap: 8px; }
 .view-card-heading strong { font-size: 12px; }
@@ -830,7 +832,8 @@ body { font-size: 14px; }
   .view-card { gap: 12px; padding: 13px 12px; border-radius: 16px; }
   .view-card + .view-card { margin-top: 5px; }
   .view-card.is-active::before { top: 13px; bottom: 13px; }
-  .view-card .avatar { width: 44px; height: 44px; border-radius: 14px; }
+  .view-card .avatar { width: 44px; height: 44px; }
+  .view-card .avatar.is-group, .chat-header .avatar.is-group { border-radius: 14px; }
   .view-card-copy { gap: 5px; }
   .view-card-heading strong, .space-card strong, .call-card-copy strong { font-size: 15px; }
   .view-card-heading time, .space-card small, .call-card-copy span { font-size: 12px; }
@@ -912,7 +915,8 @@ body { font-size: 14px; }
   .view-card-heading strong, .space-card strong, .call-card-copy strong { font-size: 15px; }
   .view-card-heading time, .view-card-copy > span, .space-card small, .call-card-copy span { font-size: 12px; }
   .view-card { gap: 12px; padding: 13px 12px; border-radius: 16px; }
-  .view-card .avatar { width: 42px; height: 42px; border-radius: 14px; }
+  .view-card .avatar { width: 42px; height: 42px; }
+  .view-card .avatar.is-group, .chat-header .avatar.is-group { border-radius: 14px; }
   .inbox-card { padding: 17px 14px; }
   .message-area { padding-block: 22px; }
   .chat-header { min-height: 72px; padding-inline: 14px; }
