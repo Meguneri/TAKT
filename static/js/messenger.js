@@ -369,29 +369,41 @@
   const buildCosmosStars = () => {
     if (!cosmosWidth || !cosmosHeight) return;
     const random = makeCosmosRandom(0x74616b74 ^ Math.round(cosmosWidth * 7) ^ Math.round(cosmosHeight * 13));
-    const count = Math.max(260, Math.min(1200, Math.round(cosmosWidth * cosmosHeight / 2200)));
-    const colors = ['238,242,255', '211,218,255', '178,169,255', '139,184,255'];
+    const count = Math.max(380, Math.min(1800, Math.round(cosmosWidth * cosmosHeight / 1500)));
+    const colors = ['238,242,255', '238,242,255', '218,225,255', '211,218,255', '184,175,255', '145,190,255', '255,225,197'];
+    const clusterCenters = Array.from({ length: 7 }, () => ({ x: .08 + random() * .84, y: .08 + random() * .84 }));
     cosmosStars = Array.from({ length: count }, (_, index) => {
       const depth = .14 + random() * .86;
-      const inStellarBand = random() < .28;
-      const x = random();
-      let y = random();
-      if (inStellarBand) {
+      const inCluster = random() < .22;
+      let x;
+      let y;
+      if (inCluster) {
+        const center = clusterCenters[Math.floor(random() * clusterCenters.length)];
+        const angle = random() * Math.PI * 2;
+        const distance = Math.pow(random(), 2.25) * (.025 + random() * .065);
+        x = (center.x + Math.cos(angle) * distance + 1) % 1;
+        y = (center.y + Math.sin(angle) * distance + 1) % 1;
+      } else {
+        x = random();
+        y = random();
+      }
+      if (!inCluster && random() < .34) {
         const spread = (random() + random() + random() - 1.5) * .14;
         y = (.16 + x * .52 + Math.sin(x * Math.PI * 2.2) * .035 + spread + 1) % 1;
       }
-      const bright = index < 12 || random() > .985;
+      const bright = index < 16 || random() > .99;
+      const dust = !bright && random() < .55;
       return {
         x,
         y,
         depth,
-        radius: bright ? 1.5 + random() * 1.15 : .32 + Math.pow(random(), 2.2) * 1.28,
-        alpha: bright ? .82 + random() * .18 : .28 + random() * .64,
+        radius: bright ? 1.5 + random() * 1.15 : dust ? .18 + random() * .42 : .36 + Math.pow(random(), 2.1) * 1.18,
+        alpha: bright ? .82 + random() * .18 : dust ? .15 + random() * .38 : .34 + random() * .58,
         color: colors[Math.min(colors.length - 1, Math.floor(random() * colors.length))],
         spikes: bright,
         phase: random() * Math.PI * 2,
         twinkleSpeed: .34 + random() * .42,
-        twinkleDepth: bright ? .08 + random() * .06 : .035 + random() * .07,
+        twinkleDepth: bright ? .08 + random() * .06 : dust ? .025 + random() * .035 : .035 + random() * .07,
       };
     });
   };
@@ -411,6 +423,15 @@
       const twinkle = 1 + Math.sin(elapsed * star.twinkleSpeed + star.phase) * star.twinkleDepth;
       const alpha = Math.min(1, star.alpha * twinkle);
       const radius = star.radius * (.7 + star.depth * .46);
+      if (star.spikes) {
+        const haloRadius = radius * 5.4;
+        const halo = cosmosContext.createRadialGradient(x, y, 0, x, y, haloRadius);
+        halo.addColorStop(0, `rgba(${star.color}, ${alpha * .16})`);
+        halo.addColorStop(.34, `rgba(${star.color}, ${alpha * .055})`);
+        halo.addColorStop(1, `rgba(${star.color}, 0)`);
+        cosmosContext.fillStyle = halo;
+        cosmosContext.fillRect(x - haloRadius, y - haloRadius, haloRadius * 2, haloRadius * 2);
+      }
       cosmosContext.fillStyle = `rgba(${star.color}, ${alpha})`;
       cosmosContext.beginPath();
       cosmosContext.arc(x, y, radius, 0, Math.PI * 2);

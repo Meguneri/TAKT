@@ -974,6 +974,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncCosmosAnimation" in script
     assert "twinkleSpeed" in script
     assert "twinkleDepth" in script
+    assert "cosmosWidth * cosmosHeight / 1500" in script
+    assert "clusterCenters" in script
+    assert "createRadialGradient" in script
     assert "timestamp - cosmosLastDrawTime >= 32" in script
     assert "document.addEventListener('visibilitychange', syncCosmosAnimation)" in script
     assert "getContext('2d', { alpha: true })" in script

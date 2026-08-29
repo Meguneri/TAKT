@@ -287,6 +287,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /syncCosmosAnimation/);
   assert.match(script, /twinkleSpeed/);
   assert.match(script, /twinkleDepth/);
+  assert.match(script, /cosmosWidth \* cosmosHeight \/ 1500/);
+  assert.match(script, /clusterCenters/);
+  assert.match(script, /createRadialGradient/);
   assert.match(script, /timestamp - cosmosLastDrawTime >= 32/);
   assert.match(script, /document\.addEventListener\('visibilitychange', syncCosmosAnimation\)/);
   assert.match(script, /getContext\('2d', \{ alpha: true \}\)/);
