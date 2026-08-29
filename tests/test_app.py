@@ -124,6 +124,36 @@ def test_registration_login_and_user_search(tmp_path):
     assert wrong.status_code == 401
 
 
+def test_login_and_authenticated_mutations_are_rate_limited(tmp_path):
+    app = make_test_app(tmp_path, RATE_LIMIT_MUTATIONS=2, RATE_LIMIT_MUTATION_WINDOW=60)
+    account = app.test_client()
+    registered = account.post("/api/auth/register", json={
+        "display_name": "Лимит Тест", "username": "limit_test", "password": "strong-pass",
+    })
+    assert registered.status_code == 201
+
+    attacker = app.test_client()
+    for _ in range(10):
+        assert attacker.post(
+            "/api/auth/login", json={"username": "limit_test", "password": "wrong-pass"},
+        ).status_code == 401
+    blocked_login = attacker.post(
+        "/api/auth/login", json={"username": "limit_test", "password": "wrong-pass"},
+    )
+    assert blocked_login.status_code == 429
+    assert blocked_login.get_json()["code"] == "RATE_LIMITED"
+    assert int(blocked_login.headers["Retry-After"]) >= 1
+
+    client = app.test_client()
+    token = demo_login(client)
+    for _ in range(2):
+        assert client.post("/api/presence", headers=auth_headers(token), json={}).status_code == 200
+    blocked_mutation = client.post("/api/presence", headers=auth_headers(token), json={})
+    assert blocked_mutation.status_code == 429
+    assert blocked_mutation.headers["RateLimit-Limit"] == "2"
+    assert blocked_mutation.get_json()["retry_after"] >= 1
+
+
 def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     app = make_test_app(tmp_path)
     alexey = app.test_client()

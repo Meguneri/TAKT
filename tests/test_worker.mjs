@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 
-import worker, { encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization } from '../dist/server/index.js';
+import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 
@@ -12,6 +12,7 @@ class MemoryD1 {
   constructor() {
     this.users = [];
     this.favorites = [];
+    this.rateLimits = [];
     this.nextUserId = 1;
   }
 
@@ -25,6 +26,16 @@ class MemoryD1 {
         return this;
       },
       async first() {
+        if (sql.startsWith('INSERT INTO api_rate_limits')) {
+          const [scope, subjectHash, bucketStart] = this.args;
+          let row = database.rateLimits.find((item) => item.scope === scope && item.subject_hash === subjectHash && item.bucket_start === bucketStart);
+          if (row) row.count += 1;
+          else {
+            row = { scope, subject_hash: subjectHash, bucket_start: bucketStart, count: 1 };
+            database.rateLimits.push(row);
+          }
+          return { count: row.count };
+        }
         if (sql.includes('FROM users WHERE platform_user_id = ?')) {
           const user = database.users.find((item) => item.platform_user_id === this.args[0]);
           return user ? {
@@ -60,6 +71,14 @@ class MemoryD1 {
         throw new Error(`Unsupported MemoryD1 all(): ${sql}`);
       },
       async run() {
+        if (sql.startsWith('DELETE FROM api_rate_limits')) {
+          const [scope, subjectHash, cutoff] = this.args;
+          const previousLength = database.rateLimits.length;
+          database.rateLimits = database.rateLimits.filter((item) => !(
+            item.scope === scope && item.subject_hash === subjectHash && item.bucket_start < cutoff
+          ));
+          return { meta: { changes: previousLength - database.rateLimits.length } };
+        }
         if (sql.startsWith('INSERT INTO users ')) {
           const [username, displayName, avatar, platformUserId, lastSeen, createdAt] = this.args;
           const id = database.nextUserId++;
@@ -148,6 +167,44 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
+});
+
+test('D1 mutation rate limit is atomic and returns a bounded retry window', async () => {
+  const database = new MemoryD1();
+  const first = await consumeRateLimit(database, 'test', 'user:1', 2, 60, 12_345);
+  const second = await consumeRateLimit(database, 'test', 'user:1', 2, 60, 12_346);
+  const blocked = await consumeRateLimit(database, 'test', 'user:1', 2, 60, 13_347);
+  const otherUser = await consumeRateLimit(database, 'test', 'user:2', 2, 60, 13_347);
+
+  assert.deepEqual(first, { allowed: true, limit: 2, remaining: 1, retryAfter: 48 });
+  assert.equal(second.allowed, true);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+  assert.equal(blocked.retryAfter, 47);
+  assert.equal(otherUser.allowed, true);
+});
+
+test('published Worker rejects an abusive mutation burst with retry headers', async () => {
+  const database = new MemoryD1();
+  const headers = {
+    'content-type': 'application/json',
+    'oai-authenticated-user-id': 'rate-limit-user',
+    'oai-authenticated-user-email': 'rate@example.test',
+    'oai-authenticated-user-full-name': 'Rate Limit',
+  };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await worker.fetch(new Request('https://takt.test/api/push/test', {
+      method: 'POST', headers, body: '{}',
+    }), { DB: database });
+    assert.equal(response.status, 503);
+  }
+  const blocked = await worker.fetch(new Request('https://takt.test/api/push/test', {
+    method: 'POST', headers, body: '{}',
+  }), { DB: database });
+  assert.equal(blocked.status, 429);
+  assert.equal((await blocked.json()).code, 'RATE_LIMITED');
+  assert.equal(blocked.headers.get('ratelimit-limit'), '5');
+  assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
 });
 
 test('built Sites worker serves its static assets without an asset binding', async () => {

@@ -232,6 +232,13 @@ CREATE TABLE IF NOT EXISTS media_favorites (
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, provider, provider_id)
 );
+CREATE TABLE IF NOT EXISTS api_rate_limits (
+    scope TEXT NOT NULL,
+    subject_hash TEXT NOT NULL,
+    bucket_start INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (scope, subject_hash, bucket_start)
+);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id);
 CREATE INDEX IF NOT EXISTS idx_reactions_message ON message_reactions(message_id);
@@ -248,6 +255,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notificat
 CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_start);
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
@@ -311,6 +319,56 @@ def env_flag(name: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def rate_limit_subject(scope: str, value: str) -> str:
+    secret = str(current_app.config["SECRET_KEY"]).encode()
+    return hmac.new(secret, f"{scope}\0{value}".encode(), hashlib.sha256).hexdigest()
+
+
+def consume_rate_limit(
+    connection: sqlite3.Connection,
+    scope: str,
+    subject: str,
+    limit: int,
+    window_seconds: int,
+    now_seconds: int | None = None,
+) -> tuple[bool, int, int]:
+    now = int(time.time()) if now_seconds is None else int(now_seconds)
+    bucket_start = now - now % window_seconds
+    subject_hash = rate_limit_subject(scope, subject)
+    row = connection.execute(
+        """
+        INSERT INTO api_rate_limits (scope, subject_hash, bucket_start, count)
+        VALUES (?, ?, ?, 1)
+        ON CONFLICT(scope, subject_hash, bucket_start)
+        DO UPDATE SET count = api_rate_limits.count + 1
+        RETURNING count
+        """,
+        (scope, subject_hash, bucket_start),
+    ).fetchone()
+    count = int(row["count"])
+    if count == 1:
+        connection.execute(
+            "DELETE FROM api_rate_limits WHERE scope = ? AND subject_hash = ? AND bucket_start < ?",
+            (scope, subject_hash, bucket_start - window_seconds),
+        )
+    connection.commit()
+    retry_after = max(1, bucket_start + window_seconds - now)
+    return count <= limit, max(0, limit - count), retry_after
+
+
+def rate_limit_response(limit: int, remaining: int, retry_after: int) -> tuple[Response, int]:
+    response = jsonify({
+        "error": "Слишком много запросов. Попробуйте чуть позже",
+        "code": "RATE_LIMITED",
+        "retry_after": retry_after,
+    })
+    response.headers["Retry-After"] = str(retry_after)
+    response.headers["RateLimit-Limit"] = str(limit)
+    response.headers["RateLimit-Remaining"] = str(remaining)
+    response.headers["RateLimit-Reset"] = str(retry_after)
+    return response, 429
 
 
 def valid_giphy_url(value: object) -> str | None:
@@ -959,6 +1017,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=env_flag("TAKT_COOKIE_SECURE", production_mode),
         PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
+        RATE_LIMIT_MUTATIONS=180,
+        RATE_LIMIT_MUTATION_WINDOW=60,
+        RATE_LIMIT_UPLOADS=20,
+        RATE_LIMIT_UPLOAD_WINDOW=600,
+        RATE_LIMIT_INVITES=20,
+        RATE_LIMIT_INVITE_WINDOW=3600,
         PRODUCTION_MODE=production_mode,
         BIND_HOST=bind_host,
     )
@@ -969,6 +1033,31 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         raise RuntimeError("TAKT_SECRET_KEY must be set for production or a non-loopback TAKT_HOST")
     app.teardown_appcontext(close_db)
     init_database(app)
+
+    def enforce_request_limit(scope: str, subject: str, limit: int, window_seconds: int) -> tuple[Response, int] | None:
+        allowed, remaining, retry_after = consume_rate_limit(
+            get_db(), scope, subject, max(1, int(limit)), max(1, int(window_seconds))
+        )
+        return None if allowed else rate_limit_response(limit, remaining, retry_after)
+
+    @app.before_request
+    def limit_authenticated_mutations() -> tuple[Response, int] | None:
+        if request.method in {"GET", "HEAD", "OPTIONS"} or not request.path.startswith("/api/"):
+            return None
+        if request.path.startswith("/api/auth/"):
+            return None
+        user_id = current_user_id()
+        if user_id is None:
+            return None
+        device = request_device_id() or "no-device"
+        scope = "mutation"
+        limit = int(app.config["RATE_LIMIT_MUTATIONS"])
+        window = int(app.config["RATE_LIMIT_MUTATION_WINDOW"])
+        if re.fullmatch(r"/api/chats/\d+/attachments", request.path):
+            scope, limit, window = "upload", int(app.config["RATE_LIMIT_UPLOADS"]), int(app.config["RATE_LIMIT_UPLOAD_WINDOW"])
+        elif re.fullmatch(r"/api/chats/\d+/invites", request.path):
+            scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
+        return enforce_request_limit(scope, f"user:{user_id}:device:{device}", limit, window)
 
     @app.after_request
     def secure_response(response: Response) -> Response:
@@ -1211,6 +1300,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         payload = request.get_json(silent=True) or {}
         username = normalize_username(str(payload.get("username", "")))
         display_name, password = str(payload.get("display_name", "")).strip(), str(payload.get("password", ""))
+        client_address = request.remote_addr or "unknown"
+        limited = enforce_request_limit("auth-register", client_address, 5, 3600)
+        if limited:
+            return limited
         if not valid_username(username):
             return jsonify({"error": "Логин: 3–32 буквы, цифры или _"}), 400
         if not 2 <= len(display_name) <= 60:
@@ -1232,6 +1325,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_login() -> Response | tuple[Response, int]:
         payload = request.get_json(silent=True) or {}
         username, password = normalize_username(str(payload.get("username", ""))), str(payload.get("password", ""))
+        client_address = request.remote_addr or "unknown"
+        limited = enforce_request_limit("auth-login-ip", client_address, 30, 300)
+        if limited:
+            return limited
+        limited = enforce_request_limit("auth-login-account", username or "invalid", 10, 300)
+        if limited:
+            return limited
         user = get_db().execute("SELECT id, password_hash FROM users WHERE username = ?", (username,)).fetchone()
         if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password):
             return jsonify({"error": "Неверный логин или пароль"}), 401
@@ -1241,6 +1341,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.post("/api/auth/demo")
     def api_demo() -> Response | tuple[Response, int]:
+        limited = enforce_request_limit("auth-demo", request.remote_addr or "unknown", 30, 60)
+        if limited:
+            return limited
         if not app.config["DEMO_MODE"]:
             return jsonify({"error": "Демонстрационный вход отключён"}), 404
         connection = get_db()

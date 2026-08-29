@@ -12,9 +12,9 @@ const onestCyrillicExt = __ONEST_CYRILLIC_EXT_FONT_JSON__;
 const onestCyrillic = __ONEST_CYRILLIC_FONT_JSON__;
 const onestLatin = __ONEST_LATIN_FONT_JSON__;
 
-const json = (data, status = 200) => new Response(JSON.stringify(data), {
+const json = (data, status = 200, extraHeaders = {}) => new Response(JSON.stringify(data), {
   status,
-  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders }
 });
 
 const png = (base64) => new Response(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)), {
@@ -77,6 +77,57 @@ const mlsKeyPackageExpiry = (value) => {
 };
 const sha256Hex = async (value) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', value))]
   .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+
+async function consumeRateLimit(db, scope, subject, limit, windowSeconds, nowMilliseconds = Date.now()) {
+  const now = Math.floor(nowMilliseconds / 1000);
+  const bucketStart = now - now % windowSeconds;
+  const subjectHash = await sha256Hex(textEncoder.encode(`${scope}\0${subject}`));
+  const row = await db.prepare(`
+    INSERT INTO api_rate_limits (scope, subject_hash, bucket_start, count)
+    VALUES (?, ?, ?, 1)
+    ON CONFLICT(scope, subject_hash, bucket_start)
+    DO UPDATE SET count = api_rate_limits.count + 1
+    RETURNING count
+  `).bind(scope, subjectHash, bucketStart).first();
+  const count = Number(row?.count || 1);
+  if (count === 1) {
+    await db.prepare('DELETE FROM api_rate_limits WHERE scope = ? AND subject_hash = ? AND bucket_start < ?')
+      .bind(scope, subjectHash, bucketStart - windowSeconds).run();
+  }
+  return {
+    allowed: count <= limit,
+    limit,
+    remaining: Math.max(0, limit - count),
+    retryAfter: Math.max(1, bucketStart + windowSeconds - now),
+  };
+}
+
+const rateLimitResponse = ({ limit, remaining, retryAfter }) => json({
+  error: 'Слишком много запросов. Попробуйте чуть позже',
+  code: 'RATE_LIMITED',
+  retry_after: retryAfter,
+}, 429, {
+  'retry-after': String(retryAfter),
+  'ratelimit-limit': String(limit),
+  'ratelimit-remaining': String(remaining),
+  'ratelimit-reset': String(retryAfter),
+});
+
+async function enforceMutationRateLimit(db, request, url, user) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return null;
+  let scope = 'mutation';
+  let limit = 180;
+  let windowSeconds = 60;
+  if (/^\/api\/chats\/\d+\/attachments$/.test(url.pathname)) {
+    scope = 'upload'; limit = 20; windowSeconds = 600;
+  } else if (/^\/api\/chats\/\d+\/invites$/.test(url.pathname)) {
+    scope = 'invite'; limit = 20; windowSeconds = 3600;
+  } else if (url.pathname === '/api/push/test') {
+    scope = 'push-test'; limit = 5; windowSeconds = 600;
+  }
+  const result = await consumeRateLimit(db, scope, `user:${user.id}`, limit, windowSeconds);
+  return result.allowed ? null : rateLimitResponse(result);
+}
 const joinBytes = (...parts) => {
   const arrays = parts.map((part) => part instanceof Uint8Array ? part : new Uint8Array(part));
   const joined = new Uint8Array(arrays.reduce((total, part) => total + part.length, 0));
@@ -1648,6 +1699,8 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/sessions/renew') {
         const user = await currentUser(request, env.DB);
         if (!user) return json({ error: 'Войдите, чтобы открыть Такт', code: 'AUTH_REQUIRED' }, 401);
+        const renewalLimit = await consumeRateLimit(env.DB, 'session-renew', `user:${user.id}`, 10, 300);
+        if (!renewalLimit.allowed) return rateLimitResponse(renewalLimit);
         const device = await touchSession(request, env.DB, user, true);
         return json({ authenticated: true, hosted_auth: true, session_id: device?.id || null, user });
       }
@@ -1655,6 +1708,8 @@ export default {
       const userOrResponse = await requireUser(request, env.DB);
       if (userOrResponse instanceof Response) return userOrResponse;
       const user = userOrResponse;
+      const rateLimited = await enforceMutationRateLimit(env.DB, request, url, user);
+      if (rateLimited) return rateLimited;
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/e2ee/devices/current') return registerE2eeDevice(request, env.DB, user);
       if (request.method === 'POST' && url.pathname === '/api/e2ee/key-packages/claim') return claimE2eeKeyPackages(request, env.DB, user);
@@ -1736,4 +1791,4 @@ export default {
   }
 };
 
-export { encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization };
+export { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization };
