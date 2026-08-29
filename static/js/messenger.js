@@ -64,6 +64,10 @@
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
+    ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
+    ['Выбрать аватар', 'Choose avatar'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
+    ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
+    ['Пара слов о себе', 'A few words about you'], ['Настройки сохранены', 'Settings saved'], ['Аватар удалён', 'Avatar removed'],
     ['Не пропустить важное', 'Do not miss what matters'], ['Проверяем это устройство…', 'Checking this device…'],
     ['Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.'],
     ['Включить', 'Enable'], ['Проверка доставки', 'Delivery test'],
@@ -143,6 +147,11 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const profileDialog = app.querySelector('[data-profile-dialog]');
+  const profileForm = app.querySelector('[data-profile-form]');
+  const profileAvatarInput = app.querySelector('[data-profile-avatar-input]');
+  const profileAvatarPreview = app.querySelector('[data-profile-avatar-preview]');
+  const profileError = app.querySelector('[data-profile-error]');
   const fileInput = app.querySelector('[data-file-input]');
   const headerAvatar = app.querySelector('.chat-header .avatar');
   const headerName = app.querySelector('.chat-person strong');
@@ -230,6 +239,7 @@
   let favoriteRequestToken = 0;
   const favoriteMutations = new Set();
   let peopleRequestToken = 0;
+  let profilePreviewUrl = '';
   let chatRequestToken = 0;
   let pollBusy = false;
   let pollTimer = 0;
@@ -359,6 +369,33 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
+
+  const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const avatarInitials = (value) => {
+    const name = String(value || '?').trim();
+    if (!name) return '?';
+    if (!/\s/.test(name) && name.length <= 2) return name.toUpperCase();
+    return name.split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase() || '?';
+  };
+  const setAvatar = (node, value, fallback = '?') => {
+    if (!node) return node;
+    const dot = [...node.children].find((child) => child.classList.contains('online-dot')) || null;
+    const safeFallback = avatarInitials(fallback);
+    node.replaceChildren();
+    if (isAvatarImage(value)) {
+      const image = document.createElement('img');
+      image.alt = '';
+      image.src = String(value);
+      image.addEventListener('error', () => {
+        node.replaceChildren(document.createTextNode(safeFallback));
+        if (dot) node.append(dot);
+      }, { once: true });
+      node.append(image);
+    } else node.append(document.createTextNode(String(value || safeFallback)));
+    if (dot) node.append(dot);
+    return node;
+  };
+  const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
 
   const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
 
@@ -1503,7 +1540,7 @@
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
       card.dataset.status = item.status;
-      const avatar = make('div', `avatar avatar-${item.accent || 'blue'}`, item.avatar);
+      const avatar = makeAvatar(`avatar avatar-${item.accent || 'blue'}`, item.avatar, item.title);
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
       heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
@@ -1575,7 +1612,7 @@
       const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
-      const avatar = make('div', `avatar avatar-${chat.accent || 'blue'}`, chat.avatar);
+      const avatar = makeAvatar(`avatar avatar-${chat.accent || 'blue'}`, chat.avatar, chat.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
@@ -1607,7 +1644,7 @@
     spaces.forEach((space) => {
       const card = make('article', `view-card${space.id === activeChatId ? ' is-active' : ''}`);
       card.tabIndex = 0; card.dataset.chatId = space.id;
-      const avatar = make('div', `avatar avatar-${space.accent || 'blue'}`, space.avatar);
+      const avatar = makeAvatar(`avatar avatar-${space.accent || 'blue'}`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
@@ -1627,7 +1664,7 @@
     }
     calls.forEach((call) => {
       const card = make('article', 'call-card');
-      const avatar = make('div', `avatar avatar-${call.accent || 'blue'}`, call.avatar || 'Т');
+      const avatar = makeAvatar(`avatar avatar-${call.accent || 'blue'}`, call.avatar || 'Т', call.title);
       const copy = make('div', 'call-card-copy');
       const result = call.status === 'declined' ? tr('Отклонён', 'Declined') : call.status === 'ended' ? tr('Завершён', 'Ended') : call.status === 'active' ? tr('Идёт сейчас', 'In progress') : tr('Ожидает ответа', 'Waiting for answer');
       copy.append(make('strong', '', call.title), make('span', '', `${call.mode === 'video' ? tr('Видео', 'Video') : tr('Аудио', 'Audio')} · ${result} · ${formatTime(call.created_at)}`));
@@ -2346,8 +2383,8 @@
       const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
       if (stateChat) stateChat.unread_count = 0;
       closeReadInboxItems(chatId);
-      headerAvatar.childNodes[0].nodeValue = payload.chat.avatar;
       headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'}`;
+      setAvatar(headerAvatar, payload.chat.avatar, payload.chat.title);
       headerName.textContent = payload.chat.title;
       const presenceChat = { ...stateChat, ...payload.chat };
       if (stateChat) Object.assign(stateChat, presenceChat);
@@ -2382,6 +2419,81 @@
     }
   };
 
+  const syncCurrentUserUI = (user) => {
+    if (!user) return;
+    profilePopover.querySelector('header strong').textContent = user.display_name;
+    profilePopover.querySelector('header span').textContent = `@${user.username}`;
+    app.querySelectorAll('.user-avatar').forEach((avatar) => setAvatar(avatar, user.avatar, user.display_name));
+  };
+
+  const clearProfilePreviewUrl = () => {
+    if (profilePreviewUrl) URL.revokeObjectURL(profilePreviewUrl);
+    profilePreviewUrl = '';
+  };
+
+  const openProfileSettings = () => {
+    const user = serverState?.current_user;
+    if (!user) return;
+    profilePopover.hidden = true;
+    clearProfilePreviewUrl();
+    profileAvatarInput.value = '';
+    profileForm.elements.display_name.value = user.display_name || '';
+    profileForm.elements.username.value = `@${user.username || ''}`;
+    profileForm.elements.bio.value = user.bio || '';
+    profileError.hidden = true;
+    setAvatar(profileAvatarPreview, user.avatar, user.display_name);
+    app.querySelector('[data-remove-profile-avatar]').hidden = !isAvatarImage(user.avatar);
+    profileDialog.showModal();
+    window.setTimeout(() => profileForm.elements.display_name.focus(), 30);
+  };
+
+  const saveProfileSettings = async () => {
+    const submit = app.querySelector('[data-profile-save]');
+    submit.disabled = true;
+    profileError.hidden = true;
+    try {
+      let payload = await requestJson('/api/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          display_name: profileForm.elements.display_name.value,
+          bio: profileForm.elements.bio.value,
+        }),
+      });
+      const avatarFile = profileAvatarInput.files?.[0];
+      if (avatarFile) {
+        const form = new FormData(); form.append('file', avatarFile);
+        payload = await requestJson('/api/profile/avatar', { method: 'PUT', body: form });
+      }
+      serverState.current_user = payload.user;
+      syncCurrentUserUI(payload.user);
+      clearProfilePreviewUrl();
+      profileDialog.close();
+      showToast(tr('Настройки сохранены', 'Settings saved'));
+    } catch (error) {
+      profileError.textContent = error.message;
+      profileError.hidden = false;
+    } finally { submit.disabled = false; }
+  };
+
+  const removeProfileAvatar = async () => {
+    const remove = app.querySelector('[data-remove-profile-avatar]');
+    remove.disabled = true;
+    profileError.hidden = true;
+    try {
+      const payload = await requestJson('/api/profile/avatar', { method: 'DELETE' });
+      serverState.current_user = payload.user;
+      syncCurrentUserUI(payload.user);
+      clearProfilePreviewUrl();
+      profileAvatarInput.value = '';
+      setAvatar(profileAvatarPreview, payload.user.avatar, payload.user.display_name);
+      remove.hidden = true;
+      showToast(tr('Аватар удалён', 'Avatar removed'));
+    } catch (error) {
+      profileError.textContent = error.message;
+      profileError.hidden = false;
+    } finally { remove.disabled = false; }
+  };
+
   const loadState = async (renderCurrent = true) => {
     const previousSignature = listStateSignature(serverState);
     const nextState = await requestJson('/api/state');
@@ -2406,13 +2518,7 @@
     }
     lastKnownInboxIds = currentIds;
     if (renderCurrent && listChanged) switchView(currentView);
-    const profileName = profilePopover.querySelector('header strong');
-    const profileHandle = profilePopover.querySelector('header span');
-    const avatars = app.querySelectorAll('.user-avatar');
-    profileName.textContent = serverState.current_user.display_name;
-    profileHandle.textContent = `@${serverState.current_user.username}`;
-    const profileAvatar = String(serverState.current_user.avatar || serverState.current_user.display_name || '?').trim().slice(0, 2).toUpperCase() || '?';
-    avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = profileAvatar; });
+    syncCurrentUserUI(serverState.current_user);
     const sessionCount = profilePopover.querySelector('[data-action="sessions"] b');
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
     if (activeChatId && !serverState.chats.some((chat) => Number(chat.id) === Number(activeChatId))) activeChatId = null;
@@ -2562,7 +2668,7 @@
       data.results.forEach((result) => {
         const card = make('button', 'search-source');
         card.type = 'button'; card.dataset.chatId = result.chat_id;
-        const avatar = make('div', 'avatar avatar-blue', result.avatar);
+        const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
         const copy = make('div');
         copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', result.body));
         card.append(avatar, copy, make('time', '', formatTime(result.created_at)));
@@ -2592,7 +2698,7 @@
       data.users.forEach((user) => {
         const button = make('button', 'person-result');
         button.type = 'button'; button.dataset.personUsername = user.username;
-        button.append(make('span', 'avatar avatar-blue', user.avatar));
+        button.append(makeAvatar('avatar avatar-blue', user.avatar, user.display_name));
         const copy = make('span'); copy.append(make('strong', '', user.display_name), make('small', '', `@${user.username}`));
         button.append(copy); peopleResults.append(button);
       });
@@ -2716,7 +2822,7 @@
     app.querySelector('[data-action="create-invite"]').hidden = !canManage;
     payload.members.forEach((member) => {
       const row = make('div', 'member-row');
-      row.append(make('span', 'avatar avatar-blue', member.avatar));
+      row.append(makeAvatar('avatar avatar-blue', member.avatar, member.display_name));
       const copy = make('div'); copy.append(make('strong', '', member.display_name), make('small', '', `@${member.username} · ${member.role === 'admin' ? tr('администратор', 'admin') : tr('участник', 'member')}`)); row.append(copy);
       if (canManage && member.id !== serverState.current_user.id) {
         const roleButton = make('button', '', member.role === 'admin' ? tr('Сделать участником', 'Make member') : tr('Сделать администратором', 'Make admin'));
@@ -2762,7 +2868,7 @@
   const configureCallDialog = (call, incoming = false, chooser = false) => {
     callTitle.textContent = chooser ? tr('Начать звонок', 'Start a call') : call?.title || headerName.textContent || tr('Звонок', 'Call');
     callStatus.textContent = chooser ? tr('Выберите формат', 'Choose a format') : incoming ? `${call.initiator_name || call.title} ${tr('звонит', 'is calling')}` : tr('Подключение…', 'Connecting…');
-    callAvatar.textContent = call?.avatar || headerAvatar.textContent.trim() || 'Т';
+    setAvatar(callAvatar, call?.avatar || headerAvatar.querySelector('img')?.src || headerAvatar.textContent.trim() || 'Т', call?.title || headerName.textContent || 'Т');
     app.querySelector('[data-action="accept-call"]').hidden = !incoming;
     app.querySelector('[data-action="start-audio-call"]').hidden = !chooser;
     app.querySelector('[data-action="start-video-call"]').hidden = !chooser;
@@ -2949,6 +3055,10 @@
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
     }
     if (action === 'profile') togglePopover(profilePopover);
+    if (action === 'profile-settings') openProfileSettings();
+    if (action === 'close-profile-settings') { clearProfilePreviewUrl(); profileDialog.close(); }
+    if (action === 'choose-profile-avatar') profileAvatarInput.click();
+    if (action === 'remove-profile-avatar') void removeProfileAvatar();
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
@@ -3202,6 +3312,34 @@
     } catch (error) { authError.textContent = error.message; authError.hidden = false; }
     finally { submit.disabled = false; }
   });
+
+  profileAvatarInput.addEventListener('change', () => {
+    const file = profileAvatarInput.files?.[0];
+    if (!file) return;
+    profileError.hidden = true;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      profileAvatarInput.value = '';
+      profileError.textContent = tr('Подойдут JPG, PNG или WebP', 'Use JPG, PNG, or WebP');
+      profileError.hidden = false;
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      profileAvatarInput.value = '';
+      profileError.textContent = tr('Изображение больше 4 МБ', 'The image is larger than 4 MB');
+      profileError.hidden = false;
+      return;
+    }
+    clearProfilePreviewUrl();
+    profilePreviewUrl = URL.createObjectURL(file);
+    setAvatar(profileAvatarPreview, profilePreviewUrl, profileForm.elements.display_name.value);
+  });
+
+  profileForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void saveProfileSettings();
+  });
+
+  profileDialog.addEventListener('close', clearProfilePreviewUrl);
 
   editMessageForm.addEventListener('submit', async (event) => {
     event.preventDefault();

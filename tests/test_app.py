@@ -124,6 +124,40 @@ def test_registration_login_and_user_search(tmp_path):
     assert wrong.status_code == 401
 
 
+def test_profile_settings_and_avatar_are_persistent(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    headers = auth_headers(token)
+
+    updated = client.patch(
+        "/api/profile", headers=headers,
+        json={"display_name": "Алексей Тактов", "bio": "Люблю спокойные переписки"},
+    )
+    assert updated.status_code == 200
+    assert updated.get_json()["user"]["bio"] == "Люблю спокойные переписки"
+    assert client.get("/api/state").get_json()["current_user"]["display_name"] == "Алексей Тактов"
+
+    png = b"\x89PNG\r\n\x1a\n" + b"profile-avatar"
+    uploaded = client.put(
+        "/api/profile/avatar", headers=headers,
+        data={"file": (io.BytesIO(png), "avatar.png")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+    avatar_url = uploaded.get_json()["user"]["avatar"]
+    assert avatar_url.startswith("/api/users/1/avatar?v=")
+    avatar = client.get(avatar_url)
+    assert avatar.status_code == 200
+    assert avatar.mimetype == "image/png"
+    assert avatar.data == png
+    avatar.close()
+
+    removed = client.delete("/api/profile/avatar", headers=headers)
+    assert removed.status_code == 200
+    assert removed.get_json()["user"]["avatar"] == "АТ"
+    assert client.get(avatar_url).status_code == 404
+
+
 def test_test_companion_is_removed_when_demo_database_becomes_production(tmp_path):
     database_name = "demo-to-production.sqlite3"
     demo_client = make_test_app(tmp_path, database_name).test_client()

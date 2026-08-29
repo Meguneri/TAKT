@@ -98,6 +98,7 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
 .quiet-mode { display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-radius: 10px; color: #52698f; background: rgba(38,59,98,.08); }
 .user-avatar { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: #243552; background: #dfe7fb; font-weight: 800; font-size: 10px; line-height: 1; }
+.user-avatar > img, .avatar > img, .profile-avatar-preview > img, .call-avatar > img { width: 100%; height: 100%; display: block; border-radius: inherit; object-fit: cover; }
 .online-dot { position: absolute; right: 0; bottom: 1px; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #40bd83; }
 
 .list-panel, .chat-panel { min-width: 0; min-height: 0; background: rgba(255,255,255,.79); }
@@ -387,6 +388,18 @@ body.media-viewer-open { overscroll-behavior: none; }
 .profile-popover > button span { width: 20px; color: var(--blue-dark); font-size: 15px; }
 .profile-popover > button b { margin-left: auto; color: var(--muted); font-size: 10px; }
 .profile-popover > p { margin: 7px 8px 3px; color: var(--faint); font-size: 9px; }
+.profile-shell { width: min(500px, calc(100vw - 28px)); }
+.profile-avatar-editor { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; margin-top: 20px; padding: 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--soft); }
+.profile-avatar-preview { position: relative; width: 76px; height: 76px; display: grid; place-items: center; padding: 0; overflow: hidden; border: 0; border-radius: 50%; color: #dbe7ff; background: #294579; cursor: pointer; font-size: 20px; font-weight: 800; }
+.profile-avatar-editor > div { min-width: 0; display: grid; gap: 4px; }
+.profile-avatar-editor strong { font-size: 14px; }
+.profile-avatar-editor small { color: var(--muted); font-size: 11px; }
+.profile-avatar-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.profile-avatar-actions button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--blue-dark); background: var(--surface-solid); cursor: pointer; font-size: 11px; font-weight: 700; }
+.profile-avatar-actions button:hover { background: var(--soft-blue); }
+.profile-shell .form-field input[readonly] { color: var(--muted); background: var(--soft); cursor: default; }
+.profile-shell .form-field > span { display: flex; justify-content: space-between; gap: 10px; }
+.profile-shell .form-field > span small { color: var(--faint); font-size: 10px; font-weight: 550; }
 
 .header-menu, .message-menu { position: fixed; z-index: 32; width: 210px; padding: 7px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-solid); box-shadow: 0 18px 48px rgba(20,31,53,.2); }
 .header-menu > button, .message-menu > button { width: 100%; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; font-size: 13px; }
@@ -825,6 +838,10 @@ body { font-size: 14px; }
 html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
 html[data-theme="dark"] .notification-status[data-state="enabled"] .notification-status-icon { color: #8ce1c0; }
 html[data-theme="dark"] .notification-status[data-state="denied"] .notification-status-icon { color: #ff9aaa; }
+
+/* Keep wide conversations readable without changing the native UI scale. */
+.message-area > :where(.message-row, .date-divider, .empty-conversation) { width: min(100%, 900px); margin-inline: auto; }
+.message-area > .context-card { margin-left: max(18px, calc((100% - 900px) / 2 + 18px)); }
 
 @media (max-width: 520px) {
   .dialog-shell, .auth-shell { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); padding: 20px; border-radius: 22px; }

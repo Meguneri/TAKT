@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829q">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829r">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -49,6 +49,7 @@
     <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></symbol>
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
   </svg>
   <div class="messenger-app is-booting" id="messenger-app" aria-busy="true">
     <div class="app-shell">
@@ -317,6 +318,25 @@
       </section>
     </dialog>
 
+    <dialog class="profile-dialog" data-profile-dialog aria-labelledby="profile-settings-title">
+      <form class="dialog-shell profile-shell" data-profile-form>
+        <header class="dialog-header">
+          <div><p class="eyebrow">Ваш профиль</p><h2 id="profile-settings-title">Настройки профиля</h2></div>
+          <button type="button" data-action="close-profile-settings" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="profile-avatar-editor">
+          <button class="profile-avatar-preview" type="button" data-action="choose-profile-avatar" aria-label="Выбрать аватар" data-profile-avatar-preview>АС</button>
+          <div><strong>Фото профиля</strong><small>JPG, PNG или WebP · до 4 МБ</small><div class="profile-avatar-actions"><button type="button" data-action="choose-profile-avatar">Выбрать фото</button><button class="danger-action" type="button" data-action="remove-profile-avatar" data-remove-profile-avatar>Удалить</button></div></div>
+        </div>
+        <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp" hidden data-profile-avatar-input>
+        <label class="form-field"><span>Имя</span><input name="display_name" minlength="2" maxlength="60" autocomplete="name" required></label>
+        <label class="form-field"><span>Логин</span><input name="username" readonly data-profile-username></label>
+        <label class="form-field"><span>О себе <small>до 160 символов</small></span><textarea name="bio" rows="3" maxlength="160" placeholder="Пара слов о себе"></textarea></label>
+        <p class="form-error" hidden data-profile-error></p>
+        <button class="primary-action" type="submit" data-profile-save>Сохранить</button>
+      </form>
+    </dialog>
+
     <dialog class="notifications-dialog" data-notifications-dialog aria-labelledby="notifications-title">
       <section class="dialog-shell notifications-shell">
         <header class="dialog-header">
@@ -418,6 +438,7 @@
 
     <div class="profile-popover" hidden data-profile-popover>
       <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div></header>
+      <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
@@ -448,6 +469,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829j"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829k"></script>
 </body>
 </html>

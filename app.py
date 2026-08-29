@@ -33,6 +33,14 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 
+PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
+PROFILE_AVATAR_TYPES = {
+    "image/jpeg": (".jpg", b"\xff\xd8\xff"),
+    "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
+    "image/webp": (".webp", b"RIFF"),
+}
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
@@ -88,6 +96,13 @@ CREATE TABLE IF NOT EXISTS attachments (
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
     client_id TEXT,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile_avatars (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    storage_key TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS inbox_items (
     id INTEGER PRIMARY KEY,
@@ -812,7 +827,19 @@ def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: in
 
 
 def serialize_user(row: sqlite3.Row) -> dict[str, Any]:
-    return {"id": row["id"], "username": row["username"], "display_name": row["display_name"], "avatar": row["avatar"]}
+    keys = set(row.keys())
+    return {
+        "id": row["id"], "username": row["username"], "display_name": row["display_name"],
+        "avatar": row["avatar"], "bio": row["bio"] if "bio" in keys else "",
+    }
+
+
+def unlink_if_available(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        # A response may still be streaming the previous image on Windows.
+        pass
 
 
 def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
@@ -1098,7 +1125,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         scope = "mutation"
         limit = int(app.config["RATE_LIMIT_MUTATIONS"])
         window = int(app.config["RATE_LIMIT_MUTATION_WINDOW"])
-        if re.fullmatch(r"/api/chats/\d+/attachments", request.path):
+        if re.fullmatch(r"/api/chats/\d+/attachments", request.path) or request.path == "/api/profile/avatar":
             scope, limit, window = "upload", int(app.config["RATE_LIMIT_UPLOADS"]), int(app.config["RATE_LIMIT_UPLOAD_WINDOW"])
         elif re.fullmatch(r"/api/chats/\d+/invites", request.path):
             scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
@@ -1141,7 +1168,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if user_id is None:
             return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
         connection = get_db()
-        user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
+        user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
         if not user:
             session.clear()
             return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
@@ -1152,6 +1179,104 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
         connection.commit()
         return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user), "session_id": device["id"] if device else None})
+
+    @app.patch("/api/profile")
+    @login_required
+    @csrf_required
+    def api_update_profile() -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        display_name = re.sub(r"\s+", " ", str(payload.get("display_name", "")).strip())
+        bio = str(payload.get("bio", "")).strip()
+        if len(display_name) < 2 or len(display_name) > 60:
+            return jsonify({"error": "Имя должно содержать от 2 до 60 символов"}), 400
+        if len(bio) > 160:
+            return jsonify({"error": "Описание длиннее 160 символов"}), 400
+        current = connection.execute("SELECT avatar FROM users WHERE id = ?", (user_id,)).fetchone()
+        avatar = str(current["avatar"] or "")
+        if not avatar.startswith(f"/api/users/{user_id}/avatar"):
+            avatar = avatar_for(display_name)
+        connection.execute(
+            "UPDATE users SET display_name = ?, bio = ?, avatar = ? WHERE id = ?",
+            (display_name, bio, avatar, user_id),
+        )
+        connection.commit()
+        user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
+        return jsonify({"user": serialize_user(user)})
+
+    @app.put("/api/profile/avatar")
+    @login_required
+    @csrf_required
+    def api_update_profile_avatar() -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        uploaded = request.files.get("file")
+        if not uploaded or not uploaded.filename:
+            return jsonify({"error": "Выберите изображение"}), 400
+        content_type = str(uploaded.mimetype or "").lower()
+        file_rule = PROFILE_AVATAR_TYPES.get(content_type)
+        if not file_rule:
+            return jsonify({"error": "Подойдут JPG, PNG или WebP"}), 415
+        data = uploaded.read(PROFILE_AVATAR_MAX_BYTES + 1)
+        if len(data) > PROFILE_AVATAR_MAX_BYTES:
+            return jsonify({"error": "Изображение больше 4 МБ"}), 413
+        signature = file_rule[1]
+        valid_signature = data.startswith(signature) and (
+            content_type != "image/webp" or len(data) >= 12 and data[8:12] == b"WEBP"
+        )
+        if not valid_signature:
+            return jsonify({"error": "Файл не похож на выбранный формат изображения"}), 415
+        avatar_dir = Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars"
+        avatar_dir.mkdir(parents=True, exist_ok=True)
+        storage_key = f"{user_id}-{uuid.uuid4().hex}{file_rule[0]}"
+        target = avatar_dir / storage_key
+        target.write_bytes(data)
+        previous = connection.execute("SELECT storage_key FROM profile_avatars WHERE user_id = ?", (user_id,)).fetchone()
+        now = utc_now()
+        connection.execute(
+            """
+            INSERT INTO profile_avatars (user_id, storage_key, content_type, size, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET storage_key = excluded.storage_key,
+              content_type = excluded.content_type, size = excluded.size, updated_at = excluded.updated_at
+            """,
+            (user_id, storage_key, content_type, len(data), now),
+        )
+        connection.execute("UPDATE users SET avatar = ? WHERE id = ?", (f"/api/users/{user_id}/avatar?v={int(time.time())}", user_id))
+        connection.commit()
+        if previous and previous["storage_key"] != storage_key:
+            unlink_if_available(avatar_dir / str(previous["storage_key"]))
+        user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
+        return jsonify({"user": serialize_user(user)})
+
+    @app.delete("/api/profile/avatar")
+    @login_required
+    @csrf_required
+    def api_delete_profile_avatar() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        previous = connection.execute("SELECT storage_key FROM profile_avatars WHERE user_id = ?", (user_id,)).fetchone()
+        user = connection.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+        connection.execute("DELETE FROM profile_avatars WHERE user_id = ?", (user_id,))
+        connection.execute("UPDATE users SET avatar = ? WHERE id = ?", (avatar_for(str(user["display_name"])), user_id))
+        connection.commit()
+        if previous:
+            unlink_if_available(Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars" / str(previous["storage_key"]))
+        updated = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
+        return jsonify({"user": serialize_user(updated)})
+
+    @app.get("/api/users/<int:profile_user_id>/avatar")
+    @login_required
+    def api_profile_avatar(profile_user_id: int) -> Response | tuple[Response, int]:
+        row = get_db().execute(
+            "SELECT storage_key, content_type FROM profile_avatars WHERE user_id = ?", (profile_user_id,),
+        ).fetchone()
+        if not row:
+            return jsonify({"error": "Аватар не найден"}), 404
+        path = Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars" / str(row["storage_key"])
+        if not path.is_file():
+            return jsonify({"error": "Аватар недоступен"}), 404
+        response = make_response(send_file(path, mimetype=str(row["content_type"]), conditional=True))
+        response.headers["Cache-Control"] = "private, max-age=86400"
+        return response
 
     @app.get("/api/media/config")
     @login_required
@@ -1415,7 +1540,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             ensure_test_companion(connection, user_id)
         reactivate_due_inbox(connection, user_id)
         connection.commit()
-        user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
+        user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,

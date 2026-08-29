@@ -43,6 +43,7 @@ class MemoryD1 {
             username: user.username,
             display_name: user.display_name,
             avatar: user.avatar,
+            bio: user.bio || '',
           } : null;
         }
         if (sql.includes('FROM users WHERE username = ?')) {
@@ -94,9 +95,10 @@ class MemoryD1 {
           return { meta: { last_row_id: id, changes: 1 } };
         }
         if (sql.startsWith('UPDATE users SET display_name')) {
-          const [displayName, avatar, id] = this.args;
+          const [displayName, bio, avatar, id] = this.args.length === 4
+            ? this.args : [this.args[0], '', this.args[1], this.args[2]];
           const user = database.users.find((item) => item.id === id);
-          if (user) Object.assign(user, { display_name: displayName, avatar });
+          if (user) Object.assign(user, { display_name: displayName, bio, avatar });
           return { meta: { changes: user ? 1 : 0 } };
         }
         if (sql.startsWith('INSERT INTO media_favorites')) {
@@ -162,6 +164,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-viewer/);
   assert.match(html, /data-notifications-dialog/);
   assert.match(html, /data-notification-settings-form/);
+  assert.match(html, /data-profile-form/);
+  assert.match(html, /data-profile-avatar-input/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
@@ -246,6 +250,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /width: min\(2360px, 100%\)/);
   assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) clamp\(340px, 16\.5vw, 420px\)/);
   assert.match(css, /\.message-bubble p \{ font-size: 16px/);
+  assert.match(css, /width: min\(100%, 900px\)/);
+  assert.match(css, /\.profile-avatar-editor/);
   assert.match(css, /right: max\(18px, calc\(\(100vw - 1680px\) \/ 2 \+ 18px\)\); bottom: 78px/);
   assert.match(css, /text-transform: none/);
   assert.match(css, /html\[data-theme="dark"\] \.brand-icon \{ background: transparent; \}/);
@@ -295,6 +301,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /sendGiphyMedia/);
   assert.match(script, /\/api\/media\/favorites/);
   assert.match(script, /favoriteMedia/);
+  assert.match(script, /\/api\/profile\/avatar/);
+  assert.match(script, /saveProfileSettings/);
   assert.match(script, /openMediaViewer/);
   assert.equal(fontResponse.status, 200);
   assert.equal(fontResponse.headers.get('content-type'), 'font/woff2');

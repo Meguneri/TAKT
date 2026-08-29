@@ -120,6 +120,8 @@ async function enforceMutationRateLimit(db, request, url, user) {
   let windowSeconds = 60;
   if (/^\/api\/chats\/\d+\/attachments$/.test(url.pathname)) {
     scope = 'upload'; limit = 20; windowSeconds = 600;
+  } else if (url.pathname === '/api/profile/avatar') {
+    scope = 'upload'; limit = 20; windowSeconds = 600;
   } else if (/^\/api\/chats\/\d+\/invites$/.test(url.pathname)) {
     scope = 'invite'; limit = 20; windowSeconds = 3600;
   } else if (url.pathname === '/api/push/test') {
@@ -290,14 +292,8 @@ function identityFrom(request) {
 async function currentUser(request, db) {
   const identity = identityFrom(request);
   if (!identity) return null;
-  let user = await db.prepare('SELECT id, username, display_name, avatar FROM users WHERE platform_user_id = ?').bind(identity.platformId).first();
-  if (user) {
-    const avatar = avatarFor(identity.fullName);
-    if (user.display_name !== identity.fullName || user.avatar !== avatar) {
-      await db.prepare('UPDATE users SET display_name = ?, avatar = ? WHERE id = ?').bind(identity.fullName, avatar, user.id).run();
-    }
-    return { ...user, display_name: identity.fullName, avatar };
-  }
+  let user = await db.prepare('SELECT id, username, display_name, avatar, bio FROM users WHERE platform_user_id = ?').bind(identity.platformId).first();
+  if (user) return user;
   const emailBase = identity.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'user';
   const suffix = identity.platformId.replace(/[^a-zA-Z0-9]/g, '').slice(-7).toLowerCase();
   let username = emailBase;
@@ -306,7 +302,78 @@ async function currentUser(request, db) {
   const now = new Date().toISOString();
   const result = await db.prepare('INSERT INTO users (username, display_name, avatar, platform_user_id, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(username, identity.fullName, avatarFor(identity.fullName), identity.platformId, now, now).run();
-  return { id: result.meta.last_row_id, username, display_name: identity.fullName, avatar: avatarFor(identity.fullName) };
+  return { id: result.meta.last_row_id, username, display_name: identity.fullName, avatar: avatarFor(identity.fullName), bio: '' };
+}
+
+const profileAvatarPath = (userId) => `/api/users/${userId}/avatar`;
+const hasProfileAvatar = (avatar, userId) => String(avatar || '').startsWith(profileAvatarPath(userId));
+
+async function updateProfile(request, db, user) {
+  const payload = await request.json().catch(() => ({}));
+  const displayName = String(payload.display_name || '').trim().replace(/\s+/g, ' ');
+  const bio = String(payload.bio || '').trim();
+  if (displayName.length < 2 || displayName.length > 60) return json({ error: 'Имя должно содержать от 2 до 60 символов' }, 400);
+  if (bio.length > 160) return json({ error: 'Описание длиннее 160 символов' }, 400);
+  const avatar = hasProfileAvatar(user.avatar, user.id) ? user.avatar : avatarFor(displayName);
+  await db.prepare('UPDATE users SET display_name = ?, bio = ?, avatar = ? WHERE id = ?')
+    .bind(displayName, bio, avatar, user.id).run();
+  return json({ user: { ...user, display_name: displayName, bio, avatar } });
+}
+
+const avatarSignatureIsValid = (bytes, type) => {
+  if (type === 'image/jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (type === 'image/png') return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => bytes[index] === value);
+  if (type === 'image/webp') return String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+  return false;
+};
+
+async function saveProfileAvatar(request, env, user) {
+  if (!env.FILES) return json({ error: 'Хранилище изображений не подключено' }, 503);
+  const form = await request.formData();
+  const file = form.get('file');
+  if (!(file instanceof File) || !file.name) return json({ error: 'Выберите изображение' }, 400);
+  const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+  if (!extensions[file.type]) return json({ error: 'Подойдут JPG, PNG или WebP' }, 415);
+  if (file.size > 4 * 1024 * 1024) return json({ error: 'Изображение больше 4 МБ' }, 413);
+  const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (!avatarSignatureIsValid(signature, file.type)) return json({ error: 'Файл не похож на выбранный формат изображения' }, 415);
+  const key = `profile-avatars/${user.id}/${crypto.randomUUID()}.${extensions[file.type]}`;
+  await env.FILES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+  const previous = await env.DB.prepare('SELECT storage_key FROM profile_avatars WHERE user_id = ?').bind(user.id).first();
+  const now = new Date().toISOString();
+  await env.DB.prepare(`
+    INSERT INTO profile_avatars (user_id, storage_key, content_type, size, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET storage_key = excluded.storage_key,
+      content_type = excluded.content_type, size = excluded.size, updated_at = excluded.updated_at
+  `).bind(user.id, key, file.type, file.size, now).run();
+  const avatar = `${profileAvatarPath(user.id)}?v=${encodeURIComponent(now)}`;
+  await env.DB.prepare('UPDATE users SET avatar = ? WHERE id = ?').bind(avatar, user.id).run();
+  if (previous?.storage_key && previous.storage_key !== key) await env.FILES.delete(previous.storage_key);
+  return json({ user: { ...user, avatar } });
+}
+
+async function deleteProfileAvatar(env, user) {
+  const previous = await env.DB.prepare('SELECT storage_key FROM profile_avatars WHERE user_id = ?').bind(user.id).first();
+  const avatar = avatarFor(user.display_name);
+  await env.DB.prepare('DELETE FROM profile_avatars WHERE user_id = ?').bind(user.id).run();
+  await env.DB.prepare('UPDATE users SET avatar = ? WHERE id = ?').bind(avatar, user.id).run();
+  if (previous?.storage_key && env.FILES) await env.FILES.delete(previous.storage_key);
+  return json({ user: { ...user, avatar } });
+}
+
+async function getProfileAvatar(env, userId) {
+  if (!env.FILES) return json({ error: 'Хранилище изображений не подключено' }, 503);
+  const row = await env.DB.prepare('SELECT storage_key, content_type, size FROM profile_avatars WHERE user_id = ?').bind(userId).first();
+  if (!row) return json({ error: 'Аватар не найден' }, 404);
+  const object = await env.FILES.get(row.storage_key);
+  if (!object) return json({ error: 'Аватар недоступен' }, 404);
+  return new Response(object.body, { headers: {
+    'content-type': row.content_type,
+    'content-length': String(row.size),
+    'cache-control': 'private, max-age=86400',
+    'x-content-type-options': 'nosniff',
+  } });
 }
 
 async function requireUser(request, db) {
@@ -1729,6 +1796,9 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/events') return realtimeEvents(env.DB, url, user);
       if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(env.DB, user);
+      if (request.method === 'PATCH' && url.pathname === '/api/profile') return updateProfile(request, env.DB, user);
+      if (request.method === 'PUT' && url.pathname === '/api/profile/avatar') return saveProfileAvatar(request, env, user);
+      if (request.method === 'DELETE' && url.pathname === '/api/profile/avatar') return deleteProfileAvatar(env, user);
       if (request.method === 'GET' && url.pathname === '/api/users') return users(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'POST' && url.pathname === '/api/chats') return createChat(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user);
@@ -1738,6 +1808,8 @@ export default {
       if (mediaFavoriteMatch && ['PUT', 'DELETE'].includes(request.method)) return updateMediaFavorite(request, env.DB, mediaFavoriteMatch[1], user);
       const sessionMatch = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
       if (sessionMatch && request.method === 'DELETE') return revokeSession(env.DB, sessionMatch[1], user);
+      const profileAvatarMatch = url.pathname.match(/^\/api\/users\/(\d+)\/avatar$/);
+      if (profileAvatarMatch && request.method === 'GET') return getProfileAvatar(env, Number(profileAvatarMatch[1]));
       const e2eeDeviceMatch = url.pathname.match(/^\/api\/e2ee\/devices\/([a-zA-Z0-9_-]+)$/);
       if (e2eeDeviceMatch && request.method === 'DELETE') return revokeE2eeDevice(request, env.DB, e2eeDeviceMatch[1], user);
       const e2eeApprovalMatch = url.pathname.match(/^\/api\/e2ee\/devices\/([a-zA-Z0-9_-]+)\/approve$/);
