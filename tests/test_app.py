@@ -962,6 +962,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "closeReadInboxItems(chatId)" in script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
+    assert 'class="chat-panel has-no-chat" aria-label="Переписка"' in page.get_data(as_text=True)
+    assert ".chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }" in css
+    assert "const renderNoActiveChat" in script
+    assert "chatPanel.classList.remove('has-no-chat')" in script
     assert "requestToken !== chatRequestToken" in script
     assert "prefers-reduced-motion: reduce" in css
     assert 'grid-template-areas: "eyebrow actions" "title title"' in css

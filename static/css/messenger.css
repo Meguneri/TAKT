@@ -159,6 +159,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-person span.is-typing::after { content: ''; display: inline-block; width: 4px; height: 4px; margin-left: 5px; border-radius: 50%; background: currentColor; animation: typing-presence 900ms ease-in-out infinite alternate; vertical-align: middle; }
 .chat-actions { margin-left: auto; display: flex; gap: 7px; }
 .mobile-back { display: none; }
+.chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }
 .message-area { min-height: 0; flex: 1 1 auto; overflow: auto; padding: 12px max(16px, 3%); background: radial-gradient(circle at 10% 20%, rgba(79,115,237,.035), transparent 24%), linear-gradient(#fbfcfe, #f8fafe); }
 .date-divider { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 2px auto 13px; color: var(--faint); font-size: 9px; }
 .date-divider::before, .date-divider::after { content: ""; width: 50px; height: 1px; background: var(--line); }

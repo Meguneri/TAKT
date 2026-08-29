@@ -2306,6 +2306,23 @@
     if (draft?.reply) showReplyTarget(draft.reply); else clearReply();
   };
 
+  const renderNoActiveChat = () => {
+    activeChatId = null;
+    renderedChatId = null;
+    lastMessageId = 0;
+    messagesById.clear();
+    clearReply();
+    messageInput.value = '';
+    messageInput.style.height = 'auto';
+    syncComposerState();
+    chatPanel.classList.add('has-no-chat');
+    chatPanel.classList.remove('is-loading');
+    chatPanel.setAttribute('aria-label', tr('Переписка', 'Conversation'));
+    app.classList.remove('chat-open');
+    app.querySelector('[data-group-action]').hidden = true;
+    messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
+  };
+
   const openChat = async (chatId, preserveScroll = false, reveal = true) => {
     if (!chatId) return;
     const previousChatId = activeChatId;
@@ -2325,6 +2342,7 @@
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
+      chatPanel.classList.remove('has-no-chat');
       const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
       if (stateChat) stateChat.unread_count = 0;
       closeReadInboxItems(chatId);
@@ -2353,6 +2371,7 @@
       if (requestToken !== chatRequestToken) return;
       if (chatChanged) {
         activeChatId = previousChatId;
+        if (!previousChatId) renderNoActiveChat();
         if (currentView === 'inbox') renderInbox();
         if (currentView === 'chats') renderChats();
         if (currentView === 'spaces') renderSpaces();
@@ -2396,7 +2415,9 @@
     avatars.forEach((avatar) => { avatar.childNodes[0].nodeValue = profileAvatar; });
     const sessionCount = profilePopover.querySelector('[data-action="sessions"] b');
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
+    if (activeChatId && !serverState.chats.some((chat) => Number(chat.id) === Number(activeChatId))) activeChatId = null;
     if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
+    if (!activeChatId) renderNoActiveChat();
     if (serverState.incoming_call && (!currentCall || currentCall.id !== serverState.incoming_call.id)) showIncomingCall(serverState.incoming_call);
     refreshHeaderStatus();
     return serverState;
@@ -2415,9 +2436,7 @@
       const revealChat = !window.matchMedia('(max-width: 820px)').matches;
       await openChat(activeChatId || state.chats[0].id, false, revealChat);
     }
-    else {
-      messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
-    }
+    else renderNoActiveChat();
     startRealtime();
     void heartbeatPresence();
     if ('Notification' in window && Notification.permission === 'granted') {
