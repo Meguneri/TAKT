@@ -996,6 +996,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'data-avatar-crop-zoom' in page.get_data(as_text=True)
     assert ".avatar-crop-viewport" in css
     assert "width: min(100%, 760px)" in css
+    assert "margin-inline: 0 auto" in css
+    assert ".message-area > .message-row.outgoing { justify-content: flex-start; }" in css
     assert "Тёмная тема включена" not in script
     assert "Светлая тема включена" not in script
     assert "English interface enabled" in script

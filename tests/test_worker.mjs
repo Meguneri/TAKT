@@ -253,6 +253,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) clamp\(340px, 16\.5vw, 420px\)/);
   assert.match(css, /\.message-bubble p \{ font-size: 16px/);
   assert.match(css, /width: min\(100%, 760px\)/);
+  assert.match(css, /margin-inline: 0 auto/);
+  assert.match(css, /\.message-area > \.message-row\.outgoing \{ justify-content: flex-start; \}/);
   assert.match(css, /\.profile-avatar-editor/);
   assert.match(css, /\.avatar-crop-viewport/);
   assert.match(css, /right: max\(18px, calc\(\(100vw - 1680px\) \/ 2 \+ 18px\)\); bottom: 78px/);

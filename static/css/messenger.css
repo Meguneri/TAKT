@@ -852,10 +852,12 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
 html[data-theme="dark"] .notification-status[data-state="enabled"] .notification-status-icon { color: #8ce1c0; }
 html[data-theme="dark"] .notification-status[data-state="denied"] .notification-status-icon { color: #ff9aaa; }
 
-/* Keep both sides of a conversation in one readable visual lane. */
-.message-area > :where(.message-row, .date-divider, .empty-conversation) { width: min(100%, 760px); margin-inline: auto; }
+/* Keep the conversation in one Discord-like lane along the left edge. */
+.message-area > :where(.message-row, .date-divider, .empty-conversation) { width: min(100%, 760px); margin-inline: 0 auto; }
 .message-area > .message-row { margin-bottom: 5px; }
-.message-area > .context-card { margin-left: max(18px, calc((100% - 760px) / 2 + 18px)); }
+.message-area > .message-row.outgoing { justify-content: flex-start; }
+.message-area > .message-row.outgoing .message-menu-trigger { right: -34px; left: auto; }
+.message-area > .context-card { margin-left: 18px; }
 
 @media (max-width: 520px) {
   .dialog-shell, .auth-shell { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); padding: 20px; border-radius: 22px; }
