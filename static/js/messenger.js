@@ -68,6 +68,9 @@
     ['Выбрать аватар', 'Choose avatar'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
     ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
     ['Пара слов о себе', 'A few words about you'], ['Настройки сохранены', 'Settings saved'], ['Аватар удалён', 'Avatar removed'],
+    ['Кадрирование', 'Crop photo'], ['Область кадрирования. Перетаскивайте фотографию или используйте стрелки', 'Crop area. Drag the photo or use the arrow keys'],
+    ['Предпросмотр фотографии профиля', 'Profile photo preview'], ['Перетащите фотографию, чтобы выбрать область', 'Drag the photo to choose the visible area'],
+    ['Масштаб', 'Zoom'], ['Отмена', 'Cancel'], ['Готово', 'Done'],
     ['Не пропустить важное', 'Do not miss what matters'], ['Проверяем это устройство…', 'Checking this device…'],
     ['Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.'],
     ['Включить', 'Enable'], ['Проверка доставки', 'Delivery test'],
@@ -152,6 +155,10 @@
   const profileAvatarInput = app.querySelector('[data-profile-avatar-input]');
   const profileAvatarPreview = app.querySelector('[data-profile-avatar-preview]');
   const profileError = app.querySelector('[data-profile-error]');
+  const avatarCropDialog = app.querySelector('[data-avatar-crop-dialog]');
+  const avatarCropViewport = app.querySelector('[data-avatar-crop-viewport]');
+  const avatarCropImage = app.querySelector('[data-avatar-crop-image]');
+  const avatarCropZoom = app.querySelector('[data-avatar-crop-zoom]');
   const fileInput = app.querySelector('[data-file-input]');
   const headerAvatar = app.querySelector('.chat-header .avatar');
   const headerName = app.querySelector('.chat-person strong');
@@ -240,6 +247,10 @@
   const favoriteMutations = new Set();
   let peopleRequestToken = 0;
   let profilePreviewUrl = '';
+  let avatarCropSourceUrl = '';
+  let avatarCropState = null;
+  let avatarCropDrag = null;
+  let pendingProfileAvatarFile = null;
   let chatRequestToken = 0;
   let pollBusy = false;
   let pollTimer = 0;
@@ -2431,11 +2442,106 @@
     profilePreviewUrl = '';
   };
 
+  const clearAvatarCropSource = () => {
+    if (avatarCropSourceUrl) URL.revokeObjectURL(avatarCropSourceUrl);
+    avatarCropSourceUrl = '';
+    avatarCropState = null;
+    avatarCropDrag = null;
+    avatarCropViewport.classList.remove('is-dragging');
+    avatarCropImage.removeAttribute('src');
+    profileAvatarInput.value = '';
+  };
+
+  const avatarCropGeometry = () => {
+    if (!avatarCropState) return null;
+    const size = avatarCropViewport.clientWidth;
+    if (!size) return null;
+    const baseScale = Math.max(size / avatarCropState.naturalWidth, size / avatarCropState.naturalHeight);
+    const scale = baseScale * avatarCropState.zoom;
+    const width = avatarCropState.naturalWidth * scale;
+    const height = avatarCropState.naturalHeight * scale;
+    const maxX = Math.max(0, (width - size) / 2);
+    const maxY = Math.max(0, (height - size) / 2);
+    avatarCropState.offsetX = Math.max(-maxX, Math.min(maxX, avatarCropState.offsetX));
+    avatarCropState.offsetY = Math.max(-maxY, Math.min(maxY, avatarCropState.offsetY));
+    return { size, scale, width, height };
+  };
+
+  const renderAvatarCrop = () => {
+    const geometry = avatarCropGeometry();
+    if (!geometry) return;
+    avatarCropImage.style.width = `${geometry.width}px`;
+    avatarCropImage.style.height = `${geometry.height}px`;
+    avatarCropImage.style.transform = `translate(-50%, -50%) translate(${avatarCropState.offsetX}px, ${avatarCropState.offsetY}px)`;
+  };
+
+  const openAvatarCrop = (file) => {
+    clearAvatarCropSource();
+    avatarCropSourceUrl = URL.createObjectURL(file);
+    avatarCropState = { file, naturalWidth: 0, naturalHeight: 0, zoom: 1, offsetX: 0, offsetY: 0 };
+    avatarCropZoom.value = '1';
+    avatarCropImage.onload = () => {
+      if (!avatarCropState) return;
+      avatarCropState.naturalWidth = avatarCropImage.naturalWidth;
+      avatarCropState.naturalHeight = avatarCropImage.naturalHeight;
+      avatarCropDialog.showModal();
+      window.requestAnimationFrame(() => {
+        renderAvatarCrop();
+        avatarCropViewport.focus();
+      });
+    };
+    avatarCropImage.onerror = () => {
+      clearAvatarCropSource();
+      profileError.textContent = tr('Не удалось открыть изображение', 'Could not open the image');
+      profileError.hidden = false;
+    };
+    avatarCropImage.src = avatarCropSourceUrl;
+  };
+
+  const closeAvatarCrop = () => {
+    if (avatarCropDialog.open) avatarCropDialog.close();
+    else clearAvatarCropSource();
+  };
+
+  const canvasBlob = (canvas, type, quality) => new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+
+  const applyAvatarCrop = async () => {
+    const geometry = avatarCropGeometry();
+    if (!geometry || !avatarCropState) return;
+    const applyButton = app.querySelector('[data-action="apply-avatar-crop"]');
+    applyButton.disabled = true;
+    try {
+      const sourceSize = geometry.size / geometry.scale;
+      const sourceX = avatarCropState.naturalWidth / 2 - sourceSize / 2 - avatarCropState.offsetX / geometry.scale;
+      const sourceY = avatarCropState.naturalHeight / 2 - sourceSize / 2 - avatarCropState.offsetY / geometry.scale;
+      const canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 720;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error(tr('Не удалось подготовить фотографию', 'Could not prepare the photo'));
+      context.drawImage(avatarCropImage, sourceX, sourceY, sourceSize, sourceSize, 0, 0, canvas.width, canvas.height);
+      let blob = await canvasBlob(canvas, 'image/webp', .9);
+      if (!blob) blob = await canvasBlob(canvas, 'image/png');
+      if (!blob) throw new Error(tr('Не удалось подготовить фотографию', 'Could not prepare the photo'));
+      const extension = blob.type === 'image/png' ? 'png' : 'webp';
+      pendingProfileAvatarFile = new File([blob], `avatar.${extension}`, { type: blob.type, lastModified: Date.now() });
+      clearProfilePreviewUrl();
+      profilePreviewUrl = URL.createObjectURL(blob);
+      setAvatar(profileAvatarPreview, profilePreviewUrl, profileForm.elements.display_name.value);
+      closeAvatarCrop();
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      applyButton.disabled = false;
+    }
+  };
+
   const openProfileSettings = () => {
     const user = serverState?.current_user;
     if (!user) return;
     profilePopover.hidden = true;
     clearProfilePreviewUrl();
+    pendingProfileAvatarFile = null;
     profileAvatarInput.value = '';
     profileForm.elements.display_name.value = user.display_name || '';
     profileForm.elements.username.value = `@${user.username || ''}`;
@@ -2459,13 +2565,14 @@
           bio: profileForm.elements.bio.value,
         }),
       });
-      const avatarFile = profileAvatarInput.files?.[0];
+      const avatarFile = pendingProfileAvatarFile;
       if (avatarFile) {
         const form = new FormData(); form.append('file', avatarFile);
         payload = await requestJson('/api/profile/avatar', { method: 'PUT', body: form });
       }
       serverState.current_user = payload.user;
       syncCurrentUserUI(payload.user);
+      pendingProfileAvatarFile = null;
       clearProfilePreviewUrl();
       profileDialog.close();
       showToast(tr('Настройки сохранены', 'Settings saved'));
@@ -2483,6 +2590,7 @@
       const payload = await requestJson('/api/profile/avatar', { method: 'DELETE' });
       serverState.current_user = payload.user;
       syncCurrentUserUI(payload.user);
+      pendingProfileAvatarFile = null;
       clearProfilePreviewUrl();
       profileAvatarInput.value = '';
       setAvatar(profileAvatarPreview, payload.user.avatar, payload.user.display_name);
@@ -3058,6 +3166,8 @@
     if (action === 'profile-settings') openProfileSettings();
     if (action === 'close-profile-settings') { clearProfilePreviewUrl(); profileDialog.close(); }
     if (action === 'choose-profile-avatar') profileAvatarInput.click();
+    if (action === 'close-avatar-crop') closeAvatarCrop();
+    if (action === 'apply-avatar-crop') void applyAvatarCrop();
     if (action === 'remove-profile-avatar') void removeProfileAvatar();
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
@@ -3329,9 +3439,58 @@
       profileError.hidden = false;
       return;
     }
-    clearProfilePreviewUrl();
-    profilePreviewUrl = URL.createObjectURL(file);
-    setAvatar(profileAvatarPreview, profilePreviewUrl, profileForm.elements.display_name.value);
+    openAvatarCrop(file);
+  });
+
+  avatarCropZoom.addEventListener('input', () => {
+    if (!avatarCropState) return;
+    avatarCropState.zoom = Number(avatarCropZoom.value);
+    renderAvatarCrop();
+  });
+
+  avatarCropViewport.addEventListener('pointerdown', (event) => {
+    if (!avatarCropState) return;
+    event.preventDefault();
+    avatarCropDrag = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      offsetX: avatarCropState.offsetX,
+      offsetY: avatarCropState.offsetY,
+    };
+    avatarCropViewport.classList.add('is-dragging');
+    avatarCropViewport.setPointerCapture(event.pointerId);
+  });
+
+  avatarCropViewport.addEventListener('pointermove', (event) => {
+    if (!avatarCropState || !avatarCropDrag || avatarCropDrag.pointerId !== event.pointerId) return;
+    avatarCropState.offsetX = avatarCropDrag.offsetX + event.clientX - avatarCropDrag.clientX;
+    avatarCropState.offsetY = avatarCropDrag.offsetY + event.clientY - avatarCropDrag.clientY;
+    renderAvatarCrop();
+  });
+
+  const finishAvatarCropDrag = (event) => {
+    if (!avatarCropDrag || avatarCropDrag.pointerId !== event.pointerId) return;
+    if (avatarCropViewport.hasPointerCapture(event.pointerId)) avatarCropViewport.releasePointerCapture(event.pointerId);
+    avatarCropDrag = null;
+    avatarCropViewport.classList.remove('is-dragging');
+  };
+
+  avatarCropViewport.addEventListener('pointerup', finishAvatarCropDrag);
+  avatarCropViewport.addEventListener('pointercancel', finishAvatarCropDrag);
+  avatarCropViewport.addEventListener('keydown', (event) => {
+    if (!avatarCropState || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const distance = event.shiftKey ? 12 : 4;
+    if (event.key === 'ArrowLeft') avatarCropState.offsetX -= distance;
+    if (event.key === 'ArrowRight') avatarCropState.offsetX += distance;
+    if (event.key === 'ArrowUp') avatarCropState.offsetY -= distance;
+    if (event.key === 'ArrowDown') avatarCropState.offsetY += distance;
+    renderAvatarCrop();
+  });
+
+  window.addEventListener('resize', () => {
+    if (avatarCropDialog.open) renderAvatarCrop();
   });
 
   profileForm.addEventListener('submit', (event) => {
@@ -3339,7 +3498,12 @@
     void saveProfileSettings();
   });
 
-  profileDialog.addEventListener('close', clearProfilePreviewUrl);
+  avatarCropDialog.addEventListener('close', clearAvatarCropSource);
+  profileDialog.addEventListener('close', () => {
+    if (avatarCropDialog.open) avatarCropDialog.close();
+    pendingProfileAvatarFile = null;
+    clearProfilePreviewUrl();
+  });
 
   editMessageForm.addEventListener('submit', async (event) => {
     event.preventDefault();

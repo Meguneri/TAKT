@@ -166,6 +166,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-notification-settings-form/);
   assert.match(html, /data-profile-form/);
   assert.match(html, /data-profile-avatar-input/);
+  assert.match(html, /data-avatar-crop-dialog/);
+  assert.match(html, /data-avatar-crop-zoom/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
@@ -250,8 +252,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /width: min\(2360px, 100%\)/);
   assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) clamp\(340px, 16\.5vw, 420px\)/);
   assert.match(css, /\.message-bubble p \{ font-size: 16px/);
-  assert.match(css, /width: min\(100%, 900px\)/);
+  assert.match(css, /width: min\(100%, 760px\)/);
   assert.match(css, /\.profile-avatar-editor/);
+  assert.match(css, /\.avatar-crop-viewport/);
   assert.match(css, /right: max\(18px, calc\(\(100vw - 1680px\) \/ 2 \+ 18px\)\); bottom: 78px/);
   assert.match(css, /text-transform: none/);
   assert.match(css, /html\[data-theme="dark"\] \.brand-icon \{ background: transparent; \}/);
@@ -303,6 +306,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /favoriteMedia/);
   assert.match(script, /\/api\/profile\/avatar/);
   assert.match(script, /saveProfileSettings/);
+  assert.match(script, /pendingProfileAvatarFile/);
+  assert.match(script, /applyAvatarCrop/);
+  assert.match(script, /canvas\.toBlob/);
   assert.match(script, /openMediaViewer/);
   assert.equal(fontResponse.status, 200);
   assert.equal(fontResponse.headers.get('content-type'), 'font/woff2');

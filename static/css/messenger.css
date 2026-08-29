@@ -400,6 +400,19 @@ body.media-viewer-open { overscroll-behavior: none; }
 .profile-shell .form-field input[readonly] { color: var(--muted); background: var(--soft); cursor: default; }
 .profile-shell .form-field > span { display: flex; justify-content: space-between; gap: 10px; }
 .profile-shell .form-field > span small { color: var(--faint); font-size: 10px; font-weight: 550; }
+.avatar-crop-shell { width: min(460px, calc(100vw - 28px)); }
+.avatar-crop-shell .eyebrow { margin-bottom: 4px; }
+.avatar-crop-viewport { position: relative; width: min(300px, calc(100vw - 96px)); aspect-ratio: 1; margin: 24px auto 12px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--soft); box-shadow: 0 0 0 8px color-mix(in srgb, var(--blue) 8%, transparent), inset 0 0 0 1px rgba(255,255,255,.12); cursor: grab; touch-action: none; user-select: none; }
+.avatar-crop-viewport::after { content: ""; position: absolute; inset: 0; z-index: 2; border: 2px solid rgba(255,255,255,.72); border-radius: inherit; box-shadow: inset 0 0 24px rgba(13,21,37,.16); pointer-events: none; }
+.avatar-crop-viewport.is-dragging { cursor: grabbing; }
+.avatar-crop-viewport:focus-visible { outline: 3px solid rgba(79,115,237,.34); outline-offset: 9px; }
+.avatar-crop-viewport img { position: absolute; left: 50%; top: 50%; z-index: 1; display: block; max-width: none; pointer-events: none; will-change: width, height, transform; }
+.avatar-crop-hint { margin: 0 0 18px; color: var(--muted); font-size: 12px; text-align: center; }
+.avatar-crop-zoom { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.avatar-crop-zoom input { width: 100%; accent-color: var(--blue); cursor: pointer; }
+.avatar-crop-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 20px; }
+.avatar-crop-actions button { min-height: 44px; margin: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); cursor: pointer; font-size: 13px; font-weight: 750; }
+.avatar-crop-actions .primary-action { width: auto; color: white; border: 0; background: linear-gradient(135deg, var(--blue), var(--blue-dark)); }
 
 .header-menu, .message-menu { position: fixed; z-index: 32; width: 210px; padding: 7px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-solid); box-shadow: 0 18px 48px rgba(20,31,53,.2); }
 .header-menu > button, .message-menu > button { width: 100%; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; font-size: 13px; }
@@ -839,9 +852,10 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
 html[data-theme="dark"] .notification-status[data-state="enabled"] .notification-status-icon { color: #8ce1c0; }
 html[data-theme="dark"] .notification-status[data-state="denied"] .notification-status-icon { color: #ff9aaa; }
 
-/* Keep wide conversations readable without changing the native UI scale. */
-.message-area > :where(.message-row, .date-divider, .empty-conversation) { width: min(100%, 900px); margin-inline: auto; }
-.message-area > .context-card { margin-left: max(18px, calc((100% - 900px) / 2 + 18px)); }
+/* Keep both sides of a conversation in one readable visual lane. */
+.message-area > :where(.message-row, .date-divider, .empty-conversation) { width: min(100%, 760px); margin-inline: auto; }
+.message-area > .message-row { margin-bottom: 5px; }
+.message-area > .context-card { margin-left: max(18px, calc((100% - 760px) / 2 + 18px)); }
 
 @media (max-width: 520px) {
   .dialog-shell, .auth-shell { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); padding: 20px; border-radius: 22px; }
@@ -861,6 +875,8 @@ html[data-theme="dark"] .notification-status[data-state="denied"] .notification-
   .call-shell { width: calc(100vw - 12px); padding: 8px; border-radius: 20px; }
   .call-stage { height: 54vh; border-radius: 15px; }
   .group-actions { flex-direction: column; }
+  .avatar-crop-viewport { width: min(260px, calc(100vw - 70px)); margin-top: 20px; }
+  .avatar-crop-actions { margin-top: 16px; }
   .notification-status { grid-template-columns: 40px minmax(0, 1fr); }
   .notification-status-icon { width: 40px; height: 40px; }
   .notification-status > button { grid-column: 1 / -1; width: 100%; }

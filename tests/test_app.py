@@ -989,6 +989,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".rail-nav, html[data-theme=\"dark\"] .rail-bottom" in css
     assert "rotate(12deg) scale(1.08)" not in css
     assert "const profileAvatar" in script
+    assert "pendingProfileAvatarFile" in script
+    assert "applyAvatarCrop" in script
+    assert "canvas.toBlob" in script
+    assert 'data-avatar-crop-dialog' in page.get_data(as_text=True)
+    assert 'data-avatar-crop-zoom' in page.get_data(as_text=True)
+    assert ".avatar-crop-viewport" in css
+    assert "width: min(100%, 760px)" in css
     assert "Тёмная тема включена" not in script
     assert "Светлая тема включена" not in script
     assert "English interface enabled" in script

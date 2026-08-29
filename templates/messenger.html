@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829r">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829s">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -337,6 +337,24 @@
       </form>
     </dialog>
 
+    <dialog class="avatar-crop-dialog" data-avatar-crop-dialog aria-labelledby="avatar-crop-title">
+      <section class="dialog-shell avatar-crop-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Фото профиля</p><h2 id="avatar-crop-title">Кадрирование</h2></div>
+          <button type="button" data-action="close-avatar-crop" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="avatar-crop-viewport" tabindex="0" aria-label="Область кадрирования. Перетаскивайте фотографию или используйте стрелки" data-avatar-crop-viewport>
+          <img alt="Предпросмотр фотографии профиля" draggable="false" data-avatar-crop-image>
+        </div>
+        <p class="avatar-crop-hint">Перетащите фотографию, чтобы выбрать область</p>
+        <label class="avatar-crop-zoom"><span>Масштаб</span><input type="range" min="1" max="3" step="0.01" value="1" data-avatar-crop-zoom></label>
+        <div class="avatar-crop-actions">
+          <button type="button" data-action="close-avatar-crop">Отмена</button>
+          <button class="primary-action" type="button" data-action="apply-avatar-crop">Готово</button>
+        </div>
+      </section>
+    </dialog>
+
     <dialog class="notifications-dialog" data-notifications-dialog aria-labelledby="notifications-title">
       <section class="dialog-shell notifications-shell">
         <header class="dialog-header">
@@ -469,6 +487,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829k"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829l"></script>
 </body>
 </html>
