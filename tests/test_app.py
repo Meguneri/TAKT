@@ -971,6 +971,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "scheduleCosmosParallax" in script
     assert "buildCosmosStars" in script
     assert "drawCosmosStarfield" in script
+    assert "syncCosmosAnimation" in script
+    assert "twinkleSpeed" in script
+    assert "twinkleDepth" in script
+    assert "timestamp - cosmosLastDrawTime >= 32" in script
+    assert "document.addEventListener('visibilitychange', syncCosmosAnimation)" in script
     assert "getContext('2d', { alpha: true })" in script
     assert "Math.min(2, Math.max(1, window.devicePixelRatio || 1))" in script
     assert "window.addEventListener('pointermove', updateCosmosParallax" in script

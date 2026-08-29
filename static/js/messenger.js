@@ -350,6 +350,8 @@
   let cosmosWidth = 0;
   let cosmosHeight = 0;
   let cosmosPixelRatio = 1;
+  let cosmosLastDrawTime = 0;
+  const cosmosAnimationStartedAt = performance.now();
   let cosmosStars = [];
   const activeAnimations = new WeakMap();
 
@@ -387,25 +389,35 @@
         alpha: bright ? .82 + random() * .18 : .28 + random() * .64,
         color: colors[Math.min(colors.length - 1, Math.floor(random() * colors.length))],
         spikes: bright,
+        phase: random() * Math.PI * 2,
+        twinkleSpeed: .34 + random() * .42,
+        twinkleDepth: bright ? .08 + random() * .06 : .035 + random() * .07,
       };
     });
   };
 
-  const drawCosmosStarfield = () => {
+  const drawCosmosStarfield = (timestamp = performance.now()) => {
     if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
+    const elapsed = Math.max(0, timestamp - cosmosAnimationStartedAt) / 1000;
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
     for (const star of cosmosStars) {
-      const x = (star.x * cosmosWidth - cosmosPointerX * star.depth * 24 + cosmosWidth) % cosmosWidth;
-      const y = (star.y * cosmosHeight - cosmosPointerY * star.depth * 16 + cosmosHeight) % cosmosHeight;
+      const driftX = elapsed * (.12 + star.depth * .42);
+      const driftY = Math.sin(elapsed * .055 + star.phase) * star.depth * 2.4;
+      const rawX = star.x * cosmosWidth + driftX - cosmosPointerX * star.depth * 24;
+      const rawY = star.y * cosmosHeight + driftY - cosmosPointerY * star.depth * 16;
+      const x = (rawX % cosmosWidth + cosmosWidth) % cosmosWidth;
+      const y = (rawY % cosmosHeight + cosmosHeight) % cosmosHeight;
+      const twinkle = 1 + Math.sin(elapsed * star.twinkleSpeed + star.phase) * star.twinkleDepth;
+      const alpha = Math.min(1, star.alpha * twinkle);
       const radius = star.radius * (.7 + star.depth * .46);
-      cosmosContext.fillStyle = `rgba(${star.color}, ${star.alpha})`;
+      cosmosContext.fillStyle = `rgba(${star.color}, ${alpha})`;
       cosmosContext.beginPath();
       cosmosContext.arc(x, y, radius, 0, Math.PI * 2);
       cosmosContext.fill();
       if (!star.spikes) continue;
       const length = radius * 3.1;
-      cosmosContext.strokeStyle = `rgba(${star.color}, ${star.alpha * .42})`;
+      cosmosContext.strokeStyle = `rgba(${star.color}, ${alpha * .42})`;
       cosmosContext.lineWidth = Math.max(.45, radius * .25);
       cosmosContext.beginPath();
       cosmosContext.moveTo(x - length, y);
@@ -427,13 +439,18 @@
     drawCosmosStarfield();
   };
 
-  const renderCosmosParallax = () => {
+  const renderCosmosParallax = (timestamp) => {
     cosmosParallaxFrame = 0;
-    const easing = motionPreference.matches ? 1 : .14;
-    cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
-    cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
-    drawCosmosStarfield();
-    if (Math.abs(cosmosTargetX - cosmosPointerX) > .002 || Math.abs(cosmosTargetY - cosmosPointerY) > .002) {
+    const passiveMotion = document.documentElement.dataset.themeVariant === 'cosmos' && !motionPreference.matches && !document.hidden;
+    if (!passiveMotion || !cosmosLastDrawTime || timestamp - cosmosLastDrawTime >= 32) {
+      const easing = motionPreference.matches ? 1 : .14;
+      cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
+      cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
+      cosmosLastDrawTime = timestamp;
+      drawCosmosStarfield(timestamp);
+    }
+    const pointerMoving = Math.abs(cosmosTargetX - cosmosPointerX) > .002 || Math.abs(cosmosTargetY - cosmosPointerY) > .002;
+    if (passiveMotion || pointerMoving) {
       cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
     } else {
       cosmosPointerX = cosmosTargetX;
@@ -447,7 +464,28 @@
     if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
   };
 
-  const resetCosmosParallax = () => scheduleCosmosParallax(0, 0);
+  const resetCosmosParallax = () => {
+    cosmosTargetX = 0;
+    cosmosTargetY = 0;
+    if (document.documentElement.dataset.themeVariant === 'cosmos' && !motionPreference.matches && !document.hidden) {
+      if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
+      return;
+    }
+    cosmosPointerX = 0;
+    cosmosPointerY = 0;
+    drawCosmosStarfield();
+  };
+
+  const syncCosmosAnimation = () => {
+    const shouldAnimate = document.documentElement.dataset.themeVariant === 'cosmos' && !motionPreference.matches && !document.hidden;
+    if (shouldAnimate) {
+      if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
+      return;
+    }
+    if (cosmosParallaxFrame) window.cancelAnimationFrame(cosmosParallaxFrame);
+    cosmosParallaxFrame = 0;
+    drawCosmosStarfield();
+  };
 
   const scheduleCosmosResize = () => {
     if (cosmosResizeFrame) return;
@@ -3351,7 +3389,7 @@
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
       applyThemeAttributes(nextTheme);
-      if (nextTheme === 'cosmos') resizeCosmosStarfield();
+      if (nextTheme === 'cosmos') { resizeCosmosStarfield(); syncCosmosAnimation(); }
       else resetCosmosParallax();
       if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
       syncThemeControls();
@@ -3941,7 +3979,8 @@
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
   window.addEventListener('blur', resetCosmosParallax);
-  motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); drawCosmosStarfield(); });
+  document.addEventListener('visibilitychange', syncCosmosAnimation);
+  motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); syncCosmosAnimation(); });
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
   themeControl?.addEventListener('mouseleave', () => {
     if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);

@@ -284,6 +284,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /scheduleCosmosParallax/);
   assert.match(script, /buildCosmosStars/);
   assert.match(script, /drawCosmosStarfield/);
+  assert.match(script, /syncCosmosAnimation/);
+  assert.match(script, /twinkleSpeed/);
+  assert.match(script, /twinkleDepth/);
+  assert.match(script, /timestamp - cosmosLastDrawTime >= 32/);
+  assert.match(script, /document\.addEventListener\('visibilitychange', syncCosmosAnimation\)/);
   assert.match(script, /getContext\('2d', \{ alpha: true \}\)/);
   assert.match(script, /Math\.min\(2, Math\.max\(1, window\.devicePixelRatio \|\| 1\)\)/);
   assert.match(script, /window\.addEventListener\('pointermove', updateCosmosParallax/);
