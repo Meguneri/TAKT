@@ -387,6 +387,39 @@ body.media-viewer-open { overscroll-behavior: none; }
 .reaction-picker button:hover { background: var(--soft); }
 
 .compact-dialog { width: min(460px, calc(100vw - 28px)); }
+.notifications-shell { width: min(520px, calc(100vw - 28px)); }
+.notification-status { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 11px; margin-top: 20px; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: var(--soft); }
+.notification-status-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; color: var(--blue-dark); background: var(--soft-blue); }
+.notification-status-icon .ui-icon { width: 21px; height: 21px; }
+.notification-status > div { min-width: 0; display: grid; gap: 3px; }
+.notification-status strong, .notification-test-row strong { font-size: 13px; }
+.notification-status small, .notification-test-row small, .notification-switch small, .chat-notification-settings small { color: var(--muted); font-size: 10px; line-height: 1.4; }
+.notification-status > button, .notification-test-row > button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 11px; color: white; background: var(--blue); cursor: pointer; font-size: 11px; font-weight: 750; }
+.notification-status > button:disabled, .notification-test-row > button:disabled { opacity: .48; cursor: default; }
+.notification-status[data-state="enabled"] { border-color: color-mix(in srgb, #2eaa7a 45%, var(--line)); background: color-mix(in srgb, #2eaa7a 8%, var(--surface-solid)); }
+.notification-status[data-state="enabled"] .notification-status-icon { color: #187555; background: color-mix(in srgb, #45c493 18%, var(--surface-solid)); }
+.notification-status[data-state="enabled"] > button { color: var(--text); background: var(--surface-solid); box-shadow: inset 0 0 0 1px var(--line); }
+.notification-status[data-state="denied"] { border-color: color-mix(in srgb, #d05666 42%, var(--line)); background: color-mix(in srgb, #d05666 8%, var(--surface-solid)); }
+.notification-status[data-state="denied"] .notification-status-icon { color: #b43e50; background: color-mix(in srgb, #d05666 15%, var(--surface-solid)); }
+.notification-test-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 10px 0 0; padding: 12px 13px; border: 1px solid var(--line); border-radius: 14px; }
+.notification-test-row > div { min-width: 0; display: grid; gap: 3px; }
+.notification-test-row > button { flex: 0 0 auto; color: var(--blue-dark); background: var(--soft-blue); }
+.notification-settings-form { display: grid; gap: 10px; margin-top: 18px; }
+.notification-settings-form fieldset { display: grid; gap: 12px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 15px; }
+.notification-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; cursor: pointer; }
+.notification-switch > span, .chat-notification-settings > label { display: grid; gap: 3px; }
+.notification-switch strong, .chat-notification-settings strong { font-size: 13px; }
+.notification-switch input { width: 39px; height: 23px; appearance: none; flex: 0 0 auto; margin: 0; border-radius: 13px; background: var(--line-strong); cursor: pointer; transition: background-color var(--motion-fast) ease; }
+.notification-switch input::after { content: ""; display: block; width: 17px; height: 17px; margin: 3px; border-radius: 50%; background: white; box-shadow: 0 2px 5px rgba(18,30,52,.2); transition: transform var(--motion-fast) var(--ease-out); }
+.notification-switch input:checked { background: var(--blue); }
+.notification-switch input:checked::after { transform: translateX(16px); }
+.quiet-hours { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.quiet-hours label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); font-size: 10px; }
+.quiet-hours input, .chat-notification-settings select { min-width: 0; width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 10px; outline: 0; color: var(--text); background: var(--surface-solid); font: inherit; }
+.quiet-hours.is-disabled { opacity: .46; }
+.notification-timezone { color: var(--faint); font-size: 9px; }
+.chat-notification-settings { grid-template-columns: minmax(0, 1fr) minmax(155px, .72fr); align-items: center; }
+.notification-settings-form .primary-action { margin-top: 2px; }
 .form-field textarea { width: 100%; resize: vertical; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 13px; outline: none; color: var(--text); background: var(--surface-solid); font-size: 15px; line-height: 1.5; }
 .form-field textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(79,115,237,.13); }
 .summary-results { display: grid; gap: 18px; margin-top: 21px; }
@@ -682,6 +715,8 @@ body { font-size: 14px; }
 .is-locked .app-shell { filter: saturate(.8); }
 
 html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
+html[data-theme="dark"] .notification-status[data-state="enabled"] .notification-status-icon { color: #8ce1c0; }
+html[data-theme="dark"] .notification-status[data-state="denied"] .notification-status-icon { color: #ff9aaa; }
 
 @media (max-width: 520px) {
   .dialog-shell, .auth-shell { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); padding: 20px; border-radius: 22px; }
@@ -701,6 +736,12 @@ html[data-theme="dark"] .form-error { color: #ffabb6; background: #482330; }
   .call-shell { width: calc(100vw - 12px); padding: 8px; border-radius: 20px; }
   .call-stage { height: 54vh; border-radius: 15px; }
   .group-actions { flex-direction: column; }
+  .notification-status { grid-template-columns: 40px minmax(0, 1fr); }
+  .notification-status-icon { width: 40px; height: 40px; }
+  .notification-status > button { grid-column: 1 / -1; width: 100%; }
+  .notification-test-row { align-items: stretch; flex-direction: column; }
+  .notification-test-row > button { width: 100%; }
+  .chat-notification-settings { grid-template-columns: 1fr; }
   .nav-rail { transition: transform var(--motion-panel) var(--ease-standard); }
   .chat-panel { z-index: 14; }
   .messenger-app.chat-open .nav-rail { transform: translateY(110%); }

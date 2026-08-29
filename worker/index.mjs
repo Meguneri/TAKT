@@ -656,7 +656,7 @@ async function messages(db, chatId, user) {
   if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
     await emitChatEvent(db, chatId, 'read', {
       user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
-    }, user.id);
+    });
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
   const rows = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.created_at, m.id LIMIT 500`).bind(chatId).all();
@@ -774,6 +774,115 @@ async function updateMediaFavorite(request, db, providerId, user) {
 }
 
 const validPushKey = (value, maxLength = 256) => /^[A-Za-z0-9_-]+$/.test(value) && value.length <= maxLength;
+const validQuietTime = (value) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''));
+const validNotificationModes = new Set(['all', 'mentions', 'muted']);
+
+const quietTimeMinutes = (value) => {
+  const [hours, minutes] = String(value || '').split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+const validTimezone = (value) => {
+  const timezone = String(value || '').trim();
+  if (!timezone || timezone.length > 80) return false;
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }).format(); return true; }
+  catch { return false; }
+};
+
+function isQuietHours(settings, instant = new Date()) {
+  if (!Number(settings?.quiet_enabled)) return false;
+  const start = quietTimeMinutes(settings.quiet_start);
+  const end = quietTimeMinutes(settings.quiet_end);
+  let parts;
+  try {
+    parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: validTimezone(settings.timezone) ? settings.timezone : 'UTC',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(instant);
+  } catch { return false; }
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value || 0);
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value || 0);
+  const current = hour * 60 + minute;
+  if (start === end) return true;
+  return start < end ? current >= start && current < end : current >= start || current < end;
+}
+
+const mentionsUsername = (body, username) => {
+  const escaped = String(username || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!escaped) return false;
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}_])@${escaped}(?![\\p{L}\\p{N}_])`, 'iu').test(String(body || ''));
+};
+
+async function unreadCountForUser(db, userId) {
+  const row = await db.prepare(`
+    SELECT COUNT(*) AS total
+    FROM messages message
+    JOIN chat_members membership ON membership.chat_id = message.chat_id AND membership.user_id = ?
+    WHERE message.sender_id != ?
+      AND message.id > COALESCE((
+        SELECT state.last_read_message_id FROM chat_read_state state
+        WHERE state.user_id = ? AND state.chat_id = message.chat_id
+      ), 0)
+  `).bind(userId, userId, userId).first();
+  return Number(row?.total || 0);
+}
+
+async function notificationSettings(db, url, user) {
+  const settings = await db.prepare(`
+    SELECT quiet_enabled, quiet_start, quiet_end, timezone
+    FROM notification_settings WHERE user_id = ?
+  `).bind(user.id).first();
+  const chatId = Number(url.searchParams.get('chat_id') || 0);
+  let chat = null;
+  if (chatId && await isMember(db, chatId, user.id)) {
+    chat = await db.prepare(`
+      SELECT chats.id, chats.title, COALESCE(preference.mode, 'all') AS mode
+      FROM chats
+      LEFT JOIN chat_notification_settings preference
+        ON preference.chat_id = chats.id AND preference.user_id = ?
+      WHERE chats.id = ?
+    `).bind(user.id, chatId).first();
+  }
+  return json({
+    settings: {
+      quiet_enabled: Boolean(settings?.quiet_enabled),
+      quiet_start: settings?.quiet_start || '22:00',
+      quiet_end: settings?.quiet_end || '08:00',
+      timezone: settings?.timezone || 'UTC',
+    },
+    chat,
+  });
+}
+
+async function updateNotificationSettings(request, db, user) {
+  const payload = await request.json().catch(() => ({}));
+  const quietStart = String(payload.quiet_start || '22:00');
+  const quietEnd = String(payload.quiet_end || '08:00');
+  const timezone = String(payload.timezone || 'UTC').trim();
+  if (!validQuietTime(quietStart) || !validQuietTime(quietEnd) || !validTimezone(timezone)) {
+    return json({ error: 'Некорректное время тишины или часовой пояс' }, 400);
+  }
+  const chatId = Number(payload.chat_id || 0);
+  const mode = String(payload.chat_mode || 'all');
+  if (chatId && (!validNotificationModes.has(mode) || !await isMember(db, chatId, user.id))) {
+    return json({ error: 'Некорректные настройки чата' }, 400);
+  }
+  const now = new Date().toISOString();
+  const statements = [db.prepare(`
+    INSERT INTO notification_settings (user_id, quiet_enabled, quiet_start, quiet_end, timezone, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET quiet_enabled = excluded.quiet_enabled,
+      quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end,
+      timezone = excluded.timezone, updated_at = excluded.updated_at
+  `).bind(user.id, payload.quiet_enabled ? 1 : 0, quietStart, quietEnd, timezone, now)];
+  if (chatId) statements.push(db.prepare(`
+    INSERT INTO chat_notification_settings (user_id, chat_id, mode, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, chat_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at
+  `).bind(user.id, chatId, mode, now));
+  await db.batch(statements);
+  return notificationSettings(db, new URL(request.url), user);
+}
 
 async function savePushSubscription(request, db, user) {
   const payload = await request.json().catch(() => ({}));
@@ -802,21 +911,64 @@ async function deletePushSubscription(request, db, user) {
   return json({ ok: true, enabled: false });
 }
 
+async function testPushSubscription(request, env, user) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return json({ error: 'Фоновые уведомления ещё не подключены на сервере' }, 503);
+  const payload = await request.json().catch(() => ({}));
+  const endpoint = String(payload.endpoint || '').trim();
+  const subscription = await env.DB.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? AND endpoint = ?')
+    .bind(user.id, endpoint).first();
+  if (!subscription) return json({ error: 'Подписка этого устройства не найдена' }, 404);
+  try {
+    const response = await sendWebPush(env, subscription, {
+      title: 'Такт', body: 'Тестовое уведомление доставлено', url: '/', force_show: true,
+      badge_count: await unreadCountForUser(env.DB, user.id),
+    });
+    if (response.status === 404 || response.status === 410) {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subscription.id).run();
+      return json({ error: 'Подписка устарела. Включите уведомления заново.' }, 410);
+    }
+    if (!response.ok) return json({ error: 'Сервис уведомлений временно недоступен' }, 502);
+    await env.DB.prepare('UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?').bind(new Date().toISOString(), subscription.id).run();
+    return json({ ok: true });
+  } catch { return json({ error: 'Не удалось отправить тестовое уведомление' }, 502); }
+}
+
 async function sendPushForMessage(env, chatId, messageId, senderId) {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
   const [message, chat, sender, subscriptions] = await Promise.all([
     env.DB.prepare('SELECT body FROM messages WHERE id = ?').bind(messageId).first(),
     env.DB.prepare('SELECT title, kind FROM chats WHERE id = ?').bind(chatId).first(),
     env.DB.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first(),
-    env.DB.prepare('SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth FROM push_subscriptions ps JOIN chat_members cm ON cm.user_id = ps.user_id WHERE cm.chat_id = ? AND cm.user_id != ?').bind(chatId, senderId).all(),
+    env.DB.prepare(`
+      SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, users.username,
+             COALESCE(preference.mode, 'all') AS notification_mode,
+             COALESCE(settings.quiet_enabled, 0) AS quiet_enabled,
+             COALESCE(settings.quiet_start, '22:00') AS quiet_start,
+             COALESCE(settings.quiet_end, '08:00') AS quiet_end,
+             COALESCE(settings.timezone, 'UTC') AS timezone
+      FROM push_subscriptions ps
+      JOIN chat_members membership ON membership.user_id = ps.user_id AND membership.chat_id = ?
+      JOIN users ON users.id = ps.user_id
+      LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
+      LEFT JOIN chat_notification_settings preference
+        ON preference.user_id = ps.user_id AND preference.chat_id = ?
+      WHERE ps.user_id != ?
+    `).bind(chatId, chatId, senderId).all(),
   ]);
   const media = providerMediaFromBody(message?.body || '');
   const senderName = sender?.display_name || 'Такт';
   const body = media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || 'Новое сообщение').slice(0, 240);
   const title = chat?.kind === 'group' ? senderName + ' · ' + chat.title : senderName;
-  const payload = { title, body, chat_id: chatId, message_id: messageId, url: '/#chat=' + chatId };
+  const unreadCounts = new Map();
   await Promise.allSettled(subscriptions.results.map(async (subscription) => {
+    if (subscription.notification_mode === 'muted' || isQuietHours(subscription)) return;
+    if (subscription.notification_mode === 'mentions' && !mentionsUsername(message?.body || '', subscription.username)) return;
     try {
+      if (!unreadCounts.has(subscription.user_id)) unreadCounts.set(subscription.user_id, unreadCountForUser(env.DB, subscription.user_id));
+      const payload = {
+        title, body, chat_id: chatId, message_id: messageId, url: '/#chat=' + chatId,
+        badge_count: await unreadCounts.get(subscription.user_id),
+      };
       const response = await sendWebPush(env, subscription, payload);
       if (response.status === 404 || response.status === 410) {
         await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subscription.id).run();
@@ -1298,8 +1450,11 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/push/config') {
         return json({ enabled: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), public_key: String(env.VAPID_PUBLIC_KEY || '') });
       }
+      if (request.method === 'GET' && url.pathname === '/api/notifications/settings') return notificationSettings(env.DB, url, user);
+      if (request.method === 'PATCH' && url.pathname === '/api/notifications/settings') return updateNotificationSettings(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/push/subscription') return savePushSubscription(request, env.DB, user);
       if (request.method === 'DELETE' && url.pathname === '/api/push/subscription') return deletePushSubscription(request, env.DB, user);
+      if (request.method === 'POST' && url.pathname === '/api/push/test') return testPushSubscription(request, env, user);
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/events') return realtimeEvents(env.DB, url, user);
       if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(env.DB, user);
@@ -1361,4 +1516,4 @@ export default {
   }
 };
 
-export { encryptWebPushPayload, vapidAuthorization };
+export { encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization };

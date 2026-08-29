@@ -4,7 +4,11 @@ self.addEventListener('push', (event) => {
     try { payload = event.data?.json() || {}; } catch { payload = { body: event.data?.text() || '' }; }
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const visibleWindow = windows.find((client) => client.visibilityState === 'visible');
-    if (visibleWindow) {
+    if (typeof self.registration.setAppBadge === 'function' && payload.badge_count !== undefined) {
+      if (Number(payload.badge_count) > 0) await self.registration.setAppBadge(Number(payload.badge_count));
+      else if (typeof self.registration.clearAppBadge === 'function') await self.registration.clearAppBadge();
+    }
+    if (visibleWindow && !payload.force_show) {
       visibleWindow.postMessage({ type: 'takt-push', payload });
       return;
     }
@@ -14,6 +18,7 @@ self.addEventListener('push', (event) => {
       badge: '/assets/icons/app-icon-192.png?v=20260829b',
       tag: payload.chat_id ? 'takt-chat-' + payload.chat_id : 'takt-message',
       renotify: true,
+      silent: Boolean(payload.silent),
       data: { chat_id: payload.chat_id || null, url: payload.url || '/' },
     });
   })());

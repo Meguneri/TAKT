@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829b">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829b">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829b">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829k">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829l">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -317,6 +317,43 @@
       </section>
     </dialog>
 
+    <dialog class="notifications-dialog" data-notifications-dialog aria-labelledby="notifications-title">
+      <section class="dialog-shell notifications-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Не пропустить важное</p><h2 id="notifications-title">Уведомления</h2></div>
+          <button type="button" data-action="close-notifications" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="notification-status" data-notification-status data-state="loading">
+          <span class="notification-status-icon"><svg class="ui-icon"><use href="#icon-bell"/></svg></span>
+          <div><strong data-notification-status-title>Проверяем это устройство…</strong><small data-notification-status-copy>Сверяем разрешение браузера и подписку Такта.</small></div>
+          <button type="button" data-action="notification-toggle" data-notification-toggle disabled>Включить</button>
+        </div>
+        <div class="notification-test-row">
+          <div><strong>Проверка доставки</strong><small>Такт отправит одно системное уведомление на это устройство.</small></div>
+          <button type="button" data-action="notification-test" data-notification-test disabled>Отправить тест</button>
+        </div>
+        <form class="notification-settings-form" data-notification-settings-form>
+          <fieldset>
+            <label class="notification-switch"><span><strong>Тихие часы</strong><small>В это время Такт не будет присылать push.</small></span><input type="checkbox" data-quiet-enabled></label>
+            <div class="quiet-hours" data-quiet-hours>
+              <label><span>С</span><input type="time" value="22:00" data-quiet-start></label>
+              <label><span>До</span><input type="time" value="08:00" data-quiet-end></label>
+            </div>
+            <small class="notification-timezone" data-notification-timezone>Часовой пояс устройства</small>
+          </fieldset>
+          <fieldset class="chat-notification-settings" data-chat-notification-settings>
+            <label for="chat-notification-mode"><strong data-chat-notification-title>Текущий чат</strong><small>Настройка действует на всех ваших устройствах.</small></label>
+            <select id="chat-notification-mode" data-chat-notification-mode>
+              <option value="all">Все сообщения</option>
+              <option value="mentions">Только упоминания</option>
+              <option value="muted">Не уведомлять</option>
+            </select>
+          </fieldset>
+          <button class="primary-action" type="submit" data-save-notification-settings>Сохранить настройки</button>
+        </form>
+      </section>
+    </dialog>
+
     <dialog class="call-dialog" data-call-dialog aria-labelledby="call-title">
       <section class="call-shell">
         <div class="call-stage">
@@ -412,6 +449,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829f"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829g"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 
-import worker, { encryptWebPushPayload, vapidAuthorization } from '../dist/server/index.js';
+import worker, { encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 
@@ -141,6 +141,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-picker/);
   assert.match(html, /data-media-tab="favorite"/);
   assert.match(html, /data-media-viewer/);
+  assert.match(html, /data-notifications-dialog/);
+  assert.match(html, /data-notification-settings-form/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
@@ -163,6 +165,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.messenger-app/);
   assert.match(css, /\.messenger-app\.is-booting \.app-boot-screen/);
   assert.match(css, /\.media-viewer/);
+  assert.match(css, /\.notification-status/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /theme-diagonal-reveal/);
@@ -207,6 +210,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /\/api\/events\?after=/);
   assert.match(script, /scheduleTyping/);
   assert.match(script, /syncPushSubscription/);
+  assert.match(script, /disablePushSubscription/);
+  assert.match(script, /syncAppBadge/);
+  assert.match(script, /\/api\/notifications\/settings/);
   assert.match(script, /activeChatIsVisible/);
   assert.match(script, /visibleChat\.unread_count = 0/);
   assert.match(script, /closeReadInboxItems\(chatId\)/);
@@ -244,6 +250,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(serviceWorkerResponse.status, 200);
   assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');
   assert.match(await serviceWorkerResponse.text(), /showNotification/);
+  assert.match(await (await worker.fetch(new Request('https:\/\/takt.test\/service-worker.js'), {})).text(), /setAppBadge/);
   assert.equal(faviconResponse.status, 200);
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();
@@ -382,4 +389,15 @@ test('Web Push payload encryption and VAPID authorization use valid P-256 materi
   assert.equal(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, vapidKeys.publicKey, signature, new TextEncoder().encode(unsigned)), true);
   const claims = JSON.parse(Buffer.from(match[2], 'base64url').toString());
   assert.equal(claims.aud, 'https://push.example.test');
+});
+
+test('notification rules respect quiet hours and exact mentions', () => {
+  const settings = { quiet_enabled: 1, quiet_start: '22:00', quiet_end: '08:00', timezone: 'UTC' };
+  assert.equal(isQuietHours(settings, new Date('2026-08-29T23:15:00Z')), true);
+  assert.equal(isQuietHours(settings, new Date('2026-08-29T08:00:00Z')), false);
+  assert.equal(isQuietHours(settings, new Date('2026-08-29T14:00:00Z')), false);
+  assert.equal(isQuietHours({ ...settings, quiet_enabled: 0 }, new Date('2026-08-29T23:15:00Z')), false);
+  assert.equal(mentionsUsername('Привет, @meguneri!', 'meguneri'), true);
+  assert.equal(mentionsUsername('Привет, @meguneri_team', 'meguneri'), false);
+  assert.equal(mentionsUsername('Обычное сообщение', 'meguneri'), false);
 });

@@ -63,6 +63,39 @@ def test_api_requires_login_and_demo_session_returns_state(tmp_path):
     assert len(data["inbox"]) == 5
 
 
+def test_notification_preferences_are_server_backed_and_scoped_to_chat(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    state = client.get("/api/state").get_json()
+    chat_id = state["chats"][0]["id"]
+
+    defaults = client.get(f"/api/notifications/settings?chat_id={chat_id}")
+    assert defaults.status_code == 200
+    assert defaults.get_json()["settings"] == {
+        "quiet_enabled": False, "quiet_start": "22:00", "quiet_end": "08:00", "timezone": "UTC",
+    }
+    assert defaults.get_json()["chat"]["mode"] == "all"
+
+    invalid = client.patch(
+        "/api/notifications/settings", headers=auth_headers(token),
+        json={"quiet_enabled": True, "quiet_start": "25:00", "quiet_end": "08:00", "timezone": "Europe/Moscow"},
+    )
+    assert invalid.status_code == 400
+
+    saved = client.patch(
+        "/api/notifications/settings", headers=auth_headers(token),
+        json={
+            "quiet_enabled": True, "quiet_start": "23:00", "quiet_end": "07:30",
+            "timezone": "Europe/Moscow", "chat_id": chat_id, "chat_mode": "mentions",
+        },
+    )
+    assert saved.status_code == 200
+    current = client.get(f"/api/notifications/settings?chat_id={chat_id}").get_json()
+    assert current["settings"]["quiet_enabled"] is True
+    assert current["settings"]["timezone"] == "Europe/Moscow"
+    assert current["chat"]["mode"] == "mentions"
+
+
 def test_registration_login_and_user_search(tmp_path):
     app = make_test_app(tmp_path)
     newcomer = app.test_client()
@@ -732,6 +765,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS chat_typing_state" in realtime_migration
     assert "CREATE TABLE IF NOT EXISTS push_subscriptions" in realtime_migration
     assert "idx_realtime_events_user_cursor" in realtime_migration
+    notification_migration = (ROOT / "drizzle" / "0008_notification_preferences.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS notification_settings" in notification_migration
+    assert "CREATE TABLE IF NOT EXISTS chat_notification_settings" in notification_migration
+    assert "idx_chat_notification_settings_chat" in notification_migration
+    assert "PRAGMA optimize" in notification_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

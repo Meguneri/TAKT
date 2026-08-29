@@ -65,6 +65,16 @@
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
+    ['Не пропустить важное', 'Do not miss what matters'], ['Проверяем это устройство…', 'Checking this device…'],
+    ['Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.'],
+    ['Включить', 'Enable'], ['Проверка доставки', 'Delivery test'],
+    ['Такт отправит одно системное уведомление на это устройство.', 'Takt will send one system notification to this device.'],
+    ['Отправить тест', 'Send test'], ['Тихие часы', 'Quiet hours'],
+    ['В это время Такт не будет присылать push.', 'Takt will not send push notifications during this time.'],
+    ['С', 'From'], ['До', 'Until'], ['Часовой пояс устройства', 'Device time zone'], ['Текущий чат', 'Current chat'],
+    ['Настройка действует на всех ваших устройствах.', 'This setting applies to all your devices.'],
+    ['Все сообщения', 'All messages'], ['Только упоминания', 'Mentions only'], ['Не уведомлять', 'Mute'],
+    ['Сохранить настройки', 'Save settings'],
     ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Копировать', 'Copy'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
@@ -157,6 +167,21 @@
   const memberAddForm = app.querySelector('[data-member-add-form]');
   const sessionsDialog = app.querySelector('[data-sessions-dialog]');
   const sessionList = app.querySelector('[data-session-list]');
+  const notificationsDialog = app.querySelector('[data-notifications-dialog]');
+  const notificationStatus = app.querySelector('[data-notification-status]');
+  const notificationStatusTitle = app.querySelector('[data-notification-status-title]');
+  const notificationStatusCopy = app.querySelector('[data-notification-status-copy]');
+  const notificationToggle = app.querySelector('[data-notification-toggle]');
+  const notificationTest = app.querySelector('[data-notification-test]');
+  const notificationSettingsForm = app.querySelector('[data-notification-settings-form]');
+  const quietEnabled = app.querySelector('[data-quiet-enabled]');
+  const quietHours = app.querySelector('[data-quiet-hours]');
+  const quietStart = app.querySelector('[data-quiet-start]');
+  const quietEnd = app.querySelector('[data-quiet-end]');
+  const notificationTimezone = app.querySelector('[data-notification-timezone]');
+  const chatNotificationSettings = app.querySelector('[data-chat-notification-settings]');
+  const chatNotificationTitle = app.querySelector('[data-chat-notification-title]');
+  const chatNotificationMode = app.querySelector('[data-chat-notification-mode]');
   const callDialog = app.querySelector('[data-call-dialog]');
   const remoteVideo = app.querySelector('[data-remote-video]');
   const localVideo = app.querySelector('[data-local-video]');
@@ -219,6 +244,8 @@
   let typingExpiryTimer = 0;
   let serviceWorkerRegistration = null;
   let backgroundPushEnabled = false;
+  let notificationDeviceState = 'loading';
+  let notificationPreferences = null;
   let localTypingChatId = null;
   let lastTypingSentAt = 0;
   const remoteTypingByChat = new Map();
@@ -481,8 +508,23 @@
     return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
   };
 
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const pushKeyMatches = (subscription, publicKey) => {
+    const current = subscription?.options?.applicationServerKey;
+    if (!current) return true;
+    const expected = pushKeyBytes(publicKey);
+    const actual = new Uint8Array(current);
+    return actual.length === expected.length && actual.every((byte, index) => byte === expected[index]);
+  };
+
+  const currentPushSubscription = async () => {
+    if (!pushSupported()) return null;
+    serviceWorkerRegistration ||= await navigator.serviceWorker.getRegistration('/');
+    return serviceWorkerRegistration?.pushManager.getSubscription() || null;
+  };
+
   const syncPushSubscription = async (interactive = false) => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    if (!pushSupported()) {
       if (interactive) throw new Error(tr('Фоновые уведомления не поддерживаются этим браузером', 'Background notifications are not supported by this browser'));
       return false;
     }
@@ -497,9 +539,16 @@
       if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
       return false;
     }
-    serviceWorkerRegistration ||= await navigator.serviceWorker.register('/service-worker.js', { scope: '/' });
+    serviceWorkerRegistration ||= await navigator.serviceWorker.register('/service-worker.js?v=20260829c', { scope: '/' });
     await navigator.serviceWorker.ready;
     let subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+    if (subscription && !pushKeyMatches(subscription, config.public_key)) {
+      await requestJson('/api/push/subscription', {
+        method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
+      }).catch(() => {});
+      await subscription.unsubscribe();
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await serviceWorkerRegistration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -514,11 +563,97 @@
     return true;
   };
 
+  const disablePushSubscription = async () => {
+    const subscription = await currentPushSubscription();
+    if (subscription) {
+      await requestJson('/api/push/subscription', {
+        method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+      await subscription.unsubscribe();
+    }
+    backgroundPushEnabled = false;
+  };
+
+  const syncAppBadge = async (explicitCount = null) => {
+    const count = explicitCount === null
+      ? (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0)
+      : Math.max(0, Number(explicitCount || 0));
+    try {
+      if (count > 0 && typeof navigator.setAppBadge === 'function') await navigator.setAppBadge(count);
+      else if (count === 0 && typeof navigator.clearAppBadge === 'function') await navigator.clearAppBadge();
+    } catch { /* Badge API is optional and can be blocked by the platform. */ }
+  };
+
+  const renderNotificationDeviceState = (state) => {
+    notificationDeviceState = state;
+    notificationStatus.dataset.state = state;
+    const copy = {
+      loading: [tr('Проверяем это устройство…', 'Checking this device…'), tr('Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.')],
+      enabled: [tr('Включены на этом устройстве', 'Enabled on this device'), tr('Сообщения придут, даже когда вкладка Такта закрыта.', 'Messages can arrive even when the Takt tab is closed.')],
+      disabled: [tr('Выключены в Такте', 'Disabled in Takt'), tr('Браузер готов — включение займёт одно нажатие.', 'The browser is ready — enabling takes one click.')],
+      denied: [tr('Заблокированы браузером', 'Blocked by the browser'), tr('Разрешите уведомления для этого сайта в настройках браузера.', 'Allow notifications for this site in your browser settings.')],
+      unsupported: [tr('Не поддерживаются', 'Not supported'), tr('Этот браузер не умеет принимать фоновые push-уведомления.', 'This browser cannot receive background push notifications.')],
+      unavailable: [tr('Сервер ещё не подключён', 'Server is not configured yet'), tr('Откройте опубликованную версию Такта или настройте Web Push.', 'Open the published Takt site or configure Web Push.')],
+    }[state] || [];
+    notificationStatusTitle.textContent = copy[0] || '';
+    notificationStatusCopy.textContent = copy[1] || '';
+    notificationToggle.textContent = state === 'enabled' ? tr('Выключить', 'Disable') : tr('Включить', 'Enable');
+    notificationToggle.disabled = !['enabled', 'disabled'].includes(state);
+    notificationTest.disabled = state !== 'enabled';
+  };
+
+  const renderNotificationPreferences = (payload) => {
+    notificationPreferences = payload;
+    const settings = payload?.settings || {};
+    quietEnabled.checked = Boolean(settings.quiet_enabled);
+    quietStart.value = settings.quiet_start || '22:00';
+    quietEnd.value = settings.quiet_end || '08:00';
+    quietHours.classList.toggle('is-disabled', !quietEnabled.checked);
+    quietStart.disabled = quietEnd.disabled = !quietEnabled.checked;
+    notificationTimezone.textContent = `${tr('Часовой пояс', 'Time zone')}: ${settings.timezone || 'UTC'}`;
+    chatNotificationSettings.hidden = !payload?.chat;
+    if (payload?.chat) {
+      chatNotificationTitle.textContent = `${tr('Уведомления', 'Notifications')}: ${payload.chat.title}`;
+      chatNotificationMode.value = payload.chat.mode || 'all';
+    }
+  };
+
+  const refreshNotificationDeviceState = async (config = null) => {
+    if (!pushSupported()) { backgroundPushEnabled = false; renderNotificationDeviceState('unsupported'); return; }
+    const pushConfig = config || await requestJson('/api/push/config');
+    if (!pushConfig.enabled || !pushConfig.public_key) { backgroundPushEnabled = false; renderNotificationDeviceState('unavailable'); return; }
+    if (Notification.permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
+    const subscription = await currentPushSubscription();
+    const enabled = Boolean(subscription && pushKeyMatches(subscription, pushConfig.public_key));
+    backgroundPushEnabled = enabled;
+    renderNotificationDeviceState(enabled ? 'enabled' : 'disabled');
+  };
+
+  const openNotificationSettings = async () => {
+    profilePopover.hidden = true;
+    renderNotificationDeviceState('loading');
+    notificationsDialog.showModal();
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    try {
+      const [config, preferences] = await Promise.all([
+        requestJson('/api/push/config'),
+        requestJson(`/api/notifications/settings${activeChatId ? `?chat_id=${activeChatId}` : ''}`),
+      ]);
+      if (!preferences.settings.timezone || preferences.settings.timezone === 'UTC') preferences.settings.timezone = timezone;
+      renderNotificationPreferences(preferences);
+      await refreshNotificationDeviceState(config);
+    } catch (error) {
+      renderNotificationDeviceState('unavailable');
+      showToast(error.message);
+    }
+  };
+
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'takt-open-chat' && event.data.chat_id) {
         void openChat(Number(event.data.chat_id));
       } else if (event.data?.type === 'takt-push') {
+        if (event.data.payload?.badge_count !== undefined) void syncAppBadge(event.data.payload.badge_count);
         void poll();
       }
     });
@@ -1924,8 +2059,9 @@
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
     syncAttentionIndicator();
+    void syncAppBadge();
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
-    if (lastKnownInboxIds.size && document.hidden && !backgroundPushEnabled) {
+    if (lastKnownInboxIds.size && document.hidden && !backgroundPushEnabled && 'Notification' in window) {
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
       if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, {
         body: incoming.body || tr('Новое сообщение', 'New message'),
@@ -2535,15 +2671,25 @@
     if (action === 'sessions') void openSessions();
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
     if (action === 'export') void exportData();
-    if (action === 'notifications') {
-      void syncPushSubscription(true)
-        .then(() => showToast(tr('Фоновые уведомления включены', 'Background notifications enabled')))
-        .catch((error) => showToast(error.message));
+    if (action === 'notifications') void openNotificationSettings();
+    if (action === 'close-notifications') notificationsDialog.close();
+    if (action === 'notification-toggle') {
+      notificationToggle.disabled = true;
+      const operation = notificationDeviceState === 'enabled' ? disablePushSubscription() : syncPushSubscription(true);
+      void operation.then(() => refreshNotificationDeviceState())
+        .catch((error) => { showToast(error.message); void refreshNotificationDeviceState().catch(() => {}); });
+    }
+    if (action === 'notification-test') {
+      notificationTest.disabled = true;
+      void currentPushSubscription().then((subscription) => requestJson('/api/push/test', {
+        method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
+      })).then(() => showToast(tr('Тестовое уведомление отправлено', 'Test notification sent')))
+        .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
     }
     if (action === 'logout') {
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
       else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
-        serverState = null; csrfToken = ''; ++favoriteRequestToken; favoriteLoadPromise = null;
+        serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
       });
@@ -2787,6 +2933,33 @@
       const payload = await requestJson(`/api/chats/${activeChatId}/members`, { method: 'POST', body: JSON.stringify({ username: memberAddForm.elements.username.value }) });
       memberAddForm.reset(); renderMembers(payload); await loadState(false); showToast(tr('Участник добавлен', 'Member added'));
     } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
+  });
+
+  quietEnabled.addEventListener('change', () => {
+    quietHours.classList.toggle('is-disabled', !quietEnabled.checked);
+    quietStart.disabled = quietEnd.disabled = !quietEnabled.checked;
+  });
+
+  notificationSettingsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = notificationSettingsForm.querySelector('[data-save-notification-settings]');
+    submit.disabled = true;
+    try {
+      await requestJson('/api/notifications/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          quiet_enabled: quietEnabled.checked,
+          quiet_start: quietStart.value,
+          quiet_end: quietEnd.value,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          chat_id: notificationPreferences?.chat?.id || activeChatId || null,
+          chat_mode: chatNotificationMode.value,
+        }),
+      });
+      notificationsDialog.close();
+      showToast(tr('Настройки уведомлений сохранены', 'Notification settings saved'));
+    } catch (error) { showToast(error.message); }
+    finally { submit.disabled = false; }
   });
 
   newChatForm.addEventListener('submit', async (event) => {

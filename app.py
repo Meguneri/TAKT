@@ -13,6 +13,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import (
     Flask,
@@ -126,6 +127,21 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     created_at TEXT NOT NULL,
     last_used_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notification_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    quiet_enabled INTEGER NOT NULL DEFAULT 0,
+    quiet_start TEXT NOT NULL DEFAULT '22:00',
+    quiet_end TEXT NOT NULL DEFAULT '08:00',
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_notification_settings (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL DEFAULT 'all' CHECK (mode IN ('all', 'mentions', 'muted')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, chat_id)
+);
 CREATE TABLE IF NOT EXISTS message_reactions (
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -196,6 +212,7 @@ CREATE INDEX IF NOT EXISTS idx_realtime_events_user_cursor ON realtime_events(us
 CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at);
+CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notification_settings(chat_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC);
@@ -941,6 +958,97 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_push_config() -> Response:
         return jsonify({"enabled": False, "public_key": "", "reason": "Background push is provided by the published Sites worker"})
 
+    @app.get("/api/notifications/settings")
+    @login_required
+    def api_notification_settings() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        settings = connection.execute(
+            "SELECT quiet_enabled, quiet_start, quiet_end, timezone FROM notification_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        chat_id = request.args.get("chat_id", type=int) or 0
+        chat = None
+        if chat_id and require_membership(connection, chat_id, user_id):
+            chat = connection.execute(
+                """
+                SELECT chats.id, chats.title, COALESCE(preference.mode, 'all') AS mode
+                FROM chats
+                LEFT JOIN chat_notification_settings preference
+                  ON preference.chat_id = chats.id AND preference.user_id = ?
+                WHERE chats.id = ?
+                """,
+                (user_id, chat_id),
+            ).fetchone()
+        return jsonify({
+            "settings": {
+                "quiet_enabled": bool(settings["quiet_enabled"]) if settings else False,
+                "quiet_start": settings["quiet_start"] if settings else "22:00",
+                "quiet_end": settings["quiet_end"] if settings else "08:00",
+                "timezone": settings["timezone"] if settings else "UTC",
+            },
+            "chat": dict(chat) if chat else None,
+        })
+
+    @app.patch("/api/notifications/settings")
+    @login_required
+    @csrf_required
+    def api_update_notification_settings() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True) or {}
+        quiet_start = str(payload.get("quiet_start") or "22:00")
+        quiet_end = str(payload.get("quiet_end") or "08:00")
+        timezone = str(payload.get("timezone") or "UTC").strip()
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", quiet_start) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", quiet_end):
+            return jsonify({"error": "Некорректное время тишины или часовой пояс"}), 400
+        try:
+            ZoneInfo(timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            return jsonify({"error": "Некорректное время тишины или часовой пояс"}), 400
+        user_id, connection = int(current_user_id()), get_db()
+        chat_id = int(payload.get("chat_id") or 0)
+        chat_mode = str(payload.get("chat_mode") or "all")
+        if chat_id and (chat_mode not in {"all", "mentions", "muted"} or not require_membership(connection, chat_id, user_id)):
+            return jsonify({"error": "Некорректные настройки чата"}), 400
+        updated_at = utc_now()
+        connection.execute(
+            """
+            INSERT INTO notification_settings (user_id, quiet_enabled, quiet_start, quiet_end, timezone, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET quiet_enabled = excluded.quiet_enabled,
+              quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end,
+              timezone = excluded.timezone, updated_at = excluded.updated_at
+            """,
+            (user_id, 1 if payload.get("quiet_enabled") else 0, quiet_start, quiet_end, timezone, updated_at),
+        )
+        if chat_id:
+            connection.execute(
+                """
+                INSERT INTO chat_notification_settings (user_id, chat_id, mode, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, chat_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at
+                """,
+                (user_id, chat_id, chat_mode, updated_at),
+            )
+        connection.commit()
+        return api_notification_settings()
+
+    @app.delete("/api/push/subscription")
+    @login_required
+    @csrf_required
+    def api_delete_push_subscription() -> Response | tuple[Response, int]:
+        endpoint = str((request.get_json(silent=True) or {}).get("endpoint") or "").strip()
+        if not endpoint:
+            return jsonify({"error": "Подписка не указана"}), 400
+        connection = get_db()
+        connection.execute("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?", (int(current_user_id()), endpoint))
+        connection.commit()
+        return jsonify({"ok": True, "enabled": False})
+
+    @app.post("/api/push/test")
+    @login_required
+    @csrf_required
+    def api_test_push() -> tuple[Response, int]:
+        return jsonify({"error": "Тестовые push доступны на опубликованном сайте"}), 503
+
     @app.get("/api/media/favorites")
     @login_required
     def api_media_favorites() -> Response | tuple[Response, int]:
@@ -1302,7 +1410,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
             emit_chat_event(connection, chat_id, "read", {
                 "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
-            }, user_id)
+            })
         connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
