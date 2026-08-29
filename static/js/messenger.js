@@ -2,6 +2,23 @@
   const app = document.querySelector('#messenger-app');
   if (!app) return;
 
+  const themeSequence = ['dark', 'cosmos', 'light'];
+  const themeMetaColors = { dark: '#0d1525', cosmos: '#10051f', light: '#f4f6fb' };
+  const themeIcons = { dark: 'moon', cosmos: 'stars', light: 'sun' };
+  const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
+  const applyThemeAttributes = (theme) => {
+    document.documentElement.dataset.theme = theme === 'cosmos' ? 'dark' : theme;
+    if (theme === 'cosmos') document.documentElement.dataset.themeVariant = 'cosmos';
+    else delete document.documentElement.dataset.themeVariant;
+  };
+  const initialTheme = (() => {
+    try { return normalizeTheme(localStorage.getItem('takt.theme') || 'dark'); }
+    catch { return 'dark'; }
+  })();
+  applyThemeAttributes(initialTheme);
+  const initialThemeMeta = document.querySelector('meta[name="theme-color"]');
+  if (initialThemeMeta) initialThemeMeta.content = themeMetaColors[initialTheme];
+
   const appIconUrl = document.querySelector('link[rel="apple-touch-icon"]')?.href
     || document.querySelector('link[rel="icon"]')?.href;
   const bootScreen = app.querySelector('[data-boot-screen]');
@@ -28,7 +45,7 @@
     ['Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.', 'Takt is a calm messenger where important things stay and noise does not.'],
     ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
     ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
-    ['Режим тишины', 'Quiet mode'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
+    ['Режим тишины', 'Quiet mode'], ['Сменить тему', 'Change theme'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
     ['Загрузка переписок', 'Loading conversations'], ['Загружаем ваши чаты…', 'Loading your chats…'],
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
     ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
@@ -64,6 +81,7 @@
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
+    ['Оформление', 'Appearance'], ['Тёмная', 'Dark'],
     ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
     ['Выбрать аватар', 'Choose avatar'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
     ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
@@ -150,6 +168,9 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const themeToggle = app.querySelector('[data-theme-toggle]');
+  const themeToggleIcon = app.querySelector('[data-theme-icon]');
+  const themeLabels = [...app.querySelectorAll('[data-theme-label]')];
   const profileDialog = app.querySelector('[data-profile-dialog]');
   const profileForm = app.querySelector('[data-profile-form]');
   const profileAvatarInput = app.querySelector('[data-profile-avatar-input]');
@@ -3157,10 +3178,80 @@
     }, realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
+  const currentTheme = () => document.documentElement.dataset.themeVariant === 'cosmos'
+    ? 'cosmos'
+    : normalizeTheme(document.documentElement.dataset.theme);
+
+  const themeLabel = (theme) => ({
+    dark: tr('Тёмная', 'Dark'),
+    cosmos: tr('Космос · экспериментальная', 'Cosmos · experimental'),
+    light: tr('Светлая', 'Light'),
+  })[normalizeTheme(theme)];
+
+  const syncThemeControls = () => {
+    const theme = currentTheme();
+    const nextTheme = themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length];
+    const label = themeLabel(theme);
+    const description = tr(
+      `Тема: ${label}. Нажмите, чтобы включить «${themeLabel(nextTheme)}»`,
+      `Theme: ${label}. Click to enable “${themeLabel(nextTheme)}”`,
+    );
+    if (themeToggle) {
+      themeToggle.dataset.currentTheme = theme;
+      themeToggle.setAttribute('aria-label', description);
+      themeToggle.title = description;
+    }
+    if (themeToggleIcon) themeToggleIcon.setAttribute('href', `#icon-${themeIcons[theme]}`);
+    for (const node of themeLabels) node.textContent = label;
+  };
+
+  const setTheme = (requestedTheme, { animate = true, persist = true, announce = true } = {}) => {
+    const root = document.documentElement;
+    const nextTheme = normalizeTheme(requestedTheme);
+    const previousTheme = currentTheme();
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const transitionToken = ++themeTransitionToken;
+    const applyTheme = () => {
+      applyThemeAttributes(nextTheme);
+      if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
+      syncThemeControls();
+    };
+    const finishThemeTransition = () => {
+      if (transitionToken !== themeTransitionToken) return;
+      root.classList.remove('theme-transitioning', 'theme-gradient-transition');
+      window.clearTimeout(themeTimer);
+    };
+
+    window.clearTimeout(themeTimer);
+    root.classList.remove('theme-gradient-transition');
+    if (!animate || previousTheme === nextTheme) {
+      applyTheme();
+      root.classList.remove('theme-transitioning');
+    } else {
+      void root.offsetWidth;
+      root.classList.add('theme-transitioning');
+      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
+        root.classList.add('theme-gradient-transition');
+        const transition = document.startViewTransition(applyTheme);
+        transition.finished.catch(() => {}).finally(finishThemeTransition);
+        themeTimer = window.setTimeout(finishThemeTransition, 700);
+      } else {
+        void document.body.offsetWidth;
+        applyTheme();
+        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
+      }
+    }
+    if (persist) {
+      try { localStorage.setItem('takt.theme', nextTheme); } catch {}
+    }
+    if (announce && previousTheme !== nextTheme) showToast(tr(`Включена тема «${themeLabel(nextTheme)}»`, `“${themeLabel(nextTheme)}” theme enabled`));
+  };
+
   const toggleLocale = () => {
     currentLocale = currentLocale === 'ru' ? 'en' : 'ru';
     try { localStorage.setItem('takt.locale', currentLocale); } catch {}
     applyStaticLocale();
+    syncThemeControls();
     setAuthMode(authMode);
     profilePopover.hidden = true;
     if (serverState) {
@@ -3178,37 +3269,9 @@
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
-    if (action === 'quiet') {
-      const root = document.documentElement;
-      const dark = root.dataset.theme !== 'dark';
-      const nextTheme = dark ? 'dark' : 'light';
-      const themeMeta = document.querySelector('meta[name="theme-color"]');
-      const transitionToken = ++themeTransitionToken;
-      const applyTheme = () => {
-        root.dataset.theme = nextTheme;
-        if (themeMeta) themeMeta.content = dark ? '#0d1525' : '#f4f6fb';
-      };
-      const finishThemeTransition = () => {
-        if (transitionToken !== themeTransitionToken) return;
-        root.classList.remove('theme-transitioning', 'theme-gradient-transition');
-        window.clearTimeout(themeTimer);
-      };
-
-      window.clearTimeout(themeTimer);
-      root.classList.remove('theme-gradient-transition');
-      void root.offsetWidth;
-      root.classList.add('theme-transitioning');
-      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
-        root.classList.add('theme-gradient-transition');
-        const transition = document.startViewTransition(applyTheme);
-        transition.finished.catch(() => {}).finally(finishThemeTransition);
-        themeTimer = window.setTimeout(finishThemeTransition, 700);
-      } else {
-        void document.body.offsetWidth;
-        applyTheme();
-        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
-      }
-      try { localStorage.setItem('takt.theme', nextTheme); } catch {}
+    if (action === 'theme') {
+      const theme = currentTheme();
+      setTheme(themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length]);
     }
     if (action === 'profile') togglePopover(profilePopover);
     if (action === 'profile-settings') openProfileSettings();
@@ -3758,12 +3821,7 @@
     realtimeAbort?.abort();
   });
 
-  try {
-    const savedTheme = localStorage.getItem('takt.theme') || 'dark';
-    document.documentElement.dataset.theme = savedTheme;
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) themeMeta.content = savedTheme === 'dark' ? '#0d1525' : '#f4f6fb';
-  } catch {}
+  setTheme(initialTheme, { animate: false, persist: false, announce: false });
   syncComposerState();
   setAuthMode('login');
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {

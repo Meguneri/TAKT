@@ -96,7 +96,7 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .rail-button.is-active { color: #20385f; background: rgba(255,255,255,.86); box-shadow: 0 7px 18px rgba(44,66,105,.12), inset 0 0 0 1px rgba(151,170,207,.22); }
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
-.quiet-mode { display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-radius: 10px; color: #52698f; background: rgba(38,59,98,.08); }
+.quiet-mode { position: relative; display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-radius: 10px; color: #52698f; background: rgba(38,59,98,.08); }
 .user-avatar { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: #243552; background: #dfe7fb; font-weight: 800; font-size: 12px; line-height: 1; }
 .user-avatar > img, .avatar > img, .profile-avatar-preview > img, .call-avatar > img, .message-author-avatar > img { width: 100%; height: 100%; display: block; border-radius: inherit; object-fit: cover; }
 .online-dot { position: absolute; right: 0; bottom: 1px; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #40bd83; }
@@ -570,6 +570,124 @@ html[data-theme="dark"] .avatar-mint { color: #a5e7e1; background: #244743; }
 html[data-theme="dark"] .private-note textarea { background: #131e30; }
 html[data-theme="dark"] .form-field textarea, html[data-theme="dark"] .member-add input { background: #131e30; }
 html[data-theme="dark"] .summary-source, html[data-theme="dark"] .member-row, html[data-theme="dark"] .session-row { background: #162136; }
+
+html[data-theme="dark"][data-theme-variant="cosmos"] {
+  --bg: #0b0316;
+  --surface: rgba(19, 8, 39, .84);
+  --surface-solid: rgba(29, 14, 54, .96);
+  --soft: rgba(55, 29, 89, .72);
+  --soft-blue: rgba(78, 48, 137, .66);
+  --line: rgba(159, 126, 218, .27);
+  --line-strong: rgba(188, 151, 247, .38);
+  --text: #faf7ff;
+  --muted: #c0afd5;
+  --faint: #8e79aa;
+  --blue: #a678ff;
+  --blue-dark: #c7a8ff;
+  --navy: #f2eaff;
+  --mint: #6fe6d7;
+  --lilac: #bd8cff;
+  --shadow: 0 30px 100px rgba(3, 0, 12, .68), 0 0 80px rgba(114, 50, 202, .12);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] body {
+  background: linear-gradient(145deg, rgba(8, 2, 18, .3), rgba(15, 4, 30, .54)), url("../images/cosmos-sky.png") center / cover fixed no-repeat, #090211;
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .app-shell {
+  border-color: rgba(176, 137, 241, .32);
+  background: rgba(13, 5, 28, .72);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .045);
+  backdrop-filter: blur(24px) saturate(122%);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .nav-rail {
+  color: #f4ebff;
+  border-color: rgba(155, 119, 218, .25);
+  background: radial-gradient(circle at 50% 2%, rgba(180, 102, 255, .22), transparent 31%), linear-gradient(180deg, rgba(25, 9, 49, .9), rgba(10, 3, 24, .82));
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .brand-mark {
+  color: #fff;
+  border-color: rgba(189, 151, 247, .28);
+  background: rgba(43, 20, 72, .58);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 12px 30px rgba(5,0,18,.28);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .rail-nav,
+html[data-theme="dark"][data-theme-variant="cosmos"] .rail-bottom {
+  border-color: rgba(166, 125, 232, .25);
+  background: rgba(31, 13, 57, .62);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .rail-button { color: #b9a5d6; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .rail-button:hover { color: #fff; background: rgba(188, 128, 255, .11); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .rail-button.is-active {
+  color: #fff;
+  background: linear-gradient(145deg, rgba(153, 86, 255, .29), rgba(91, 67, 210, .2));
+  box-shadow: 0 9px 24px rgba(6,0,21,.25), inset 0 0 0 1px rgba(210, 180, 255, .17);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .quiet-mode {
+  color: #f1dcff;
+  background: linear-gradient(145deg, rgba(179, 92, 255, .3), rgba(87, 61, 190, .28));
+  box-shadow: 0 0 18px rgba(178, 91, 255, .18), inset 0 0 0 1px rgba(224, 197, 255, .12);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .quiet-mode:hover,
+html[data-theme="dark"][data-theme-variant="cosmos"] .user-avatar:hover { background-color: rgba(177, 104, 255, .22); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
+html[data-theme="dark"][data-theme-variant="cosmos"] .chat-header,
+html[data-theme="dark"][data-theme-variant="cosmos"] .composer { background: rgba(22, 9, 43, .84); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel,
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-area {
+  background: linear-gradient(180deg, rgba(11, 4, 25, .58), rgba(18, 6, 37, .66));
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .composer-row {
+  border-color: rgba(174, 134, 239, .34);
+  background: rgba(15, 6, 31, .74);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.025), 0 12px 30px rgba(4,0,15,.18);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .attention-summary,
+html[data-theme="dark"][data-theme-variant="cosmos"] .search-answer {
+  border-color: rgba(172, 128, 237, .34);
+  background: linear-gradient(145deg, rgba(70, 31, 109, .72), rgba(35, 17, 68, .82));
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .inbox-card.is-active,
+html[data-theme="dark"][data-theme-variant="cosmos"] .inbox-card:hover,
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-bubble,
+html[data-theme="dark"][data-theme-variant="cosmos"] .view-card:hover,
+html[data-theme="dark"][data-theme-variant="cosmos"] .view-card.is-active,
+html[data-theme="dark"][data-theme-variant="cosmos"] .space-card {
+  border-color: rgba(150, 111, 211, .25);
+  background: rgba(38, 19, 69, .82);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .inbox-card.is-active,
+html[data-theme="dark"][data-theme-variant="cosmos"] .view-card.is-active { border-color: rgba(182, 139, 255, .48); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .outgoing .message-bubble {
+  color: #fff;
+  border-color: rgba(197, 155, 255, .38);
+  background: linear-gradient(145deg, rgba(101, 57, 170, .94), rgba(66, 45, 134, .94));
+  box-shadow: 0 10px 28px rgba(11, 2, 33, .2);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-author-avatar { color: #e5d1ff; border-color: rgba(174, 136, 233, .35); background: #39235b; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-author-avatar.is-mine { color: #fff; border-color: rgba(202, 170, 255, .4); background: #543586; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-quote {
+  border-color: rgba(167, 128, 230, .34);
+  background: linear-gradient(135deg, rgba(151, 89, 239, .18), rgba(85, 58, 177, .12));
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .context-card,
+html[data-theme="dark"][data-theme-variant="cosmos"] .dialog-shell,
+html[data-theme="dark"][data-theme-variant="cosmos"] .auth-shell,
+html[data-theme="dark"][data-theme-variant="cosmos"] .profile-popover,
+html[data-theme="dark"][data-theme-variant="cosmos"] .header-menu,
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-menu,
+html[data-theme="dark"][data-theme-variant="cosmos"] .media-picker {
+  border-color: rgba(177, 137, 239, .34);
+  background: rgba(27, 12, 50, .96);
+  box-shadow: 0 24px 70px rgba(4, 0, 16, .48);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .summary-source,
+html[data-theme="dark"][data-theme-variant="cosmos"] .member-row,
+html[data-theme="dark"][data-theme-variant="cosmos"] .session-row,
+html[data-theme="dark"][data-theme-variant="cosmos"] .later-options button > span,
+html[data-theme="dark"][data-theme-variant="cosmos"] .form-field textarea,
+html[data-theme="dark"][data-theme-variant="cosmos"] .member-add input,
+html[data-theme="dark"][data-theme-variant="cosmos"] .private-note textarea { background: rgba(31, 14, 57, .86); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .profile-popover header .user-avatar { color: #efdfff; background: #513271; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color: #1b0c32; }
 
 @media (max-width: 1180px) {
   .app-shell { grid-template-columns: 64px 268px minmax(400px, 1fr); }

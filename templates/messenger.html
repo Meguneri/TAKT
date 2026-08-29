@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830a">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830b">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -27,6 +27,8 @@
     <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
     <symbol id="icon-phone" viewBox="0 0 24 24"><path d="M7 4 4.8 6.2c-.8.8-.9 2-.4 3 2.1 4.7 5.7 8.3 10.4 10.4 1 .5 2.2.4 3-.4L20 17l-4-3-2 2c-2.6-1.2-4.8-3.4-6-6l2-2-3-4Z"/></symbol>
     <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/></symbol>
+    <symbol id="icon-stars" viewBox="0 0 24 24"><path d="m12 2 1.35 3.65L17 7l-3.65 1.35L12 12l-1.35-3.65L7 7l3.65-1.35L12 2Z"/><path d="m18.5 13 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/><path d="m5.5 14 .65 1.85L8 16.5l-1.85.65L5.5 19l-.65-1.85L3 16.5l1.85-.65L5.5 14Z"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
     <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
@@ -69,7 +71,7 @@
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
         </nav>
         <div class="rail-bottom">
-          <button class="quiet-mode" type="button" data-action="quiet" aria-label="Режим тишины"><svg class="ui-icon"><use href="#icon-moon"/></svg></button>
+          <button class="quiet-mode" type="button" data-action="theme" data-theme-toggle aria-label="Сменить тему" title="Тема: Тёмная"><svg class="ui-icon"><use data-theme-icon href="#icon-moon"/></svg></button>
           <button class="user-avatar" type="button" data-action="profile" aria-label="Профиль">АС<span class="online-dot" aria-hidden="true"></span></button>
         </div>
       </aside>
@@ -459,6 +461,7 @@
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
+      <button type="button" data-action="theme"><span><svg class="ui-icon"><use href="#icon-stars"/></svg></span>Оформление <b data-theme-label>Тёмная</b></button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
       <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
@@ -486,6 +489,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830a"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830b"></script>
 </body>
 </html>

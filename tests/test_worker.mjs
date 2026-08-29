@@ -223,6 +223,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829e'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829e'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829e'), {});
+  const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-sky.png'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -244,6 +245,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /view-transition-name: takt-theme-icon/);
   assert.doesNotMatch(css, /theme-control-fade-in/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]/);
+  assert.match(css, /url\("\/assets\/images\/cosmos-sky\.png"\)/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
@@ -271,6 +274,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /const state =/);
   assert.doesNotMatch(script, /Messages, important items, and files/);
   assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
+  assert.match(script, /const themeSequence = \['dark', 'cosmos', 'light'\]/);
+  assert.match(script, /dataset\.themeVariant === 'cosmos'/);
+  assert.match(script, /Космос · экспериментальная/);
   assert.match(script, /completeInitialBoot/);
   assert.match(script, /app\.classList\.remove\('is-booting'\)/);
   assert.match(script, /message\.queued \? 'queued'/);
@@ -370,6 +376,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(manifest, /favicon\.svg\?v=20260829e/);
   assert.match(manifest, /icons\/app-icon-512\.png/);
   assert.equal(appIconResponse.status, 200);
+  assert.equal(cosmosSkyResponse.status, 200);
+  assert.equal(cosmosSkyResponse.headers.get('content-type'), 'image/png');
   assert.equal(appIconResponse.headers.get('content-type'), 'image/png');
   const appIcon = Buffer.from(await appIconResponse.arrayBuffer());
   assert.equal(appIcon.subarray(1, 4).toString(), 'PNG');

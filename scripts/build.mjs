@@ -15,6 +15,7 @@ const manifestPath = resolve(root, 'static', 'manifest.webmanifest');
 const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
 const appIcon192Path = resolve(root, 'static', 'icons', 'app-icon-192.png');
 const appIcon512Path = resolve(root, 'static', 'icons', 'app-icon-512.png');
+const cosmosSkyPath = resolve(root, 'static', 'images', 'cosmos-sky.png');
 const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
 const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
 const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
@@ -24,6 +25,7 @@ await mkdir(resolve(dist, 'server'), { recursive: true });
 await mkdir(resolve(dist, '.openai'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
+await mkdir(resolve(dist, 'assets', 'images'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
 
 let html = await readFile(templatePath, 'utf8');
@@ -35,7 +37,7 @@ html = html
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1');
 
-const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
+const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, cosmosSky, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
   readFile(clientScriptPath, 'utf8'),
   readFile(serviceWorkerPath, 'utf8'),
@@ -44,13 +46,16 @@ const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180
   readFile(appIcon180Path),
   readFile(appIcon192Path),
   readFile(appIcon512Path),
+  readFile(cosmosSkyPath),
   readFile(onestCyrillicExtPath),
   readFile(onestCyrillicPath),
   readFile(onestLatinPath),
 ]);
-const stylesheet = rawStylesheet.replaceAll('../fonts/onest/', '/assets/fonts/onest/');
+const stylesheet = rawStylesheet
+  .replaceAll('../fonts/onest/', '/assets/fonts/onest/')
+  .replaceAll('../images/', '/assets/images/');
 
-await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
+await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
 await cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
@@ -59,6 +64,7 @@ await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
 await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
 await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
 await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
+await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-sky.png'));
 await cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
 await cp(onestCyrillicPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic.woff2'));
 await cp(onestLatinPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-latin.woff2'));
@@ -83,6 +89,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))
   .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
   .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')))
+  .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
   .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
   .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))
   .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')));

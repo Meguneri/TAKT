@@ -856,6 +856,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
     assert b'<html lang="ru" data-theme="dark">' in page.data
     assert b'<meta name="theme-color" content="#0d1525">' in page.data
+    assert b'data-theme-toggle' in page.data
+    assert b'data-theme-label' in page.data
+    assert 'Оформление' in page.get_data(as_text=True)
     assert b'class="messenger-app is-booting"' in page.data
     assert b'data-boot-screen' in page.data
     assert "Переписка, важные входящие и файлы" not in page.get_data(as_text=True)
@@ -866,6 +869,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'"src": "favicon.svg?v=20260829e"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
+    assert client.get("/static/images/cosmos-sky.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]
     assert results[0]["chat_title"] == "Антон"
     assert client.post("/api/chats/1/messages", headers=auth_headers(token), json={"body": "  "}).status_code == 400
@@ -956,6 +960,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "var(--motion-panel)" in css
     assert "theme-gradient-transition" in script
     assert "document.startViewTransition" in script
+    assert "const themeSequence = ['dark', 'cosmos', 'light']" in script
+    assert "dataset.themeVariant === 'cosmos'" in script
+    assert "applyThemeAttributes(initialTheme)" in script
+    assert "Космос · экспериментальная" in script
     assert "theme-diagonal-reveal" in css
     assert "linear-gradient(135deg" in css
     assert "animation: theme-diagonal-reveal 500ms cubic-bezier(.4, 0, .2, 1)" in css
@@ -969,6 +977,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "body *::before, body *::after" in css
     assert "display: grid; place-items: center; flex: 0 0 auto" in css
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
+    assert 'html[data-theme="dark"][data-theme-variant="cosmos"]' in css
+    assert 'url("../images/cosmos-sky.png")' in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
