@@ -393,6 +393,7 @@
       }
       const bright = index < 16 || random() > .99;
       const dust = !bright && random() < .55;
+      const flares = !dust && random() < .085;
       return {
         x,
         y,
@@ -404,6 +405,9 @@
         phase: random() * Math.PI * 2,
         twinkleSpeed: .34 + random() * .42,
         twinkleDepth: bright ? .08 + random() * .06 : dust ? .025 + random() * .035 : .035 + random() * .07,
+        flareStrength: flares ? .45 + random() * .5 : 0,
+        flarePeriod: flares ? 8 + random() * 9 : 1,
+        flarePhase: random() * Math.PI * 2,
       };
     });
   };
@@ -414,20 +418,23 @@
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
     for (const star of cosmosStars) {
-      const driftX = elapsed * (.12 + star.depth * .42);
-      const driftY = Math.sin(elapsed * .055 + star.phase) * star.depth * 2.4;
+      const driftX = elapsed * (.28 + star.depth * .88);
+      const driftY = elapsed * (.025 + star.depth * .07) + Math.sin(elapsed * .08 + star.phase) * star.depth * 5.2;
       const rawX = star.x * cosmosWidth + driftX - cosmosPointerX * star.depth * 24;
       const rawY = star.y * cosmosHeight + driftY - cosmosPointerY * star.depth * 16;
       const x = (rawX % cosmosWidth + cosmosWidth) % cosmosWidth;
       const y = (rawY % cosmosHeight + cosmosHeight) % cosmosHeight;
       const twinkle = 1 + Math.sin(elapsed * star.twinkleSpeed + star.phase) * star.twinkleDepth;
-      const alpha = Math.min(1, star.alpha * twinkle);
-      const radius = star.radius * (.7 + star.depth * .46);
-      if (star.spikes) {
-        const haloRadius = radius * 5.4;
+      const flareWave = star.flareStrength ? (Math.sin(elapsed * Math.PI * 2 / star.flarePeriod + star.flarePhase) + 1) / 2 : 0;
+      const flare = star.flareStrength ? Math.pow(flareWave, 7) * star.flareStrength : 0;
+      const alpha = Math.min(1, star.alpha * twinkle * (1 + flare));
+      const radius = star.radius * (.7 + star.depth * .46) * (1 + flare * .1);
+      if (star.spikes || flare > .12) {
+        const haloRadius = radius * (star.spikes ? 5.4 : 3.8 + flare * 1.8);
+        const haloAlpha = star.spikes ? alpha * .16 : alpha * flare * .12;
         const halo = cosmosContext.createRadialGradient(x, y, 0, x, y, haloRadius);
-        halo.addColorStop(0, `rgba(${star.color}, ${alpha * .16})`);
-        halo.addColorStop(.34, `rgba(${star.color}, ${alpha * .055})`);
+        halo.addColorStop(0, `rgba(${star.color}, ${haloAlpha})`);
+        halo.addColorStop(.34, `rgba(${star.color}, ${haloAlpha * .34})`);
         halo.addColorStop(1, `rgba(${star.color}, 0)`);
         cosmosContext.fillStyle = halo;
         cosmosContext.fillRect(x - haloRadius, y - haloRadius, haloRadius * 2, haloRadius * 2);

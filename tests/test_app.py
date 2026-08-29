@@ -974,6 +974,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncCosmosAnimation" in script
     assert "twinkleSpeed" in script
     assert "twinkleDepth" in script
+    assert "flareStrength" in script
+    assert "flarePeriod" in script
+    assert "Math.pow(flareWave, 7)" in script
+    assert "elapsed * (.28 + star.depth * .88)" in script
     assert "cosmosWidth * cosmosHeight / 1500" in script
     assert "clusterCenters" in script
     assert "createRadialGradient" in script

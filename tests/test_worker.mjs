@@ -292,6 +292,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /syncCosmosAnimation/);
   assert.match(script, /twinkleSpeed/);
   assert.match(script, /twinkleDepth/);
+  assert.match(script, /flareStrength/);
+  assert.match(script, /flarePeriod/);
+  assert.match(script, /Math\.pow\(flareWave, 7\)/);
+  assert.match(script, /elapsed \* \(\.28 \+ star\.depth \* \.88\)/);
   assert.match(script, /cosmosWidth \* cosmosHeight \/ 1500/);
   assert.match(script, /clusterCenters/);
   assert.match(script, /createRadialGradient/);
