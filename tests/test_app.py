@@ -1,4 +1,7 @@
+import base64
 import io
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +32,10 @@ def demo_login(client) -> str:
 
 def auth_headers(token: str) -> dict[str, str]:
     return {"X-CSRF-Token": token}
+
+
+def b64url(payload: bytes) -> str:
+    return base64.urlsafe_b64encode(payload).decode().rstrip("=")
 
 
 def test_takt_is_available_on_root_and_legacy_path(tmp_path):
@@ -196,6 +203,147 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={})
     assert presence.status_code == 200
     assert presence.get_json()["online"] is True
+
+
+def test_bad_network_delay_replay_and_cursor_recovery(tmp_path):
+    app = make_test_app(tmp_path)
+    alexey = app.test_client()
+    alexey_token = demo_login(alexey)
+    anton = app.test_client()
+    anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"})
+    chat_id = 1
+    cursor = anton.get("/api/state").get_json()["event_cursor"]
+
+    def wait_for_message():
+        started = time.monotonic()
+        response = anton.get(f"/api/events?after={cursor}&wait=2000")
+        return time.monotonic() - started, response
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting = pool.submit(wait_for_message)
+        time.sleep(0.3)
+        delayed = alexey.post(
+            f"/api/chats/{chat_id}/messages", headers=auth_headers(alexey_token),
+            json={"body": "Сообщение после задержки", "client_id": "network-delay-1"},
+        )
+        elapsed, response = waiting.result(timeout=3)
+
+    assert delayed.status_code == 201
+    assert 0.25 <= elapsed < 2.5
+    first_batch = response.get_json()
+    first_event = next(event for event in first_batch["events"] if event["kind"] == "message")
+    assert first_event["payload"]["message_id"] == delayed.get_json()["message"]["id"]
+
+    # The first HTTP response is treated as lost: retrying the same durable
+    # client id must return the stored message instead of creating a duplicate.
+    alexey.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(alexey_token),
+        json={"body": "Ответ потерян в сети", "client_id": "network-response-lost-1"},
+    )
+    replayed = alexey.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(alexey_token),
+        json={"body": "Ответ потерян в сети", "client_id": "network-response-lost-1"},
+    )
+    assert replayed.status_code == 200
+
+    for number in range(2):
+        sent = alexey.post(
+            f"/api/chats/{chat_id}/messages", headers=auth_headers(alexey_token),
+            json={"body": f"Восстановление {number + 1}", "client_id": f"network-cursor-{number + 1}"},
+        )
+        assert sent.status_code == 201
+
+    recovered = anton.get(f"/api/events?after={first_batch['cursor']}&wait=0").get_json()
+    recovered_ids = [event["id"] for event in recovered["events"] if event["kind"] == "message"]
+    assert recovered_ids == sorted(recovered_ids)
+    assert len(recovered_ids) == 3
+
+    duplicate_response = anton.get(f"/api/events?after={first_batch['cursor']}&wait=0").get_json()
+    assert [event["id"] for event in duplicate_response["events"] if event["kind"] == "message"] == recovered_ids
+    caught_up = anton.get(f"/api/events?after={recovered['cursor']}&wait=0").get_json()
+    assert caught_up["events"] == []
+
+
+def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
+    app = make_test_app(tmp_path)
+    first = app.test_client()
+    first_token = demo_login(first)
+    first_headers = auth_headers(first_token) | {
+        "X-Takt-Device-Id": "trusted-device-0001", "X-Takt-Device-Label": "Safari · macOS",
+    }
+    first_registration = first.put("/api/e2ee/devices/current", headers=first_headers, json={
+        "identity_key": b64url(b"i" * 32), "credential": b64url(b"c" * 64),
+        "key_packages": [{"data": b64url(b"p" * 96)}],
+    })
+    assert first_registration.status_code == 201
+    assert first_registration.get_json()["device"]["status"] == "active"
+    assert first_registration.get_json()["approval_required"] is False
+
+    second = app.test_client()
+    second_token = demo_login(second)
+    second_headers = auth_headers(second_token) | {
+        "X-Takt-Device-Id": "pending-device-0002", "X-Takt-Device-Label": "Firefox · Linux",
+    }
+    second_registration = second.put("/api/e2ee/devices/current", headers=second_headers, json={
+        "identity_key": b64url(b"j" * 32), "credential": b64url(b"d" * 64),
+        "key_packages": [{"data": b64url(b"q" * 96)}],
+    })
+    assert second_registration.status_code == 201
+    pending = second_registration.get_json()
+    assert pending["device"]["status"] == "pending"
+    assert pending["approval_required"] is True
+    assert pending["approval_challenge"]
+
+    pending_claim = second.post(
+        "/api/e2ee/key-packages/claim", headers=second_headers,
+        json={"username": "anton", "claim_id": "pending-claim-0001"},
+    )
+    assert pending_claim.status_code == 403
+    wrong_approval = first.patch(
+        "/api/e2ee/devices/pending-device-0002/approve", headers=first_headers, json={"challenge": "wrong"},
+    )
+    assert wrong_approval.status_code == 403
+    approved = first.patch(
+        "/api/e2ee/devices/pending-device-0002/approve", headers=first_headers,
+        json={"challenge": pending["approval_challenge"]},
+    )
+    assert approved.status_code == 200
+    devices = first.get("/api/e2ee/devices", headers=first_headers).get_json()["devices"]
+    assert [device["status"] for device in devices] == ["active", "active"]
+    assert "approval_challenge" not in devices[1]
+
+    anton = app.test_client()
+    anton_login = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()
+    anton_headers = auth_headers(anton_login["csrf_token"]) | {
+        "X-Takt-Device-Id": "anton-device-00001", "X-Takt-Device-Label": "Chrome · Android",
+    }
+    anton_registration = anton.put("/api/e2ee/devices/current", headers=anton_headers, json={
+        "identity_key": b64url(b"a" * 32), "credential": b64url(b"b" * 64),
+        "key_packages": [{"data": b64url(b"k" * 96)}],
+    })
+    assert anton_registration.status_code == 201
+    claim_payload = {"username": "anton", "claim_id": "stable-key-claim-001"}
+    claimed = first.post("/api/e2ee/key-packages/claim", headers=first_headers, json=claim_payload)
+    assert claimed.status_code == 200
+    assert claimed.get_json()["key_packages"][0]["device_id"] == "anton-device-00001"
+    repeated_claim = first.post("/api/e2ee/key-packages/claim", headers=first_headers, json=claim_payload)
+    assert repeated_claim.status_code == 200
+    assert repeated_claim.get_json()["key_packages"][0]["reference"] == claimed.get_json()["key_packages"][0]["reference"]
+    exhausted = first.post(
+        "/api/e2ee/key-packages/claim", headers=first_headers,
+        json={"username": "anton", "claim_id": "stable-key-claim-002"},
+    )
+    assert exhausted.status_code == 409
+    assert exhausted.get_json()["code"] == "KEY_PACKAGES_EXHAUSTED"
+
+    changed_identity = first.put("/api/e2ee/devices/current", headers=first_headers, json={
+        "identity_key": b64url(b"x" * 32), "credential": b64url(b"c" * 64),
+        "key_packages": [{"data": b64url(b"r" * 96)}],
+    })
+    assert changed_identity.status_code == 409
+    revoked = first.delete("/api/e2ee/devices/pending-device-0002", headers=first_headers)
+    assert revoked.status_code == 200
+    assert revoked.get_json()["status"] == "revoked"
 
 
 def test_messages_persist_and_csrf_is_required(tmp_path):
@@ -805,6 +953,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "ALTER TABLE messages ADD COLUMN delivered_at TEXT" in outbox_migration
     assert "idx_attachments_uploader_client" in outbox_migration
     assert "PRAGMA optimize" in outbox_migration
+    e2ee_migration = (ROOT / "drizzle" / "0010_e2ee_device_registry.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS e2ee_devices" in e2ee_migration
+    assert "CREATE TABLE IF NOT EXISTS mls_key_packages" in e2ee_migration
+    assert "idx_mls_key_packages_available" in e2ee_migration
+    assert "idx_mls_key_package_claim" in e2ee_migration
+    assert "PRAGMA optimize" in e2ee_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

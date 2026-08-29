@@ -255,6 +255,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /cancel-outbox/);
   assert.match(script, /enqueueOutboxOperation/);
   assert.match(script, /applyOutboxOperations/);
+  assert.match(workerSource, /registerE2eeDevice/);
+  assert.match(workerSource, /approveE2eeDevice/);
+  assert.match(workerSource, /claimE2eeKeyPackages/);
+  assert.match(workerSource, /UPDATE mls_key_packages SET claimed_at/);
+  assert.match(workerSource, /RETURNING reference, key_package, expires_at/);
   assert.equal(serviceWorkerResponse.status, 200);
   assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');
   assert.match(await serviceWorkerResponse.text(), /showNotification/);

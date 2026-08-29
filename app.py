@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -176,6 +177,32 @@ CREATE TABLE IF NOT EXISTS app_sessions (
     last_seen TEXT NOT NULL,
     revoked_at TEXT
 );
+CREATE TABLE IF NOT EXISTS e2ee_devices (
+    device_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    identity_key TEXT NOT NULL,
+    credential TEXT NOT NULL,
+    cipher_suite TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'revoked')),
+    approval_challenge TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    approved_by_device_id TEXT,
+    revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS mls_key_packages (
+    id INTEGER PRIMARY KEY,
+    reference TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL REFERENCES e2ee_devices(device_id) ON DELETE CASCADE,
+    cipher_suite TEXT NOT NULL,
+    key_package TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    claimed_at TEXT,
+    claimed_by_device_id TEXT,
+    claim_id TEXT
+);
 CREATE TABLE IF NOT EXISTS calls (
     id TEXT PRIMARY KEY,
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -215,6 +242,8 @@ CREATE INDEX IF NOT EXISTS idx_realtime_events_user_cursor ON realtime_events(us
 CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at);
+CREATE INDEX IF NOT EXISTS idx_e2ee_devices_user_status ON e2ee_devices(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_mls_key_packages_available ON mls_key_packages(device_id, claimed_at, expires_at);
 CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notification_settings(chat_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
@@ -240,11 +269,41 @@ TEST_COMPANION_GREETING = (
 )
 PROVIDER_MEDIA_PREFIX = "__TAKT_GIPHY__:1:"
 PROVIDER_MEDIA_V2_PREFIX = "__TAKT_GIPHY__:2:"
+MLS_CIPHER_SUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"
 F = TypeVar("F", bound=Callable[..., Any])
 
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def canonical_base64url(value: object, minimum: int, maximum: int) -> tuple[str, bytes] | None:
+    encoded = str(value or "").strip()
+    if not encoded or not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", encoded):
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(encoded.rstrip("=") + "=" * (-len(encoded.rstrip("=")) % 4))
+    except (ValueError, base64.binascii.Error):
+        return None
+    if not minimum <= len(raw) <= maximum:
+        return None
+    return base64.urlsafe_b64encode(raw).decode().rstrip("="), raw
+
+
+def mls_key_package_expiry(value: object) -> str | None:
+    if value:
+        try:
+            expires = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if expires.tzinfo is None:
+                return None
+            expires = expires.astimezone(UTC)
+        except ValueError:
+            return None
+    else:
+        expires = datetime.now(UTC) + timedelta(days=7)
+    if not datetime.now(UTC) + timedelta(minutes=5) <= expires <= datetime.now(UTC) + timedelta(days=30):
+        return None
+    return expires.isoformat(timespec="seconds")
 
 
 def env_flag(name: str, default: bool = False) -> bool:
@@ -410,6 +469,8 @@ def migrate_database(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
     if "client_id" not in table_columns(connection, "attachments"):
         connection.execute("ALTER TABLE attachments ADD COLUMN client_id TEXT")
+    if "claim_id" not in table_columns(connection, "mls_key_packages"):
+        connection.execute("ALTER TABLE mls_key_packages ADD COLUMN claim_id TEXT")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
@@ -429,6 +490,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     )
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_mls_key_package_claim ON mls_key_packages(claimed_by_device_id, claim_id, device_id) WHERE claim_id IS NOT NULL"
     )
 
 
@@ -1930,12 +1994,246 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         rows = connection.execute("SELECT id, label, public_key, created_at, last_seen, revoked_at FROM app_sessions WHERE user_id = ? ORDER BY last_seen DESC", (user_id,)).fetchall()
         return jsonify({"sessions": [dict(row) | {"current": row["id"] == current_id} for row in rows]})
 
+    @app.get("/api/e2ee/devices")
+    @login_required
+    def api_e2ee_devices() -> Response:
+        user_id, current_id = int(current_user_id()), request_device_id()
+        rows = get_db().execute(
+            """
+            SELECT device.device_id, device.identity_key, device.cipher_suite, device.status,
+                   device.created_at, device.approved_at, device.approved_by_device_id,
+                   device.revoked_at, session.label, session.last_seen,
+                   (SELECT COUNT(*) FROM mls_key_packages package
+                    WHERE package.device_id = device.device_id AND package.claimed_at IS NULL
+                      AND package.expires_at > ?) AS available_key_packages
+            FROM e2ee_devices device
+            LEFT JOIN app_sessions session ON session.id = device.device_id
+            WHERE device.user_id = ? ORDER BY device.created_at
+            """,
+            (utc_now(), user_id),
+        ).fetchall()
+        return jsonify({
+            "protocol": "MLS 1.0", "cipher_suite": MLS_CIPHER_SUITE,
+            "devices": [dict(row) | {"current": row["device_id"] == current_id} for row in rows],
+        })
+
+    @app.put("/api/e2ee/devices/current")
+    @login_required
+    @csrf_required
+    def api_register_e2ee_device() -> Response | tuple[Response, int]:
+        user_id, device_id = int(current_user_id()), request_device_id()
+        if not device_id:
+            return jsonify({"error": "Не удалось определить это устройство", "code": "DEVICE_REQUIRED"}), 400
+        payload = request.get_json(silent=True) or {}
+        identity = canonical_base64url(payload.get("identity_key"), 32, 128)
+        credential = canonical_base64url(payload.get("credential"), 32, 4096)
+        suite = str(payload.get("cipher_suite") or MLS_CIPHER_SUITE)
+        packages = payload.get("key_packages")
+        if not identity or not credential or suite != MLS_CIPHER_SUITE or not isinstance(packages, list) or not 1 <= len(packages) <= 50:
+            return jsonify({"error": "Некорректные MLS-ключи устройства", "code": "INVALID_KEY_MATERIAL"}), 400
+        parsed_packages: list[tuple[str, str, str]] = []
+        references: set[str] = set()
+        for item in packages:
+            if not isinstance(item, dict):
+                return jsonify({"error": "Некорректный MLS KeyPackage", "code": "INVALID_KEY_PACKAGE"}), 400
+            encoded = canonical_base64url(item.get("data"), 64, 65536)
+            expires_at = mls_key_package_expiry(item.get("expires_at"))
+            if not encoded or not expires_at:
+                return jsonify({"error": "Некорректный или просроченный MLS KeyPackage", "code": "INVALID_KEY_PACKAGE"}), 400
+            reference = hashlib.sha256(encoded[1]).hexdigest()
+            if reference in references:
+                return jsonify({"error": "MLS KeyPackage повторяется", "code": "DUPLICATE_KEY_PACKAGE"}), 400
+            references.add(reference)
+            parsed_packages.append((reference, encoded[0], expires_at))
+
+        connection, now = get_db(), utc_now()
+        existing = connection.execute(
+            "SELECT identity_key, status FROM e2ee_devices WHERE device_id = ? AND user_id = ?", (device_id, user_id)
+        ).fetchone()
+        if existing and existing["identity_key"] != identity[0]:
+            return jsonify({"error": "Ключ устройства изменился. Сначала отзовите прежнее устройство.", "code": "IDENTITY_KEY_CHANGED"}), 409
+        if existing and existing["status"] == "revoked":
+            return jsonify({"error": "E2EE-устройство отозвано", "code": "DEVICE_REVOKED"}), 409
+        created = existing is None
+        if created:
+            active_count = connection.execute(
+                "SELECT COUNT(*) AS total FROM e2ee_devices WHERE user_id = ? AND status = 'active'", (user_id,)
+            ).fetchone()["total"]
+            status = "active" if not active_count else "pending"
+            challenge = secrets.token_urlsafe(18)
+            connection.execute(
+                """
+                INSERT INTO e2ee_devices
+                    (device_id, user_id, identity_key, credential, cipher_suite, status,
+                     approval_challenge, created_at, approved_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (device_id, user_id, identity[0], credential[0], suite, status, challenge, now, now if status == "active" else None),
+            )
+        else:
+            status = str(existing["status"])
+            connection.execute(
+                "UPDATE e2ee_devices SET credential = ?, cipher_suite = ? WHERE device_id = ? AND user_id = ?",
+                (credential[0], suite, device_id, user_id),
+            )
+            challenge = connection.execute(
+                "SELECT approval_challenge FROM e2ee_devices WHERE device_id = ?", (device_id,)
+            ).fetchone()["approval_challenge"]
+        for reference, encoded, expires_at in parsed_packages:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO mls_key_packages
+                    (reference, user_id, device_id, cipher_suite, key_package, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (reference, user_id, device_id, suite, encoded, now, expires_at),
+            )
+        connection.commit()
+        available = connection.execute(
+            "SELECT COUNT(*) AS total FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL AND expires_at > ?",
+            (device_id, now),
+        ).fetchone()["total"]
+        return jsonify({
+            "device": {"device_id": device_id, "status": status, "identity_key": identity[0], "cipher_suite": suite,
+                       "available_key_packages": available},
+            "approval_required": status == "pending",
+            "approval_challenge": challenge if status == "pending" else None,
+        }), 201 if created else 200
+
+    @app.patch("/api/e2ee/devices/<device_id>/approve")
+    @login_required
+    @csrf_required
+    def api_approve_e2ee_device(device_id: str) -> Response | tuple[Response, int]:
+        user_id, approver_id = int(current_user_id()), request_device_id()
+        connection = get_db()
+        approver = connection.execute(
+            "SELECT 1 FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'", (approver_id, user_id)
+        ).fetchone()
+        target = connection.execute(
+            "SELECT approval_challenge, status FROM e2ee_devices WHERE device_id = ? AND user_id = ?", (device_id, user_id)
+        ).fetchone()
+        challenge = str((request.get_json(silent=True) or {}).get("challenge") or "")
+        if not approver:
+            return jsonify({"error": "Подтвердить устройство может только уже доверенное устройство", "code": "TRUSTED_DEVICE_REQUIRED"}), 403
+        if not target or target["status"] != "pending":
+            return jsonify({"error": "Ожидающее устройство не найдено", "code": "PENDING_DEVICE_NOT_FOUND"}), 404
+        if device_id == approver_id or not hmac.compare_digest(str(target["approval_challenge"]), challenge):
+            return jsonify({"error": "Код подтверждения не совпадает", "code": "APPROVAL_CHALLENGE_MISMATCH"}), 403
+        now = utc_now()
+        connection.execute(
+            "UPDATE e2ee_devices SET status = 'active', approved_at = ?, approved_by_device_id = ? WHERE device_id = ? AND user_id = ? AND status = 'pending'",
+            (now, approver_id, device_id, user_id),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "device_id": device_id, "status": "active", "approved_at": now})
+
+    @app.delete("/api/e2ee/devices/<device_id>")
+    @login_required
+    @csrf_required
+    def api_revoke_e2ee_device(device_id: str) -> Response | tuple[Response, int]:
+        user_id, current_id = int(current_user_id()), request_device_id()
+        connection = get_db()
+        trusted = connection.execute(
+            "SELECT 1 FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'", (current_id, user_id)
+        ).fetchone()
+        if not trusted:
+            return jsonify({"error": "Отзыв доступен только доверенному устройству", "code": "TRUSTED_DEVICE_REQUIRED"}), 403
+        now = utc_now()
+        changed = connection.execute(
+            "UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'",
+            (now, device_id, user_id),
+        )
+        if not changed.rowcount:
+            return jsonify({"error": "E2EE-устройство не найдено", "code": "DEVICE_NOT_FOUND"}), 404
+        connection.execute("DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL", (device_id,))
+        connection.commit()
+        return jsonify({"ok": True, "device_id": device_id, "status": "revoked", "revoked_at": now})
+
+    @app.post("/api/e2ee/key-packages/claim")
+    @login_required
+    @csrf_required
+    def api_claim_e2ee_key_packages() -> Response | tuple[Response, int]:
+        user_id, requester_id = int(current_user_id()), request_device_id()
+        connection = get_db()
+        requester = connection.execute(
+            "SELECT 1 FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'", (requester_id, user_id)
+        ).fetchone()
+        if not requester:
+            return jsonify({"error": "Сначала активируйте E2EE на этом устройстве", "code": "TRUSTED_DEVICE_REQUIRED"}), 403
+        payload = request.get_json(silent=True) or {}
+        username = normalize_username(str(payload.get("username") or ""))
+        claim_id = str(payload.get("claim_id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", claim_id):
+            return jsonify({"error": "Некорректный идентификатор запроса KeyPackage", "code": "INVALID_CLAIM_ID"}), 400
+        target_user = connection.execute("SELECT id, username FROM users WHERE username = ?", (username,)).fetchone()
+        if not target_user:
+            return jsonify({"error": "Пользователь не найден", "code": "USER_NOT_FOUND"}), 404
+        if int(target_user["id"]) != user_id:
+            shared_chat = connection.execute(
+                """
+                SELECT 1 FROM chat_members own
+                JOIN chat_members peer ON peer.chat_id = own.chat_id
+                WHERE own.user_id = ? AND peer.user_id = ? LIMIT 1
+                """,
+                (user_id, int(target_user["id"])),
+            ).fetchone()
+            if not shared_chat:
+                return jsonify({"error": "Сначала создайте общий чат", "code": "SHARED_CHAT_REQUIRED"}), 403
+        previous = connection.execute(
+            """
+            SELECT package.reference, package.key_package, package.expires_at,
+                   device.device_id, device.identity_key, device.credential, device.cipher_suite
+            FROM mls_key_packages package
+            JOIN e2ee_devices device ON device.device_id = package.device_id
+            WHERE package.user_id = ? AND package.claimed_by_device_id = ? AND package.claim_id = ?
+            ORDER BY package.id
+            """,
+            (int(target_user["id"]), requester_id, claim_id),
+        ).fetchall()
+        if previous:
+            return jsonify({"user": dict(target_user), "key_packages": [dict(item) for item in previous]})
+        devices = connection.execute(
+            "SELECT device_id, identity_key, credential, cipher_suite FROM e2ee_devices WHERE user_id = ? AND status = 'active' AND device_id != ? ORDER BY created_at",
+            (int(target_user["id"]), requester_id if int(target_user["id"]) == user_id else ""),
+        ).fetchall()
+        now, claimed = utc_now(), []
+        for device in devices:
+            package = connection.execute(
+                """
+                UPDATE mls_key_packages SET claimed_at = ?, claimed_by_device_id = ?, claim_id = ?
+                WHERE id = (
+                    SELECT id FROM mls_key_packages
+                    WHERE device_id = ? AND claimed_at IS NULL AND expires_at > ?
+                    ORDER BY id LIMIT 1
+                ) AND claimed_at IS NULL
+                RETURNING reference, key_package, expires_at
+                """,
+                (now, requester_id, claim_id, device["device_id"], now),
+            ).fetchone()
+            if package:
+                claimed.append({
+                    "device_id": device["device_id"], "identity_key": device["identity_key"],
+                    "credential": device["credential"], "cipher_suite": device["cipher_suite"],
+                    "reference": package["reference"], "key_package": package["key_package"],
+                    "expires_at": package["expires_at"],
+                })
+        connection.commit()
+        if not claimed:
+            return jsonify({"error": "Для устройств получателя закончились одноразовые KeyPackage", "code": "KEY_PACKAGES_EXHAUSTED"}), 409
+        return jsonify({"user": dict(target_user), "key_packages": claimed})
+
     @app.delete("/api/sessions/<session_id>")
     @login_required
     @csrf_required
     def api_revoke_session(session_id: str) -> Response | tuple[Response, int]:
         connection = get_db()
-        cursor = connection.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (utc_now(), session_id, int(current_user_id())))
+        now = utc_now()
+        cursor = connection.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now, session_id, int(current_user_id())))
+        connection.execute(
+            "UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'",
+            (now, session_id, int(current_user_id())),
+        )
+        connection.execute("DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL", (session_id,))
         connection.commit()
         return jsonify({"ok": True}) if cursor.rowcount else (jsonify({"error": "Сеанс не найден"}), 404)
 

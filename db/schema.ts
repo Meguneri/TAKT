@@ -85,6 +85,32 @@ export const schemaStatements = [
     last_seen TEXT NOT NULL,
     revoked_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS e2ee_devices (
+    device_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    identity_key TEXT NOT NULL,
+    credential TEXT NOT NULL,
+    cipher_suite TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'revoked')),
+    approval_challenge TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    approved_by_device_id TEXT,
+    revoked_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS mls_key_packages (
+    id INTEGER PRIMARY KEY,
+    reference TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL REFERENCES e2ee_devices(device_id) ON DELETE CASCADE,
+    cipher_suite TEXT NOT NULL,
+    key_package TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    claimed_at TEXT,
+    claimed_by_device_id TEXT,
+    claim_id TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS calls (
     id TEXT PRIMARY KEY,
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -185,6 +211,11 @@ export const schemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_e2ee_devices_user_status ON e2ee_devices(user_id, status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_mls_key_packages_available ON mls_key_packages(device_id, claimed_at, expires_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_mls_key_package_claim
+   ON mls_key_packages(claimed_by_device_id, claim_id, device_id)
+   WHERE claim_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notification_settings(chat_id, user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'`,

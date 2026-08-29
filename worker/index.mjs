@@ -44,6 +44,7 @@ const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый с�
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
+const MLS_CIPHER_SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
 
 const textEncoder = new TextEncoder();
 const base64UrlToBytes = (value) => {
@@ -59,6 +60,23 @@ const bytesToBase64Url = (value) => {
   }
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 };
+const canonicalBase64Url = (value, minimum, maximum) => {
+  const encoded = String(value || '').trim();
+  if (!/^[a-zA-Z0-9_-]+={0,2}$/.test(encoded)) return null;
+  try {
+    const bytes = base64UrlToBytes(encoded.replace(/=+$/, ''));
+    if (bytes.length < minimum || bytes.length > maximum) return null;
+    return { encoded: bytesToBase64Url(bytes), bytes };
+  } catch { return null; }
+};
+const mlsKeyPackageExpiry = (value) => {
+  const now = Date.now();
+  const expires = value ? Date.parse(String(value)) : now + 7 * 86400000;
+  if (!Number.isFinite(expires) || expires < now + 5 * 60000 || expires > now + 30 * 86400000) return null;
+  return new Date(expires).toISOString();
+};
+const sha256Hex = async (value) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', value))]
+  .map((byte) => byte.toString(16).padStart(2, '0')).join('');
 const joinBytes = (...parts) => {
   const arrays = parts.map((part) => part instanceof Uint8Array ? part : new Uint8Array(part));
   const joined = new Uint8Array(arrays.reduce((total, part) => total + part.length, 0));
@@ -1310,9 +1328,170 @@ async function sessions(request, db, user) {
   return json({ sessions: rows.results.map((item) => ({ ...item, current: item.id === currentId })) });
 }
 
+async function e2eeDevices(request, db, user) {
+  const currentId = String(request.headers.get('x-takt-device-id') || '');
+  const rows = await db.prepare(`
+    SELECT device.device_id, device.identity_key, device.cipher_suite, device.status,
+           device.created_at, device.approved_at, device.approved_by_device_id,
+           device.revoked_at, session.label, session.last_seen,
+           (SELECT COUNT(*) FROM mls_key_packages package
+            WHERE package.device_id = device.device_id AND package.claimed_at IS NULL
+              AND package.expires_at > ?) AS available_key_packages
+    FROM e2ee_devices device
+    LEFT JOIN app_sessions session ON session.id = device.device_id
+    WHERE device.user_id = ? ORDER BY device.created_at
+  `).bind(new Date().toISOString(), user.id).all();
+  return json({
+    protocol: 'MLS 1.0', cipher_suite: MLS_CIPHER_SUITE,
+    devices: rows.results.map((item) => ({ ...item, current: item.device_id === currentId })),
+  });
+}
+
+async function registerE2eeDevice(request, db, user) {
+  const deviceId = String(request.headers.get('x-takt-device-id') || '');
+  if (!validDeviceId(deviceId)) return json({ error: 'Не удалось определить это устройство', code: 'DEVICE_REQUIRED' }, 400);
+  const payload = await request.json().catch(() => ({}));
+  const identity = canonicalBase64Url(payload.identity_key, 32, 128);
+  const credential = canonicalBase64Url(payload.credential, 32, 4096);
+  const suite = String(payload.cipher_suite || MLS_CIPHER_SUITE);
+  if (!identity || !credential || suite !== MLS_CIPHER_SUITE || !Array.isArray(payload.key_packages) || payload.key_packages.length < 1 || payload.key_packages.length > 50) {
+    return json({ error: 'Некорректные MLS-ключи устройства', code: 'INVALID_KEY_MATERIAL' }, 400);
+  }
+  const parsedPackages = [];
+  const references = new Set();
+  for (const item of payload.key_packages) {
+    const encoded = canonicalBase64Url(item?.data, 64, 65536);
+    const expiresAt = mlsKeyPackageExpiry(item?.expires_at);
+    if (!encoded || !expiresAt) return json({ error: 'Некорректный или просроченный MLS KeyPackage', code: 'INVALID_KEY_PACKAGE' }, 400);
+    const reference = await sha256Hex(encoded.bytes);
+    if (references.has(reference)) return json({ error: 'MLS KeyPackage повторяется', code: 'DUPLICATE_KEY_PACKAGE' }, 400);
+    references.add(reference);
+    parsedPackages.push({ reference, encoded: encoded.encoded, expiresAt });
+  }
+
+  const existing = await db.prepare('SELECT identity_key, status, approval_challenge FROM e2ee_devices WHERE device_id = ? AND user_id = ?').bind(deviceId, user.id).first();
+  if (existing && existing.identity_key !== identity.encoded) return json({ error: 'Ключ устройства изменился. Сначала отзовите прежнее устройство.', code: 'IDENTITY_KEY_CHANGED' }, 409);
+  if (existing?.status === 'revoked') return json({ error: 'E2EE-устройство отозвано', code: 'DEVICE_REVOKED' }, 409);
+  const created = !existing;
+  const now = new Date().toISOString();
+  let status = existing?.status;
+  let challenge = existing?.approval_challenge;
+  if (!existing) {
+    const active = await db.prepare("SELECT COUNT(*) AS total FROM e2ee_devices WHERE user_id = ? AND status = 'active'").bind(user.id).first();
+    status = Number(active?.total || 0) ? 'pending' : 'active';
+    challenge = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(18)));
+    await db.prepare(`
+      INSERT INTO e2ee_devices
+        (device_id, user_id, identity_key, credential, cipher_suite, status,
+         approval_challenge, created_at, approved_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(deviceId, user.id, identity.encoded, credential.encoded, suite, status, challenge, now, status === 'active' ? now : null).run();
+  } else {
+    await db.prepare('UPDATE e2ee_devices SET credential = ?, cipher_suite = ? WHERE device_id = ? AND user_id = ?')
+      .bind(credential.encoded, suite, deviceId, user.id).run();
+  }
+  for (const item of parsedPackages) {
+    await db.prepare(`
+      INSERT OR IGNORE INTO mls_key_packages
+        (reference, user_id, device_id, cipher_suite, key_package, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(item.reference, user.id, deviceId, suite, item.encoded, now, item.expiresAt).run();
+  }
+  const available = await db.prepare('SELECT COUNT(*) AS total FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL AND expires_at > ?').bind(deviceId, now).first();
+  return json({
+    device: { device_id: deviceId, status, identity_key: identity.encoded, cipher_suite: suite, available_key_packages: Number(available?.total || 0) },
+    approval_required: status === 'pending', approval_challenge: status === 'pending' ? challenge : null,
+  }, created ? 201 : 200);
+}
+
+async function approveE2eeDevice(request, db, deviceId, user) {
+  const approverId = String(request.headers.get('x-takt-device-id') || '');
+  const [approver, target, payload] = await Promise.all([
+    db.prepare("SELECT 1 AS ok FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'").bind(approverId, user.id).first(),
+    db.prepare('SELECT approval_challenge, status FROM e2ee_devices WHERE device_id = ? AND user_id = ?').bind(deviceId, user.id).first(),
+    request.json().catch(() => ({})),
+  ]);
+  if (!approver) return json({ error: 'Подтвердить устройство может только уже доверенное устройство', code: 'TRUSTED_DEVICE_REQUIRED' }, 403);
+  if (!target || target.status !== 'pending') return json({ error: 'Ожидающее устройство не найдено', code: 'PENDING_DEVICE_NOT_FOUND' }, 404);
+  if (deviceId === approverId || String(payload.challenge || '') !== String(target.approval_challenge)) {
+    return json({ error: 'Код подтверждения не совпадает', code: 'APPROVAL_CHALLENGE_MISMATCH' }, 403);
+  }
+  const now = new Date().toISOString();
+  await db.prepare("UPDATE e2ee_devices SET status = 'active', approved_at = ?, approved_by_device_id = ? WHERE device_id = ? AND user_id = ? AND status = 'pending'")
+    .bind(now, approverId, deviceId, user.id).run();
+  return json({ ok: true, device_id: deviceId, status: 'active', approved_at: now });
+}
+
+async function revokeE2eeDevice(request, db, deviceId, user) {
+  const currentId = String(request.headers.get('x-takt-device-id') || '');
+  const trusted = await db.prepare("SELECT 1 AS ok FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'").bind(currentId, user.id).first();
+  if (!trusted) return json({ error: 'Отзыв доступен только доверенному устройству', code: 'TRUSTED_DEVICE_REQUIRED' }, 403);
+  const now = new Date().toISOString();
+  const changed = await db.prepare("UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'").bind(now, deviceId, user.id).run();
+  if (!changed.meta.changes) return json({ error: 'E2EE-устройство не найдено', code: 'DEVICE_NOT_FOUND' }, 404);
+  await db.prepare('DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL').bind(deviceId).run();
+  return json({ ok: true, device_id: deviceId, status: 'revoked', revoked_at: now });
+}
+
+async function claimE2eeKeyPackages(request, db, user) {
+  const requesterId = String(request.headers.get('x-takt-device-id') || '');
+  const requester = await db.prepare("SELECT 1 AS ok FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'").bind(requesterId, user.id).first();
+  if (!requester) return json({ error: 'Сначала активируйте E2EE на этом устройстве', code: 'TRUSTED_DEVICE_REQUIRED' }, 403);
+  const payload = await request.json().catch(() => ({}));
+  const username = normalizeUsername(payload.username);
+  const claimId = String(payload.claim_id || '');
+  if (!validDeviceId(claimId)) return json({ error: 'Некорректный идентификатор запроса KeyPackage', code: 'INVALID_CLAIM_ID' }, 400);
+  const targetUser = await db.prepare('SELECT id, username FROM users WHERE username = ?').bind(username).first();
+  if (!targetUser) return json({ error: 'Пользователь не найден', code: 'USER_NOT_FOUND' }, 404);
+  if (targetUser.id !== user.id) {
+    const sharedChat = await db.prepare(`
+      SELECT 1 AS ok FROM chat_members own
+      JOIN chat_members peer ON peer.chat_id = own.chat_id
+      WHERE own.user_id = ? AND peer.user_id = ? LIMIT 1
+    `).bind(user.id, targetUser.id).first();
+    if (!sharedChat) return json({ error: 'Сначала создайте общий чат', code: 'SHARED_CHAT_REQUIRED' }, 403);
+  }
+  const previous = await db.prepare(`
+    SELECT package.reference, package.key_package, package.expires_at,
+           device.device_id, device.identity_key, device.credential, device.cipher_suite
+    FROM mls_key_packages package
+    JOIN e2ee_devices device ON device.device_id = package.device_id
+    WHERE package.user_id = ? AND package.claimed_by_device_id = ? AND package.claim_id = ?
+    ORDER BY package.id
+  `).bind(targetUser.id, requesterId, claimId).all();
+  if (previous.results.length) return json({ user: targetUser, key_packages: previous.results });
+  const devices = await db.prepare("SELECT device_id, identity_key, credential, cipher_suite FROM e2ee_devices WHERE user_id = ? AND status = 'active' AND device_id != ? ORDER BY created_at")
+    .bind(targetUser.id, targetUser.id === user.id ? requesterId : '').all();
+  const now = new Date().toISOString();
+  const claimed = [];
+  for (const device of devices.results) {
+    const keyPackage = await db.prepare(`
+      UPDATE mls_key_packages SET claimed_at = ?, claimed_by_device_id = ?, claim_id = ?
+      WHERE id = (
+        SELECT id FROM mls_key_packages
+        WHERE device_id = ? AND claimed_at IS NULL AND expires_at > ?
+        ORDER BY id LIMIT 1
+      ) AND claimed_at IS NULL
+      RETURNING reference, key_package, expires_at
+    `).bind(now, requesterId, claimId, device.device_id, now).first();
+    if (keyPackage) claimed.push({
+      device_id: device.device_id, identity_key: device.identity_key, credential: device.credential,
+      cipher_suite: device.cipher_suite, reference: keyPackage.reference,
+      key_package: keyPackage.key_package, expires_at: keyPackage.expires_at,
+    });
+  }
+  if (!claimed.length) return json({ error: 'Для устройств получателя закончились одноразовые KeyPackage', code: 'KEY_PACKAGES_EXHAUSTED' }, 409);
+  return json({ user: targetUser, key_packages: claimed });
+}
+
 async function revokeSession(db, sessionId, user) {
-  const result = await db.prepare('UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?').bind(new Date().toISOString(), sessionId, user.id).run();
+  const now = new Date().toISOString();
+  const result = await db.prepare('UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?').bind(now, sessionId, user.id).run();
   if (!result.meta.changes) return json({ error: 'Сеанс не найден' }, 404);
+  await db.batch([
+    db.prepare("UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'").bind(now, sessionId, user.id),
+    db.prepare('DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL').bind(sessionId),
+  ]);
   return json({ ok: true });
 }
 
@@ -1476,6 +1655,9 @@ export default {
       const userOrResponse = await requireUser(request, env.DB);
       if (userOrResponse instanceof Response) return userOrResponse;
       const user = userOrResponse;
+      if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);
+      if (request.method === 'PUT' && url.pathname === '/api/e2ee/devices/current') return registerE2eeDevice(request, env.DB, user);
+      if (request.method === 'POST' && url.pathname === '/api/e2ee/key-packages/claim') return claimE2eeKeyPackages(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/media/config') {
         const apiKey = String(env.GIPHY_API_KEY || '').trim();
         return json({ provider: 'giphy', enabled: Boolean(apiKey), api_key: apiKey, rating: 'g', limit: 18 });
@@ -1501,6 +1683,10 @@ export default {
       if (mediaFavoriteMatch && ['PUT', 'DELETE'].includes(request.method)) return updateMediaFavorite(request, env.DB, mediaFavoriteMatch[1], user);
       const sessionMatch = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
       if (sessionMatch && request.method === 'DELETE') return revokeSession(env.DB, sessionMatch[1], user);
+      const e2eeDeviceMatch = url.pathname.match(/^\/api\/e2ee\/devices\/([a-zA-Z0-9_-]+)$/);
+      if (e2eeDeviceMatch && request.method === 'DELETE') return revokeE2eeDevice(request, env.DB, e2eeDeviceMatch[1], user);
+      const e2eeApprovalMatch = url.pathname.match(/^\/api\/e2ee\/devices\/([a-zA-Z0-9_-]+)\/approve$/);
+      if (e2eeApprovalMatch && request.method === 'PATCH') return approveE2eeDevice(request, env.DB, e2eeApprovalMatch[1], user);
       const inviteJoinMatch = url.pathname.match(/^\/api\/invites\/([a-zA-Z0-9]+)\/join$/);
       if (inviteJoinMatch && request.method === 'POST') return joinInvite(env.DB, inviteJoinMatch[1], user);
       const messageMatch = url.pathname.match(/^\/api\/messages\/(\d+)$/);
