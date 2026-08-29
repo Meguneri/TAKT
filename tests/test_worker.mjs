@@ -240,6 +240,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
   assert.match(css, /\.brand-mark img \{ display: block; width: 29px; height: 29px; \}/);
+  assert.match(css, /\.brand-name \{ font-size: 10\.5px; font-weight: 800/);
+  assert.match(css, /\.brand-name \{ font-size: 13\.5px; \}/);
   assert.match(css, /grid-template-columns: 68px minmax\(276px, 304px\) minmax\(500px, 1fr\)/);
   assert.match(css, /width: min\(2360px, 100%\)/);
   assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) clamp\(340px, 16\.5vw, 420px\)/);
