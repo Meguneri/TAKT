@@ -124,6 +124,30 @@ def test_registration_login_and_user_search(tmp_path):
     assert wrong.status_code == 401
 
 
+def test_test_companion_is_removed_when_demo_database_becomes_production(tmp_path):
+    database_name = "demo-to-production.sqlite3"
+    demo_client = make_test_app(tmp_path, database_name).test_client()
+    demo_login(demo_client)
+    demo_state = demo_client.get("/api/state").get_json()
+    assert any(chat["test_companion"] for chat in demo_state["chats"])
+
+    production_app = make_test_app(
+        tmp_path,
+        database_name,
+        PRODUCTION_MODE=True,
+        DEMO_MODE=False,
+        SESSION_COOKIE_SECURE=True,
+    )
+    production_client = production_app.test_client()
+    registered = production_client.post("/api/auth/register", json={
+        "display_name": "Новый пользователь", "username": "production_user", "password": "strong-pass",
+    })
+    assert registered.status_code == 201
+    production_state = production_client.get("/api/state").get_json()
+    assert production_state["chats"] == []
+    assert production_client.get("/api/users?q=takt_test_companion").get_json()["users"] == []
+
+
 def test_login_and_authenticated_mutations_are_rate_limited(tmp_path):
     app = make_test_app(tmp_path, RATE_LIMIT_MUTATIONS=2, RATE_LIMIT_MUTATION_WINDOW=60)
     account = app.test_client()
@@ -602,6 +626,9 @@ def test_invalid_reminder_and_unsafe_production_defaults_are_rejected(tmp_path):
     })
     assert registered.status_code == 201
     assert "Secure" in registered.headers["Set-Cookie"]
+    production_state = production_client.get("/api/state").get_json()
+    assert production_state["chats"] == []
+    assert all(not chat["test_companion"] for chat in production_state["chats"])
 
 
 def test_file_upload_is_stored_and_access_controlled(tmp_path):

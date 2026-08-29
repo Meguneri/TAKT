@@ -567,6 +567,8 @@ def init_database(app: Flask) -> None:
     migrate_database(connection)
     if app.config["DEMO_MODE"]:
         seed_database(connection)
+    else:
+        remove_test_companion_from_production(connection)
     if not had_chat_read_state:
         connection.execute(
             """
@@ -580,6 +582,49 @@ def init_database(app: Flask) -> None:
     connection.execute("PRAGMA optimize")
     connection.commit()
     connection.close()
+
+
+def remove_test_companion_from_production(connection: sqlite3.Connection) -> None:
+    companion = connection.execute(
+        "SELECT id FROM users WHERE platform_user_id = ?", (TEST_COMPANION_PLATFORM_ID,)
+    ).fetchone()
+    if not companion:
+        return
+
+    companion_id = int(companion[0])
+    direct_chats = connection.execute(
+        """
+        SELECT c.id FROM chats c
+        JOIN chat_members companion_member
+          ON companion_member.chat_id = c.id AND companion_member.user_id = ?
+        WHERE c.kind = 'direct'
+        """,
+        (companion_id,),
+    ).fetchall()
+    for chat in direct_chats:
+        connection.execute("DELETE FROM chats WHERE id = ?", (int(chat[0]),))
+
+    companion_messages = connection.execute(
+        "SELECT id FROM messages WHERE sender_id = ?", (companion_id,)
+    ).fetchall()
+    if companion_messages:
+        message_ids = [int(message[0]) for message in companion_messages]
+        placeholders = ",".join("?" for _ in message_ids)
+        connection.execute(
+            f"UPDATE messages SET reply_to_id = NULL WHERE reply_to_id IN ({placeholders})",
+            message_ids,
+        )
+        connection.execute(
+            f"DELETE FROM messages WHERE id IN ({placeholders})",
+            message_ids,
+        )
+
+    connection.execute("DELETE FROM chat_members WHERE user_id = ?", (companion_id,))
+    has_uploads = connection.execute(
+        "SELECT 1 FROM attachments WHERE uploader_id = ? LIMIT 1", (companion_id,)
+    ).fetchone()
+    if not has_uploads:
+        connection.execute("DELETE FROM users WHERE id = ?", (companion_id,))
 
 
 def seed_database(connection: sqlite3.Connection) -> None:
@@ -1366,7 +1411,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
         cursor_row = connection.execute("SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?", (user_id,)).fetchone()
-        ensure_test_companion(connection, user_id)
+        if current_app.config["DEMO_MODE"]:
+            ensure_test_companion(connection, user_id)
         reactivate_due_inbox(connection, user_id)
         connection.commit()
         user = connection.execute("SELECT id, username, display_name, avatar FROM users WHERE id = ?", (user_id,)).fetchone()
