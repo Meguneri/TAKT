@@ -860,6 +860,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-label' in page.data
     assert b'data-theme-picker' in page.data
     assert b'data-theme-choice="cosmos"' in page.data
+    assert b'data-cosmos-parallax' in page.data
+    assert b'data-action="theme" data-theme-toggle' in page.data
     assert b'role="menuitemradio"' in page.data
     assert 'Оформление' in page.get_data(as_text=True)
     assert b'class="messenger-app is-booting"' in page.data
@@ -966,6 +968,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "const themeSequence = ['dark', 'cosmos', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
+    assert "scheduleCosmosParallax" in script
+    assert "window.addEventListener('pointermove', updateCosmosParallax" in script
+    assert "action === 'theme-menu'" not in script
     assert "dataset.themeVariant === 'cosmos'" in script
     assert "applyThemeAttributes(initialTheme)" in script
     assert "Космос · экспериментальная" in script
@@ -986,8 +991,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'url("../images/cosmos-sky-v2.png")' in css
     assert ".theme-control:hover .theme-picker" in css
     assert ".theme-swatch-cosmos" in css
+    assert ".cosmos-layer-far" in css
+    assert ".cosmos-layer-near" in css
+    assert "translate3d(var(--cosmos-near-x), var(--cosmos-near-y), 0)" in css
     assert "backdrop-filter: saturate(112%)" in css
-    assert "background: rgba(13, 5, 28, .36)" in css
+    assert "background: rgba(9, 7, 20, .34)" in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css

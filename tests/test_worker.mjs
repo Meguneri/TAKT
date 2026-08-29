@@ -248,9 +248,12 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]/);
   assert.match(css, /\.theme-control:hover \.theme-picker/);
   assert.match(css, /\.theme-swatch-cosmos/);
+  assert.match(css, /\.cosmos-layer-far/);
+  assert.match(css, /\.cosmos-layer-near/);
+  assert.match(css, /translate3d\(var\(--cosmos-near-x\), var\(--cosmos-near-y\), 0\)/);
   assert.match(css, /url\("\/assets\/images\/cosmos-sky-v2\.png"\)/);
   assert.match(css, /backdrop-filter: saturate\(112%\)/);
-  assert.match(css, /background: rgba\(13, 5, 28, \.36\)/);
+  assert.match(css, /background: rgba\(9, 7, 20, \.34\)/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
@@ -281,6 +284,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /const themeSequence = \['dark', 'cosmos', 'light'\]/);
   assert.match(script, /setThemePickerOpen/);
   assert.match(script, /action === 'set-theme'/);
+  assert.match(script, /scheduleCosmosParallax/);
+  assert.match(script, /window\.addEventListener\('pointermove', updateCosmosParallax/);
+  assert.doesNotMatch(script, /action === 'theme-menu'/);
   assert.match(script, /dataset\.themeVariant === 'cosmos'/);
   assert.match(script, /Космос · экспериментальная/);
   assert.match(script, /completeInitialBoot/);

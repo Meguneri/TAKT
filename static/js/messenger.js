@@ -168,6 +168,7 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
   const themeControl = app.querySelector('[data-theme-control]');
   const themePicker = app.querySelector('[data-theme-picker]');
   const themeToggle = app.querySelector('[data-theme-toggle]');
@@ -338,7 +339,32 @@
   let viewerRenderToken = 0;
   const messagesById = new Map();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let cosmosParallaxFrame = 0;
+  let cosmosPointerX = 0;
+  let cosmosPointerY = 0;
   const activeAnimations = new WeakMap();
+
+  const renderCosmosParallax = () => {
+    cosmosParallaxFrame = 0;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--cosmos-far-x', `${(-cosmosPointerX * 10).toFixed(2)}px`);
+    rootStyle.setProperty('--cosmos-far-y', `${(-cosmosPointerY * 7).toFixed(2)}px`);
+    rootStyle.setProperty('--cosmos-near-x', `${(-cosmosPointerX * 24).toFixed(2)}px`);
+    rootStyle.setProperty('--cosmos-near-y', `${(-cosmosPointerY * 17).toFixed(2)}px`);
+  };
+
+  const scheduleCosmosParallax = (x, y) => {
+    cosmosPointerX = Math.max(-1, Math.min(1, x));
+    cosmosPointerY = Math.max(-1, Math.min(1, y));
+    if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
+  };
+
+  const resetCosmosParallax = () => scheduleCosmosParallax(0, 0);
+
+  const updateCosmosParallax = (event) => {
+    if (!cosmosParallax || motionPreference.matches || event.pointerType === 'touch' || document.documentElement.dataset.themeVariant !== 'cosmos') return;
+    scheduleCosmosParallax((event.clientX / Math.max(1, window.innerWidth) - .5) * 2, (event.clientY / Math.max(1, window.innerHeight) - .5) * 2);
+  };
   const loadFullMediaImage = (image) => {
     const fullUrl = image?.dataset.fullMediaUrl;
     if (!fullUrl || image.dataset.fullMediaLoading === 'true') return;
@@ -3201,10 +3227,11 @@
 
   const syncThemeControls = () => {
     const theme = currentTheme();
+    const nextTheme = themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length];
     const label = themeLabel(theme);
     const description = tr(
-      `Тема: ${label}. Выбрать другую тему`,
-      `Theme: ${label}. Choose another theme`,
+      `Тема: ${label}. Нажмите для «${themeLabel(nextTheme)}», наведите для выбора`,
+      `Theme: ${label}. Click for “${themeLabel(nextTheme)}”, hover to choose`,
     );
     if (themeToggle) {
       themeToggle.dataset.currentTheme = theme;
@@ -3228,6 +3255,7 @@
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
       applyThemeAttributes(nextTheme);
+      if (nextTheme !== 'cosmos') resetCosmosParallax();
       if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
       syncThemeControls();
     };
@@ -3284,7 +3312,6 @@
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
-    if (action === 'theme-menu') setThemePickerOpen(true);
     if (action === 'set-theme') {
       setTheme(target.dataset.themeChoice);
       setThemePickerOpen(false, { restoreFocus: true });
@@ -3813,6 +3840,10 @@
     }
   });
   mediaViewerStage.addEventListener('pointercancel', () => { viewerPointerStart = null; });
+  window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
+  document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
+  window.addEventListener('blur', resetCosmosParallax);
+  motionPreference.addEventListener?.('change', resetCosmosParallax);
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
   themeControl?.addEventListener('mouseleave', () => {
     if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);

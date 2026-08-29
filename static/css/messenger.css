@@ -57,6 +57,10 @@
   --ease-exit: cubic-bezier(.3, 0, .8, .15);
   --ease-out: var(--ease-enter);
   --ease-in: var(--ease-exit);
+  --cosmos-far-x: 0px;
+  --cosmos-far-y: 0px;
+  --cosmos-near-x: 0px;
+  --cosmos-near-y: 0px;
   font-family: "Onest", Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -64,13 +68,17 @@
 .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ui-icon { width: 21px; height: 21px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 html, body { height: 100%; min-height: 0; }
-body { margin: 0; overflow: hidden; background: radial-gradient(circle at 80% 8%, #fff 0, transparent 27%), linear-gradient(145deg, #f8f9fc 0%, var(--bg) 70%); color: var(--text); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+body { margin: 0; overflow: hidden; isolation: isolate; background: radial-gradient(circle at 80% 8%, #fff 0, transparent 27%), linear-gradient(145deg, #f8f9fc 0%, var(--bg) 70%); color: var(--text); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 button, textarea, input { font: inherit; }
 button { color: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 237, .25); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
-.messenger-app { height: 100vh; height: 100dvh; min-height: 0; padding: clamp(8px, 1.35vh, 14px); }
+.cosmos-parallax { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; background: #07010e; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
+.cosmos-layer { position: absolute; inset: -7vmax; display: block; background-repeat: no-repeat; will-change: transform; transition: transform 90ms linear; }
+.cosmos-layer-far { background-image: url("../images/cosmos-sky-v2.png"); background-position: center; background-size: cover; transform: translate3d(var(--cosmos-far-x), var(--cosmos-far-y), 0) scale(1.055); }
+.cosmos-layer-near { opacity: .2; background-image: url("../images/cosmos-sky-v2.png"); background-position: 62% 43%; background-size: cover; filter: brightness(1.18) contrast(1.42) saturate(1.12); mix-blend-mode: screen; -webkit-mask-image: radial-gradient(ellipse at 62% 38%, #000 0 18%, rgba(0,0,0,.78) 34%, transparent 68%); mask-image: radial-gradient(ellipse at 62% 38%, #000 0 18%, rgba(0,0,0,.78) 34%, transparent 68%); transform: translate3d(var(--cosmos-near-x), var(--cosmos-near-y), 0) scale(1.16); }
+.messenger-app { position: relative; z-index: 1; height: 100vh; height: 100dvh; min-height: 0; padding: clamp(8px, 1.35vh, 14px); }
 .app-shell { position: relative; width: min(1680px, 100%); height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr); overflow: hidden; background: var(--surface); border: 1px solid rgba(255,255,255,.8); border-radius: 22px; box-shadow: var(--shadow); backdrop-filter: blur(22px); }
 .app-boot-screen { position: absolute; inset: 0; z-index: 30; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--muted); background: var(--surface-solid); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--motion-fast) linear, visibility 0s var(--motion-fast); }
 .app-boot-screen img { display: block; width: 44px; height: 44px; }
@@ -607,53 +615,58 @@ html[data-theme="dark"] .form-field textarea, html[data-theme="dark"] .member-ad
 html[data-theme="dark"] .summary-source, html[data-theme="dark"] .member-row, html[data-theme="dark"] .session-row { background: #162136; }
 
 html[data-theme="dark"][data-theme-variant="cosmos"] {
-  --bg: #0b0316;
-  --surface: rgba(19, 8, 39, .6);
-  --surface-solid: rgba(29, 14, 54, .9);
-  --soft: rgba(55, 29, 89, .58);
-  --soft-blue: rgba(78, 48, 137, .54);
-  --line: rgba(159, 126, 218, .27);
-  --line-strong: rgba(188, 151, 247, .38);
-  --text: #faf7ff;
-  --muted: #c0afd5;
-  --faint: #8e79aa;
-  --blue: #a678ff;
-  --blue-dark: #c7a8ff;
-  --navy: #f2eaff;
+  --bg: #090611;
+  --surface: rgba(14, 11, 28, .62);
+  --surface-solid: rgba(23, 18, 42, .94);
+  --soft: rgba(46, 38, 69, .62);
+  --soft-blue: rgba(65, 51, 112, .54);
+  --line: rgba(157, 141, 197, .25);
+  --line-strong: rgba(181, 159, 233, .36);
+  --text: #f8f6ff;
+  --muted: #bbb5ca;
+  --faint: #847d97;
+  --blue: #8e79ff;
+  --blue-dark: #b9a9ff;
+  --navy: #f1edff;
   --mint: #6fe6d7;
-  --lilac: #bd8cff;
-  --shadow: 0 30px 100px rgba(3, 0, 12, .68), 0 0 80px rgba(114, 50, 202, .12);
+  --lilac: #aa8dff;
+  --shadow: 0 30px 100px rgba(3, 0, 12, .7), 0 0 70px rgba(99, 70, 190, .1);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] body {
-  background: linear-gradient(145deg, rgba(8, 2, 18, .1), rgba(15, 4, 30, .24)), url("../images/cosmos-sky-v2.png") center / cover fixed no-repeat, #090211;
+  background: #07010e;
+}
+html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .app-shell {
-  border-color: rgba(176, 137, 241, .32);
-  background: rgba(13, 5, 28, .36);
+  border-color: rgba(174, 153, 226, .3);
+  background: rgba(9, 7, 20, .34);
   box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .045);
   backdrop-filter: saturate(112%);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .nav-rail {
   color: #f4ebff;
-  border-color: rgba(155, 119, 218, .25);
-  background: radial-gradient(circle at 50% 2%, rgba(180, 102, 255, .2), transparent 31%), linear-gradient(180deg, rgba(25, 9, 49, .67), rgba(10, 3, 24, .58));
+  border-color: rgba(153, 135, 195, .24);
+  background: radial-gradient(circle at 50% 2%, rgba(139, 108, 255, .15), transparent 31%), linear-gradient(180deg, rgba(21, 16, 39, .7), rgba(10, 7, 22, .62));
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .brand-mark {
   color: #fff;
-  border-color: rgba(189, 151, 247, .28);
-  background: rgba(43, 20, 72, .58);
+  border-color: rgba(181, 160, 230, .26);
+  background: rgba(33, 26, 54, .62);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 12px 30px rgba(5,0,18,.28);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .rail-nav,
 html[data-theme="dark"][data-theme-variant="cosmos"] .rail-bottom {
-  border-color: rgba(166, 125, 232, .25);
-  background: rgba(31, 13, 57, .46);
+  border-color: rgba(161, 142, 205, .24);
+  background: rgba(27, 21, 47, .5);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .rail-button { color: #b9a5d6; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .rail-button:hover { color: #fff; background: rgba(188, 128, 255, .11); }
 html[data-theme="dark"][data-theme-variant="cosmos"] .rail-button.is-active {
   color: #fff;
-  background: linear-gradient(145deg, rgba(153, 86, 255, .29), rgba(91, 67, 210, .2));
+  background: linear-gradient(145deg, rgba(130, 101, 255, .25), rgba(83, 69, 181, .18));
   box-shadow: 0 9px 24px rgba(6,0,21,.25), inset 0 0 0 1px rgba(210, 180, 255, .17);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .quiet-mode {
@@ -669,14 +682,14 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .theme-picker button:hover,
 html[data-theme="dark"][data-theme-variant="cosmos"] .theme-picker button:focus-visible { background: rgba(188, 128, 255, .12); }
 html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
 html[data-theme="dark"][data-theme-variant="cosmos"] .chat-header,
-html[data-theme="dark"][data-theme-variant="cosmos"] .composer { background: rgba(22, 9, 43, .58); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .composer { background: rgba(15, 12, 29, .58); }
 html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel,
 html[data-theme="dark"][data-theme-variant="cosmos"] .message-area {
-  background: linear-gradient(180deg, rgba(11, 4, 25, .2), rgba(18, 6, 37, .3));
+  background: linear-gradient(180deg, rgba(7, 5, 16, .16), rgba(15, 10, 29, .26));
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .composer-row {
-  border-color: rgba(174, 134, 239, .34);
-  background: rgba(15, 6, 31, .56);
+  border-color: rgba(169, 149, 218, .32);
+  background: rgba(13, 10, 26, .6);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.025), 0 12px 30px rgba(4,0,15,.18);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .attention-summary,
@@ -690,8 +703,8 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-bubble,
 html[data-theme="dark"][data-theme-variant="cosmos"] .view-card:hover,
 html[data-theme="dark"][data-theme-variant="cosmos"] .view-card.is-active,
 html[data-theme="dark"][data-theme-variant="cosmos"] .space-card {
-  border-color: rgba(150, 111, 211, .25);
-  background: rgba(38, 19, 69, .82);
+  border-color: rgba(151, 132, 194, .25);
+  background: rgba(31, 25, 51, .82);
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .inbox-card.is-active,
 html[data-theme="dark"][data-theme-variant="cosmos"] .view-card.is-active { border-color: rgba(182, 139, 255, .48); }

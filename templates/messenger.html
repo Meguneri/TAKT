@@ -18,9 +18,13 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830d">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830e">
 </head>
 <body>
+  <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
+    <span class="cosmos-layer cosmos-layer-far"></span>
+    <span class="cosmos-layer cosmos-layer-near"></span>
+  </div>
   <svg class="icon-sprite" aria-hidden="true">
     <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 4h16v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Z"/><path d="M4 14h4l2 3h4l2-3h4"/></symbol>
     <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 5h14a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 3v-3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/></symbol>
@@ -72,7 +76,7 @@
         </nav>
         <div class="rail-bottom">
           <div class="theme-control" data-theme-control>
-            <button class="quiet-mode" type="button" data-action="theme-menu" data-theme-toggle aria-label="Сменить тему" title="Тема: Тёмная" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use data-theme-icon href="#icon-moon"/></svg></button>
+            <button class="quiet-mode" type="button" data-action="theme" data-theme-toggle aria-label="Сменить тему" title="Тема: Тёмная" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use data-theme-icon href="#icon-moon"/></svg></button>
             <div class="theme-picker" data-theme-picker role="menu" aria-label="Оформление">
               <button type="button" role="menuitemradio" aria-checked="true" data-action="set-theme" data-theme-choice="dark"><span class="theme-swatch theme-swatch-dark"><svg class="ui-icon"><use href="#icon-moon"/></svg></span><span>Тёмная</span></button>
               <button type="button" role="menuitemradio" aria-checked="false" data-action="set-theme" data-theme-choice="cosmos"><span class="theme-swatch theme-swatch-cosmos"><svg class="ui-icon"><use href="#icon-stars"/></svg></span><span>Космос</span></button>
@@ -496,6 +500,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830d"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830e"></script>
 </body>
 </html>
