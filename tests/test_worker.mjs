@@ -155,9 +155,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
   const fontResponse = await worker.fetch(new Request('https://takt.test/assets/fonts/onest/onest-cyrillic.woff2'), {});
-  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829b'), {});
-  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829b'), {});
-  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829b'), {});
+  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829c'), {});
+  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829c'), {});
+  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829c'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -255,11 +255,13 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();
   assert.match(favicon, /<svg[^>]+viewBox="0 0 40 40"/);
+  assert.match(favicon, /x="4" y="4" width="15" height="15"/);
+  assert.match(favicon, /x="16" y="16" width="18" height="18"/);
   assert.doesNotMatch(favicon, /fill="#151515"/);
   assert.equal(manifestResponse.status, 200);
   assert.equal(manifestResponse.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
   const manifest = await manifestResponse.text();
-  assert.match(manifest, /favicon\.svg\?v=20260829b/);
+  assert.match(manifest, /favicon\.svg\?v=20260829c/);
   assert.match(manifest, /icons\/app-icon-512\.png/);
   assert.equal(appIconResponse.status, 200);
   assert.equal(appIconResponse.headers.get('content-type'), 'image/png');
