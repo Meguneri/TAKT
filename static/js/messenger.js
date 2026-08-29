@@ -3376,7 +3376,7 @@
   });
 
   try {
-    const savedTheme = localStorage.getItem('takt.theme') || 'light';
+    const savedTheme = localStorage.getItem('takt.theme') || 'dark';
     document.documentElement.dataset.theme = savedTheme;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) themeMeta.content = savedTheme === 'dark' ? '#0d1525' : '#f4f6fb';

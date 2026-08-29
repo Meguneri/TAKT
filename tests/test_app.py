@@ -792,6 +792,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert page.data.count(b"icons/favicon.svg") == 4
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
+    assert b'<html lang="ru" data-theme="dark">' in page.data
+    assert b'<meta name="theme-color" content="#0d1525">' in page.data
     assert b'class="messenger-app is-booting"' in page.data
     assert b'data-boot-screen' in page.data
     assert b">\xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd1\x8b<" in page.data
