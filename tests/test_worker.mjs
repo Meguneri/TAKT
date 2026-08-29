@@ -176,7 +176,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
-  assert.match(css, /\.brand-mark img \{ display: block; width: 42px; height: 42px; \}/);
+  assert.match(css, /\.brand-mark img \{ display: block; width: 29px; height: 29px; \}/);
+  assert.match(css, /grid-template-columns: 68px minmax\(276px, 304px\) minmax\(500px, 1fr\)/);
+  assert.match(css, /right: max\(18px, calc\(\(100vw - 1680px\) \/ 2 \+ 18px\)\); bottom: 78px/);
   assert.match(css, /text-transform: none/);
   assert.match(css, /html\[data-theme="dark"\] \.brand-icon \{ background: transparent; \}/);
   assert.match(css, /\.rail-nav, html\[data-theme="dark"\] \.rail-bottom/);
