@@ -1737,7 +1737,7 @@ export default {
       'service-worker-allowed': '/',
       'x-content-type-options': 'nosniff',
     } });
-    if (url.pathname === '/assets/favicon.svg' || url.pathname === '/assets/icons/favicon.svg') return new Response(favicon, { headers: {
+    if (url.pathname === '/assets/favicon.svg') return new Response(favicon, { headers: {
       'content-type': 'image/svg+xml; charset=utf-8',
       'cache-control': 'public, max-age=86400',
       'x-content-type-options': 'nosniff',
