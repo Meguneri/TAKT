@@ -874,7 +874,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'"src": "favicon.svg?v=20260829e"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
-    assert client.get("/static/images/cosmos-sky-v2.png").data.startswith(b"\x89PNG")
+    assert client.get("/static/images/cosmos-stars-v3.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]
     assert results[0]["chat_title"] == "Антон"
     assert client.post("/api/chats/1/messages", headers=auth_headers(token), json={"body": "  "}).status_code == 400
@@ -988,7 +988,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "display: grid; place-items: center; flex: 0 0 auto" in css
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"]' in css
-    assert 'url("../images/cosmos-sky-v2.png")' in css
+    assert 'url("../images/cosmos-stars-v3.png")' in css
     assert ".theme-control:hover .theme-picker" in css
     assert ".theme-swatch-cosmos" in css
     assert ".cosmos-layer-far" in css
