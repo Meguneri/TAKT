@@ -912,7 +912,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".brand-mark img { display: block; width: 29px; height: 29px; }" in css
     assert "grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr)" in css
     assert "width: min(2360px, 100%)" in css
-    assert "font-size: clamp(16px, .75vw, 19px)" in css
+    assert "grid-template-columns: clamp(84px, 3.8vw, 96px) clamp(340px, 16.5vw, 420px)" in css
+    assert ".message-bubble p { font-size: 16px" in css
     assert "@media (max-width: 820px)" in css
     assert ".app-shell { grid-template-columns: 1fr; }" in css
     assert "right: max(18px, calc((100vw - 1680px) / 2 + 18px)); bottom: 78px" in css
