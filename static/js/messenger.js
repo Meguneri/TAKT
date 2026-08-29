@@ -395,12 +395,15 @@
     if (!node) return node;
     const dot = [...node.children].find((child) => child.classList.contains('online-dot')) || null;
     const safeFallback = avatarInitials(fallback);
+    node.classList.remove('has-avatar-image');
     node.replaceChildren();
     if (isAvatarImage(value)) {
       const image = document.createElement('img');
       image.alt = '';
       image.src = String(value);
+      node.classList.add('has-avatar-image');
       image.addEventListener('error', () => {
+        node.classList.remove('has-avatar-image');
         node.replaceChildren(document.createTextNode(safeFallback));
         if (dot) node.append(dot);
       }, { once: true });
@@ -1098,6 +1101,14 @@
     return tr('был(а) в сети', 'last seen') + ' ' + formatTime(chat.last_seen);
   };
 
+  const syncHeaderPresence = (chat) => {
+    const dot = headerAvatar.querySelector('.online-dot');
+    if (!dot) return;
+    const isOnline = chat?.kind === 'direct' && Boolean(chat.online);
+    dot.hidden = !isOnline;
+    headerAvatar.classList.toggle('is-online', isOnline);
+  };
+
   const activeRemoteTypers = (chatId) => {
     const entries = remoteTypingByChat.get(Number(chatId));
     if (!entries) return [];
@@ -1112,6 +1123,7 @@
   const refreshHeaderStatus = () => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
     if (!chat) return;
+    syncHeaderPresence(chat);
     const typers = activeRemoteTypers(activeChatId);
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     headerStatus.textContent = typers.length
@@ -2434,6 +2446,7 @@
       headerName.textContent = payload.chat.title;
       const presenceChat = { ...stateChat, ...payload.chat };
       if (stateChat) Object.assign(stateChat, presenceChat);
+      syncHeaderPresence(presenceChat);
       headerStatus.textContent = formatPresence(presenceChat);
       refreshHeaderStatus();
       app.querySelector('[data-group-action]').hidden = payload.chat.kind !== 'group';

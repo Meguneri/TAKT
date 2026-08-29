@@ -1003,6 +1003,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "isMessageGroupStart" in script
     assert "messageAuthorKey" in script
     assert "divider.append(make('span', '', tr('Переписка'" not in script
+    assert "syncHeaderPresence" in script
+    assert "dot.hidden = !isOnline" in script
+    assert "node.classList.add('has-avatar-image')" in script
+    assert 'class="online-dot" aria-hidden="true" hidden' in page.get_data(as_text=True)
+    assert ".chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }" in css
     assert "backdropDismissibleDialogs" in script
     assert "pressedBackdrop && event.target === dialog && dialog.open" in script
     assert "dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])" in script

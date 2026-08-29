@@ -168,6 +168,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-profile-avatar-input/);
   assert.match(html, /data-avatar-crop-dialog/);
   assert.match(html, /data-avatar-crop-zoom/);
+  assert.match(html, /class="online-dot" aria-hidden="true" hidden/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
@@ -313,6 +314,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /isMessageGroupStart/);
   assert.match(script, /messageAuthorKey/);
   assert.doesNotMatch(script, /divider\.append\(make\('span', '', tr\('Переписка'/);
+  assert.match(script, /syncHeaderPresence/);
+  assert.match(script, /dot\.hidden = !isOnline/);
+  assert.match(script, /node\.classList\.add\('has-avatar-image'\)/);
+  assert.match(css, /\.chat-header \.avatar \{ width: 36px; height: 36px; border-radius: 50%; font-size: 16px; \}/);
   assert.match(script, /backdropDismissibleDialogs/);
   assert.match(script, /pressedBackdrop && event\.target === dialog && dialog\.open/);
   assert.match(script, /dialog:not\(\[data-auth-dialog\]\):not\(\[data-call-dialog\]\):not\(\[data-media-viewer\]\)/);
