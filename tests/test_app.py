@@ -571,6 +571,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
     assert manifest.status_code == 200
+    assert b'"src": "favicon.svg?v=20260829b"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]
@@ -658,6 +659,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
     assert 'class="brand-name">Такт</span>' in page.get_data(as_text=True)
+    assert ".brand-mark img { display: block; width: 42px; height: 42px; }" in css
+    assert "font-size: 12px; font-weight: 750; letter-spacing: .01em; line-height: 1; text-transform: none" in css
+    assert 'html[data-theme="dark"] .brand-icon { background: transparent; }' in css
     assert ".rail-nav, html[data-theme=\"dark\"] .rail-bottom" in css
     assert "rotate(12deg) scale(1.08)" not in css
     assert "const profileAvatar" in script

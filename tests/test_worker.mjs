@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
 
 import worker, { encryptWebPushPayload, vapidAuthorization } from '../dist/server/index.js';
 
@@ -150,9 +151,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
   const fontResponse = await worker.fetch(new Request('https://takt.test/assets/fonts/onest/onest-cyrillic.woff2'), {});
-  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260827g'), {});
-  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260828a'), {});
-  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260828a'), {});
+  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829b'), {});
+  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829b'), {});
+  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829b'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -173,6 +174,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
+  assert.match(css, /\.brand-mark img \{ display: block; width: 42px; height: 42px; \}/);
+  assert.match(css, /text-transform: none/);
+  assert.match(css, /html\[data-theme="dark"\] \.brand-icon \{ background: transparent; \}/);
   assert.match(css, /\.rail-nav, html\[data-theme="dark"\] \.rail-bottom/);
   assert.doesNotMatch(css, /rotate\(12deg\) scale\(1\.08\)/);
   assert.equal(scriptResponse.status, 200);
@@ -238,10 +242,22 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(favicon, /fill="#151515"/);
   assert.equal(manifestResponse.status, 200);
   assert.equal(manifestResponse.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
-  assert.match(await manifestResponse.text(), /icons\/app-icon-512\.png/);
+  const manifest = await manifestResponse.text();
+  assert.match(manifest, /favicon\.svg\?v=20260829b/);
+  assert.match(manifest, /icons\/app-icon-512\.png/);
   assert.equal(appIconResponse.status, 200);
   assert.equal(appIconResponse.headers.get('content-type'), 'image/png');
-  assert.equal(Buffer.from(await appIconResponse.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
+  const appIcon = Buffer.from(await appIconResponse.arrayBuffer());
+  assert.equal(appIcon.subarray(1, 4).toString(), 'PNG');
+  const idat = [];
+  for (let offset = 8; offset < appIcon.length;) {
+    const length = appIcon.readUInt32BE(offset);
+    const type = appIcon.subarray(offset + 4, offset + 8).toString('ascii');
+    if (type === 'IDAT') idat.push(appIcon.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+  }
+  assert.equal(appIcon[25], 6);
+  assert.equal(inflateSync(Buffer.concat(idat))[4], 0);
 });
 
 
