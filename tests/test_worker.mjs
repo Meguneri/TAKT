@@ -223,7 +223,6 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829e'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829e'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829e'), {});
-  const cosmosStarsResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-stars-v3.png'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -248,10 +247,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]/);
   assert.match(css, /\.theme-control:hover \.theme-picker/);
   assert.match(css, /\.theme-swatch-cosmos/);
-  assert.match(css, /\.cosmos-layer-far/);
-  assert.match(css, /\.cosmos-layer-near/);
-  assert.match(css, /translate3d\(var\(--cosmos-near-x\), var\(--cosmos-near-y\), 0\)/);
-  assert.match(css, /url\("\/assets\/images\/cosmos-stars-v3\.png"\)/);
+  assert.match(css, /\.cosmos-starfield/);
+  assert.doesNotMatch(css, /cosmos-stars-v3\.png|cosmos-sky-v2\.png/);
   assert.match(css, /backdrop-filter: saturate\(112%\)/);
   assert.match(css, /background: rgba\(9, 7, 20, \.34\)/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
@@ -285,6 +282,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /setThemePickerOpen/);
   assert.match(script, /action === 'set-theme'/);
   assert.match(script, /scheduleCosmosParallax/);
+  assert.match(script, /buildCosmosStars/);
+  assert.match(script, /drawCosmosStarfield/);
+  assert.match(script, /getContext\('2d', \{ alpha: true \}\)/);
+  assert.match(script, /Math\.min\(2, Math\.max\(1, window\.devicePixelRatio \|\| 1\)\)/);
   assert.match(script, /window\.addEventListener\('pointermove', updateCosmosParallax/);
   assert.doesNotMatch(script, /action === 'theme-menu'/);
   assert.match(script, /dataset\.themeVariant === 'cosmos'/);
@@ -388,8 +389,6 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(manifest, /favicon\.svg\?v=20260829e/);
   assert.match(manifest, /icons\/app-icon-512\.png/);
   assert.equal(appIconResponse.status, 200);
-  assert.equal(cosmosStarsResponse.status, 200);
-  assert.equal(cosmosStarsResponse.headers.get('content-type'), 'image/png');
   assert.equal(appIconResponse.headers.get('content-type'), 'image/png');
   const appIcon = Buffer.from(await appIconResponse.arrayBuffer());
   assert.equal(appIcon.subarray(1, 4).toString(), 'PNG');

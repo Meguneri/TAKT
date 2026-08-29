@@ -861,6 +861,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-picker' in page.data
     assert b'data-theme-choice="cosmos"' in page.data
     assert b'data-cosmos-parallax' in page.data
+    assert b'data-cosmos-starfield' in page.data
     assert b'data-action="theme" data-theme-toggle' in page.data
     assert b'role="menuitemradio"' in page.data
     assert 'Оформление' in page.get_data(as_text=True)
@@ -874,7 +875,6 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'"src": "favicon.svg?v=20260829e"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
-    assert client.get("/static/images/cosmos-stars-v3.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]
     assert results[0]["chat_title"] == "Антон"
     assert client.post("/api/chats/1/messages", headers=auth_headers(token), json={"body": "  "}).status_code == 400
@@ -969,6 +969,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
     assert "scheduleCosmosParallax" in script
+    assert "buildCosmosStars" in script
+    assert "drawCosmosStarfield" in script
+    assert "getContext('2d', { alpha: true })" in script
+    assert "Math.min(2, Math.max(1, window.devicePixelRatio || 1))" in script
     assert "window.addEventListener('pointermove', updateCosmosParallax" in script
     assert "action === 'theme-menu'" not in script
     assert "dataset.themeVariant === 'cosmos'" in script
@@ -988,12 +992,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "display: grid; place-items: center; flex: 0 0 auto" in css
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"]' in css
-    assert 'url("../images/cosmos-stars-v3.png")' in css
+    assert "cosmos-stars-v3.png" not in css
+    assert "cosmos-sky-v2.png" not in css
     assert ".theme-control:hover .theme-picker" in css
     assert ".theme-swatch-cosmos" in css
-    assert ".cosmos-layer-far" in css
-    assert ".cosmos-layer-near" in css
-    assert "translate3d(var(--cosmos-near-x), var(--cosmos-near-y), 0)" in css
+    assert ".cosmos-starfield" in css
     assert "backdrop-filter: saturate(112%)" in css
     assert "background: rgba(9, 7, 20, .34)" in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css

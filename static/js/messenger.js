@@ -169,6 +169,8 @@
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
+  const cosmosStarfield = document.querySelector('[data-cosmos-starfield]');
+  const cosmosContext = cosmosStarfield?.getContext('2d', { alpha: true });
   const themeControl = app.querySelector('[data-theme-control]');
   const themePicker = app.querySelector('[data-theme-picker]');
   const themeToggle = app.querySelector('[data-theme-toggle]');
@@ -340,26 +342,120 @@
   const messagesById = new Map();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   let cosmosParallaxFrame = 0;
+  let cosmosResizeFrame = 0;
   let cosmosPointerX = 0;
   let cosmosPointerY = 0;
+  let cosmosTargetX = 0;
+  let cosmosTargetY = 0;
+  let cosmosWidth = 0;
+  let cosmosHeight = 0;
+  let cosmosPixelRatio = 1;
+  let cosmosStars = [];
   const activeAnimations = new WeakMap();
+
+  const makeCosmosRandom = (initialSeed) => {
+    let seed = initialSeed >>> 0;
+    return () => {
+      seed += 0x6d2b79f5;
+      let value = seed;
+      value = Math.imul(value ^ value >>> 15, value | 1);
+      value ^= value + Math.imul(value ^ value >>> 7, value | 61);
+      return ((value ^ value >>> 14) >>> 0) / 4294967296;
+    };
+  };
+
+  const buildCosmosStars = () => {
+    if (!cosmosWidth || !cosmosHeight) return;
+    const random = makeCosmosRandom(0x74616b74 ^ Math.round(cosmosWidth * 7) ^ Math.round(cosmosHeight * 13));
+    const count = Math.max(260, Math.min(1200, Math.round(cosmosWidth * cosmosHeight / 2200)));
+    const colors = ['238,242,255', '211,218,255', '178,169,255', '139,184,255'];
+    cosmosStars = Array.from({ length: count }, (_, index) => {
+      const depth = .14 + random() * .86;
+      const inStellarBand = random() < .28;
+      const x = random();
+      let y = random();
+      if (inStellarBand) {
+        const spread = (random() + random() + random() - 1.5) * .14;
+        y = (.16 + x * .52 + Math.sin(x * Math.PI * 2.2) * .035 + spread + 1) % 1;
+      }
+      const bright = index < 12 || random() > .985;
+      return {
+        x,
+        y,
+        depth,
+        radius: bright ? 1.5 + random() * 1.15 : .32 + Math.pow(random(), 2.2) * 1.28,
+        alpha: bright ? .82 + random() * .18 : .28 + random() * .64,
+        color: colors[Math.min(colors.length - 1, Math.floor(random() * colors.length))],
+        spikes: bright,
+      };
+    });
+  };
+
+  const drawCosmosStarfield = () => {
+    if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
+    cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
+    cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
+    for (const star of cosmosStars) {
+      const x = (star.x * cosmosWidth - cosmosPointerX * star.depth * 24 + cosmosWidth) % cosmosWidth;
+      const y = (star.y * cosmosHeight - cosmosPointerY * star.depth * 16 + cosmosHeight) % cosmosHeight;
+      const radius = star.radius * (.7 + star.depth * .46);
+      cosmosContext.fillStyle = `rgba(${star.color}, ${star.alpha})`;
+      cosmosContext.beginPath();
+      cosmosContext.arc(x, y, radius, 0, Math.PI * 2);
+      cosmosContext.fill();
+      if (!star.spikes) continue;
+      const length = radius * 3.1;
+      cosmosContext.strokeStyle = `rgba(${star.color}, ${star.alpha * .42})`;
+      cosmosContext.lineWidth = Math.max(.45, radius * .25);
+      cosmosContext.beginPath();
+      cosmosContext.moveTo(x - length, y);
+      cosmosContext.lineTo(x + length, y);
+      cosmosContext.moveTo(x, y - length);
+      cosmosContext.lineTo(x, y + length);
+      cosmosContext.stroke();
+    }
+  };
+
+  const resizeCosmosStarfield = () => {
+    if (!cosmosStarfield || !cosmosContext) return;
+    cosmosWidth = Math.max(1, window.innerWidth);
+    cosmosHeight = Math.max(1, window.innerHeight);
+    cosmosPixelRatio = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    cosmosStarfield.width = Math.round(cosmosWidth * cosmosPixelRatio);
+    cosmosStarfield.height = Math.round(cosmosHeight * cosmosPixelRatio);
+    buildCosmosStars();
+    drawCosmosStarfield();
+  };
 
   const renderCosmosParallax = () => {
     cosmosParallaxFrame = 0;
-    const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--cosmos-far-x', `${(-cosmosPointerX * 10).toFixed(2)}px`);
-    rootStyle.setProperty('--cosmos-far-y', `${(-cosmosPointerY * 7).toFixed(2)}px`);
-    rootStyle.setProperty('--cosmos-near-x', `${(-cosmosPointerX * 24).toFixed(2)}px`);
-    rootStyle.setProperty('--cosmos-near-y', `${(-cosmosPointerY * 17).toFixed(2)}px`);
+    const easing = motionPreference.matches ? 1 : .14;
+    cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
+    cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
+    drawCosmosStarfield();
+    if (Math.abs(cosmosTargetX - cosmosPointerX) > .002 || Math.abs(cosmosTargetY - cosmosPointerY) > .002) {
+      cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
+    } else {
+      cosmosPointerX = cosmosTargetX;
+      cosmosPointerY = cosmosTargetY;
+    }
   };
 
   const scheduleCosmosParallax = (x, y) => {
-    cosmosPointerX = Math.max(-1, Math.min(1, x));
-    cosmosPointerY = Math.max(-1, Math.min(1, y));
+    cosmosTargetX = Math.max(-1, Math.min(1, x));
+    cosmosTargetY = Math.max(-1, Math.min(1, y));
     if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
   };
 
   const resetCosmosParallax = () => scheduleCosmosParallax(0, 0);
+
+  const scheduleCosmosResize = () => {
+    if (cosmosResizeFrame) return;
+    cosmosResizeFrame = window.requestAnimationFrame(() => {
+      cosmosResizeFrame = 0;
+      resizeCosmosStarfield();
+    });
+  };
 
   const updateCosmosParallax = (event) => {
     if (!cosmosParallax || motionPreference.matches || event.pointerType === 'touch' || document.documentElement.dataset.themeVariant !== 'cosmos') return;
@@ -3255,7 +3351,8 @@
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
       applyThemeAttributes(nextTheme);
-      if (nextTheme !== 'cosmos') resetCosmosParallax();
+      if (nextTheme === 'cosmos') resizeCosmosStarfield();
+      else resetCosmosParallax();
       if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
       syncThemeControls();
     };
@@ -3841,9 +3938,10 @@
   });
   mediaViewerStage.addEventListener('pointercancel', () => { viewerPointerStart = null; });
   window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
+  window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
   window.addEventListener('blur', resetCosmosParallax);
-  motionPreference.addEventListener?.('change', resetCosmosParallax);
+  motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); drawCosmosStarfield(); });
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
   themeControl?.addEventListener('mouseleave', () => {
     if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);

@@ -8,7 +8,6 @@ const manifest = __MANIFEST_JSON__;
 const appIcon180 = __APP_ICON_180_JSON__;
 const appIcon192 = __APP_ICON_192_JSON__;
 const appIcon512 = __APP_ICON_512_JSON__;
-const cosmosStars = __COSMOS_STARS_JSON__;
 const onestCyrillicExt = __ONEST_CYRILLIC_EXT_FONT_JSON__;
 const onestCyrillic = __ONEST_CYRILLIC_FONT_JSON__;
 const onestLatin = __ONEST_LATIN_FONT_JSON__;
@@ -1751,7 +1750,6 @@ export default {
     if (url.pathname === '/assets/icons/app-icon-180.png') return png(appIcon180);
     if (url.pathname === '/assets/icons/app-icon-192.png') return png(appIcon192);
     if (url.pathname === '/assets/icons/app-icon-512.png') return png(appIcon512);
-    if (url.pathname === '/assets/images/cosmos-stars-v3.png') return png(cosmosStars);
     if (url.pathname === '/assets/fonts/onest/onest-cyrillic-ext.woff2') return woff2(onestCyrillicExt);
     if (url.pathname === '/assets/fonts/onest/onest-cyrillic.woff2') return woff2(onestCyrillic);
     if (url.pathname === '/assets/fonts/onest/onest-latin.woff2') return woff2(onestLatin);
