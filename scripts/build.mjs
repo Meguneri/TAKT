@@ -9,6 +9,7 @@ const workerPath = resolve(root, 'worker', 'index.mjs');
 const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
 const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
 const serviceWorkerPath = resolve(root, 'static', 'js', 'service-worker.js');
+const hostingConfigPath = resolve(root, '.openai', 'hosting.json');
 const faviconPath = resolve(root, 'static', 'icons', 'favicon.svg');
 const manifestPath = resolve(root, 'static', 'manifest.webmanifest');
 const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
@@ -20,6 +21,7 @@ const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.wo
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
+await mkdir(resolve(dist, '.openai'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
@@ -51,6 +53,7 @@ const stylesheet = rawStylesheet.replaceAll('../fonts/onest/', '/assets/fonts/on
 await cp(stylesheetPath, resolve(dist, 'assets', 'messenger.css'));
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
+await cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
 await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
 await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
 await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
