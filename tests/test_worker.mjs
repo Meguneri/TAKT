@@ -223,7 +223,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829e'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829e'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829e'), {});
-  const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-sky.png'), {});
+  const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-sky-v2.png'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -246,7 +246,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /theme-control-fade-in/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]/);
-  assert.match(css, /url\("\/assets\/images\/cosmos-sky\.png"\)/);
+  assert.match(css, /url\("\/assets\/images\/cosmos-sky-v2\.png"\)/);
+  assert.match(css, /backdrop-filter: saturate\(112%\)/);
+  assert.match(css, /background: rgba\(13, 5, 28, \.36\)/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
