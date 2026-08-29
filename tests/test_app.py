@@ -798,7 +798,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
     assert manifest.status_code == 200
-    assert b'"src": "favicon.svg?v=20260829d"' in manifest.data
+    assert b'"src": "favicon.svg?v=20260829e"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]

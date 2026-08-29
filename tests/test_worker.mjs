@@ -212,9 +212,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
   const fontResponse = await worker.fetch(new Request('https://takt.test/assets/fonts/onest/onest-cyrillic.woff2'), {});
-  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829d'), {});
-  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829d'), {});
-  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829d'), {});
+  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829e'), {});
+  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829e'), {});
+  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829e'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -331,7 +331,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(manifestResponse.status, 200);
   assert.equal(manifestResponse.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
   const manifest = await manifestResponse.text();
-  assert.match(manifest, /favicon\.svg\?v=20260829d/);
+  assert.match(manifest, /favicon\.svg\?v=20260829e/);
   assert.match(manifest, /icons\/app-icon-512\.png/);
   assert.equal(appIconResponse.status, 200);
   assert.equal(appIconResponse.headers.get('content-type'), 'image/png');
