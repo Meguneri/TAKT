@@ -1,10 +1,12 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.7.1",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test:worker": "npm run build && node --test tests/test_worker.mjs"
+    "test:worker": "npm run build && node --test tests/test_worker.mjs",
+    "test:mls": "sh scripts/test-mls.sh",
+    "build:mls": "sh scripts/build-mls-wasm.sh"
   }
 }

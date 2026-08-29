@@ -9,3 +9,5 @@ venv/
 dist/
 .site-artifacts/
 instance/*.sqlite3
+crypto/**/target/
+crypto/**/pkg/
