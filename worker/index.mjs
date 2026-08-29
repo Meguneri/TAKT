@@ -468,6 +468,7 @@ const messageJson = (row, userId) => {
   deleted: Boolean(row.deleted_at),
   transcript: row.deleted_at ? '' : (row.transcript || ''),
   mine: row.sender_id === userId,
+  sender_id: row.sender_id,
   sender: row.display_name,
   avatar: row.avatar,
   client_id: row.client_id || null,

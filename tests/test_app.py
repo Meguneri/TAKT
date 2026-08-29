@@ -452,6 +452,7 @@ def test_messages_persist_and_csrf_is_required(tmp_path):
     messages = second_client.get("/api/chats/1/messages").get_json()["messages"]
     assert messages[-1]["body"] == "Сообщение переживёт перезапуск"
     assert messages[-1]["mine"] is True
+    assert messages[-1]["sender_id"] > 0
 
     wrong_chat_reply = second_client.post(
         "/api/chats/1/messages",
@@ -997,7 +998,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".avatar-crop-viewport" in css
     assert "width: min(100%, 760px)" in css
     assert "margin-inline: 0 auto" in css
-    assert ".message-area > .message-row.outgoing { justify-content: flex-start; }" in css
+    assert ".message-author-avatar" in css
+    assert "grid-template-columns: 32px minmax(0, 1fr)" in css
+    assert "isMessageGroupStart" in script
+    assert "messageAuthorKey" in script
+    assert "divider.append(make('span', '', tr('Переписка'" not in script
     assert "Тёмная тема включена" not in script
     assert "Светлая тема включена" not in script
     assert "English interface enabled" in script

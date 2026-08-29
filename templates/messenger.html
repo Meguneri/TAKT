@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829t">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829u">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -145,7 +145,6 @@
         </header>
 
         <section class="message-area" aria-live="polite">
-          <div class="date-divider"><span>Сегодня</span></div>
           <article class="message-row incoming">
             <div class="message-bubble">
               <p>Доброе утро! Я сверил цифры по августу. Сможешь сегодня прислать итоговую таблицу?</p>
@@ -487,6 +486,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829l"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829m"></script>
 </body>
 </html>

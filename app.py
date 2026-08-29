@@ -864,7 +864,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "delivered_at": row["delivered_at"], "read_at": row["read_at"],
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
-        "mine": row["sender_id"] == user_id, "sender": row["display_name"], "client_id": row["client_id"],
+        "mine": row["sender_id"] == user_id, "sender_id": row["sender_id"], "sender": row["display_name"], "client_id": row["client_id"],
         "avatar": row["avatar"], "attachment": attachment, "media": media, "reactions": list(reaction_map.values()),
         "reply": {
             "id": row["reply_to_id"],

@@ -173,6 +173,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
+  assert.doesNotMatch(html, /<div class="date-divider"/);
 });
 
 test('D1 mutation rate limit is atomic and returns a bounded retry window', async () => {
@@ -254,7 +255,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-bubble p \{ font-size: 16px/);
   assert.match(css, /width: min\(100%, 760px\)/);
   assert.match(css, /margin-inline: 0 auto/);
-  assert.match(css, /\.message-area > \.message-row\.outgoing \{ justify-content: flex-start; \}/);
+  assert.match(css, /\.message-author-avatar/);
+  assert.match(css, /grid-template-columns: 32px minmax\(0, 1fr\)/);
   assert.match(css, /\.profile-avatar-editor/);
   assert.match(css, /\.avatar-crop-viewport/);
   assert.match(css, /right: max\(18px, calc\(\(100vw - 1680px\) \/ 2 \+ 18px\)\); bottom: 78px/);
@@ -308,6 +310,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /favoriteMedia/);
   assert.match(script, /\/api\/profile\/avatar/);
   assert.match(script, /saveProfileSettings/);
+  assert.match(script, /isMessageGroupStart/);
+  assert.match(script, /messageAuthorKey/);
+  assert.doesNotMatch(script, /divider\.append\(make\('span', '', tr\('Переписка'/);
   assert.match(script, /pendingProfileAvatarFile/);
   assert.match(script, /applyAvatarCrop/);
   assert.match(script, /canvas\.toBlob/);

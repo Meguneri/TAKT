@@ -672,6 +672,9 @@
       body: item.body,
       kind: item.kind === 'voice' ? 'voice' : 'text',
       mine: true,
+      sender_id: serverState?.current_user?.id || null,
+      sender: serverState?.current_user?.display_name || tr('Вы', 'You'),
+      avatar: serverState?.current_user?.avatar || '',
       attachment: null,
       media: item.type === 'media' ? item.media : null,
       created_at: item.createdAt,
@@ -715,8 +718,10 @@
     }
     if (activeChatId !== item.chatId) return;
     const chatKind = serverState?.chats.find((chat) => chat.id === item.chatId)?.kind || 'direct';
-    const nextRow = messageRow(message, chatKind);
     const current = messageArea.querySelector(`[data-message-id="${message.id}"]`);
+    const previousRow = [...messageArea.querySelectorAll('.message-row[data-message-id]')].at(-1) || null;
+    const showIdentity = current ? current.dataset.messageGroupStart !== 'false' : isMessageGroupStartAfterRow(message, previousRow);
+    const nextRow = messageRow(message, chatKind, showIdentity);
     if (current) current.replaceWith(nextRow); else {
       messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
       if (animate) { animateMessage(nextRow); scrollConversationToEnd(true); }
@@ -2001,6 +2006,7 @@
 
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
+    sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
     edited_at: message.edited_at, deleted_at: message.deleted_at,
     deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed,
     upload_progress: message.upload_progress,
@@ -2017,6 +2023,22 @@
     && !message.deleted && !message.failed && !message.attachment && !message.media && !message.reply
     && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n')
     && String(visibleBody || '').length <= 72;
+
+  const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
+
+  const isMessageGroupStart = (message, previousMessage) => {
+    if (!previousMessage || messageAuthorKey(message) !== messageAuthorKey(previousMessage)) return true;
+    const createdAt = Date.parse(message.created_at || '');
+    const previousCreatedAt = Date.parse(previousMessage.created_at || '');
+    return !Number.isFinite(createdAt) || !Number.isFinite(previousCreatedAt) || createdAt - previousCreatedAt > 5 * 60 * 1000;
+  };
+
+  const isMessageGroupStartAfterRow = (message, previousRow) => {
+    if (!previousRow || previousRow.dataset.messageAuthorKey !== messageAuthorKey(message)) return true;
+    const createdAt = Date.parse(message.created_at || '');
+    const previousCreatedAt = Date.parse(previousRow.dataset.messageCreatedAt || '');
+    return !Number.isFinite(createdAt) || !Number.isFinite(previousCreatedAt) || createdAt - previousCreatedAt > 5 * 60 * 1000;
+  };
 
   const messageReactions = (message) => {
     if (!message.reactions?.length) return null;
@@ -2053,15 +2075,19 @@
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
   };
 
-  const messageRow = (message, chatKind = 'direct') => {
+  const messageRow = (message, chatKind = 'direct', showIdentity = true) => {
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
     const compactText = isCompactMessage(message, chatKind, visibleBody);
     const visualAttachment = String(message.attachment?.content_type || '').startsWith('image/') || String(message.attachment?.content_type || '').startsWith('video/');
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
-    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
+    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
     row.dataset.messageSignature = messageSignature(message);
-    row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
+    const senderName = message.mine ? tr('Вы', 'You') : (message.sender || tr('Собеседник', 'Contact'));
+    row.dataset.messageSender = senderName;
+    row.dataset.messageAuthorKey = messageAuthorKey(message);
+    row.dataset.messageGroupStart = String(showIdentity);
+    row.dataset.messageCreatedAt = message.created_at || '';
     row.dataset.messageBody = visibleBody || '';
     if (message.client_id && (message.pending || message.failed)) row.dataset.outboxClientId = message.client_id;
     if (message.failed) {
@@ -2074,8 +2100,13 @@
         row.dataset.retryReplyBody = message.reply.body || '';
       }
     }
+    const content = make('div', 'message-content');
+    if (showIdentity) {
+      const author = make('div', `message-author${message.mine ? ' is-mine' : ''}`);
+      author.append(make('strong', '', senderName));
+      content.append(author);
+    }
     const bubble = make('div', 'message-bubble');
-    if (!message.mine && chatKind === 'group') bubble.append(make('small', 'message-sender', message.sender));
     if (message.reply) {
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
@@ -2139,7 +2170,14 @@
       meta.append(receipt);
     }
     bubble.append(meta);
-    row.append(bubble);
+    content.append(bubble);
+    if (showIdentity) {
+      const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
+      const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;
+      const avatar = makeAvatar(`message-author-avatar${message.mine ? ' is-mine' : ''}`, avatarValue, avatarFallback);
+      avatar.setAttribute('aria-hidden', 'true');
+      row.append(avatar, content);
+    } else row.append(make('span', 'message-author-spacer'), content);
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
     return row;
   };
@@ -2165,26 +2203,20 @@
     if (!sameConversation) {
       releaseObservedMedia(messageArea);
       messageArea.replaceChildren();
-      const divider = make('div', 'date-divider');
-      divider.append(make('span', '', tr('Переписка', 'Conversation')));
-      messageArea.append(divider);
-      combinedMessages.forEach((message) => messageArea.append(messageRow(message, payload.chat.kind)));
+      combinedMessages.forEach((message, index) => messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[index - 1]))));
     } else {
       messageArea.querySelector('.empty-conversation')?.remove();
-      let divider = messageArea.querySelector('.date-divider');
-      if (!divider) {
-        divider = make('div', 'date-divider'); divider.append(make('span', '', tr('Переписка', 'Conversation')));
-        messageArea.prepend(divider);
-      }
+      messageArea.querySelector('.date-divider')?.remove();
       const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
       const desiredIds = new Set(combinedMessages.map((message) => String(message.id)));
-      let cursor = divider.nextSibling;
-      combinedMessages.forEach((message) => {
+      let cursor = messageArea.firstChild;
+      combinedMessages.forEach((message, index) => {
         const id = String(message.id);
         const existing = existingRows.get(id);
+        const showIdentity = isMessageGroupStart(message, combinedMessages[index - 1]);
         let row = existing;
-        if (!existing || existing.dataset.messageSignature !== messageSignature(message)) {
-          row = messageRow(message, payload.chat.kind);
+        if (!existing || existing.dataset.messageSignature !== messageSignature(message) || existing.dataset.messageGroupStart !== String(showIdentity)) {
+          row = messageRow(message, payload.chat.kind, showIdentity);
           if (existing) {
             const replacesCursor = existing === cursor;
             releaseObservedMedia(existing);
@@ -2895,7 +2927,7 @@
     const optimistic = { ...menuMessage, body: '', deleted: true, deleted_at: new Date().toISOString(), reactions: [] };
     messagesById.set(String(id), optimistic);
     const row = messageArea.querySelector(`[data-message-id="${id}"]`);
-    row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct'));
+    row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', row.dataset.messageGroupStart !== 'false'));
     await enqueueOutboxOperation({ key: `delete-${id}`, chatId, method: 'DELETE', url: `/api/messages/${id}`, operation: 'delete' });
   };
 
@@ -3517,7 +3549,7 @@
       const optimistic = { ...current, body, edited_at: new Date().toISOString() };
       messagesById.set(String(editingMessageId), optimistic);
       const row = messageArea.querySelector(`[data-message-id="${editingMessageId}"]`);
-      row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct'));
+      row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', row.dataset.messageGroupStart !== 'false'));
     }
     editMessageDialog.close();
     await enqueueOutboxOperation({
