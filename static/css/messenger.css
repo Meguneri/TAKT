@@ -855,89 +855,43 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   transition-delay: 0s;
 }
 @supports (view-transition-name: root) {
-  html.theme-gradient-transition .brand-icon img { view-transition-name: takt-brand-icon; }
-  html.theme-gradient-transition .rail-button[data-view="chats"] .rail-icon { view-transition-name: takt-chats-icon; }
-  html.theme-gradient-transition .rail-button[data-view="spaces"] .rail-icon { view-transition-name: takt-groups-icon; }
-  html.theme-gradient-transition .rail-button[data-view="calls"] .rail-icon { view-transition-name: takt-calls-icon; }
-  html.theme-gradient-transition .quiet-mode .ui-icon { view-transition-name: takt-theme-icon; }
-  html.theme-gradient-transition .important-shortcut .ui-icon { view-transition-name: takt-inbox-icon; }
-  html.theme-gradient-transition [data-action="new-chat"] .ui-icon { view-transition-name: takt-new-chat-icon; }
-  html.theme-gradient-transition [data-action="search"] .ui-icon { view-transition-name: takt-search-icon; }
-  html.theme-gradient-transition .chat-actions [data-action="call"] .ui-icon { view-transition-name: takt-call-icon; }
-  html.theme-gradient-transition .chat-actions [data-action="chat-menu"] .ui-icon { view-transition-name: takt-chat-menu-icon; }
-  html.theme-gradient-transition .attach-button .ui-icon { view-transition-name: takt-attach-icon; }
-  html.theme-gradient-transition .emoji-button .ui-icon { view-transition-name: takt-emoji-icon; }
-  html.theme-gradient-transition .send-button .ui-icon { view-transition-name: takt-send-icon; }
-
-  html.theme-gradient-transition::view-transition-group(root) { animation: none; }
-  html.theme-gradient-transition::view-transition-image-pair(root) { isolation: isolate; }
+  html.theme-gradient-transition::view-transition { pointer-events: none; }
+  html.theme-gradient-transition::view-transition-group(root) {
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    transform: none !important;
+    animation: none !important;
+  }
+  html.theme-gradient-transition::view-transition-image-pair(root) {
+    inset: 0;
+    isolation: isolate;
+    overflow: clip;
+  }
   html.theme-gradient-transition::view-transition-old(root),
   html.theme-gradient-transition::view-transition-new(root) {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: fill;
     object-position: left top;
+    backface-visibility: hidden;
+    transform: none !important;
     animation: none;
     mix-blend-mode: normal;
   }
   html.theme-gradient-transition::view-transition-old(root) { z-index: 1; }
   html.theme-gradient-transition::view-transition-new(root) {
     z-index: 2;
-    animation: theme-diagonal-reveal 500ms var(--ease-enter) both;
-    -webkit-mask-image: linear-gradient(135deg, #000 0 43%, rgba(0,0,0,.72) 48%, transparent 56% 100%);
-    mask-image: linear-gradient(135deg, #000 0 43%, rgba(0,0,0,.72) 48%, transparent 56% 100%);
-    -webkit-mask-size: 300% 300%;
-    mask-size: 300% 300%;
+    animation: theme-diagonal-reveal 500ms cubic-bezier(.4, 0, .2, 1) both;
+    -webkit-mask-image: linear-gradient(135deg, #000 0 36%, rgba(0,0,0,.97) 42%, rgba(0,0,0,.8) 48%, rgba(0,0,0,.5) 53%, rgba(0,0,0,.22) 58%, transparent 66% 100%);
+    mask-image: linear-gradient(135deg, #000 0 36%, rgba(0,0,0,.97) 42%, rgba(0,0,0,.8) 48%, rgba(0,0,0,.5) 53%, rgba(0,0,0,.22) 58%, transparent 66% 100%);
+    -webkit-mask-size: 260% 260%;
+    mask-size: 260% 260%;
     -webkit-mask-repeat: no-repeat;
     mask-repeat: no-repeat;
-  }
-
-  html.theme-gradient-transition::view-transition-group(takt-brand-icon),
-  html.theme-gradient-transition::view-transition-group(takt-chats-icon),
-  html.theme-gradient-transition::view-transition-group(takt-groups-icon),
-  html.theme-gradient-transition::view-transition-group(takt-calls-icon),
-  html.theme-gradient-transition::view-transition-group(takt-theme-icon),
-  html.theme-gradient-transition::view-transition-group(takt-inbox-icon),
-  html.theme-gradient-transition::view-transition-group(takt-new-chat-icon),
-  html.theme-gradient-transition::view-transition-group(takt-search-icon),
-  html.theme-gradient-transition::view-transition-group(takt-call-icon),
-  html.theme-gradient-transition::view-transition-group(takt-chat-menu-icon),
-  html.theme-gradient-transition::view-transition-group(takt-attach-icon),
-  html.theme-gradient-transition::view-transition-group(takt-emoji-icon),
-  html.theme-gradient-transition::view-transition-group(takt-send-icon) {
-    animation: none;
-  }
-  html.theme-gradient-transition::view-transition-old(takt-brand-icon),
-  html.theme-gradient-transition::view-transition-old(takt-chats-icon),
-  html.theme-gradient-transition::view-transition-old(takt-groups-icon),
-  html.theme-gradient-transition::view-transition-old(takt-calls-icon),
-  html.theme-gradient-transition::view-transition-old(takt-theme-icon),
-  html.theme-gradient-transition::view-transition-old(takt-inbox-icon),
-  html.theme-gradient-transition::view-transition-old(takt-new-chat-icon),
-  html.theme-gradient-transition::view-transition-old(takt-search-icon),
-  html.theme-gradient-transition::view-transition-old(takt-call-icon),
-  html.theme-gradient-transition::view-transition-old(takt-chat-menu-icon),
-  html.theme-gradient-transition::view-transition-old(takt-attach-icon),
-  html.theme-gradient-transition::view-transition-old(takt-emoji-icon),
-  html.theme-gradient-transition::view-transition-old(takt-send-icon) {
-    animation: theme-control-fade-out 500ms linear both;
-    mix-blend-mode: normal;
-  }
-  html.theme-gradient-transition::view-transition-new(takt-brand-icon),
-  html.theme-gradient-transition::view-transition-new(takt-chats-icon),
-  html.theme-gradient-transition::view-transition-new(takt-groups-icon),
-  html.theme-gradient-transition::view-transition-new(takt-calls-icon),
-  html.theme-gradient-transition::view-transition-new(takt-theme-icon),
-  html.theme-gradient-transition::view-transition-new(takt-inbox-icon),
-  html.theme-gradient-transition::view-transition-new(takt-new-chat-icon),
-  html.theme-gradient-transition::view-transition-new(takt-search-icon),
-  html.theme-gradient-transition::view-transition-new(takt-call-icon),
-  html.theme-gradient-transition::view-transition-new(takt-chat-menu-icon),
-  html.theme-gradient-transition::view-transition-new(takt-attach-icon),
-  html.theme-gradient-transition::view-transition-new(takt-emoji-icon),
-  html.theme-gradient-transition::view-transition-new(takt-send-icon) {
-    animation: theme-control-fade-in 500ms linear both;
-    mix-blend-mode: normal;
+    will-change: -webkit-mask-position, mask-position;
   }
 }
 
@@ -980,9 +934,6 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   from { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; }
   to { -webkit-mask-position: 0 0; mask-position: 0 0; }
 }
-
-@keyframes theme-control-fade-out { to { opacity: 0; } }
-@keyframes theme-control-fade-in { from { opacity: 0; } }
 
 @keyframes reply-focus {
   0%, 100% { box-shadow: 0 4px 12px rgba(49,66,100,.035); }
