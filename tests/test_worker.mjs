@@ -246,6 +246,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /theme-control-fade-in/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]/);
+  assert.match(css, /\.theme-control:hover \.theme-picker/);
+  assert.match(css, /\.theme-swatch-cosmos/);
   assert.match(css, /url\("\/assets\/images\/cosmos-sky-v2\.png"\)/);
   assert.match(css, /backdrop-filter: saturate\(112%\)/);
   assert.match(css, /background: rgba\(13, 5, 28, \.36\)/);
@@ -277,6 +279,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(script, /Messages, important items, and files/);
   assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
   assert.match(script, /const themeSequence = \['dark', 'cosmos', 'light'\]/);
+  assert.match(script, /setThemePickerOpen/);
+  assert.match(script, /action === 'set-theme'/);
   assert.match(script, /dataset\.themeVariant === 'cosmos'/);
   assert.match(script, /Космос · экспериментальная/);
   assert.match(script, /completeInitialBoot/);

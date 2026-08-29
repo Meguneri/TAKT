@@ -81,7 +81,7 @@
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
-    ['Оформление', 'Appearance'], ['Тёмная', 'Dark'],
+    ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
     ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
     ['Выбрать аватар', 'Choose avatar'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
     ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
@@ -168,9 +168,12 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const themeControl = app.querySelector('[data-theme-control]');
+  const themePicker = app.querySelector('[data-theme-picker]');
   const themeToggle = app.querySelector('[data-theme-toggle]');
   const themeToggleIcon = app.querySelector('[data-theme-icon]');
   const themeLabels = [...app.querySelectorAll('[data-theme-label]')];
+  const themeChoices = [...app.querySelectorAll('[data-theme-choice]')];
   const profileDialog = app.querySelector('[data-profile-dialog]');
   const profileForm = app.querySelector('[data-profile-form]');
   const profileAvatarInput = app.querySelector('[data-profile-avatar-input]');
@@ -3188,13 +3191,20 @@
     light: tr('Светлая', 'Light'),
   })[normalizeTheme(theme)];
 
+  const setThemePickerOpen = (open, { restoreFocus = false } = {}) => {
+    if (!themeControl || !themePicker) return;
+    if (!open && restoreFocus) themeToggle?.focus({ preventScroll: true });
+    else if (!open && themeControl.contains(document.activeElement)) document.activeElement.blur();
+    themeControl.classList.toggle('is-open', open);
+    themeToggle?.setAttribute('aria-expanded', String(open));
+  };
+
   const syncThemeControls = () => {
     const theme = currentTheme();
-    const nextTheme = themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length];
     const label = themeLabel(theme);
     const description = tr(
-      `Тема: ${label}. Нажмите, чтобы включить «${themeLabel(nextTheme)}»`,
-      `Theme: ${label}. Click to enable “${themeLabel(nextTheme)}”`,
+      `Тема: ${label}. Выбрать другую тему`,
+      `Theme: ${label}. Choose another theme`,
     );
     if (themeToggle) {
       themeToggle.dataset.currentTheme = theme;
@@ -3203,6 +3213,11 @@
     }
     if (themeToggleIcon) themeToggleIcon.setAttribute('href', `#icon-${themeIcons[theme]}`);
     for (const node of themeLabels) node.textContent = label;
+    for (const choice of themeChoices) {
+      const active = choice.dataset.themeChoice === theme;
+      choice.classList.toggle('is-active', active);
+      choice.setAttribute('aria-checked', String(active));
+    }
   };
 
   const setTheme = (requestedTheme, { animate = true, persist = true, announce = true } = {}) => {
@@ -3269,6 +3284,11 @@
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
+    if (action === 'theme-menu') setThemePickerOpen(true);
+    if (action === 'set-theme') {
+      setTheme(target.dataset.themeChoice);
+      setThemePickerOpen(false, { restoreFocus: true });
+    }
     if (action === 'theme') {
       const theme = currentTheme();
       setTheme(themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length]);
@@ -3505,6 +3525,15 @@
   });
 
   app.addEventListener('keydown', (event) => {
+    const themeChoice = event.target.closest?.('[data-theme-choice]');
+    if (themeChoice && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const currentIndex = themeChoices.indexOf(themeChoice);
+      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? themeChoices.length - 1
+        : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + themeChoices.length) % themeChoices.length;
+      themeChoices[nextIndex].focus();
+      return;
+    }
     const mediaTabButton = event.target.closest?.('[data-media-tab]');
     if (mediaTabButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
@@ -3784,12 +3813,21 @@
     }
   });
   mediaViewerStage.addEventListener('pointercancel', () => { viewerPointerStart = null; });
+  themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
+  themeControl?.addEventListener('mouseleave', () => {
+    if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);
+  });
+  themeControl?.addEventListener('focusin', () => setThemePickerOpen(true));
+  themeControl?.addEventListener('focusout', (event) => {
+    if (!themeControl.contains(event.relatedTarget)) setThemePickerOpen(false);
+  });
   document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
     if (!event.target.closest('[data-media-picker], [data-action="emoji"], [data-action="media-picker"]')) hidePopover(mediaPicker);
     if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
     if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) hidePopover(messageMenu);
     if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
+    if (!event.target.closest('[data-theme-control]')) setThemePickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
     if (mediaViewer.open) {
@@ -3799,7 +3837,7 @@
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
-    if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); closeFloatingMenus(); }
+    if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); setThemePickerOpen(false, { restoreFocus: true }); closeFloatingMenus(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {

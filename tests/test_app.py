@@ -858,6 +858,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'<meta name="theme-color" content="#0d1525">' in page.data
     assert b'data-theme-toggle' in page.data
     assert b'data-theme-label' in page.data
+    assert b'data-theme-picker' in page.data
+    assert b'data-theme-choice="cosmos"' in page.data
+    assert b'role="menuitemradio"' in page.data
     assert 'Оформление' in page.get_data(as_text=True)
     assert b'class="messenger-app is-booting"' in page.data
     assert b'data-boot-screen' in page.data
@@ -961,6 +964,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "theme-gradient-transition" in script
     assert "document.startViewTransition" in script
     assert "const themeSequence = ['dark', 'cosmos', 'light']" in script
+    assert "setThemePickerOpen" in script
+    assert "action === 'set-theme'" in script
     assert "dataset.themeVariant === 'cosmos'" in script
     assert "applyThemeAttributes(initialTheme)" in script
     assert "Космос · экспериментальная" in script
@@ -979,6 +984,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .profile-popover header .user-avatar' in css
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"]' in css
     assert 'url("../images/cosmos-sky-v2.png")' in css
+    assert ".theme-control:hover .theme-picker" in css
+    assert ".theme-swatch-cosmos" in css
     assert "backdrop-filter: saturate(112%)" in css
     assert "background: rgba(13, 5, 28, .36)" in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
