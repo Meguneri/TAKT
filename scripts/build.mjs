@@ -55,6 +55,7 @@ await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
 await cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
 await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
+await cp(faviconPath, resolve(dist, 'assets', 'icons', 'favicon.svg'));
 await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
 await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
 await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
