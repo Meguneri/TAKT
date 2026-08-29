@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829b">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829b">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829b">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829j">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260829k">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -50,8 +50,13 @@
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
   </svg>
-  <div class="messenger-app" id="messenger-app">
+  <div class="messenger-app is-booting" id="messenger-app" aria-busy="true">
     <div class="app-shell">
+      <div class="app-boot-screen" data-boot-screen role="status" aria-label="Загрузка переписок">
+        <img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829b" alt="" width="44" height="44">
+        <strong>Загружаем ваши чаты…</strong>
+        <span class="app-boot-progress" aria-hidden="true"></span>
+      </div>
       <aside class="nav-rail" aria-label="Основная навигация">
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">
           <span class="brand-icon"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829b" alt="" width="42" height="42"></span>
@@ -407,6 +412,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829e"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260829f"></script>
 </body>
 </html>

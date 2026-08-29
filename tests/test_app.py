@@ -564,9 +564,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     token = demo_login(client)
     page = client.get("/")
     assert b'rel="icon" type="image/svg+xml"' in page.data
-    assert page.data.count(b"icons/favicon.svg") == 3
+    assert page.data.count(b"icons/favicon.svg") == 4
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
+    assert b'class="messenger-app is-booting"' in page.data
+    assert b'data-boot-screen' in page.data
     assert b">\xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd1\x8b<" in page.data
     assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
@@ -590,6 +592,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "!document.hidden && !pendingSendsByChat" in script
     assert "activeChatIsVisible" in script
     assert "visibleChat.unread_count = 0" in script
+    assert "completeInitialBoot" in script
+    assert "app.classList.remove('is-booting')" in script
+    assert ".messenger-app.is-booting .app-boot-screen" in css
     assert "matchMedia('(max-width: 820px)')" in script
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script

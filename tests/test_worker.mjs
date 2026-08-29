@@ -141,6 +141,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-picker/);
   assert.match(html, /data-media-tab="favorite"/);
   assert.match(html, /data-media-viewer/);
+  assert.match(html, /class="messenger-app is-booting"/);
+  assert.match(html, /data-boot-screen/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
@@ -159,6 +161,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
   const css = await cssResponse.text();
   assert.match(css, /\.messenger-app/);
+  assert.match(css, /\.messenger-app\.is-booting \.app-boot-screen/);
   assert.match(css, /\.media-viewer/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
@@ -187,6 +190,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
   const script = await scriptResponse.text();
   assert.match(script, /const state =/);
+  assert.match(script, /completeInitialBoot/);
+  assert.match(script, /app\.classList\.remove\('is-booting'\)/);
   assert.match(script, /receiptStatus = message\.pending \? 'sending'/);
   assert.match(script, /iconMarkup\('mail-open'\)/);
   assert.match(script, /isCompactMessage/);

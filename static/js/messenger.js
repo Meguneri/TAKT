@@ -4,6 +4,19 @@
 
   const appIconUrl = document.querySelector('link[rel="apple-touch-icon"]')?.href
     || document.querySelector('link[rel="icon"]')?.href;
+  const bootScreen = app.querySelector('[data-boot-screen]');
+
+  const beginInitialBoot = () => {
+    app.classList.add('is-booting');
+    app.setAttribute('aria-busy', 'true');
+    bootScreen?.setAttribute('aria-hidden', 'false');
+  };
+
+  const completeInitialBoot = () => {
+    app.classList.remove('is-booting');
+    app.removeAttribute('aria-busy');
+    bootScreen?.setAttribute('aria-hidden', 'true');
+  };
 
   let currentLocale = (() => {
     try { return localStorage.getItem('takt.locale') === 'en' ? 'en' : 'ru'; }
@@ -16,6 +29,7 @@
     ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
     ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
     ['Режим тишины', 'Quiet mode'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
+    ['Загрузка переписок', 'Loading conversations'], ['Загружаем ваши чаты…', 'Loading your chats…'],
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
     ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
     ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
@@ -983,6 +997,7 @@
   const showAuth = () => {
     app.classList.add('is-locked');
     if (!authDialog.open) authDialog.showModal();
+    completeInitialBoot();
   };
 
   const hideAuth = () => {
@@ -1936,6 +1951,7 @@
   };
 
   const bootAuthenticated = async () => {
+    if (!serverState) beginInitialBoot();
     const state = await loadState(true);
     if (favoritesUserId !== state.current_user.id) {
       ++favoriteRequestToken; favoriteLoadPromise = null;
@@ -1954,6 +1970,7 @@
     if ('Notification' in window && Notification.permission === 'granted') {
       void syncPushSubscription(false).catch(() => {});
     }
+    completeInitialBoot();
   };
 
   const sendMessage = async (retryMessage = null) => {
