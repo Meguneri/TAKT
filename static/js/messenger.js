@@ -897,7 +897,7 @@
       if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
       return false;
     }
-    serviceWorkerRegistration ||= await navigator.serviceWorker.register('/service-worker.js?v=20260829c', { scope: '/' });
+    serviceWorkerRegistration ||= await navigator.serviceWorker.register('/service-worker.js?v=20260829d', { scope: '/' });
     await navigator.serviceWorker.ready;
     let subscription = await serviceWorkerRegistration.pushManager.getSubscription();
     if (subscription && !pushKeyMatches(subscription, config.public_key)) {
