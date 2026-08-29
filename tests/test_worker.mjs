@@ -313,6 +313,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /isMessageGroupStart/);
   assert.match(script, /messageAuthorKey/);
   assert.doesNotMatch(script, /divider\.append\(make\('span', '', tr\('Переписка'/);
+  assert.match(script, /backdropDismissibleDialogs/);
+  assert.match(script, /pressedBackdrop && event\.target === dialog && dialog\.open/);
+  assert.match(script, /dialog:not\(\[data-auth-dialog\]\):not\(\[data-call-dialog\]\):not\(\[data-media-viewer\]\)/);
   assert.match(script, /pendingProfileAvatarFile/);
   assert.match(script, /applyAvatarCrop/);
   assert.match(script, /canvas\.toBlob/);

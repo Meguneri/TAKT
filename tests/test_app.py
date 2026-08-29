@@ -1003,6 +1003,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "isMessageGroupStart" in script
     assert "messageAuthorKey" in script
     assert "divider.append(make('span', '', tr('Переписка'" not in script
+    assert "backdropDismissibleDialogs" in script
+    assert "pressedBackdrop && event.target === dialog && dialog.open" in script
+    assert "dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])" in script
     assert "Тёмная тема включена" not in script
     assert "Светлая тема включена" not in script
     assert "English interface enabled" in script

@@ -215,6 +215,9 @@
   const mediaViewerOpen = app.querySelector('[data-viewer-open]');
   const mediaViewerDownload = app.querySelector('[data-viewer-download]');
   const mediaViewerError = app.querySelector('[data-media-viewer-error]');
+  const backdropDismissibleDialogs = [...app.querySelectorAll(
+    'dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])',
+  )];
 
   let currentView = 'chats';
   let currentInboxFilter = 'all';
@@ -3653,6 +3656,21 @@
   authDialog.addEventListener('cancel', (event) => event.preventDefault());
   callDialog.addEventListener('cancel', (event) => { event.preventDefault(); void endCurrentCall(); });
   mediaViewer.addEventListener('cancel', (event) => { event.preventDefault(); closeMediaViewer(); });
+  backdropDismissibleDialogs.forEach((dialog) => {
+    let pressedBackdrop = false;
+    dialog.addEventListener('pointerdown', (event) => {
+      pressedBackdrop = event.target === dialog;
+    });
+    dialog.addEventListener('pointerup', (event) => {
+      if (event.target !== dialog) pressedBackdrop = false;
+    });
+    dialog.addEventListener('pointercancel', () => { pressedBackdrop = false; });
+    dialog.addEventListener('click', (event) => {
+      const shouldClose = pressedBackdrop && event.target === dialog && dialog.open;
+      pressedBackdrop = false;
+      if (shouldClose) dialog.close();
+    });
+  });
   const toggleViewerZoom = () => {
     const zoomed = mediaViewerStage.classList.toggle('is-zoomed');
     mediaViewerImage.setAttribute('aria-pressed', String(zoomed));
