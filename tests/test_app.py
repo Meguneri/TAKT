@@ -796,6 +796,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'<meta name="theme-color" content="#0d1525">' in page.data
     assert b'class="messenger-app is-booting"' in page.data
     assert b'data-boot-screen' in page.data
+    assert "Переписка, важные входящие и файлы" not in page.get_data(as_text=True)
     assert b">\xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd1\x8b<" in page.data
     assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
@@ -846,6 +847,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "message-quote-icon" in script
     assert "Прочитано" in script
     assert "takt.locale" in script
+    assert "Messages, important items, and files" not in script
     assert "data-media-picker" in page.get_data(as_text=True)
     assert 'data-media-tab="favorite"' in page.get_data(as_text=True)
     assert "data-media-viewer" in page.get_data(as_text=True)

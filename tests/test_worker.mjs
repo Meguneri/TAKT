@@ -255,6 +255,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
   const script = await scriptResponse.text();
   assert.match(script, /const state =/);
+  assert.doesNotMatch(script, /Messages, important items, and files/);
   assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
   assert.match(script, /completeInitialBoot/);
   assert.match(script, /app\.classList\.remove\('is-booting'\)/);

@@ -61,7 +61,6 @@
     ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
     ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
     ['Спокойный мессенджер', 'A calm messenger'], ['Войти в Такт', 'Sign in to Takt'],
-    ['Переписка, важные входящие и файлы — в одном тихом ритме.', 'Messages, important items, and files in one calm rhythm.'],
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
