@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS messages (
     reply_to_id INTEGER REFERENCES messages(id),
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
+    delivered_at TEXT,
     read_at TEXT,
     edited_at TEXT,
     deleted_at TEXT,
@@ -83,6 +85,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     content_type TEXT NOT NULL,
     size INTEGER NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
+    client_id TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS inbox_items (
@@ -401,10 +404,12 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     if "read_at" not in table_columns(connection, "messages"):
         connection.execute("ALTER TABLE messages ADD COLUMN read_at TEXT")
     for name, definition in (
-        ("deleted_at", "TEXT"), ("transcript", "TEXT NOT NULL DEFAULT ''"), ("client_id", "TEXT"),
+        ("delivered_at", "TEXT"), ("deleted_at", "TEXT"), ("transcript", "TEXT NOT NULL DEFAULT ''"), ("client_id", "TEXT"),
     ):
         if name not in table_columns(connection, "messages"):
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+    if "client_id" not in table_columns(connection, "attachments"):
+        connection.execute("ALTER TABLE attachments ADD COLUMN client_id TEXT")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
@@ -421,6 +426,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     )
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id) WHERE client_id IS NOT NULL"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL"
     )
 
 
@@ -659,7 +667,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     return {
         "id": row["id"], "chat_id": row["chat_id"],
         "body": "Сообщение удалено" if row["deleted_at"] else ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else row["body"]), "kind": row["kind"],
-        "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "read_at": row["read_at"],
+        "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "delivered_at": row["delivered_at"], "read_at": row["read_at"],
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
         "mine": row["sender_id"] == user_id, "sender": row["display_name"], "client_id": row["client_id"],
@@ -858,7 +866,7 @@ def respond_as_test_companion(
     if not companion or int(companion["id"]) == sender_id:
         return None
     read_at = utc_now()
-    connection.execute("UPDATE messages SET read_at = ? WHERE id = ?", (read_at, message_id))
+    connection.execute("UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = ? WHERE id = ?", (read_at, read_at, message_id))
     reply_body = (
         "Прочитала вопрос. Сообщение дошло — отвечаю сразу, чтобы проверить диалог."
         if "?" in body
@@ -1295,6 +1303,24 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 break
             time.sleep(0.25)
         events = [dict(row) | {"payload": json.loads(row["payload"] or "{}")} for row in rows]
+        delivered_at = utc_now()
+        for event in events:
+            if event["kind"] != "message" or not isinstance(event["payload"].get("message_id"), int):
+                continue
+            message_id = int(event["payload"]["message_id"])
+            updated = connection.execute(
+                "UPDATE messages SET delivered_at = ? WHERE id = ? AND sender_id != ? AND delivered_at IS NULL",
+                (delivered_at, message_id, user_id),
+            )
+            if updated.rowcount:
+                sender = connection.execute("SELECT sender_id, chat_id FROM messages WHERE id = ?", (message_id,)).fetchone()
+                connection.execute(
+                    "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'read', ?, ?)",
+                    (int(sender["sender_id"]), int(sender["chat_id"]), json.dumps({
+                        "message_id": message_id, "delivered_at": delivered_at,
+                    }, separators=(",", ":")), delivered_at),
+                )
+        connection.commit()
         return jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
 
     @app.post("/api/presence")
@@ -1390,8 +1416,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ).fetchone()
         latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
         connection.execute(
-            "UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
-            (read_at, chat_id, user_id),
+            "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
+            (read_at, read_at, chat_id, user_id),
         )
         connection.execute(
             """
@@ -1467,14 +1493,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)",
+            "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)",
             (chat_id, user_id, body, reply_to_id, client_id, created_at),
         )
-        companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), body)
-        if companion_reply_id is None:
-            notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        message_id = int(cursor.lastrowid)
+        if not cursor.rowcount and client_id:
+            stored_message = connection.execute("SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, client_id)).fetchone()
+            message_id = int(stored_message["id"])
+        companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, message_id, body) if cursor.rowcount else None
+        if cursor.rowcount and companion_reply_id is None:
+            notify_chat_members(connection, chat_id, message_id, user_id, created_at)
         connection.commit()
-        row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
+        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         reply_row = (
             connection.execute(message_select("m.id = ?"), (companion_reply_id,)).fetchone()
             if companion_reply_id is not None else None
@@ -1482,7 +1512,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return jsonify({
             "message": serialize_message(row, user_id),
             "reply": serialize_message(reply_row, user_id) if reply_row else None,
-        }), 201
+            "duplicate": not bool(cursor.rowcount),
+        }), 201 if cursor.rowcount else 200
 
     @app.post("/api/chats/<int:chat_id>/media")
     @login_required
@@ -1512,19 +1543,24 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
         created_at = utc_now()
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
+            "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)",
             (chat_id, user_id, media_body, client_id, created_at),
         )
-        companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "GIF")
-        if companion_reply_id is None:
-            notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        message_id = int(cursor.lastrowid)
+        if not cursor.rowcount and client_id:
+            stored_message = connection.execute("SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, client_id)).fetchone()
+            message_id = int(stored_message["id"])
+        companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, message_id, "GIF") if cursor.rowcount else None
+        if cursor.rowcount and companion_reply_id is None:
+            notify_chat_members(connection, chat_id, message_id, user_id, created_at)
         connection.commit()
-        row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
+        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         reply_row = connection.execute(message_select("m.id = ?"), (companion_reply_id,)).fetchone() if companion_reply_id else None
         return jsonify({
             "message": serialize_message(row, user_id),
             "reply": serialize_message(reply_row, user_id) if reply_row else None,
-        }), 201
+            "duplicate": not bool(cursor.rowcount),
+        }), 201 if cursor.rowcount else 200
 
     @app.post("/api/chats/<int:chat_id>/attachments")
     @login_required
@@ -1533,6 +1569,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        client_id = str(request.form.get("client_id", "")).strip()[:80] or None
+        if client_id:
+            existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
+            if existing:
+                return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
         upload = request.files.get("file")
         if not upload or not upload.filename:
             return jsonify({"error": "Выберите файл"}), 400
@@ -1540,25 +1581,36 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if content_type not in ALLOWED_UPLOAD_TYPES:
             return jsonify({"error": "Этот формат файла не поддерживается"}), 415
         safe_name = secure_filename(upload.filename) or "attachment"
-        storage_key = f"{uuid.uuid4().hex}{Path(safe_name).suffix.lower()[:12]}"
+        key_seed = hashlib.sha256(f"{user_id}:{client_id}".encode()).hexdigest() if client_id else uuid.uuid4().hex
+        storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
         upload.save(target)
         attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
         transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
         created_at = utc_now()
         attachment_cursor = connection.execute(
-            "INSERT INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, attachment_kind, created_at),
+            "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, attachment_kind, client_id, created_at),
         )
+        attachment_id = int(attachment_cursor.lastrowid)
+        if not attachment_id and client_id:
+            stored_attachment = connection.execute(
+                "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
+            ).fetchone()
+            attachment_id = int(stored_attachment["id"])
         cursor = connection.execute(
-            "INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", int(attachment_cursor.lastrowid), transcript, created_at),
+            "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, client_id, created_at),
         )
-        if respond_as_test_companion(connection, chat_id, user_id, int(cursor.lastrowid), "вложение") is None:
-            notify_chat_members(connection, chat_id, int(cursor.lastrowid), user_id, created_at)
+        message_id = int(cursor.lastrowid)
+        if not message_id and client_id:
+            stored_message = connection.execute("SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, client_id)).fetchone()
+            message_id = int(stored_message["id"])
+        if cursor.rowcount and respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
+            notify_chat_members(connection, chat_id, message_id, user_id, created_at)
         connection.commit()
-        row = connection.execute(message_select("m.id = ?"), (cursor.lastrowid,)).fetchone()
-        return jsonify({"message": serialize_message(row, user_id)}), 201
+        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
+        return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(cursor.rowcount)}), 201 if cursor.rowcount else 200
 
     @app.get("/api/attachments/<int:attachment_id>")
     @login_required
@@ -1660,16 +1712,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         message = connection.execute("SELECT chat_id, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
         if not message or message["deleted_at"] or not require_membership(connection, int(message["chat_id"]), user_id):
             return jsonify({"error": "Сообщение не найдено"}), 404
-        emoji = str((request.get_json(silent=True) or {}).get("emoji", ""))
+        payload = request.get_json(silent=True) or {}
+        emoji = str(payload.get("emoji", ""))
         if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏"}:
             return jsonify({"error": "Эта реакция недоступна"}), 400
         existing = connection.execute(
             "SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
             (message_id, user_id, emoji),
         ).fetchone()
-        if existing:
+        desired = bool(payload["active"]) if isinstance(payload.get("active"), bool) else not bool(existing)
+        if existing and not desired:
             connection.execute("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user_id, emoji))
-        else:
+        elif not existing and desired:
             connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, utc_now()))
         emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id}, user_id)
         connection.commit()

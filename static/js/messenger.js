@@ -253,6 +253,17 @@
   const pendingSendsByChat = new Map();
   const optimisticMessagesByChat = new Map();
   const failedSendsByChat = new Map();
+  const outboxOperationsByChat = new Map();
+  const outboxObjectUrls = new Map();
+  const activeUploadRequests = new Map();
+  const outboxMemory = new Map();
+  const outboxTabId = crypto.randomUUID();
+  const outboxChannel = 'BroadcastChannel' in window ? new BroadcastChannel('takt-outbox-v1') : null;
+  let outboxDatabasePromise = null;
+  let outboxFlushPromise = null;
+  let outboxRetryTimer = 0;
+  let outboxRetryAt = 0;
+  let outboxFlushRequested = false;
   let lastKnownInboxIds = new Set();
   let recorder = null;
   let recordingStream = null;
@@ -497,9 +508,356 @@
         authError.hidden = false;
         showAuth();
       } else if (response.status === 401 && !url.startsWith('/api/auth/')) showAuth();
-      throw new Error(data.error || tr('Не удалось выполнить запрос', 'The request could not be completed'));
+      const error = new Error(data.error || tr('Не удалось выполнить запрос', 'The request could not be completed'));
+      error.status = response.status;
+      error.code = data.code || '';
+      throw error;
     }
     return data;
+  };
+
+  const openOutboxDatabase = () => {
+    if (!window.indexedDB) return Promise.resolve(null);
+    outboxDatabasePromise ||= new Promise((resolve, reject) => {
+      const request = indexedDB.open('takt-outbox', 1);
+      request.addEventListener('upgradeneeded', () => {
+        const store = request.result.createObjectStore('items', { keyPath: 'clientId' });
+        store.createIndex('userId', 'userId');
+        store.createIndex('userChat', ['userId', 'chatId']);
+      });
+      request.addEventListener('success', () => resolve(request.result));
+      request.addEventListener('error', () => reject(request.error));
+      request.addEventListener('blocked', () => reject(new Error('IndexedDB upgrade blocked')));
+    }).catch(() => null);
+    return outboxDatabasePromise;
+  };
+
+  const outboxStoreOperation = async (mode, operation) => {
+    const database = await openOutboxDatabase();
+    if (!database) return operation(null);
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction('items', mode);
+      let result;
+      try { result = operation(transaction.objectStore('items')); }
+      catch (error) { reject(error); return; }
+      transaction.addEventListener('complete', () => resolve(result));
+      transaction.addEventListener('error', () => reject(transaction.error));
+      transaction.addEventListener('abort', () => reject(transaction.error || new Error('Outbox transaction aborted')));
+    });
+  };
+
+  const putOutboxItem = async (item, announce = true) => {
+    outboxMemory.set(item.clientId, item);
+    await outboxStoreOperation('readwrite', (store) => store?.put(item));
+    if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
+    return item;
+  };
+
+  const deleteOutboxItem = async (item, announce = true) => {
+    outboxMemory.delete(item.clientId);
+    await outboxStoreOperation('readwrite', (store) => store?.delete(item.clientId));
+    if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
+  };
+
+  const listOutboxItems = async (userId) => {
+    const database = await openOutboxDatabase();
+    if (!database) return [...outboxMemory.values()].filter((item) => item.userId === userId);
+    return new Promise((resolve, reject) => {
+      const request = database.transaction('items').objectStore('items').index('userId').getAll(userId);
+      request.addEventListener('success', () => resolve(request.result || []));
+      request.addEventListener('error', () => reject(request.error));
+    });
+  };
+
+  const outboxPreviewUrl = (item) => {
+    if (!item.file) return '';
+    if (!outboxObjectUrls.has(item.clientId)) outboxObjectUrls.set(item.clientId, URL.createObjectURL(item.file));
+    return outboxObjectUrls.get(item.clientId);
+  };
+
+  const releaseOutboxPreview = (clientId) => {
+    const url = outboxObjectUrls.get(clientId);
+    if (url) URL.revokeObjectURL(url);
+    outboxObjectUrls.delete(clientId);
+  };
+
+  const registerOutboxOperation = (item) => {
+    if (item.type !== 'operation' || item.operation === 'draft') return;
+    const operations = outboxOperationsByChat.get(item.chatId) || [];
+    const next = operations.filter((operation) => operation.clientId !== item.clientId);
+    next.push(item); next.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    outboxOperationsByChat.set(item.chatId, next);
+  };
+
+  const removeOutboxOperation = (item) => {
+    if (item.type !== 'operation') return;
+    const operations = (outboxOperationsByChat.get(item.chatId) || []).filter((operation) => operation.clientId !== item.clientId);
+    if (operations.length) outboxOperationsByChat.set(item.chatId, operations); else outboxOperationsByChat.delete(item.chatId);
+  };
+
+  const applyOutboxOperations = (message, chatId) => {
+    let result = message;
+    for (const item of outboxOperationsByChat.get(chatId) || []) {
+      const messageId = Number(item.url.match(/\/api\/messages\/(\d+)/)?.[1] || 0);
+      if (messageId !== Number(message.id)) continue;
+      if (item.operation === 'edit') result = { ...result, body: item.payload.body, edited_at: item.createdAt };
+      if (item.operation === 'delete') result = { ...result, body: '', deleted: true, deleted_at: item.createdAt, reactions: [] };
+      if (item.operation === 'reaction') {
+        const reactions = (result.reactions || []).map((reaction) => ({ ...reaction }));
+        const index = reactions.findIndex((reaction) => reaction.emoji === item.payload.emoji);
+        if (item.payload.active && index < 0) reactions.push({ emoji: item.payload.emoji, count: 1, mine: true });
+        else if (item.payload.active && !reactions[index].mine) { reactions[index].count += 1; reactions[index].mine = true; }
+        else if (!item.payload.active && index >= 0 && reactions[index].mine) {
+          reactions[index].count -= 1; reactions[index].mine = false;
+          if (reactions[index].count <= 0) reactions.splice(index, 1);
+        }
+        result = { ...result, reactions };
+      }
+    }
+    return result;
+  };
+
+  const outboxMessage = (item) => {
+    const pending = item.status !== 'failed';
+    const message = {
+      id: `pending-${item.clientId}`,
+      chat_id: item.chatId,
+      body: item.body,
+      kind: item.kind === 'voice' ? 'voice' : 'text',
+      mine: true,
+      attachment: null,
+      media: item.type === 'media' ? item.media : null,
+      created_at: item.createdAt,
+      client_id: item.clientId,
+      read_at: null,
+      pending,
+      queued: item.status === 'queued',
+      failed: item.status === 'failed',
+      upload_progress: Number(item.progress || 0),
+      reply_to_id: item.reply?.id || null,
+      reply: item.reply || null,
+      transcript: item.transcript || '',
+    };
+    if (item.type === 'attachment') {
+      message.attachment = {
+        kind: item.kind,
+        url: outboxPreviewUrl(item),
+        name: item.fileName,
+        content_type: item.fileType,
+        size: item.fileSize,
+      };
+    }
+    return message;
+  };
+
+  const removeOutboxVisual = (item) => {
+    const optimistic = optimisticMessagesByChat.get(item.chatId);
+    optimistic?.delete(`pending-${item.clientId}`);
+    if (optimistic && !optimistic.size) optimisticMessagesByChat.delete(item.chatId);
+    const failures = (failedSendsByChat.get(item.chatId) || []).filter((message) => message.client_id !== item.clientId);
+    if (failures.length) failedSendsByChat.set(item.chatId, failures); else failedSendsByChat.delete(item.chatId);
+  };
+
+  const renderOutboxItem = (item, animate = false) => {
+    removeOutboxVisual(item);
+    const message = outboxMessage(item);
+    if (message.failed) failedSendsByChat.set(item.chatId, [...(failedSendsByChat.get(item.chatId) || []), message]);
+    else {
+      const optimistic = optimisticMessagesByChat.get(item.chatId) || new Map();
+      optimistic.set(message.id, message); optimisticMessagesByChat.set(item.chatId, optimistic);
+    }
+    if (activeChatId !== item.chatId) return;
+    const chatKind = serverState?.chats.find((chat) => chat.id === item.chatId)?.kind || 'direct';
+    const nextRow = messageRow(message, chatKind);
+    const current = messageArea.querySelector(`[data-message-id="${message.id}"]`);
+    if (current) current.replaceWith(nextRow); else {
+      messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
+      if (animate) { animateMessage(nextRow); scrollConversationToEnd(true); }
+    }
+  };
+
+  const retryDelay = (attempts) => Math.min(30000, 800 * (2 ** Math.min(5, Math.max(0, attempts - 1))));
+  const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
+
+  const uploadOutboxAttachment = (item, onProgress) => new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    activeUploadRequests.set(item.clientId, request);
+    request.open('POST', `/api/chats/${item.chatId}/attachments`);
+    request.responseType = 'json'; request.withCredentials = true;
+    if (csrfToken) request.setRequestHeader('X-CSRF-Token', csrfToken);
+    request.setRequestHeader('X-Takt-Device-Id', deviceId);
+    request.setRequestHeader('X-Takt-Device-Label', deviceLabel);
+    if (devicePublicKey) request.setRequestHeader('X-Takt-Device-Key', devicePublicKey);
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+    });
+    request.addEventListener('load', () => {
+      activeUploadRequests.delete(item.clientId);
+      const data = request.response || {};
+      if (request.status >= 200 && request.status < 300) resolve(data);
+      else { const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded')); error.status = request.status; reject(error); }
+    });
+    request.addEventListener('error', () => { activeUploadRequests.delete(item.clientId); reject(new TypeError('Network request failed')); });
+    request.addEventListener('abort', () => { activeUploadRequests.delete(item.clientId); const error = new Error(tr('Загрузка отменена', 'Upload cancelled')); error.cancelled = true; reject(error); });
+    const form = new FormData();
+    form.append('file', item.file, item.fileName);
+    form.append('kind', item.kind);
+    form.append('client_id', item.clientId);
+    if (item.transcript) form.append('transcript', item.transcript);
+    request.send(form);
+  });
+
+  const sendOutboxItem = async (item) => {
+    if (item.type === 'operation') {
+      return requestJson(item.url, {
+        method: item.method,
+        body: item.payload === undefined ? undefined : JSON.stringify(item.payload),
+      });
+    }
+    if (item.type === 'attachment') {
+      let lastProgressWrite = 0;
+      return uploadOutboxAttachment(item, (progress) => {
+        item.progress = progress; renderOutboxItem(item);
+        if (Date.now() - lastProgressWrite > 250) { lastProgressWrite = Date.now(); void putOutboxItem(item, false); }
+      });
+    }
+    const endpoint = item.type === 'media' ? 'media' : 'messages';
+    const body = item.type === 'media'
+      ? { ...item.mediaPayload, client_id: item.clientId }
+      : { body: item.body, reply_to_id: item.reply?.id || null, client_id: item.clientId };
+    return requestJson(`/api/chats/${item.chatId}/${endpoint}`, { method: 'POST', body: JSON.stringify(body) });
+  };
+
+  const scheduleOutboxFlush = (delay = 0) => {
+    const target = Date.now() + Math.max(0, delay);
+    if (outboxRetryAt && target >= outboxRetryAt) return;
+    window.clearTimeout(outboxRetryTimer); outboxRetryAt = target;
+    outboxRetryTimer = window.setTimeout(() => {
+      outboxRetryAt = 0;
+      if (outboxFlushPromise) { outboxFlushRequested = true; return; }
+      void flushOutbox();
+    }, Math.max(0, delay));
+  };
+
+  const withOutboxLock = async (operation) => {
+    if (navigator.locks?.request) {
+      let result;
+      await navigator.locks.request('takt-outbox-flush', { ifAvailable: true }, async (lock) => {
+        if (lock) result = await operation(); else scheduleOutboxFlush(250);
+      });
+      return result;
+    }
+    const key = 'takt.outbox.lease';
+    const now = Date.now();
+    try {
+      const lease = JSON.parse(localStorage.getItem(key) || 'null');
+      if (lease?.expiresAt > now && lease.owner !== outboxTabId) { scheduleOutboxFlush(250); return undefined; }
+      localStorage.setItem(key, JSON.stringify({ owner: outboxTabId, expiresAt: now + 120000 }));
+      return await operation();
+    } finally {
+      try { const lease = JSON.parse(localStorage.getItem(key) || 'null'); if (lease?.owner === outboxTabId) localStorage.removeItem(key); } catch {}
+    }
+  };
+
+  async function flushOutbox() {
+    if (outboxFlushPromise || !serverState?.current_user?.id || !navigator.onLine) return outboxFlushPromise;
+    const userId = Number(serverState.current_user.id);
+    outboxFlushPromise = withOutboxLock(async () => {
+      const items = (await listOutboxItems(userId)).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      let changed = false;
+      const blockedChats = new Set();
+      for (const item of items) {
+        if (blockedChats.has(item.chatId) || item.status === 'failed' || Number(item.nextAttemptAt || 0) > Date.now()) continue;
+        item.status = 'sending'; item.progress = item.type === 'attachment' ? Number(item.progress || 0) : 0;
+        await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
+        pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
+        try {
+          await sendOutboxItem(item);
+          await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
+        } catch (error) {
+          if (error.cancelled) continue;
+          item.attempts = Number(item.attempts || 0) + 1;
+          const retryable = transientOutboxError(error);
+          if (item.type === 'operation' && !retryable) {
+            await deleteOutboxItem(item, false); removeOutboxOperation(item); changed = true;
+            showToast(error.message); blockedChats.add(item.chatId); continue;
+          }
+          item.status = retryable && item.attempts < 4 ? 'queued' : 'failed';
+          if (item.type === 'operation' && retryable) item.status = 'queued';
+          item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + retryDelay(item.attempts) : 0;
+          await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
+          blockedChats.add(item.chatId);
+          if (item.status === 'queued') scheduleOutboxFlush(retryDelay(item.attempts));
+        } finally {
+          const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
+          if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
+        }
+      }
+      if (changed) {
+        outboxChannel?.postMessage({ type: 'settled', userId, source: outboxTabId });
+        await loadState(true).catch(() => {});
+        if (activeChatId) await openChat(activeChatId, true).catch(() => {});
+      }
+    }).finally(() => {
+      outboxFlushPromise = null;
+      if (outboxFlushRequested) { outboxFlushRequested = false; scheduleOutboxFlush(); }
+    });
+    return outboxFlushPromise;
+  }
+
+  const restoreOutbox = async () => {
+    const userId = Number(serverState?.current_user?.id || 0);
+    if (!userId) return;
+    optimisticMessagesByChat.clear(); failedSendsByChat.clear(); outboxOperationsByChat.clear();
+    const items = await listOutboxItems(userId);
+    for (const item of items) {
+      if (item.status === 'sending') { item.status = 'queued'; item.nextAttemptAt = 0; await putOutboxItem(item, false); }
+      if (item.type === 'operation' && item.operation === 'draft') {
+        const drafts = serverState.drafts || (serverState.drafts = []);
+        const draftIndex = drafts.findIndex((draft) => draft.chat_id === item.chatId);
+        if (item.method === 'DELETE') { if (draftIndex >= 0) drafts.splice(draftIndex, 1); }
+        else {
+          const draft = { chat_id: item.chatId, body: item.payload?.body || '', reply_to_id: item.payload?.reply_to_id || null, reply: item.reply || null, updated_at: item.createdAt };
+          if (draftIndex >= 0) drafts[draftIndex] = draft; else drafts.push(draft);
+        }
+      }
+      registerOutboxOperation(item);
+      if (item.type !== 'operation') renderOutboxItem(item);
+    }
+  };
+
+  const enqueueOutboxItem = async (item) => {
+    await putOutboxItem(item); renderOutboxItem(item, true); scheduleOutboxFlush();
+  };
+
+  const enqueueOutboxOperation = async ({ key, chatId, method, url, payload, operation, reply = null }) => {
+    const userId = Number(serverState.current_user.id);
+    if (key) {
+      const superseded = (await listOutboxItems(userId)).filter((item) => item.coalesceKey === key && item.status !== 'sending');
+      await Promise.all(superseded.map(async (item) => { await deleteOutboxItem(item, false); removeOutboxOperation(item); }));
+    }
+    await putOutboxItem({
+      clientId: crypto.randomUUID(), coalesceKey: key || '', userId, chatId: Number(chatId || 0),
+      type: 'operation', operation, method, url, payload, reply, createdAt: new Date().toISOString(),
+      status: 'queued', attempts: 0, nextAttemptAt: 0,
+    }).then(registerOutboxOperation);
+    scheduleOutboxFlush();
+  };
+
+  const retryOutboxItem = async (clientId) => {
+    const item = (await listOutboxItems(Number(serverState?.current_user?.id || 0))).find((candidate) => candidate.clientId === clientId);
+    if (!item) return;
+    item.status = 'queued'; item.attempts = 0; item.nextAttemptAt = 0; item.error = ''; item.progress = 0;
+    await putOutboxItem(item); renderOutboxItem(item); scheduleOutboxFlush();
+  };
+
+  const cancelOutboxItem = async (clientId) => {
+    const items = await listOutboxItems(Number(serverState?.current_user?.id || 0));
+    const item = items.find((candidate) => candidate.clientId === clientId);
+    if (!item) return;
+    activeUploadRequests.get(clientId)?.abort();
+    await deleteOutboxItem(item); removeOutboxVisual(item); releaseOutboxPreview(clientId);
+    messageArea.querySelector(`[data-message-id="pending-${clientId}"]`)?.remove();
   };
 
   const pushKeyBytes = (value) => {
@@ -1021,81 +1379,24 @@
   const sendGiphyMedia = async (item) => {
     if (!item || !activeChatId) return;
     const chatId = Number(activeChatId);
-    const chatKind = serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct';
-    const pendingId = `pending-media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const pendingMessage = {
-      id: pendingId,
-      body: item.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF',
-      kind: 'text',
-      mine: true,
-      attachment: null,
-      media: {
-        provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
-        preview_url: item.previewUrl || item.url, title: item.title || '', width: item.width, height: item.height,
-      },
-      created_at: new Date().toISOString(),
-      client_id: pendingId,
-      read_at: null,
-      pending: true,
-    };
-    const optimisticForChat = optimisticMessagesByChat.get(chatId) || new Map();
-    optimisticForChat.set(pendingId, pendingMessage);
-    optimisticMessagesByChat.set(chatId, optimisticForChat);
     hidePopover(mediaPicker);
-    messageArea.querySelector('.empty-conversation')?.remove();
-    const pendingRow = messageRow(pendingMessage, chatKind);
-    messageArea.append(pendingRow);
-    animateMessage(pendingRow);
-    scrollConversationToEnd(true);
-    pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
-    try {
-      const payload = await requestJson(`/api/chats/${chatId}/media`, {
-        method: 'POST',
-        body: JSON.stringify({
-          provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
-          preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160),
-          width: item.width, height: item.height, client_id: pendingId,
-        }),
-      });
-      optimisticForChat.delete(pendingId);
-      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
-      if (activeChatId === chatId) {
-        const settledMessage = {
-          ...payload.message,
-          media: payload.message.media ? {
-            ...payload.message.media, preview_url: item.previewUrl || item.url, title: item.title || '', width: item.width, height: item.height,
-          } : payload.message.media,
-        };
-        const settledRow = messageRow(settledMessage, chatKind);
-        const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
-        const existingSettledRow = messageArea.querySelector(`[data-message-id="${payload.message.id}"]`);
-        if (currentPendingRow) currentPendingRow.replaceWith(settledRow);
-        else if (!existingSettledRow) messageArea.append(settledRow);
-        playMotion(currentPendingRow || !existingSettledRow ? settledRow : existingSettledRow, [
-          { opacity: .72, transform: 'scale(.99)' },
-          { opacity: 1, transform: 'scale(1)' },
-        ], { duration: 130 });
-        if (payload.reply) {
-          const replyRow = messageRow(payload.reply, chatKind);
-          messageArea.append(replyRow);
-          animateMessage(replyRow, true);
-        }
-        lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
-        scrollConversationToEnd(true);
-      }
-      if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
-      void loadState(true).catch(() => {});
-    } catch (error) {
-      optimisticForChat.delete(pendingId);
-      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
-      if (activeChatId === chatId) messageArea.querySelector(`[data-message-id="${pendingId}"]`)?.remove();
-      showToast(`${error.message}. ${item.kind === 'sticker' ? tr('Стикер не отправлен', 'Sticker was not sent') : tr('GIF не отправлена', 'GIF was not sent')}`);
-    } finally {
-      const remaining = Math.max(0, (pendingSendsByChat.get(chatId) || 1) - 1);
-      if (remaining) pendingSendsByChat.set(chatId, remaining);
-      else pendingSendsByChat.delete(chatId);
-      if (activeChatId === chatId) messageInput.focus();
-    }
+    const clientId = crypto.randomUUID();
+    const media = {
+      provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
+      preview_url: item.previewUrl || item.url, title: item.title || '', width: item.width, height: item.height,
+    };
+    await enqueueOutboxItem({
+      clientId, userId: Number(serverState.current_user.id), chatId, type: 'media',
+      body: item.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF', media,
+      mediaPayload: {
+        provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
+        preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160),
+        width: item.width, height: item.height,
+      },
+      createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
+    });
+    if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
+    messageInput.focus();
   };
 
   const formatReminder = (value) => {
@@ -1654,7 +1955,8 @@
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     edited_at: message.edited_at, deleted_at: message.deleted_at,
-    deleted: message.deleted, pending: message.pending, failed: message.failed,
+    deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed,
+    upload_progress: message.upload_progress,
     attachment: message.attachment,
     media: message.media ? {
       provider: message.media.provider, provider_id: message.media.provider_id,
@@ -1693,11 +1995,11 @@
     else oldReactions?.remove();
     const receipt = row.querySelector('.message-receipt');
     if (receipt && message.mine) {
-      const receiptStatus = message.pending ? 'sending' : message.failed ? 'failed' : message.read_at ? 'read' : 'delivered';
-      const receiptLabel = message.pending ? tr('Отправляется', 'Sending') : message.failed ? tr('Ошибка отправки', 'Send failed') : message.read_at ? tr('Прочитано', 'Read') : tr('Доставлено, не прочитано', 'Delivered, unread');
+      const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
+      const receiptLabel = message.failed ? tr('Ошибка отправки', 'Send failed') : message.queued ? tr('В очереди', 'Queued') : message.pending ? tr('Отправляется', 'Sending') : message.read_at ? tr('Прочитано', 'Read') : message.delivered_at ? tr('Доставлено, не прочитано', 'Delivered, unread') : tr('Отправлено', 'Sent');
       receipt.dataset.status = receiptStatus;
       receipt.textContent = receiptStatus === 'failed' ? '!' : '';
-      if (receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
+      if (receiptStatus === 'sent' || receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
       if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
       receipt.setAttribute('aria-label', receiptLabel); receipt.title = receiptLabel;
     }
@@ -1714,6 +2016,7 @@
     row.dataset.messageSignature = messageSignature(message);
     row.dataset.messageSender = message.sender || (message.mine ? tr('Вы', 'You') : tr('Собеседник', 'Contact'));
     row.dataset.messageBody = visibleBody || '';
+    if (message.client_id && (message.pending || message.failed)) row.dataset.outboxClientId = message.client_id;
     if (message.failed) {
       row.dataset.chatId = message.chat_id;
       row.dataset.retryBody = message.body;
@@ -1742,6 +2045,12 @@
     const media = providerMedia(message);
     if (media) bubble.append(media);
     if (!message.media && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
+    if (message.pending && message.attachment) {
+      const progress = make('div', 'message-upload-progress');
+      const track = make('span'); const fill = make('i'); fill.style.width = `${Math.max(3, Number(message.upload_progress || 0))}%`; track.append(fill);
+      progress.append(track, make('small', '', message.queued ? tr('Ждёт сети', 'Waiting for network') : `${Math.max(0, Number(message.upload_progress || 0))}%`));
+      bubble.append(progress);
+    }
     if (message.transcript) {
       const toggle = make('button', 'transcript-toggle', tr('Показать расшифровку', 'Show transcript'));
       toggle.type = 'button'; toggle.dataset.action = 'transcript'; toggle.setAttribute('aria-expanded', 'false');
@@ -1767,12 +2076,16 @@
         retry.dataset.action = 'retry-message';
         meta.append(retry);
       }
-      const receiptStatus = message.pending ? 'sending' : message.failed ? 'failed' : message.read_at ? 'read' : 'delivered';
-      const receiptLabel = message.pending ? tr('Отправляется', 'Sending') : message.failed ? tr('Ошибка отправки', 'Send failed') : message.read_at ? tr('Прочитано', 'Read') : tr('Доставлено, не прочитано', 'Delivered, unread');
+      if (message.pending && message.attachment) {
+        const cancel = make('button', 'message-cancel-upload', tr('Отменить', 'Cancel'));
+        cancel.type = 'button'; cancel.dataset.action = 'cancel-outbox'; meta.append(cancel);
+      }
+      const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
+      const receiptLabel = message.failed ? tr('Ошибка отправки', 'Send failed') : message.queued ? tr('В очереди', 'Queued') : message.pending ? tr('Отправляется', 'Sending') : message.read_at ? tr('Прочитано', 'Read') : message.delivered_at ? tr('Доставлено, не прочитано', 'Delivered, unread') : tr('Отправлено', 'Sent');
       const receipt = make('span', 'message-receipt');
       receipt.dataset.status = receiptStatus;
       if (receiptStatus === 'failed') receipt.textContent = '!';
-      if (receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
+      if (receiptStatus === 'sent' || receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
       if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
       receipt.setAttribute('aria-label', receiptLabel);
       receipt.title = receiptLabel;
@@ -1785,6 +2098,7 @@
   };
 
   const renderMessages = (payload, preserveScroll = false, force = false) => {
+    payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
     const nearBottom = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
     const oldTop = messageArea.scrollTop;
     const areaRect = messageArea.getBoundingClientRect();
@@ -1925,7 +2239,7 @@
       }
       if (event.kind === 'call') callSignal = true;
       refreshState = true;
-      if (Number(event.chat_id) === Number(activeChatId) && ['message', 'chat', 'read'].includes(event.kind)) {
+      if (Number(event.chat_id) === Number(activeChatId) && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
         refreshConversation = true;
       }
     }
@@ -1970,12 +2284,15 @@
     const existingIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
     if (!body.trim() && !reply?.id) {
       if (existingIndex >= 0) drafts.splice(existingIndex, 1);
-      await requestJson(`/api/chats/${chatId}/draft`, { method: 'DELETE' });
+      await enqueueOutboxOperation({ key: `draft-${serverState.current_user.id}-${chatId}`, chatId, method: 'DELETE', url: `/api/chats/${chatId}/draft`, operation: 'draft' });
       return;
     }
     const snapshot = { chat_id: chatId, body, reply_to_id: reply?.id || null, reply, updated_at: new Date().toISOString() };
     if (existingIndex >= 0) drafts[existingIndex] = snapshot; else drafts.push(snapshot);
-    await requestJson(`/api/chats/${chatId}/draft`, { method: 'PUT', body: JSON.stringify({ body, reply_to_id: reply?.id || null }) });
+    await enqueueOutboxOperation({
+      key: `draft-${serverState.current_user.id}-${chatId}`, chatId, method: 'PUT', url: `/api/chats/${chatId}/draft`,
+      payload: { body, reply_to_id: reply?.id || null }, operation: 'draft', reply,
+    });
   };
 
   const scheduleDraftSave = () => {
@@ -2093,6 +2410,7 @@
       ++favoriteRequestToken; favoriteLoadPromise = null;
       favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
     }
+    await restoreOutbox();
     void loadFavoriteMedia().catch(() => {});
     if (state.chats.length) {
       const revealChat = !window.matchMedia('(max-width: 820px)').matches;
@@ -2107,106 +2425,38 @@
       void syncPushSubscription(false).catch(() => {});
     }
     completeInitialBoot();
+    scheduleOutboxFlush();
   };
 
-  const sendMessage = async (retryMessage = null) => {
-    const body = String(retryMessage?.body ?? messageInput.value).trim();
-    const chatId = Number(retryMessage?.chatId || activeChatId);
+  const sendMessage = async () => {
+    const body = String(messageInput.value).trim();
+    const chatId = Number(activeChatId);
     if (!body || !chatId) return;
     stopTyping(chatId);
-    const replySnapshot = retryMessage?.reply || replyTarget;
-    const clientId = retryMessage?.clientId || crypto.randomUUID();
-    const chatKind = serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct';
-    const pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const pendingMessage = {
-      id: pendingId, body, kind: 'text', mine: true, attachment: null,
-      client_id: clientId,
-      created_at: new Date().toISOString(), read_at: null, pending: true,
-      reply_to_id: replySnapshot?.id || null, reply: replySnapshot || null,
-    };
-    const optimisticForChat = optimisticMessagesByChat.get(chatId) || new Map();
-    optimisticForChat.set(pendingId, pendingMessage);
-    optimisticMessagesByChat.set(chatId, optimisticForChat);
-    messageArea.querySelector('.empty-conversation')?.remove();
-    const pendingRow = messageRow(pendingMessage, chatKind);
-    messageArea.append(pendingRow);
-    animateMessage(pendingRow);
-    scrollConversationToEnd(true);
-    pendingSendsByChat.set(chatId, (pendingSendsByChat.get(chatId) || 0) + 1);
-    if (!retryMessage) {
-      messageInput.value = '';
-      messageInput.style.height = 'auto';
-      clearReply();
-      syncComposerState();
-    }
-    try {
-      const payload = await requestJson(`/api/chats/${chatId}/messages`, {
-        method: 'POST', body: JSON.stringify({ body, reply_to_id: replySnapshot?.id || null, client_id: clientId })
-      });
-      optimisticForChat.delete(pendingId);
-      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
-      if (activeChatId === chatId) {
-        const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
-        const settledRow = messageRow(payload.message, chatKind);
-        const existingSettledRow = messageArea.querySelector(`[data-message-id="${payload.message.id}"]`);
-        if (currentPendingRow) currentPendingRow.replaceWith(settledRow);
-        else if (!existingSettledRow) messageArea.append(settledRow);
-        playMotion(currentPendingRow || !existingSettledRow ? settledRow : existingSettledRow, [
-          { opacity: .7, transform: 'scale(.99)' },
-          { opacity: 1, transform: 'scale(1)' },
-        ], { duration: 130 });
-        if (payload.reply) {
-          const replyRow = messageRow(payload.reply, chatKind);
-          messageArea.append(replyRow);
-          animateMessage(replyRow, true);
-        }
-        lastMessageId = Math.max(lastMessageId, Number(payload.reply?.id || payload.message.id) || 0);
-        scrollConversationToEnd(true);
-      }
-      void loadState(true).catch(() => {});
-      const drafts = serverState?.drafts || [];
-      const draftIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
-      if (draftIndex >= 0) drafts.splice(draftIndex, 1);
-      void requestJson(`/api/chats/${chatId}/draft`, { method: 'DELETE' }).catch(() => {});
-    } catch (error) {
-      optimisticForChat.delete(pendingId);
-      if (!optimisticForChat.size) optimisticMessagesByChat.delete(chatId);
-      const failedMessage = { ...pendingMessage, chat_id: chatId, pending: false, failed: true };
-      const failedMessages = failedSendsByChat.get(chatId) || [];
-      failedMessages.push(failedMessage);
-      failedSendsByChat.set(chatId, failedMessages);
-      if (activeChatId === chatId) {
-        const failedRow = messageRow(failedMessage, chatKind);
-        const currentPendingRow = messageArea.querySelector(`[data-message-id="${pendingId}"]`);
-        if (currentPendingRow) currentPendingRow.replaceWith(failedRow);
-        else messageArea.append(failedRow);
-        playMotion(failedRow, [
-          { transform: 'translateX(3px)' },
-          { transform: 'translateX(-2px)' },
-          { transform: 'translateX(0)' },
-        ], { duration: 180 });
-      }
-      showToast(`${error.message}. ${tr('Сообщение сохранено — нажмите «Повторить».', 'The message was saved — press “Retry”.')}`);
-    } finally {
-      const remaining = Math.max(0, (pendingSendsByChat.get(chatId) || 1) - 1);
-      if (remaining) pendingSendsByChat.set(chatId, remaining);
-      else pendingSendsByChat.delete(chatId);
-      if (activeChatId === chatId) messageInput.focus();
-    }
+    const replySnapshot = replyTarget ? { ...replyTarget } : null;
+    await enqueueOutboxItem({
+      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
+      reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
+    });
+    messageInput.value = ''; messageInput.style.height = 'auto'; clearReply(); syncComposerState();
+    const drafts = serverState?.drafts || [];
+    const draftIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
+    if (draftIndex >= 0) drafts.splice(draftIndex, 1);
+    void enqueueOutboxOperation({ key: `draft-${serverState.current_user.id}-${chatId}`, chatId, method: 'DELETE', url: `/api/chats/${chatId}/draft`, operation: 'draft' });
+    messageInput.focus();
   };
 
   const uploadAttachment = async (file, kind = 'file', transcript = '') => {
     if (!file || !activeChatId) return;
-    const form = new FormData();
-    form.append('file', file, file.name || `voice-${Date.now()}.webm`);
-    form.append('kind', kind);
-    if (transcript) form.append('transcript', transcript);
-    showToast(kind === 'voice' ? tr('Отправляем голосовое…', 'Sending voice message…') : tr('Загружаем файл…', 'Uploading file…'));
-    try {
-      await requestJson(`/api/chats/${activeChatId}/attachments`, { method: 'POST', body: form });
-      await Promise.all([openChat(activeChatId), loadState(false)]);
-      showToast(kind === 'voice' ? tr('Голосовое отправлено', 'Voice message sent') : tr('Файл отправлен', 'File sent'));
-    } catch (error) { showToast(error.message); }
+    if (file.size > 16 * 1024 * 1024) { showToast(tr('Файл больше 16 МБ', 'The file is larger than 16 MB')); return; }
+    const chatId = Number(activeChatId);
+    const fileName = file.name || `voice-${Date.now()}.webm`;
+    await enqueueOutboxItem({
+      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'attachment',
+      body: kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : fileName,
+      file, fileName, fileType: file.type || 'application/octet-stream', fileSize: file.size,
+      kind, transcript, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
+    });
   };
 
   const startRecording = async () => {
@@ -2374,18 +2624,29 @@
   };
 
   const toggleReaction = async (messageId, emoji) => {
-    try {
-      const data = await requestJson(`/api/messages/${messageId}/reactions`, { method: 'PUT', body: JSON.stringify({ emoji }) });
-      messagesById.set(String(messageId), data.message);
-      const chatKind = serverState?.chats.find((chat) => chat.id === activeChatId)?.kind || 'direct';
-      const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
-      syncMessageRowState(row, data.message, chatKind);
-      playMotion(row?.querySelector('.message-reactions') || row?.querySelector('.message-bubble'), [
-        { transform: 'scale(.985)' },
-        { transform: 'scale(1.012)' },
-        { transform: 'scale(1)' },
-      ], { duration: 170 });
-    } catch (error) { showToast(error.message); }
+    const current = messagesById.get(String(messageId));
+    if (!current) return;
+    const reactions = (current.reactions || []).map((reaction) => ({ ...reaction }));
+    const index = reactions.findIndex((reaction) => reaction.emoji === emoji);
+    const active = index < 0 || !reactions[index].mine;
+    if (index < 0 && active) reactions.push({ emoji, count: 1, mine: true });
+    else if (active) { reactions[index].count += 1; reactions[index].mine = true; }
+    else {
+      reactions[index].count -= 1; reactions[index].mine = false;
+      if (reactions[index].count <= 0) reactions.splice(index, 1);
+    }
+    const optimistic = { ...current, reactions };
+    messagesById.set(String(messageId), optimistic);
+    const chatKind = serverState?.chats.find((chat) => chat.id === activeChatId)?.kind || 'direct';
+    const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
+    syncMessageRowState(row, optimistic, chatKind);
+    playMotion(row?.querySelector('.message-reactions') || row?.querySelector('.message-bubble'), [
+      { transform: 'scale(.985)' }, { transform: 'scale(1.012)' }, { transform: 'scale(1)' },
+    ], { duration: 170 });
+    await enqueueOutboxOperation({
+      key: `reaction-${messageId}-${emoji}`, chatId: activeChatId, method: 'PUT',
+      url: `/api/messages/${messageId}/reactions`, payload: { emoji, active }, operation: 'reaction',
+    });
   };
 
   const openEditMessage = () => {
@@ -2398,9 +2659,12 @@
 
   const deleteSelectedMessage = async () => {
     if (!menuMessage?.mine || !window.confirm(tr('Удалить это сообщение у всех участников?', 'Delete this message for everyone?'))) return;
-    const id = Number(menuMessage.id); closeFloatingMenus();
-    try { await requestJson(`/api/messages/${id}`, { method: 'DELETE' }); await openChat(activeChatId, true); showToast(tr('Сообщение удалено', 'Message deleted')); }
-    catch (error) { showToast(error.message); }
+    const id = Number(menuMessage.id); const chatId = Number(activeChatId); closeFloatingMenus();
+    const optimistic = { ...menuMessage, body: '', deleted: true, deleted_at: new Date().toISOString(), reactions: [] };
+    messagesById.set(String(id), optimistic);
+    const row = messageArea.querySelector(`[data-message-id="${id}"]`);
+    row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct'));
+    await enqueueOutboxOperation({ key: `delete-${id}`, chatId, method: 'DELETE', url: `/api/messages/${id}`, operation: 'delete' });
   };
 
   const openSummary = async () => {
@@ -2691,7 +2955,7 @@
       else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
-        optimisticMessagesByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
+        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
       });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
@@ -2740,6 +3004,7 @@
     if (action === 'send') void sendMessage();
     if (action === 'retry-message') {
       const row = target.closest('.message-row');
+      if (row?.dataset.outboxClientId) { void retryOutboxItem(row.dataset.outboxClientId); return; }
       const chatId = Number(row?.dataset.chatId);
       const body = row?.dataset.retryBody || '';
       if (chatId && body) {
@@ -2747,8 +3012,12 @@
         row.remove();
         const replyId = Number(row.dataset.retryReplyId) || null;
         const reply = replyId ? { id: replyId, sender: row.dataset.retryReplySender || '', body: row.dataset.retryReplyBody || '' } : null;
-        void sendMessage({ chatId, body, reply, clientId: row.dataset.retryClientId || crypto.randomUUID() });
+        messageInput.value = body; replyTarget = reply; activeChatId = chatId; void sendMessage();
       }
+    }
+    if (action === 'cancel-outbox') {
+      const clientId = target.closest('.message-row')?.dataset.outboxClientId;
+      if (clientId) void cancelOutboxItem(clientId);
     }
     if (action === 'message-menu') openMessageMenu(target);
     if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
@@ -2920,10 +3189,21 @@
     event.preventDefault();
     const input = app.querySelector('[data-edit-message-input]');
     const errorBox = app.querySelector('[data-edit-message-error]');
-    try {
-      await requestJson(`/api/messages/${editingMessageId}`, { method: 'PATCH', body: JSON.stringify({ body: input.value }) });
-      editMessageDialog.close(); await openChat(activeChatId, true); showToast(tr('Сообщение изменено', 'Message edited'));
-    } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
+    const body = input.value.trim();
+    if (!body || body.length > 4000) { errorBox.textContent = tr('Текст должен содержать от 1 до 4000 символов', 'Text must contain 1 to 4000 characters'); errorBox.hidden = false; return; }
+    const current = messagesById.get(String(editingMessageId));
+    const chatId = Number(activeChatId);
+    if (current) {
+      const optimistic = { ...current, body, edited_at: new Date().toISOString() };
+      messagesById.set(String(editingMessageId), optimistic);
+      const row = messageArea.querySelector(`[data-message-id="${editingMessageId}"]`);
+      row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct'));
+    }
+    editMessageDialog.close();
+    await enqueueOutboxOperation({
+      key: `edit-${editingMessageId}`, chatId, method: 'PATCH', url: `/api/messages/${editingMessageId}`,
+      payload: { body }, operation: 'edit',
+    });
   });
 
   memberAddForm.addEventListener('submit', async (event) => {
@@ -3082,6 +3362,12 @@
       if (!realtimeRunning) startRealtime();
     }
     schedulePoll();
+  });
+  window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); });
+  window.addEventListener('offline', () => app.classList.add('is-offline'));
+  outboxChannel?.addEventListener('message', (event) => {
+    if (event.data?.source === outboxTabId || Number(event.data?.userId) !== Number(serverState?.current_user?.id || 0)) return;
+    void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', () => {
     stopTyping();

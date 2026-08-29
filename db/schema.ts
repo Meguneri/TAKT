@@ -35,6 +35,7 @@ export const schemaStatements = [
     content_type TEXT NOT NULL,
     size INTEGER NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
+    client_id TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS messages (
@@ -46,6 +47,7 @@ export const schemaStatements = [
     reply_to_id INTEGER REFERENCES messages(id),
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
+    delivered_at TEXT,
     read_at TEXT,
     edited_at TEXT,
     deleted_at TEXT,
@@ -188,4 +190,5 @@ export const schemaStatements = [
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'`,
   `CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL`,
 ] as const;

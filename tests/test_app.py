@@ -131,6 +131,7 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
         json={"body": "Сообщение между двумя аккаунтами"},
     )
     assert sent.status_code == 201
+    assert sent.get_json()["message"]["delivered_at"] is None
     assert sent.get_json()["message"]["read_at"] is None
 
     anton = app.test_client()
@@ -172,6 +173,9 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     message_event = next(event for event in incoming["events"] if event["kind"] == "message")
     assert message_event["chat_id"] == chat_id
     assert message_event["payload"]["message_id"] == message_id
+    delivered = next(message for message in alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if message["id"] == message_id)
+    assert delivered["delivered_at"] is not None
+    assert delivered["read_at"] is None
 
     typing = anton.post(
         f"/api/chats/{chat_id}/typing", headers=auth_headers(anton_token), json={"typing": True},
@@ -179,6 +183,7 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     assert typing.status_code == 200
     alexey_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()
     assert any(event["kind"] == "typing" and event["payload"]["typing"] for event in alexey_events["events"])
+    assert any(event["kind"] == "read" and event["payload"].get("delivered_at") and event["payload"]["message_id"] == message_id for event in alexey_events["events"])
     alexey_cursor = alexey_events["cursor"]
 
     anton.get(f"/api/chats/{chat_id}/messages")
@@ -428,7 +433,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     uploaded = client.post(
         "/api/chats/1/attachments",
         headers=auth_headers(token),
-        data={"kind": "file", "file": (io.BytesIO(b"hello takt"), "brief.txt")},
+        data={"kind": "file", "client_id": "stable-attachment-1", "file": (io.BytesIO(b"hello takt"), "brief.txt")},
         content_type="multipart/form-data",
     )
     assert uploaded.status_code == 201
@@ -436,6 +441,15 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert attachment["name"] == "brief.txt"
     assert client.get(attachment["url"]).data == b"hello takt"
     assert app.test_client().get(attachment["url"]).status_code == 401
+    duplicate = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={"kind": "file", "client_id": "stable-attachment-1", "file": (io.BytesIO(b"hello takt"), "brief.txt")},
+        content_type="multipart/form-data",
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.get_json()["duplicate"] is True
+    assert duplicate.get_json()["message"]["id"] == uploaded.get_json()["message"]["id"]
 
     image = client.post(
         "/api/chats/1/attachments",
@@ -632,7 +646,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "item.chat_id === selectedChatId" in script
     assert "last_message_id" in script
     assert "next-session:" in script
-    assert "receiptStatus = message.pending ? 'sending'" in script
+    assert "message.queued ? 'queued'" in script
     assert "iconMarkup('mail-open')" in script
     assert ".message-menu-trigger { position: absolute" in css
     assert "isCompactMessage" in script
@@ -645,8 +659,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
     assert "retry-message" in script
-    assert "payload.reply" in script
-    assert "reply_to_id: replySnapshot" in script
+    assert "reply_to_id: item.reply?.id" in script
+    assert "reply: replySnapshot" in script
     assert "reply-message" in script
     assert "jump-reply" in script
     assert "message-quote-icon" in script
@@ -662,7 +676,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "closeMediaViewer" in script
     assert "favoriteMedia" in script
     assert "takt.emoji.recent" in script
-    assert "pending-media-" in script
+    assert "type: 'media'" in script
     assert "preview_url: item.previewUrl" in script
     assert "message.pending ? 'eager' : 'lazy'" in script
     assert "optimisticMessagesByChat" in script
@@ -673,6 +687,22 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "attachment-video" in script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
+    assert "indexedDB.open('takt-outbox', 1)" in script
+    assert "new BroadcastChannel('takt-outbox-v1')" in script
+    assert "navigator.locks.request('takt-outbox-flush'" in script
+    assert "window.addEventListener('online'" in script
+    assert "window.addEventListener('offline'" in script
+    assert "request.upload.addEventListener('progress'" in script
+    assert "cancel-outbox" in script
+    assert "enqueueOutboxOperation" in script
+    assert "operation: 'draft'" in script
+    assert "operation: 'reaction'" in script
+    assert "operation: 'edit'" in script
+    assert "operation: 'delete'" in script
+    assert "applyOutboxOperations" in script
+    assert '.message-receipt[data-status="queued"]' in css
+    assert '.message-receipt[data-status="sent"]' in css
+    assert ".message-upload-progress" in css
     assert "Powered by" in page.get_data(as_text=True)
     assert ".giphy-grid" in css
     assert ".message-media" in css
@@ -770,6 +800,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS chat_notification_settings" in notification_migration
     assert "idx_chat_notification_settings_chat" in notification_migration
     assert "PRAGMA optimize" in notification_migration
+    outbox_migration = (ROOT / "drizzle" / "0009_offline_outbox.sql").read_text(encoding="utf-8")
+    assert "ALTER TABLE attachments ADD COLUMN client_id TEXT" in outbox_migration
+    assert "ALTER TABLE messages ADD COLUMN delivered_at TEXT" in outbox_migration
+    assert "idx_attachments_uploader_client" in outbox_migration
+    assert "PRAGMA optimize" in outbox_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
@@ -788,8 +823,12 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     assert edited.status_code == 200
     assert edited.get_json()["message"]["edited_at"]
 
-    reacted = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍"})
+    reacted = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": True})
     assert reacted.get_json()["message"]["reactions"] == [{"emoji": "👍", "count": 1, "mine": True}]
+    repeated_reaction = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": True})
+    assert repeated_reaction.get_json()["message"]["reactions"] == [{"emoji": "👍", "count": 1, "mine": True}]
+    removed_reaction = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": False})
+    assert removed_reaction.get_json()["message"]["reactions"] == []
 
     draft = client.put("/api/chats/1/draft", headers=headers, json={"body": "Синхронизируемый черновик", "reply_to_id": 1})
     assert draft.status_code == 200

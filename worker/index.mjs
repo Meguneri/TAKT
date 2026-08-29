@@ -325,6 +325,7 @@ const messageJson = (row, userId) => {
   kind: row.kind,
   reply_to_id: row.reply_to_id,
   created_at: row.created_at,
+  delivered_at: row.delivered_at,
   read_at: row.read_at,
   edited_at: row.edited_at,
   deleted_at: row.deleted_at,
@@ -400,6 +401,17 @@ async function realtimeEvents(db, url, user) {
     try { payload = JSON.parse(row.payload || '{}'); } catch { payload = {}; }
     return { id: row.id, chat_id: row.chat_id, kind: row.kind, payload, created_at: row.created_at };
   });
+  const deliveredAt = new Date().toISOString();
+  for (const event of events) {
+    if (event.kind !== 'message' || !Number.isInteger(event.payload?.message_id)) continue;
+    const updated = await db.prepare('UPDATE messages SET delivered_at = ? WHERE id = ? AND sender_id != ? AND delivered_at IS NULL')
+      .bind(deliveredAt, event.payload.message_id, user.id).run();
+    if (updated.meta.changes) {
+      const sender = await db.prepare('SELECT sender_id, chat_id FROM messages WHERE id = ?').bind(event.payload.message_id).first();
+      await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'read', ?, ?)")
+        .bind(sender.sender_id, sender.chat_id, eventPayload({ message_id: event.payload.message_id, delivered_at: deliveredAt }), deliveredAt).run();
+    }
+  }
   return json({ events, cursor: events.at(-1)?.id || after, connected: true });
 }
 
@@ -512,7 +524,7 @@ async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
   `).bind(chatId, TEST_COMPANION_PLATFORM_ID).first();
   if (!companion || companion.id === senderId) return null;
   const readAt = new Date().toISOString();
-  await db.prepare('UPDATE messages SET read_at = ? WHERE id = ?').bind(readAt, messageId).run();
+  await db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = ? WHERE id = ?').bind(readAt, readAt, messageId).run();
   const replyBody = String(body).includes('?')
     ? 'Прочитала вопрос. Сообщение дошло — отвечаю сразу, чтобы проверить диалог.'
     : 'Прочитала. Сообщение дошло — отвечаю сразу, чтобы проверить диалог.';
@@ -641,8 +653,8 @@ async function messages(db, chatId, user) {
     .bind(user.id, chatId).first();
   const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?').bind(chatId).first();
   await db.batch([
-    db.prepare('UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
-      .bind(readAt, chatId, user.id),
+    db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
+      .bind(readAt, readAt, chatId, user.id),
     db.prepare(`
       INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
       SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
@@ -680,22 +692,25 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
   }
   const createdAt = new Date().toISOString();
-  const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)")
+  const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)")
     .bind(chatId, user.id, body, replyToId, clientId, createdAt).run();
-  const companionReplyId = await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, body);
-  if (companionReplyId === null) {
-    await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
+  const storedMessage = result.meta.changes
+    ? { id: result.meta.last_row_id }
+    : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  const companionReplyId = result.meta.changes ? await respondAsTestCompanion(db, chatId, user.id, storedMessage.id, body) : null;
+  if (result.meta.changes && companionReplyId === null) {
+    await notifyMembers(db, chatId, storedMessage.id, user.id, createdAt);
   }
-  const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
+  const row = await db.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
   const replyRow = companionReplyId === null
     ? null
     : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
   if (runtime?.context && runtime?.env) {
-    const pushes = [sendPushForMessage(runtime.env, chatId, result.meta.last_row_id, user.id)];
+    const pushes = result.meta.changes ? [sendPushForMessage(runtime.env, chatId, storedMessage.id, user.id)] : [];
     if (replyRow) pushes.push(sendPushForMessage(runtime.env, chatId, companionReplyId, replyRow.sender_id));
     runtime.context.waitUntil(Promise.allSettled(pushes));
   }
-  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
+  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
 }
 
 async function sendProviderMedia(request, db, chatId, user, runtime = null) {
@@ -713,18 +728,21 @@ async function sendProviderMedia(request, db, chatId, user, runtime = null) {
     if (existing) return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
   }
   const createdAt = new Date().toISOString();
-  const result = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
+  const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
     .bind(chatId, user.id, body, clientId, createdAt).run();
-  const companionReplyId = await respondAsTestCompanion(db, chatId, user.id, result.meta.last_row_id, 'GIF');
-  if (companionReplyId === null) await notifyMembers(db, chatId, result.meta.last_row_id, user.id, createdAt);
-  const row = await db.prepare(messageSql('m.id = ?')).bind(result.meta.last_row_id).first();
+  const storedMessage = result.meta.changes
+    ? { id: result.meta.last_row_id }
+    : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  const companionReplyId = result.meta.changes ? await respondAsTestCompanion(db, chatId, user.id, storedMessage.id, 'GIF') : null;
+  if (result.meta.changes && companionReplyId === null) await notifyMembers(db, chatId, storedMessage.id, user.id, createdAt);
+  const row = await db.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
   const replyRow = companionReplyId === null ? null : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
   if (runtime?.context && runtime?.env) {
-    const pushes = [sendPushForMessage(runtime.env, chatId, result.meta.last_row_id, user.id)];
+    const pushes = result.meta.changes ? [sendPushForMessage(runtime.env, chatId, storedMessage.id, user.id)] : [];
     if (replyRow) pushes.push(sendPushForMessage(runtime.env, chatId, companionReplyId, replyRow.sender_id));
     runtime.context.waitUntil(Promise.allSettled(pushes));
   }
-  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null }, 201);
+  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
 }
 
 async function mediaFavorites(db, url, user) {
@@ -1029,27 +1047,42 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   if (!await isMember(env.DB, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const form = await request.formData();
+  const clientId = String(form.get('client_id') || '').trim().slice(0, 80) || null;
+  if (clientId) {
+    const existing = await env.DB.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
+    if (existing) return json({ message: messageJson(existing, user.id), duplicate: true });
+  }
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
   if (file.size > 16 * 1024 * 1024) return json({ error: 'Файл больше 16 МБ' }, 413);
   const allowed = /^(image\/(jpeg|png|webp|gif)|audio\/(mpeg|mp4|ogg|wav|webm)|video\/(mp4|webm)|application\/(pdf|zip)|text\/plain)$/i;
   if (!allowed.test(file.type)) return json({ error: 'Этот формат файла не поддерживается' }, 415);
   const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
-  const key = `${crypto.randomUUID().replaceAll('-', '')}${extension}`;
+  const keySeed = clientId
+    ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${user.id}:${clientId}`)))]
+      .map((byte) => byte.toString(16).padStart(2, '0')).join('')
+    : crypto.randomUUID().replaceAll('-', '');
+  const key = `${keySeed}${extension}`;
   await env.FILES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
   const kind = form.get('kind') === 'voice' || file.type.startsWith('audio/') ? 'voice' : 'file';
   const transcript = kind === 'voice' ? String(form.get('transcript') || '').trim().slice(0, 8000) : '';
   const now = new Date().toISOString();
-  const attachment = await env.DB.prepare('INSERT INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, key, file.name.slice(0, 240), file.type, file.size, kind, now).run();
-  const message = await env.DB.prepare('INSERT INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, kind === 'voice' ? 'Голосовое сообщение' : file.name.slice(0, 240), kind === 'voice' ? 'voice' : 'text', attachment.meta.last_row_id, transcript, now).run();
-  if (await respondAsTestCompanion(env.DB, chatId, user.id, message.meta.last_row_id, 'вложение') === null) {
-    await notifyMembers(env.DB, chatId, message.meta.last_row_id, user.id, now);
+  const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(chatId, user.id, key, file.name.slice(0, 240), file.type, file.size, kind, clientId, now).run();
+  const storedAttachment = attachment.meta.changes
+    ? { id: attachment.meta.last_row_id }
+    : await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(chatId, user.id, kind === 'voice' ? 'Голосовое сообщение' : file.name.slice(0, 240), kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, clientId, now).run();
+  const storedMessage = message.meta.changes
+    ? { id: message.meta.last_row_id }
+    : await env.DB.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  if (message.meta.changes && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
+    await notifyMembers(env.DB, chatId, storedMessage.id, user.id, now);
   }
-  const row = await env.DB.prepare(messageSql('m.id = ?')).bind(message.meta.last_row_id).first();
-  if (context) context.waitUntil(sendPushForMessage(env, chatId, message.meta.last_row_id, user.id));
-  return json({ message: messageJson(row, user.id) }, 201);
+  const row = await env.DB.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
+  if (context && message.meta.changes) context.waitUntil(sendPushForMessage(env, chatId, storedMessage.id, user.id));
+  return json({ message: messageJson(row, user.id), duplicate: !message.meta.changes }, message.meta.changes ? 201 : 200);
 }
 
 async function getAttachment(env, attachmentId, user) {
@@ -1133,8 +1166,9 @@ async function toggleReaction(request, db, messageId, user) {
   const emoji = String(payload.emoji || '');
   if (!ALLOWED_REACTIONS.has(emoji)) return json({ error: 'Эта реакция недоступна' }, 400);
   const existing = await db.prepare('SELECT 1 AS ok FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).first();
-  if (existing) await db.prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).run();
-  else await db.prepare('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
+  const desired = typeof payload.active === 'boolean' ? payload.active : !existing;
+  if (!desired && existing) await db.prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).run();
+  if (desired && !existing) await db.prepare('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
   await emitChatEvent(db, message.chat_id, 'chat', { action: 'reaction', message_id: messageId }, user.id);
   const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
   return json({ message: messageJson(row, user.id) });
