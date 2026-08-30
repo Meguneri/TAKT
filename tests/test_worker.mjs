@@ -263,6 +263,7 @@ test('published Worker rejects an abusive mutation burst with retry headers', as
 });
 
 test('built Sites worker serves its static assets without an asset binding', async () => {
+  const pageResponse = await worker.fetch(new Request('https://takt.test/'), {});
   const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
@@ -272,6 +273,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829e'), {});
   const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky.jpg?v=20260830m'), {});
   const gaiaCatalogResponse = await worker.fetch(new Request('https://takt.test/assets/data/gaia-nearby-stars.csv?v=20260830m'), {});
+  const page = await pageResponse.text();
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -457,6 +459,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /BroadcastChannel\('takt-outbox-v1'\)/);
   assert.match(script, /navigator\.locks\.request\('takt-outbox-flush'/);
   assert.match(script, /request\.upload\.addEventListener\('progress'/);
+  assert.match(script, /compressImageForUpload/);
+  assert.match(script, /chatPanel\.addEventListener\('drop'/);
+  assert.match(page, /data-attachment-drop-zone/);
+  assert.doesNotMatch(script, /upload_progress: message\.upload_progress/);
   assert.match(script, /cancel-outbox/);
   assert.match(script, /enqueueOutboxOperation/);
   assert.match(script, /applyOutboxOperations/);
@@ -464,6 +470,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(workerSource, /approveE2eeDevice/);
   assert.match(workerSource, /claimE2eeKeyPackages/);
   assert.match(workerSource, /UPDATE mls_key_packages SET claimed_at/);
+  assert.match(workerSource, /accept-ranges/);
+  assert.match(workerSource, /content-range/);
   assert.match(workerSource, /RETURNING reference, key_package, expires_at/);
   assert.equal(serviceWorkerResponse.status, 200);
   assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');

@@ -1449,7 +1449,7 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   return json({ message: messageJson(row, user.id), duplicate: !message.meta.changes }, message.meta.changes ? 201 : 200);
 }
 
-async function getAttachment(env, attachmentId, user) {
+async function getAttachment(request, env, attachmentId, user) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   const row = await env.DB.prepare(`
     SELECT DISTINCT a.* FROM attachments a
@@ -1458,14 +1458,26 @@ async function getAttachment(env, attachmentId, user) {
     WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
   if (!row) return json({ error: 'Файл не найден' }, 404);
-  const object = await env.FILES.get(row.storage_key);
+  const rangeRequested = Boolean(request.headers.get('range'));
+  let object;
+  try { object = await env.FILES.get(row.storage_key, rangeRequested ? { range: request.headers } : undefined); }
+  catch { return new Response(null, { status: 416, headers: { 'content-range': `bytes */${row.size}` } }); }
   if (!object) return json({ error: 'Файл недоступен' }, 404);
+  const inline = row.kind === 'voice' || /^(image|audio|video)\//.test(String(row.content_type));
   const headers = new Headers({
     'content-type': row.content_type,
-    'content-length': String(row.size),
     'cache-control': 'private, max-age=3600',
-    'content-disposition': `${row.kind === 'voice' || String(row.content_type).startsWith('image/') ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
+    'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
+    'accept-ranges': 'bytes',
   });
+  if (rangeRequested && object.range) {
+    const length = Number(object.range.length || 0);
+    const offset = Number.isFinite(object.range.offset) ? Number(object.range.offset) : Math.max(0, Number(row.size) - length);
+    headers.set('content-length', String(length));
+    headers.set('content-range', `bytes ${offset}-${offset + Math.max(0, length - 1)}/${row.size}`);
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set('content-length', String(row.size));
   return new Response(object.body, { headers });
 }
 
@@ -2119,7 +2131,7 @@ export default {
       const uploadMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/attachments$/);
       if (uploadMatch && request.method === 'POST') return uploadAttachment(request, env, Number(uploadMatch[1]), user, context);
       const attachmentMatch = url.pathname.match(/^\/api\/attachments\/(\d+)$/);
-      if (attachmentMatch && request.method === 'GET') return getAttachment(env, Number(attachmentMatch[1]), user);
+      if (attachmentMatch && request.method === 'GET') return getAttachment(request, env, Number(attachmentMatch[1]), user);
       const inboxMatch = url.pathname.match(/^\/api\/inbox\/(\d+)$/);
       if (inboxMatch && request.method === 'PATCH') return updateInbox(request, env.DB, Number(inboxMatch[1]), user);
       return json({ error: 'Маршрут не найден' }, 404);

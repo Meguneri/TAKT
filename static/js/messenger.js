@@ -61,6 +61,8 @@
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
     ['Фото или видео', 'Photo or video'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
     ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
+    ['Сжимать изображения', 'Compress images'], ['Быстрее отправка, оригинал не изменится', 'Faster uploads; the original stays unchanged'],
+    ['Отпустите файлы, чтобы отправить', 'Drop files to send'], ['Фото, видео и документы до 16 МБ', 'Photos, videos, and documents up to 16 MB'],
     ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
@@ -169,6 +171,8 @@
   const globalSearch = app.querySelector('[data-global-search]');
   const searchResults = app.querySelector('[data-search-results]');
   const attachmentPopover = app.querySelector('[data-attachment-popover]');
+  const attachmentDropZone = app.querySelector('[data-attachment-drop-zone]');
+  const compressUploadsInput = app.querySelector('[data-compress-uploads]');
   const mediaPicker = app.querySelector('[data-media-picker]');
   const mediaSearch = app.querySelector('[data-media-search]');
   const mediaResults = app.querySelector('[data-media-results]');
@@ -362,6 +366,12 @@
     try { return localStorage.getItem('takt.sounds') !== 'off'; }
     catch { return true; }
   })();
+  let compressUploads = (() => {
+    try { return localStorage.getItem('takt.compressUploads') !== 'off'; }
+    catch { return true; }
+  })();
+  let fileDragDepth = 0;
+  if (compressUploadsInput) compressUploadsInput.checked = compressUploads;
   let versionTimer = 0;
   let latestTabSender = '';
   let rtcPeer = null;
@@ -1049,10 +1059,10 @@
     if (!audioContext) return;
     const now = audioContext.currentTime;
     const notes = kind === 'call'
-      ? [[392, 0, .16, .055], [523.25, .19, .22, .062]]
+      ? [[392, 0, .16, .12], [523.25, .19, .22, .14]]
       : kind === 'sent'
         ? [[659.25, 0, .075, .024]]
-        : [[523.25, 0, .1, .043], [659.25, .1, .14, .048]];
+        : [[523.25, 0, .1, .105], [659.25, .1, .14, .12]];
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
@@ -1275,8 +1285,12 @@
     const current = messageArea.querySelector(`[data-message-id="${message.id}"]`);
     const previousRow = [...messageArea.querySelectorAll('.message-row[data-message-id]')].at(-1) || null;
     const showIdentity = current ? current.dataset.messageGroupStart !== 'false' : isMessageGroupStartAfterRow(message, previousRow);
+    if (current && current.dataset.messageSignature === messageSignature(message)) {
+      syncMessageRowState(current, message, chatKind);
+      return;
+    }
     const nextRow = messageRow(message, chatKind, showIdentity);
-    if (current) current.replaceWith(nextRow); else {
+    if (current) { releaseObservedMedia(current); current.replaceWith(nextRow); } else {
       messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
       if (animate) { animateMessage(nextRow); scrollConversationToEnd(true); }
     }
@@ -2355,7 +2369,9 @@
       const video = document.createElement('video');
       video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
-      open.append(video, play); figure.append(open);
+      const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
+      caption.title = message.attachment.name || tr('Видео', 'Video');
+      open.append(video, play); figure.append(open, caption);
       return figure;
     }
     const link = make('a', 'file-card');
@@ -2610,7 +2626,6 @@
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
     edited_at: message.edited_at, deleted_at: message.deleted_at,
     deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed,
-    upload_progress: message.upload_progress,
     attachment: message.attachment,
     media: message.media ? {
       provider: message.media.provider, provider_id: message.media.provider_id,
@@ -2671,6 +2686,14 @@
     if (nextReactions && oldReactions) oldReactions.replaceWith(nextReactions);
     else if (nextReactions) bubble?.insertBefore(nextReactions, bubble.querySelector('.message-meta'));
     else oldReactions?.remove();
+    const progress = bubble?.querySelector('.message-upload-progress');
+    if (progress) {
+      const value = Math.max(0, Math.min(99, Number(message.upload_progress || 0)));
+      const fill = progress.querySelector('i');
+      const label = progress.querySelector('small');
+      if (fill) fill.style.width = `${Math.max(3, value)}%`;
+      if (label) label.textContent = message.queued ? tr('Ждёт сети', 'Waiting for network') : `${value}%`;
+    }
     const receipt = row.querySelector('.message-receipt');
     if (receipt && message.mine) {
       const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
@@ -2774,7 +2797,8 @@
     if (attachment) bubble.append(attachment);
     const media = providerMedia(message);
     if (media) bubble.append(media);
-    if (!message.media && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
+    const repeatsAttachmentName = Boolean(message.attachment && visibleBody && visibleBody === message.attachment.name);
+    if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.pending && message.attachment) {
       const progress = make('div', 'message-upload-progress');
       const track = make('span'); const fill = make('i'); fill.style.width = `${Math.max(3, Number(message.upload_progress || 0))}%`; track.append(fill);
@@ -2895,7 +2919,7 @@
         }
         const showIdentity = isMessageGroupStart(message, combinedMessages[index - 1]);
         let row = existing;
-        if (settledOptimistic && existing.dataset.messageGroupStart === String(showIdentity)) {
+        if (settledOptimistic && !message.attachment && !message.media && existing.dataset.messageGroupStart === String(showIdentity)) {
           syncMessageRowState(existing, message, payload.chat.kind);
         } else if (!existing || existing.dataset.messageSignature !== messageSignature(message) || existing.dataset.messageGroupStart !== String(showIdentity)) {
           row = messageRow(message, payload.chat.kind, showIdentity);
@@ -3596,17 +3620,72 @@
     messageInput.focus();
   };
 
+  const compressImageForUpload = async (file) => {
+    const type = String(file?.type || '').toLowerCase();
+    if (!compressUploads || !type.startsWith('image/') || ['image/gif', 'image/svg+xml'].includes(type) || file.size < 360 * 1024) return file;
+    let bitmap;
+    try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch {
+      try { bitmap = await createImageBitmap(file); }
+      catch { return file; }
+    }
+    try {
+      const longest = Math.max(bitmap.width, bitmap.height);
+      const scale = Math.min(1, 2048 / Math.max(1, longest));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d', { alpha: true });
+      if (!context) return file;
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', .82));
+      if (!blob || blob.size >= file.size * .92) return file;
+      const baseName = String(file.name || `image-${Date.now()}`).replace(/\.[^.]+$/, '').slice(0, 190) || `image-${Date.now()}`;
+      return new File([blob], `${baseName}.webp`, { type: 'image/webp', lastModified: file.lastModified || Date.now() });
+    } finally { bitmap.close?.(); }
+  };
+
   const uploadAttachment = async (file, kind = 'file', transcript = '') => {
     if (!file || !activeChatId) return;
-    if (file.size > 16 * 1024 * 1024) { showToast(tr('Файл больше 16 МБ', 'The file is larger than 16 MB')); return; }
+    let uploadFile = file;
+    if (kind !== 'voice') {
+      try { uploadFile = await compressImageForUpload(file); }
+      catch { uploadFile = file; }
+    }
+    if (uploadFile.size > 16 * 1024 * 1024) { showToast(tr('Файл больше 16 МБ', 'The file is larger than 16 MB')); return; }
+    if (uploadFile !== file) {
+      showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`);
+    }
     const chatId = Number(activeChatId);
-    const fileName = file.name || `voice-${Date.now()}.webm`;
+    const fileName = uploadFile.name || `voice-${Date.now()}.webm`;
     await enqueueOutboxItem({
       clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'attachment',
       body: kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : fileName,
-      file, fileName, fileType: file.type || 'application/octet-stream', fileSize: file.size,
+      file: uploadFile, fileName, fileType: uploadFile.type || 'application/octet-stream', fileSize: uploadFile.size,
       kind, transcript, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     });
+  };
+
+  const dragHasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
+  const showAttachmentDropZone = () => {
+    if (!activeChatId || messageInput.disabled || !attachmentDropZone) return;
+    attachmentDropZone.hidden = false;
+    attachmentDropZone.setAttribute('aria-hidden', 'false');
+    chatPanel.classList.add('is-dragging-files');
+  };
+  const hideAttachmentDropZone = () => {
+    fileDragDepth = 0;
+    if (!attachmentDropZone) return;
+    attachmentDropZone.hidden = true;
+    attachmentDropZone.setAttribute('aria-hidden', 'true');
+    chatPanel.classList.remove('is-dragging-files');
+  };
+  const uploadDroppedFiles = async (files) => {
+    const accepted = [...files].filter((file) => file instanceof File && file.size > 0).slice(0, 8);
+    for (const file of accepted) await uploadAttachment(file);
+    if (files.length > accepted.length) showToast(tr('За один раз можно отправить до 8 файлов', 'You can send up to 8 files at once'));
   };
 
   const pasteClipboardFiles = (event) => {
@@ -4722,10 +4801,40 @@
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   });
   fileInput.addEventListener('change', () => {
-    const file = fileInput.files?.[0];
-    if (file) void uploadAttachment(file);
+    const files = [...(fileInput.files || [])];
+    if (files.length) void uploadDroppedFiles(files);
     fileInput.value = '';
   });
+  compressUploadsInput?.addEventListener('change', () => {
+    compressUploads = compressUploadsInput.checked;
+    try { localStorage.setItem('takt.compressUploads', compressUploads ? 'on' : 'off'); } catch {}
+  });
+  chatPanel.addEventListener('dragenter', (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    fileDragDepth += 1;
+    showAttachmentDropZone();
+  });
+  chatPanel.addEventListener('dragover', (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    showAttachmentDropZone();
+  });
+  chatPanel.addEventListener('dragleave', (event) => {
+    if (!fileDragDepth) return;
+    fileDragDepth = Math.max(0, fileDragDepth - 1);
+    if (!fileDragDepth) hideAttachmentDropZone();
+  });
+  chatPanel.addEventListener('drop', (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    const files = [...(event.dataTransfer?.files || [])];
+    hideAttachmentDropZone();
+    if (files.length) void uploadDroppedFiles(files);
+  });
+  document.addEventListener('dragend', hideAttachmentDropZone);
+  window.addEventListener('blur', hideAttachmentDropZone);
   document.addEventListener('paste', (event) => {
     if (event.target === messageInput || event.target.closest?.('input, textarea, [contenteditable="true"]') || !activeChatId) return;
     if (pasteClipboardFiles(event)) return;

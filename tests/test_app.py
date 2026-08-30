@@ -757,6 +757,14 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     ).get_json()["message"]["attachment"]
     assert client.get(image["url"]).headers["Content-Disposition"].startswith("inline")
 
+    video = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={"kind": "file", "file": (io.BytesIO(b"video"), "preview.mp4")},
+        content_type="multipart/form-data",
+    ).get_json()["message"]["attachment"]
+    assert client.get(video["url"]).headers["Content-Disposition"].startswith("inline")
+
 
 def test_giphy_catalog_config_and_provider_messages(tmp_path):
     app = make_test_app(tmp_path, GIPHY_API_KEY="public-test-key")
@@ -1016,6 +1024,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "window.addEventListener('online'" in script
     assert "window.addEventListener('offline'" in script
     assert "request.upload.addEventListener('progress'" in script
+    assert "compressImageForUpload" in script
+    assert "data-attachment-drop-zone" in page.get_data(as_text=True)
+    assert "chatPanel.addEventListener('drop'" in script
+    assert "upload_progress: message.upload_progress" not in script
     assert "cancel-outbox" in script
     assert "enqueueOutboxOperation" in script
     assert "operation: 'draft'" in script

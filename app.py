@@ -2296,7 +2296,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
-        display_inline = row["kind"] == "voice" or str(row["content_type"]).startswith("image/")
+        display_inline = row["kind"] == "voice" or str(row["content_type"]).startswith(("image/", "audio/", "video/"))
         return send_file(path, mimetype=row["content_type"], as_attachment=not display_inline, download_name=row["original_name"], conditional=True)
 
     @app.patch("/api/inbox/<int:item_id>")

@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830z">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830aa">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -127,6 +127,11 @@
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
+        <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
+          <span><svg class="ui-icon"><use href="#icon-paperclip"/></svg></span>
+          <strong>Отпустите файлы, чтобы отправить</strong>
+          <small>Фото, видео и документы до 16 МБ</small>
+        </div>
         <header class="chat-header">
           <button class="mobile-back" type="button" data-action="mobile-back" aria-label="Назад"><svg class="ui-icon"><use href="#icon-back"/></svg></button>
           <button class="chat-profile-trigger" type="button" data-action="open-peer-profile" aria-label="Открыть профиль собеседника">
@@ -153,6 +158,11 @@
             <button type="button" data-attachment="file"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><div><strong>Файл</strong><small>До 16 МБ</small></div></button>
             <button type="button" data-attachment="voice"><span><svg class="ui-icon"><use href="#icon-mic"/></svg></span><div><strong>Голосовое</strong><small>Запись с микрофона</small></div></button>
             <button type="button" data-action="media-picker"><span class="attachment-gif">GIF</span><div><strong>GIF и стикеры</strong><small>Каталог GIPHY</small></div></button>
+            <label class="attachment-compression">
+              <input type="checkbox" checked data-compress-uploads>
+              <span aria-hidden="true"></span>
+              <div><strong>Сжимать изображения</strong><small>Быстрее отправка, оригинал не изменится</small></div>
+            </label>
           </div>
           <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
             <header class="media-picker-tabs" role="tablist" aria-label="Тип содержимого">
@@ -495,9 +505,9 @@
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
     </div>
 
-    <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
+    <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" multiple hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830z"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830aa"></script>
 </body>
 </html>
