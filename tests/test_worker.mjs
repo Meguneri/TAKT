@@ -223,6 +223,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260829e'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260829e'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260829e'), {});
+  const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky.jpg?v=20260830m'), {});
+  const gaiaCatalogResponse = await worker.fetch(new Request('https://takt.test/assets/data/gaia-nearby-stars.csv?v=20260830m'), {});
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -248,6 +250,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.theme-control:hover \.theme-picker/);
   assert.match(css, /\.theme-swatch-cosmos/);
   assert.match(css, /\.cosmos-starfield/);
+  assert.match(css, /\.cosmos-panorama/);
+  assert.match(css, /cosmos-real-sky\.jpg/);
+  assert.match(css, /\.cosmos-credit/);
   assert.doesNotMatch(css, /cosmos-stars-v3\.png|cosmos-sky-v2\.png/);
   assert.match(css, /backdrop-filter: saturate\(112%\)/);
   assert.match(css, /background: rgba\(9, 7, 20, \.34\)/);
@@ -295,7 +300,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /flareStrength/);
   assert.match(script, /flarePeriod/);
   assert.match(script, /Math\.pow\(flareWave, 7\)/);
-  assert.match(script, /elapsed \* \(\.28 \+ star\.depth \* \.88\)/);
+  assert.match(script, /loadCosmosCatalog/);
+  assert.match(script, /passiveX \* 24 \+ cosmosPointerX \* 31/);
+  assert.match(script, /star\.parallax/);
   assert.match(script, /cosmosWidth \* cosmosHeight \/ 1500/);
   assert.match(script, /clusterCenters/);
   assert.match(script, /createRadialGradient/);
@@ -309,6 +316,12 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /Космос · экспериментальная/);
   assert.match(script, /completeInitialBoot/);
   assert.match(script, /app\.classList\.remove\('is-booting'\)/);
+  assert.equal(cosmosSkyResponse.status, 200);
+  assert.equal(cosmosSkyResponse.headers.get('content-type'), 'image/jpeg');
+  assert.ok((await cosmosSkyResponse.arrayBuffer()).byteLength > 1_000_000);
+  assert.equal(gaiaCatalogResponse.status, 200);
+  assert.equal(gaiaCatalogResponse.headers.get('content-type'), 'text/csv; charset=utf-8');
+  assert.match(await gaiaCatalogResponse.text(), /^ra,dec,parallax,phot_g_mean_mag,bp_rp/m);
   assert.match(script, /message\.queued \? 'queued'/);
   assert.match(script, /message\.delivered_at \? 'delivered' : 'sent'/);
   assert.match(script, /iconMarkup\('mail-open'\)/);

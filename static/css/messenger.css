@@ -70,8 +70,12 @@ button { color: inherit; -webkit-tap-highlight-color: transparent; touch-action:
 button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 237, .25); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
-.cosmos-parallax { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; background: radial-gradient(circle at 76% 17%, rgba(83, 50, 148, .18), transparent 34%), radial-gradient(circle at 18% 82%, rgba(38, 57, 121, .14), transparent 38%), linear-gradient(145deg, #05010b 0%, #090518 52%, #040109 100%); transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
-.cosmos-starfield { display: block; width: 100%; height: 100%; }
+.cosmos-parallax { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; background: #020105; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
+.cosmos-panorama { position: absolute; inset: -8%; z-index: 0; background: url("../images/cosmos-real-sky.jpg") center / cover no-repeat; filter: brightness(.66) contrast(1.14) saturate(.78) hue-rotate(9deg); transform: translate3d(var(--cosmos-photo-x, 0), var(--cosmos-photo-y, 0), 0) scale(var(--cosmos-photo-scale, 1.08)); transform-origin: center; will-change: transform; }
+.cosmos-parallax::after { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(circle at 72% 18%, rgba(99, 65, 174, .13), transparent 32%), radial-gradient(circle at 16% 82%, rgba(36, 74, 145, .11), transparent 38%), linear-gradient(180deg, rgba(8, 3, 18, .1), rgba(7, 2, 16, .32)); }
+.cosmos-starfield { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; }
+.cosmos-credit { position: fixed; right: max(11px, env(safe-area-inset-right)); bottom: max(3px, env(safe-area-inset-bottom)); z-index: 4; max-width: calc(100vw - 22px); overflow: hidden; color: rgba(225, 218, 241, .58); opacity: 0; visibility: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; font-size: 8px; letter-spacing: .015em; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
+.cosmos-credit:hover, .cosmos-credit:focus-visible { color: #fff; opacity: 1; outline: none; }
 .messenger-app { position: relative; z-index: 1; height: 100vh; height: 100dvh; min-height: 0; padding: clamp(8px, 1.35vh, 14px); }
 .app-shell { position: relative; width: min(1680px, 100%); height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr); overflow: hidden; background: var(--surface); border: 1px solid rgba(255,255,255,.8); border-radius: 22px; box-shadow: var(--shadow); backdrop-filter: blur(22px); }
 .app-boot-screen { position: absolute; inset: 0; z-index: 30; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--muted); background: var(--surface-solid); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--motion-fast) linear, visibility 0s var(--motion-fast); }
@@ -636,6 +640,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax {
   visibility: visible;
   transition-delay: 0s;
 }
+html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { opacity: .72; visibility: visible; transition-delay: 0s; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .app-shell {
   border-color: rgba(174, 153, 226, .3);
   background: rgba(9, 7, 20, .34);
@@ -736,6 +741,10 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .member-add input,
 html[data-theme="dark"][data-theme-variant="cosmos"] .private-note textarea { background: rgba(31, 14, 57, .86); }
 html[data-theme="dark"][data-theme-variant="cosmos"] .profile-popover header .user-avatar { color: #efdfff; background: #513271; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color: #1b0c32; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cosmos-panorama { transform: scale(1.08); }
+}
 
 @media (max-width: 1180px) {
   .app-shell { grid-template-columns: 64px 268px minmax(400px, 1fr); }

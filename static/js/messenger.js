@@ -169,6 +169,7 @@
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
+  const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
   const cosmosStarfield = document.querySelector('[data-cosmos-starfield]');
   const cosmosContext = cosmosStarfield?.getContext('2d', { alpha: true });
   const themeControl = app.querySelector('[data-theme-control]');
@@ -353,6 +354,8 @@
   let cosmosLastDrawTime = 0;
   const cosmosAnimationStartedAt = performance.now();
   let cosmosStars = [];
+  let cosmosCatalog = [];
+  let cosmosCatalogLoadStarted = false;
   const activeAnimations = new WeakMap();
 
   const makeCosmosRandom = (initialSeed) => {
@@ -369,6 +372,38 @@
   const buildCosmosStars = () => {
     if (!cosmosWidth || !cosmosHeight) return;
     const random = makeCosmosRandom(0x74616b74 ^ Math.round(cosmosWidth * 7) ^ Math.round(cosmosHeight * 13));
+    if (cosmosCatalog.length) {
+      cosmosStars = cosmosCatalog.map((record, index) => {
+        const depth = Math.max(.16, Math.min(1, .18 + Math.log2(Math.max(1, record.parallax) / 10) * .2));
+        const brightness = Math.max(0, Math.min(1, (8.1 - record.magnitude) / 6.2));
+        const color = record.colorIndex < .15
+          ? '174,202,255'
+          : record.colorIndex < .65
+            ? '211,224,255'
+            : record.colorIndex < 1.2
+              ? '244,241,224'
+              : record.colorIndex < 1.85
+                ? '255,222,187'
+                : '255,184,145';
+        const flares = brightness > .28 && index % 13 === 0;
+        return {
+          x: (record.ra % 360) / 360,
+          y: Math.max(0, Math.min(1, (90 - record.dec) / 180)),
+          depth,
+          radius: .32 + Math.pow(brightness, 1.35) * 1.85,
+          alpha: .28 + brightness * .68,
+          color,
+          spikes: brightness > .72,
+          phase: random() * Math.PI * 2,
+          twinkleSpeed: .24 + random() * .34,
+          twinkleDepth: .025 + brightness * .055,
+          flareStrength: flares ? .24 + brightness * .36 : 0,
+          flarePeriod: flares ? 12 + random() * 14 : 1,
+          flarePhase: random() * Math.PI * 2,
+        };
+      });
+      return;
+    }
     const count = Math.max(380, Math.min(1800, Math.round(cosmosWidth * cosmosHeight / 1500)));
     const colors = ['238,242,255', '238,242,255', '218,225,255', '211,218,255', '184,175,255', '145,190,255', '255,225,197'];
     const clusterCenters = Array.from({ length: 7 }, () => ({ x: .08 + random() * .84, y: .08 + random() * .84 }));
@@ -412,18 +447,46 @@
     });
   };
 
+  const loadCosmosCatalog = async () => {
+    const url = cosmosStarfield?.dataset.cosmosCatalogUrl;
+    if (!url || cosmosCatalogLoadStarted) return;
+    cosmosCatalogLoadStarted = true;
+    try {
+      const response = await fetch(url, { cache: 'force-cache' });
+      if (!response.ok) throw new Error('Gaia catalog unavailable');
+      const rows = (await response.text()).trim().split(/\r?\n/).slice(1);
+      const parsed = rows.map((row) => {
+        const [ra, dec, parallax, magnitude, colorIndex] = row.split(',').map(Number);
+        return { ra, dec, parallax, magnitude, colorIndex };
+      }).filter((star) => Object.values(star).every(Number.isFinite) && star.parallax > 0);
+      if (!parsed.length) return;
+      cosmosCatalog = parsed;
+      buildCosmosStars();
+      drawCosmosStarfield();
+    } catch {
+      cosmosCatalogLoadStarted = false;
+    }
+  };
+
   const drawCosmosStarfield = (timestamp = performance.now()) => {
     if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
     const elapsed = Math.max(0, timestamp - cosmosAnimationStartedAt) / 1000;
+    const passiveX = Math.sin(elapsed * .043) * .62 + Math.sin(elapsed * .017 + 1.7) * .3;
+    const passiveY = Math.sin(elapsed * .031 + .8) * .48 + Math.sin(elapsed * .012) * .2;
+    if (cosmosPanorama) {
+      cosmosParallax?.style.setProperty('--cosmos-photo-x', `${-(passiveX * 13 + cosmosPointerX * 7).toFixed(2)}px`);
+      cosmosParallax?.style.setProperty('--cosmos-photo-y', `${-(passiveY * 9 + cosmosPointerY * 5).toFixed(2)}px`);
+      cosmosParallax?.style.setProperty('--cosmos-photo-scale', (1.08 + Math.sin(elapsed * .019) * .004).toFixed(4));
+    }
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
     for (const star of cosmosStars) {
-      const driftX = elapsed * (.28 + star.depth * .88);
-      const driftY = elapsed * (.025 + star.depth * .07) + Math.sin(elapsed * .08 + star.phase) * star.depth * 5.2;
-      const rawX = star.x * cosmosWidth + driftX - cosmosPointerX * star.depth * 24;
-      const rawY = star.y * cosmosHeight + driftY - cosmosPointerY * star.depth * 16;
+      const driftX = (passiveX * 24 + cosmosPointerX * 31) * star.depth;
+      const driftY = (passiveY * 17 + cosmosPointerY * 22) * star.depth;
+      const rawX = star.x * cosmosWidth - driftX;
+      const rawY = star.y * cosmosHeight - driftY;
       const x = (rawX % cosmosWidth + cosmosWidth) % cosmosWidth;
-      const y = (rawY % cosmosHeight + cosmosHeight) % cosmosHeight;
+      const y = Math.max(-18, Math.min(cosmosHeight + 18, rawY));
       const twinkle = 1 + Math.sin(elapsed * star.twinkleSpeed + star.phase) * star.twinkleDepth;
       const flareWave = star.flareStrength ? (Math.sin(elapsed * Math.PI * 2 / star.flarePeriod + star.flarePhase) + 1) / 2 : 0;
       const flare = star.flareStrength ? Math.pow(flareWave, 7) * star.flareStrength : 0;
@@ -3418,7 +3481,7 @@
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
       applyThemeAttributes(nextTheme);
-      if (nextTheme === 'cosmos') { resizeCosmosStarfield(); syncCosmosAnimation(); }
+      if (nextTheme === 'cosmos') { void loadCosmosCatalog(); resizeCosmosStarfield(); syncCosmosAnimation(); }
       else resetCosmosParallax();
       if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
       syncThemeControls();
