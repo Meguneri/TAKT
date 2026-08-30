@@ -2815,18 +2815,28 @@
       meta.append(receipt);
     }
     bubble.append(meta);
-    content.append(bubble);
+    const bubbleLine = make('div', 'message-bubble-line');
+    bubbleLine.append(bubble);
     if (!message.pending && !message.failed && !message.deleted) {
       const actions = make('div', 'message-quick-actions');
       const menuButton = make('button', 'message-menu-trigger');
       menuButton.innerHTML = iconMarkup('more');
-      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.setAttribute('aria-label', tr('Ещё действия', 'More actions'));
-      const replyButton = make('button', '', tr('Ответить', 'Reply'));
-      replyButton.type = 'button'; replyButton.dataset.action = 'quick-reply';
-      const forwardButton = make('button', '', tr('Переслать', 'Forward'));
-      forwardButton.type = 'button'; forwardButton.dataset.action = 'quick-forward';
-      actions.append(menuButton, replyButton, forwardButton); content.append(actions);
+      const menuLabel = tr('Ещё действия', 'More actions');
+      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.dataset.tooltip = menuLabel;
+      menuButton.setAttribute('aria-label', menuLabel);
+      const replyButton = make('button');
+      const replyLabel = tr('Ответить', 'Reply');
+      replyButton.innerHTML = iconMarkup('reply');
+      replyButton.type = 'button'; replyButton.dataset.action = 'quick-reply'; replyButton.dataset.tooltip = replyLabel;
+      replyButton.setAttribute('aria-label', replyLabel);
+      const forwardButton = make('button');
+      const forwardLabel = tr('Переслать', 'Forward');
+      forwardButton.innerHTML = iconMarkup('forward');
+      forwardButton.type = 'button'; forwardButton.dataset.action = 'quick-forward'; forwardButton.dataset.tooltip = forwardLabel;
+      forwardButton.setAttribute('aria-label', forwardLabel);
+      actions.append(replyButton, forwardButton, menuButton); bubbleLine.append(actions);
     }
+    content.append(bubbleLine);
     if (showIdentity) {
       const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
       const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;

@@ -211,6 +211,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(workerSource, /\/api\/version/);
   assert.match(messengerSource, /pasteClipboardFiles/);
   assert.match(messengerSource, /message-quick-actions/);
+  assert.match(messengerSource, /message-bubble-line/);
+  assert.match(messengerSource, /dataset\.tooltip = replyLabel/);
   assert.match(messengerSource, /openPeerProfile/);
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
