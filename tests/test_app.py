@@ -983,6 +983,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "scheduleCosmosParallax" in script
     assert "buildCosmosStars" in script
     assert "drawCosmosStarfield" in script
+    assert "buildCosmosLuminaries" in script
+    assert "drawCosmosLuminaries" in script
+    assert "globalCompositeOperation = 'screen'" in script
+    assert "companionDistance" in script
     assert "syncCosmosAnimation" in script
     assert "twinkleSpeed" in script
     assert "twinkleDepth" in script
@@ -1030,6 +1034,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "background: rgba(9, 7, 20, .18)" in css
     assert "filter: blur(.55px) brightness(.78) contrast(.92)" in css
     assert ".cosmos-starfield" in css and "opacity: .42" in css
+    assert "--message-author: #e2d8f3" in css
+    assert '.message-author strong { font: inherit; }' in css
+    assert '"Segoe UI Variable Text"' in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css

@@ -280,6 +280,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /width: min\(100%, 760px\)/);
   assert.match(css, /margin-inline: 0 auto/);
   assert.match(css, /\.message-author-avatar/);
+  assert.match(css, /--message-author: #e2d8f3/);
+  assert.match(css, /\.message-author strong \{ font: inherit; \}/);
+  assert.match(css, /"Segoe UI Variable Text"/);
   assert.match(css, /grid-template-columns: 32px minmax\(0, 1fr\)/);
   assert.match(css, /\.profile-avatar-editor/);
   assert.match(css, /\.avatar-crop-viewport/);
@@ -302,6 +305,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /scheduleCosmosParallax/);
   assert.match(script, /buildCosmosStars/);
   assert.match(script, /drawCosmosStarfield/);
+  assert.match(script, /buildCosmosLuminaries/);
+  assert.match(script, /drawCosmosLuminaries/);
+  assert.match(script, /globalCompositeOperation = 'screen'/);
+  assert.match(script, /companionDistance/);
   assert.match(script, /syncCosmosAnimation/);
   assert.match(script, /twinkleSpeed/);
   assert.match(script, /twinkleDepth/);

@@ -354,6 +354,7 @@
   let cosmosLastDrawTime = 0;
   const cosmosAnimationStartedAt = performance.now();
   let cosmosStars = [];
+  let cosmosLuminaries = [];
   let cosmosCatalog = [];
   let cosmosCatalogLoadStarted = false;
   const activeAnimations = new WeakMap();
@@ -369,6 +370,73 @@
     };
   };
 
+  const cosmosColor = (colorIndex) => colorIndex < .15
+    ? '174,202,255'
+    : colorIndex < .65
+      ? '211,224,255'
+      : colorIndex < 1.2
+        ? '244,241,224'
+        : colorIndex < 1.85
+          ? '255,222,187'
+          : '255,184,145';
+
+  const buildCosmosLuminaries = (random) => {
+    const targetCount = Math.max(7, Math.min(12, Math.round(cosmosWidth / 190)));
+    if (cosmosCatalog.length) {
+      const selected = [];
+      for (let bucket = 0; bucket < targetCount; bucket += 1) {
+        const start = bucket / targetCount;
+        const end = (bucket + 1) / targetCount;
+        const brightest = cosmosCatalog
+          .filter((record) => {
+            const x = (record.ra % 360) / 360;
+            return x >= start && x < end;
+          })
+          .sort((left, right) => left.magnitude - right.magnitude)[0];
+        if (brightest) selected.push(brightest);
+      }
+      cosmosLuminaries = selected.map((record, index) => {
+        const brightness = Math.max(0, Math.min(1, (8.1 - record.magnitude) / 6.2));
+        const depth = Math.max(.24, Math.min(1, .26 + Math.log2(Math.max(1, record.parallax) / 10) * .2));
+        const companion = index % 4 === 1 || index % 7 === 3;
+        return {
+          x: (record.ra % 360) / 360,
+          y: Math.max(0, Math.min(1, (90 - record.dec) / 180)),
+          depth,
+          radius: 1.25 + brightness * 1.35,
+          halo: 15 + brightness * 18 + random() * 7,
+          alpha: .55 + brightness * .3,
+          color: cosmosColor(record.colorIndex),
+          phase: random() * Math.PI * 2,
+          pulseSpeed: .075 + random() * .085,
+          flare: index % 3 !== 2,
+          companion,
+          companionColor: index % 2 ? '176,205,255' : '255,211,174',
+          companionDistance: companion ? 5 + random() * 6 : 0,
+          companionAngle: random() * Math.PI * 2,
+        };
+      });
+      return;
+    }
+    const colors = ['173,205,255', '232,238,255', '255,226,195', '205,185,255', '255,194,158'];
+    cosmosLuminaries = Array.from({ length: targetCount }, (_, index) => ({
+      x: (index / targetCount + .035 + random() * .055) % 1,
+      y: .08 + random() * .84,
+      depth: .28 + random() * .72,
+      radius: 1.3 + random() * 1.45,
+      halo: 16 + random() * 22,
+      alpha: .58 + random() * .3,
+      color: colors[index % colors.length],
+      phase: random() * Math.PI * 2,
+      pulseSpeed: .07 + random() * .095,
+      flare: index % 3 !== 2,
+      companion: index % 4 === 1,
+      companionColor: index % 2 ? '176,205,255' : '255,211,174',
+      companionDistance: 5 + random() * 6,
+      companionAngle: random() * Math.PI * 2,
+    }));
+  };
+
   const buildCosmosStars = () => {
     if (!cosmosWidth || !cosmosHeight) return;
     const random = makeCosmosRandom(0x74616b74 ^ Math.round(cosmosWidth * 7) ^ Math.round(cosmosHeight * 13));
@@ -376,15 +444,7 @@
       cosmosStars = cosmosCatalog.map((record, index) => {
         const depth = Math.max(.16, Math.min(1, .18 + Math.log2(Math.max(1, record.parallax) / 10) * .2));
         const brightness = Math.max(0, Math.min(1, (8.1 - record.magnitude) / 6.2));
-        const color = record.colorIndex < .15
-          ? '174,202,255'
-          : record.colorIndex < .65
-            ? '211,224,255'
-            : record.colorIndex < 1.2
-              ? '244,241,224'
-              : record.colorIndex < 1.85
-                ? '255,222,187'
-                : '255,184,145';
+        const color = cosmosColor(record.colorIndex);
         const flares = brightness > .28 && index % 13 === 0;
         return {
           x: (record.ra % 360) / 360,
@@ -402,6 +462,7 @@
           flarePhase: random() * Math.PI * 2,
         };
       });
+      buildCosmosLuminaries(random);
       return;
     }
     const count = Math.max(380, Math.min(1800, Math.round(cosmosWidth * cosmosHeight / 1500)));
@@ -445,6 +506,55 @@
         flarePhase: random() * Math.PI * 2,
       };
     });
+    buildCosmosLuminaries(random);
+  };
+
+  const drawCosmosLuminaries = (elapsed, passiveX, passiveY) => {
+    cosmosContext.save();
+    cosmosContext.globalCompositeOperation = 'screen';
+    for (const luminary of cosmosLuminaries) {
+      const driftX = (passiveX * 37 + cosmosPointerX * 46) * luminary.depth;
+      const driftY = (passiveY * 27 + cosmosPointerY * 33) * luminary.depth;
+      const rawX = luminary.x * cosmosWidth - driftX;
+      const rawY = luminary.y * cosmosHeight - driftY;
+      const x = (rawX % cosmosWidth + cosmosWidth) % cosmosWidth;
+      const y = Math.max(-42, Math.min(cosmosHeight + 42, rawY));
+      const pulse = .88 + Math.sin(elapsed * luminary.pulseSpeed + luminary.phase) * .12;
+      const radius = luminary.radius * (.78 + luminary.depth * .34) * pulse;
+      const haloRadius = luminary.halo * (.82 + luminary.depth * .3) * pulse;
+      const haloAlpha = luminary.alpha * (.2 + pulse * .075);
+      const halo = cosmosContext.createRadialGradient(x, y, radius * .2, x, y, haloRadius);
+      halo.addColorStop(0, `rgba(${luminary.color}, ${haloAlpha})`);
+      halo.addColorStop(.16, `rgba(${luminary.color}, ${haloAlpha * .55})`);
+      halo.addColorStop(.52, `rgba(${luminary.color}, ${haloAlpha * .12})`);
+      halo.addColorStop(1, `rgba(${luminary.color}, 0)`);
+      cosmosContext.fillStyle = halo;
+      cosmosContext.fillRect(x - haloRadius, y - haloRadius, haloRadius * 2, haloRadius * 2);
+      cosmosContext.fillStyle = `rgba(${luminary.color}, ${Math.min(1, luminary.alpha * (1.02 + pulse * .12))})`;
+      cosmosContext.beginPath();
+      cosmosContext.arc(x, y, radius, 0, Math.PI * 2);
+      cosmosContext.fill();
+      if (luminary.flare) {
+        const flareLength = radius * (4.6 + luminary.depth * 2.4);
+        cosmosContext.strokeStyle = `rgba(${luminary.color}, ${luminary.alpha * .28 * pulse})`;
+        cosmosContext.lineWidth = Math.max(.45, radius * .2);
+        cosmosContext.beginPath();
+        cosmosContext.moveTo(x - flareLength, y);
+        cosmosContext.lineTo(x + flareLength, y);
+        cosmosContext.moveTo(x, y - flareLength * .62);
+        cosmosContext.lineTo(x, y + flareLength * .62);
+        cosmosContext.stroke();
+      }
+      if (!luminary.companion) continue;
+      const companionAngle = luminary.companionAngle + elapsed * .0035 * (.55 + luminary.depth);
+      const companionX = x + Math.cos(companionAngle) * luminary.companionDistance;
+      const companionY = y + Math.sin(companionAngle) * luminary.companionDistance * .62;
+      cosmosContext.fillStyle = `rgba(${luminary.companionColor}, ${luminary.alpha * .74})`;
+      cosmosContext.beginPath();
+      cosmosContext.arc(companionX, companionY, Math.max(.7, radius * .46), 0, Math.PI * 2);
+      cosmosContext.fill();
+    }
+    cosmosContext.restore();
   };
 
   const loadCosmosCatalog = async () => {
@@ -517,6 +627,7 @@
       cosmosContext.lineTo(x, y + length);
       cosmosContext.stroke();
     }
+    drawCosmosLuminaries(elapsed, passiveX, passiveY);
   };
 
   const resizeCosmosStarfield = () => {
