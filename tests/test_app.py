@@ -1027,8 +1027,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "object-fit: cover" in css
     assert ".cosmos-credit" in css
     assert "backdrop-filter: saturate(112%)" in css
-    assert "background: rgba(9, 7, 20, .1)" in css
-    assert "filter: brightness(1.26) contrast(1.16)" in css
+    assert "background: rgba(9, 7, 20, .18)" in css
+    assert "filter: blur(.55px) brightness(.78) contrast(.92)" in css
+    assert ".cosmos-starfield" in css and "opacity: .42" in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
