@@ -109,6 +109,7 @@
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Такт обновился', 'Takt was updated'], ['Обновите страницу, чтобы получить новую версию.', 'Refresh the page to get the new version.'], ['Обновить', 'Refresh'],
+    ['Обновление готово', 'Update ready'], ['Новая версия уже доступна. Обновите страницу, когда удобно.', 'A new version is ready. Refresh when convenient.'], ['Обновить страницу', 'Refresh page'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],

@@ -176,6 +176,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-peer-block-action/);
   assert.match(html, /data-forward-dialog/);
   assert.match(html, /data-update-banner/);
+  assert.match(html, /class="update-banner-icon"/);
+  assert.match(html, /id="icon-check"/);
   assert.match(html, /data-action="trash-chat"/);
   assert.match(messengerSource, /dataset\.action = 'restore-chat'/);
   assert.match(html, /class="online-dot" aria-hidden="true" hidden/);
