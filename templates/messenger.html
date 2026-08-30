@@ -18,12 +18,12 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830m">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830n">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
     <div class="cosmos-panorama" data-cosmos-panorama></div>
-    <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830m"></canvas>
+    <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830n"></canvas>
   </div>
   <a class="cosmos-credit" href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noreferrer">Небо: ESO/S. Brunier · звёзды: ESA/Gaia/DPAC</a>
   <svg class="icon-sprite" aria-hidden="true">
@@ -501,6 +501,6 @@
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830m"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830n"></script>
 </body>
 </html>

@@ -1018,7 +1018,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "cosmos-real-sky.jpg" in css
     assert ".cosmos-credit" in css
     assert "backdrop-filter: saturate(112%)" in css
-    assert "background: rgba(9, 7, 20, .34)" in css
+    assert "background: rgba(9, 7, 20, .2)" in css
+    assert "filter: brightness(.98) contrast(1.18)" in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css

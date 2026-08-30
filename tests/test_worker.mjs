@@ -255,7 +255,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.cosmos-credit/);
   assert.doesNotMatch(css, /cosmos-stars-v3\.png|cosmos-sky-v2\.png/);
   assert.match(css, /backdrop-filter: saturate\(112%\)/);
-  assert.match(css, /background: rgba\(9, 7, 20, \.34\)/);
+  assert.match(css, /background: rgba\(9, 7, 20, \.2\)/);
+  assert.match(css, /filter: brightness\(\.98\) contrast\(1\.18\)/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
