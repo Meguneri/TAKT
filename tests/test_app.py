@@ -994,7 +994,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "flarePeriod" in script
     assert "Math.pow(flareWave, 7)" in script
     assert "loadCosmosCatalog" in script
-    assert "passiveX * 24 + cosmosPointerX * 31" in script
+    assert "passiveX * 31 + cosmosPointerX * 34" in script
+    assert "wanderRadius" in script
+    assert "fadeDepth" in script
+    assert "Math.pow(flareWave, 12)" in script
+    assert "prefers-reduced-motion: reduce" in css
     assert "star.parallax" in script
     assert "cosmosWidth * cosmosHeight / 1500" in script
     assert "clusterCenters" in script

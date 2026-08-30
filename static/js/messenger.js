@@ -399,6 +399,7 @@
         const brightness = Math.max(0, Math.min(1, (8.1 - record.magnitude) / 6.2));
         const depth = Math.max(.24, Math.min(1, .26 + Math.log2(Math.max(1, record.parallax) / 10) * .2));
         const companion = index % 4 === 1 || index % 7 === 3;
+        const behavior = index % 4;
         return {
           x: (record.ra % 360) / 360,
           y: Math.max(0, Math.min(1, (90 - record.dec) / 180)),
@@ -408,8 +409,17 @@
           alpha: .55 + brightness * .3,
           color: cosmosColor(record.colorIndex),
           phase: random() * Math.PI * 2,
-          pulseSpeed: .075 + random() * .085,
-          flare: index % 3 !== 2,
+          pulseSpeed: .18 + random() * .22,
+          pulseDepth: .13 + behavior * .045 + random() * .08,
+          fadeSpeed: .055 + random() * .07,
+          fadeDepth: behavior === 2 ? .48 : .14 + random() * .18,
+          flare: behavior !== 2,
+          flarePeriod: 18 + random() * 32,
+          flareStrength: behavior === 0 ? .72 : .34 + random() * .28,
+          motionRadius: 2.4 + depth * 4.8 + random() * 2.6,
+          motionSpeed: .026 + random() * .032,
+          motionPhase: random() * Math.PI * 2,
+          rayAngle: random() * Math.PI,
           companion,
           companionColor: index % 2 ? '176,205,255' : '255,211,174',
           companionDistance: companion ? 5 + random() * 6 : 0,
@@ -428,8 +438,17 @@
       alpha: .58 + random() * .3,
       color: colors[index % colors.length],
       phase: random() * Math.PI * 2,
-      pulseSpeed: .07 + random() * .095,
+      pulseSpeed: .18 + random() * .22,
+      pulseDepth: .14 + (index % 4) * .045 + random() * .07,
+      fadeSpeed: .055 + random() * .07,
+      fadeDepth: index % 4 === 2 ? .48 : .14 + random() * .18,
       flare: index % 3 !== 2,
+      flarePeriod: 18 + random() * 32,
+      flareStrength: index % 4 === 0 ? .72 : .34 + random() * .28,
+      motionRadius: 2.4 + random() * 7.2,
+      motionSpeed: .026 + random() * .032,
+      motionPhase: random() * Math.PI * 2,
+      rayAngle: random() * Math.PI,
       companion: index % 4 === 1,
       companionColor: index % 2 ? '176,205,255' : '255,211,174',
       companionDistance: 5 + random() * 6,
@@ -446,6 +465,7 @@
         const brightness = Math.max(0, Math.min(1, (8.1 - record.magnitude) / 6.2));
         const color = cosmosColor(record.colorIndex);
         const flares = brightness > .28 && index % 13 === 0;
+        const fading = index % 11 === 0 || index % 19 === 4;
         return {
           x: (record.ra % 360) / 360,
           y: Math.max(0, Math.min(1, (90 - record.dec) / 180)),
@@ -455,8 +475,14 @@
           color,
           spikes: brightness > .72,
           phase: random() * Math.PI * 2,
-          twinkleSpeed: .24 + random() * .34,
-          twinkleDepth: .025 + brightness * .055,
+          twinkleSpeed: .34 + random() * .72,
+          twinkleDepth: .045 + brightness * .12 + random() * .035,
+          fadeSpeed: .05 + random() * .09,
+          fadeDepth: fading ? .26 + random() * .42 : .03 + random() * .08,
+          fadePhase: random() * Math.PI * 2,
+          wanderRadius: .55 + depth * 2.7 + random() * 1.4,
+          wanderSpeed: .022 + random() * .045,
+          wanderPhase: random() * Math.PI * 2,
           flareStrength: flares ? .24 + brightness * .36 : 0,
           flarePeriod: flares ? 12 + random() * 14 : 1,
           flarePhase: random() * Math.PI * 2,
@@ -490,6 +516,7 @@
       const bright = index < 16 || random() > .99;
       const dust = !bright && random() < .55;
       const flares = !dust && random() < .085;
+      const fading = !dust && (index % 11 === 0 || random() < .055);
       return {
         x,
         y,
@@ -499,8 +526,14 @@
         color: colors[Math.min(colors.length - 1, Math.floor(random() * colors.length))],
         spikes: bright,
         phase: random() * Math.PI * 2,
-        twinkleSpeed: .34 + random() * .42,
-        twinkleDepth: bright ? .08 + random() * .06 : dust ? .025 + random() * .035 : .035 + random() * .07,
+        twinkleSpeed: .4 + random() * .82,
+        twinkleDepth: bright ? .12 + random() * .12 : dust ? .035 + random() * .055 : .06 + random() * .11,
+        fadeSpeed: .05 + random() * .1,
+        fadeDepth: fading ? .25 + random() * .45 : .03 + random() * .08,
+        fadePhase: random() * Math.PI * 2,
+        wanderRadius: .45 + depth * 2.9 + random() * 1.5,
+        wanderSpeed: .022 + random() * .048,
+        wanderPhase: random() * Math.PI * 2,
         flareStrength: flares ? .45 + random() * .5 : 0,
         flarePeriod: flares ? 8 + random() * 9 : 1,
         flarePhase: random() * Math.PI * 2,
@@ -515,14 +548,22 @@
     for (const luminary of cosmosLuminaries) {
       const driftX = (passiveX * 37 + cosmosPointerX * 46) * luminary.depth;
       const driftY = (passiveY * 27 + cosmosPointerY * 33) * luminary.depth;
-      const rawX = luminary.x * cosmosWidth - driftX;
-      const rawY = luminary.y * cosmosHeight - driftY;
+      const orbit = elapsed * luminary.motionSpeed + luminary.motionPhase;
+      const wanderX = Math.sin(orbit) * luminary.motionRadius;
+      const wanderY = Math.cos(orbit * .73 + luminary.phase) * luminary.motionRadius * .62;
+      const rawX = luminary.x * cosmosWidth - driftX + wanderX;
+      const rawY = luminary.y * cosmosHeight - driftY + wanderY;
       const x = (rawX % cosmosWidth + cosmosWidth) % cosmosWidth;
       const y = Math.max(-42, Math.min(cosmosHeight + 42, rawY));
-      const pulse = .88 + Math.sin(elapsed * luminary.pulseSpeed + luminary.phase) * .12;
-      const radius = luminary.radius * (.78 + luminary.depth * .34) * pulse;
-      const haloRadius = luminary.halo * (.82 + luminary.depth * .3) * pulse;
-      const haloAlpha = luminary.alpha * (.2 + pulse * .075);
+      const pulse = 1 + Math.sin(elapsed * luminary.pulseSpeed + luminary.phase) * luminary.pulseDepth;
+      const fadeWave = (Math.sin(elapsed * luminary.fadeSpeed + luminary.motionPhase) + 1) / 2;
+      const fade = 1 - Math.pow(fadeWave, 2.6) * luminary.fadeDepth;
+      const flareWave = (Math.sin(elapsed * Math.PI * 2 / luminary.flarePeriod + luminary.phase * 1.7) + 1) / 2;
+      const flare = luminary.flare ? Math.pow(flareWave, 12) * luminary.flareStrength : 0;
+      const life = Math.max(.26, pulse * fade * (1 + flare));
+      const radius = luminary.radius * (.78 + luminary.depth * .34) * (1 + flare * .18);
+      const haloRadius = luminary.halo * (.82 + luminary.depth * .3) * (1 + flare * .34);
+      const haloAlpha = luminary.alpha * (.13 + life * .13);
       const halo = cosmosContext.createRadialGradient(x, y, radius * .2, x, y, haloRadius);
       halo.addColorStop(0, `rgba(${luminary.color}, ${haloAlpha})`);
       halo.addColorStop(.16, `rgba(${luminary.color}, ${haloAlpha * .55})`);
@@ -530,26 +571,28 @@
       halo.addColorStop(1, `rgba(${luminary.color}, 0)`);
       cosmosContext.fillStyle = halo;
       cosmosContext.fillRect(x - haloRadius, y - haloRadius, haloRadius * 2, haloRadius * 2);
-      cosmosContext.fillStyle = `rgba(${luminary.color}, ${Math.min(1, luminary.alpha * (1.02 + pulse * .12))})`;
+      cosmosContext.fillStyle = `rgba(${luminary.color}, ${Math.min(1, luminary.alpha * life)})`;
       cosmosContext.beginPath();
       cosmosContext.arc(x, y, radius, 0, Math.PI * 2);
       cosmosContext.fill();
       if (luminary.flare) {
-        const flareLength = radius * (4.6 + luminary.depth * 2.4);
-        cosmosContext.strokeStyle = `rgba(${luminary.color}, ${luminary.alpha * .28 * pulse})`;
+        const flareLength = radius * (4.4 + luminary.depth * 2.2) * (1 + flare * .65);
+        const rayX = Math.cos(luminary.rayAngle) * flareLength;
+        const rayY = Math.sin(luminary.rayAngle) * flareLength;
+        cosmosContext.strokeStyle = `rgba(${luminary.color}, ${luminary.alpha * (.14 + life * .12)})`;
         cosmosContext.lineWidth = Math.max(.45, radius * .2);
         cosmosContext.beginPath();
-        cosmosContext.moveTo(x - flareLength, y);
-        cosmosContext.lineTo(x + flareLength, y);
-        cosmosContext.moveTo(x, y - flareLength * .62);
-        cosmosContext.lineTo(x, y + flareLength * .62);
+        cosmosContext.moveTo(x - rayX, y - rayY);
+        cosmosContext.lineTo(x + rayX, y + rayY);
+        cosmosContext.moveTo(x + rayY * .62, y - rayX * .62);
+        cosmosContext.lineTo(x - rayY * .62, y + rayX * .62);
         cosmosContext.stroke();
       }
       if (!luminary.companion) continue;
       const companionAngle = luminary.companionAngle + elapsed * .0035 * (.55 + luminary.depth);
       const companionX = x + Math.cos(companionAngle) * luminary.companionDistance;
       const companionY = y + Math.sin(companionAngle) * luminary.companionDistance * .62;
-      cosmosContext.fillStyle = `rgba(${luminary.companionColor}, ${luminary.alpha * .74})`;
+      cosmosContext.fillStyle = `rgba(${luminary.companionColor}, ${Math.min(1, luminary.alpha * (.42 + (2 - life) * .24))})`;
       cosmosContext.beginPath();
       cosmosContext.arc(companionX, companionY, Math.max(.7, radius * .46), 0, Math.PI * 2);
       cosmosContext.fill();
@@ -581,8 +624,8 @@
   const drawCosmosStarfield = (timestamp = performance.now()) => {
     if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
     const elapsed = Math.max(0, timestamp - cosmosAnimationStartedAt) / 1000;
-    const passiveX = Math.sin(elapsed * .043) * .62 + Math.sin(elapsed * .017 + 1.7) * .3;
-    const passiveY = Math.sin(elapsed * .031 + .8) * .48 + Math.sin(elapsed * .012) * .2;
+    const passiveX = Math.sin(elapsed * .074) * .72 + Math.sin(elapsed * .029 + 1.7) * .34;
+    const passiveY = Math.sin(elapsed * .057 + .8) * .56 + Math.sin(elapsed * .021) * .24;
     if (cosmosPanorama) {
       cosmosParallax?.style.setProperty('--cosmos-photo-x', `${-(passiveX * 13 + cosmosPointerX * 7).toFixed(2)}px`);
       cosmosParallax?.style.setProperty('--cosmos-photo-y', `${-(passiveY * 9 + cosmosPointerY * 5).toFixed(2)}px`);
@@ -591,16 +634,19 @@
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
     for (const star of cosmosStars) {
-      const driftX = (passiveX * 24 + cosmosPointerX * 31) * star.depth;
-      const driftY = (passiveY * 17 + cosmosPointerY * 22) * star.depth;
-      const rawX = star.x * cosmosWidth - driftX;
-      const rawY = star.y * cosmosHeight - driftY;
+      const driftX = (passiveX * 31 + cosmosPointerX * 34) * star.depth;
+      const driftY = (passiveY * 23 + cosmosPointerY * 25) * star.depth;
+      const wander = elapsed * star.wanderSpeed + star.wanderPhase;
+      const rawX = star.x * cosmosWidth - driftX + Math.sin(wander) * star.wanderRadius;
+      const rawY = star.y * cosmosHeight - driftY + Math.cos(wander * .71 + star.phase) * star.wanderRadius * .58;
       const x = (rawX % cosmosWidth + cosmosWidth) % cosmosWidth;
       const y = Math.max(-18, Math.min(cosmosHeight + 18, rawY));
       const twinkle = 1 + Math.sin(elapsed * star.twinkleSpeed + star.phase) * star.twinkleDepth;
+      const fadeWave = (Math.sin(elapsed * star.fadeSpeed + star.fadePhase) + 1) / 2;
+      const fade = 1 - Math.pow(fadeWave, 2.4) * star.fadeDepth;
       const flareWave = star.flareStrength ? (Math.sin(elapsed * Math.PI * 2 / star.flarePeriod + star.flarePhase) + 1) / 2 : 0;
       const flare = star.flareStrength ? Math.pow(flareWave, 7) * star.flareStrength : 0;
-      const alpha = Math.min(1, star.alpha * twinkle * (1 + flare));
+      const alpha = Math.max(.035, Math.min(1, star.alpha * twinkle * fade * (1 + flare)));
       const radius = star.radius * (.7 + star.depth * .46) * (1 + flare * .1);
       if (star.spikes || flare > .12) {
         const haloRadius = radius * (star.spikes ? 5.4 : 3.8 + flare * 1.8);

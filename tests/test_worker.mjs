@@ -316,7 +316,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /flarePeriod/);
   assert.match(script, /Math\.pow\(flareWave, 7\)/);
   assert.match(script, /loadCosmosCatalog/);
-  assert.match(script, /passiveX \* 24 \+ cosmosPointerX \* 31/);
+  assert.match(script, /passiveX \* 31 \+ cosmosPointerX \* 34/);
+  assert.match(script, /wanderRadius/);
+  assert.match(script, /fadeDepth/);
+  assert.match(script, /Math\.pow\(flareWave, 12\)/);
+  assert.match(script, /prefers-reduced-motion: reduce/);
   assert.match(script, /star\.parallax/);
   assert.match(script, /cosmosWidth \* cosmosHeight \/ 1500/);
   assert.match(script, /clusterCenters/);
