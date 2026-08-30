@@ -21,6 +21,7 @@
 
   const appIconUrl = document.querySelector('link[rel="apple-touch-icon"]')?.href
     || document.querySelector('link[rel="icon"]')?.href;
+  const clientRelease = String(app.dataset.release || 'dev');
   const bootScreen = app.querySelector('[data-boot-screen]');
 
   const beginInitialBoot = () => {
@@ -105,7 +106,9 @@
     ['Сохранить настройки', 'Save settings'],
     ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
-    ['Копировать', 'Copy'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
+    ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
+    ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
+    ['Такт обновился', 'Takt was updated'], ['Обновите страницу, чтобы получить новую версию.', 'Refresh the page to get the new version.'], ['Обновить', 'Refresh'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
@@ -176,6 +179,19 @@
   const trashDialog = app.querySelector('[data-trash-dialog]');
   const trashList = app.querySelector('[data-trash-list]');
   const trashCount = app.querySelector('[data-trash-count]');
+  const peerProfileDialog = app.querySelector('[data-peer-profile-dialog]');
+  const peerProfileAvatar = app.querySelector('[data-peer-profile-avatar]');
+  const peerProfileName = app.querySelector('[data-peer-profile-name]');
+  const peerProfileDisplayName = app.querySelector('[data-peer-profile-display-name]');
+  const peerProfileUsername = app.querySelector('[data-peer-profile-username]');
+  const peerProfilePresence = app.querySelector('[data-peer-profile-presence]');
+  const peerProfileBio = app.querySelector('[data-peer-profile-bio]');
+  const peerBlockButton = app.querySelector('[data-peer-block-action]');
+  const forwardDialog = app.querySelector('[data-forward-dialog]');
+  const forwardPreview = app.querySelector('[data-forward-preview]');
+  const forwardList = app.querySelector('[data-forward-list]');
+  const updateBanner = app.querySelector('[data-update-banner]');
+  const soundsLabel = app.querySelector('[data-sounds-label]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
   const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
   const cosmosStarfield = document.querySelector('[data-cosmos-starfield]');
@@ -332,11 +348,20 @@
   let speechRecognition = null;
   let draftTimer = 0;
   let menuMessage = null;
+  let forwardMessage = null;
+  let peerProfileUser = null;
   let menuChatId = null;
   let trashedChatItems = [];
   let editingMessageId = null;
   let groupPayload = null;
   let currentCall = null;
+  let audioContext = null;
+  let audioUnlocked = false;
+  let soundsEnabled = (() => {
+    try { return localStorage.getItem('takt.sounds') !== 'off'; }
+    catch { return true; }
+  })();
+  let versionTimer = 0;
   let rtcPeer = null;
   let callStream = null;
   let signalTimer = 0;
@@ -929,9 +954,16 @@
 
   const syncComposerState = () => {
     const hasContent = Boolean(messageInput.value.trim());
+    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
+    const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
     composerRow.classList.toggle('has-content', hasContent);
-    sendButton.disabled = !hasContent;
-    sendButton.setAttribute('aria-disabled', String(!hasContent));
+    composerRow.classList.toggle('is-blocked', contactBlocked);
+    messageInput.disabled = contactBlocked;
+    messageInput.placeholder = contactBlocked
+      ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
+      : tr('Напишите сообщение...', 'Write a message...');
+    sendButton.disabled = !hasContent || contactBlocked;
+    sendButton.setAttribute('aria-disabled', String(!hasContent || contactBlocked));
   };
 
   const prepareDeviceKey = async () => {
@@ -968,6 +1000,41 @@
     toast.textContent = text;
     toast.classList.add('is-visible');
     toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 3200);
+  };
+
+  const syncSoundControl = () => {
+    if (soundsLabel) soundsLabel.textContent = soundsEnabled ? tr('Вкл', 'On') : tr('Выкл', 'Off');
+  };
+
+  const unlockSounds = () => {
+    audioUnlocked = true;
+    if (!soundsEnabled) return;
+    try {
+      audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (audioContext.state === 'suspended') void audioContext.resume();
+    } catch { audioContext = null; }
+  };
+
+  const playSound = (kind) => {
+    if (!soundsEnabled || !audioUnlocked || (document.hidden && kind === 'sent')) return;
+    unlockSounds();
+    if (!audioContext) return;
+    const now = audioContext.currentTime;
+    const notes = kind === 'call'
+      ? [[392, 0, .16, .045], [523.25, .19, .22, .05]]
+      : kind === 'sent'
+        ? [[659.25, 0, .075, .024]]
+        : [[523.25, 0, .1, .032], [659.25, .1, .14, .036]];
+    for (const [frequency, delay, duration, volume] of notes) {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = 'sine'; oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(volume, now + delay + .018);
+      gain.gain.exponentialRampToValueAtTime(.0001, now + delay + duration);
+      oscillator.connect(gain).connect(audioContext.destination);
+      oscillator.start(now + delay); oscillator.stop(now + delay + duration + .03);
+    }
   };
 
   const clearReply = () => {
@@ -1010,6 +1077,16 @@
       throw error;
     }
     return data;
+  };
+
+  const checkForUpdate = async () => {
+    window.clearTimeout(versionTimer);
+    try {
+      const response = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+      const data = await response.json();
+      if (data.release && clientRelease !== 'dev' && data.release !== clientRelease) updateBanner.hidden = false;
+    } catch { /* the next check retries */ }
+    versionTimer = window.setTimeout(checkForUpdate, 45000);
   };
 
   const openOutboxDatabase = () => {
@@ -1274,6 +1351,7 @@
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
         try {
           await sendOutboxItem(item);
+          if (item.type !== 'operation') playSound('sent');
           await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
         } catch (error) {
           if (error.cancelled) continue;
@@ -1571,14 +1649,9 @@
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     headerStatus.textContent = typers.length
       ? (chat.kind === 'group'
-        ? typers.slice(0, 2).map((item) => item.name).join(', ') + ' ' + tr('печатает…', 'typing…')
-        : tr('печатает…', 'typing…'))
+        ? typers.slice(0, 2).map((item) => item.name).join(', ') + ' ' + tr('печатает', 'typing')
+        : tr('печатает', 'typing'))
       : formatPresence(chat);
-    window.clearTimeout(typingExpiryTimer);
-    if (typers.length) {
-      const nextExpiry = Math.min(...typers.map((item) => Date.parse(item.expires_at || '') || Date.now()));
-      typingExpiryTimer = window.setTimeout(refreshHeaderStatus, Math.max(50, nextExpiry - Date.now() + 40));
-    }
   };
 
   const formatSize = (bytes) => {
@@ -2072,6 +2145,28 @@
     });
   };
 
+  const chatListStatus = (chat) => {
+    const typers = activeRemoteTypers(chat.id);
+    if (typers.length) return {
+      typing: true,
+      text: chat.kind === 'group'
+        ? `${typers.slice(0, 2).map((item) => item.name).join(', ')} ${tr('печатает', 'typing')}`
+        : tr('печатает', 'typing'),
+    };
+    return { typing: false, text: formatPresence(chat) };
+  };
+
+  const syncChatCardStatus = (chatId) => {
+    const chat = serverState?.chats.find((item) => Number(item.id) === Number(chatId));
+    const card = list.querySelector(`.view-card[data-chat-id="${Number(chatId)}"]`);
+    if (!chat || !card) return;
+    const state = chatListStatus(chat);
+    const status = card.querySelector('[data-chat-status]');
+    if (status) { status.textContent = state.text; status.classList.toggle('is-typing', state.typing); }
+    const dot = card.querySelector('.avatar .online-dot');
+    if (dot) dot.hidden = chat.kind !== 'direct' || !chat.online;
+  };
+
   const renderChats = () => {
     list.removeAttribute('aria-busy');
     syncAttentionIndicator();
@@ -2090,6 +2185,7 @@
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
       const avatar = makeAvatar(`avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title);
+      const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
@@ -2097,7 +2193,10 @@
         ? ''
         : chat.last_sender_id === serverState.current_user.id ? `${tr('Вы', 'You')}: `
           : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
-      copy.append(heading, make('span', '', chat.last_message ? `${senderPrefix}${chat.last_message}` : tr('Начните разговор', 'Start a conversation')));
+      const preview = make('span', 'chat-card-preview', chat.last_message ? `${senderPrefix}${chat.last_message}` : tr('Начните разговор', 'Start a conversation'));
+      const listStatus = chatListStatus(chat);
+      const presence = make('small', `chat-card-status${listStatus.typing ? ' is-typing' : ''}`, listStatus.text); presence.dataset.chatStatus = '';
+      copy.append(heading, preview, presence);
       card.append(avatar, copy);
       if (chat.unread_count) {
         const count = make('b', 'view-card-count', String(chat.unread_count));
@@ -2490,7 +2589,7 @@
       kind: message.media.kind, url: message.media.url, preview_url: message.media.preview_url,
       title: message.media.title, width: message.media.width, height: message.media.height,
     } : null,
-    reply: message.reply, transcript: message.transcript,
+    reply: message.reply, forward: message.forward, transcript: message.transcript,
   });
 
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
@@ -2501,6 +2600,7 @@
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
 
   const isMessageGroupStart = (message, previousMessage) => {
+    if (message?.kind === 'system' || previousMessage?.kind === 'system') return true;
     if (!previousMessage || messageAuthorKey(message) !== messageAuthorKey(previousMessage)) return true;
     const createdAt = Date.parse(message.created_at || '');
     const previousCreatedAt = Date.parse(previousMessage.created_at || '');
@@ -2508,6 +2608,7 @@
   };
 
   const isMessageGroupStartAfterRow = (message, previousRow) => {
+    if (message?.kind === 'system' || previousRow?.classList.contains('is-system')) return true;
     if (!previousRow || previousRow.dataset.messageAuthorKey !== messageAuthorKey(message)) return true;
     const createdAt = Date.parse(message.created_at || '');
     const previousCreatedAt = Date.parse(previousRow.dataset.messageCreatedAt || '');
@@ -2528,6 +2629,12 @@
   const syncMessageRowState = (row, message, chatKind = 'direct') => {
     if (!row) return;
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
+    row.dataset.messageId = message.id;
+    row.dataset.messageSignature = messageSignature(message);
+    row.dataset.messageCreatedAt = message.created_at || row.dataset.messageCreatedAt || '';
+    if (message.client_id) row.dataset.outboxClientId = message.client_id;
+    row.classList.toggle('is-pending', Boolean(message.pending));
+    row.classList.toggle('is-failed', Boolean(message.failed));
     row.dataset.messageSignature = messageSignature(message);
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
     const bubble = row.querySelector('.message-bubble');
@@ -2551,6 +2658,39 @@
 
   const messageRow = (message, chatKind = 'direct', showIdentity = true) => {
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
+    if (message.kind === 'system' && String(message.body || '').startsWith('__TAKT_CALL__:')) {
+      const [, , mode = 'audio'] = String(message.body).split(':');
+      const row = make('article', 'message-row is-system');
+      row.dataset.messageId = message.id; row.dataset.messageSignature = messageSignature(message);
+      row.dataset.messageAuthorKey = messageAuthorKey(message); row.dataset.messageCreatedAt = message.created_at || '';
+      const notice = make('div', 'call-event-message');
+      const icon = make('span'); icon.innerHTML = iconMarkup('phone');
+      const copy = make('span');
+      copy.append(
+        make('strong', '', message.mine ? tr('Звонок не состоялся', 'Call not answered') : tr('Пропущенный звонок', 'Missed call')),
+        make('small', '', `${mode === 'video' ? tr('Видеозвонок', 'Video call') : tr('Аудиозвонок', 'Audio call')} · ${formatTime(message.created_at)}`),
+      );
+      notice.append(icon, copy); row.append(notice);
+      messagesById.set(String(message.id), message);
+      return row;
+    }
+    if (message.kind === 'system' && String(message.body || '').startsWith('__TAKT_BLOCK__:')) {
+      const [, rawBlockerId, action = 'blocked'] = String(message.body).split(':');
+      const mine = Number(rawBlockerId) === Number(serverState?.current_user?.id);
+      const row = make('article', 'message-row is-system');
+      row.dataset.messageId = message.id; row.dataset.messageSignature = messageSignature(message);
+      row.dataset.messageAuthorKey = messageAuthorKey(message); row.dataset.messageCreatedAt = message.created_at || '';
+      const notice = make('div', 'call-event-message block-event-message');
+      const icon = make('span'); icon.innerHTML = iconMarkup('shield');
+      const copy = make('span');
+      const label = action === 'unblocked'
+        ? (mine ? tr('Вы разблокировали пользователя', 'You unblocked this user') : tr('Пользователь разблокировал вас', 'This user unblocked you'))
+        : (mine ? tr('Вы заблокировали пользователя', 'You blocked this user') : tr('Пользователь заблокировал вас', 'This user blocked you'));
+      copy.append(make('strong', '', label), make('small', '', formatTime(message.created_at)));
+      notice.append(icon, copy); row.append(notice);
+      messagesById.set(String(message.id), message);
+      return row;
+    }
     const compactText = isCompactMessage(message, chatKind, visibleBody);
     const visualAttachment = String(message.attachment?.content_type || '').startsWith('image/') || String(message.attachment?.content_type || '').startsWith('video/');
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
@@ -2576,11 +2716,21 @@
     }
     const content = make('div', 'message-content');
     if (showIdentity) {
-      const author = make('div', `message-author${message.mine ? ' is-mine' : ''}`);
+      const author = make(message.mine ? 'div' : 'button', `message-author${message.mine ? ' is-mine' : ''}`);
+      if (!message.mine) {
+        author.type = 'button'; author.dataset.action = 'open-peer-profile'; author.dataset.profileMessageId = message.id;
+        author.setAttribute('aria-label', `${tr('Открыть профиль', 'Open profile')}: ${senderName}`);
+      }
       author.append(make('strong', '', senderName));
       content.append(author);
     }
     const bubble = make('div', 'message-bubble');
+    if (message.forward) {
+      const forwarded = make('div', 'message-forwarded-label');
+      forwarded.innerHTML = iconMarkup('forward');
+      forwarded.append(make('span', '', `${tr('Переслано от', 'Forwarded from')} ${message.forward.sender || tr('пользователя', 'a user')}`));
+      bubble.append(forwarded);
+    }
     if (message.reply) {
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
@@ -2615,12 +2765,6 @@
     const meta = make('div', 'message-meta');
     meta.append(make('time', '', formatTime(message.created_at)));
     if (message.edited_at) meta.append(make('span', 'message-edited', tr('изменено', 'edited')));
-    if (!message.pending && !message.failed && !message.deleted) {
-      const menuButton = make('button', 'message-menu-trigger');
-      menuButton.innerHTML = iconMarkup('more');
-      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.setAttribute('aria-label', tr('Действия с сообщением', 'Message actions'));
-      meta.append(menuButton);
-    }
     if (message.mine) {
       if (message.failed) {
         const retry = make('button', 'message-retry', tr('Повторить', 'Retry'));
@@ -2645,11 +2789,26 @@
     }
     bubble.append(meta);
     content.append(bubble);
+    if (!message.pending && !message.failed && !message.deleted) {
+      const actions = make('div', 'message-quick-actions');
+      const menuButton = make('button', 'message-menu-trigger');
+      menuButton.innerHTML = iconMarkup('more');
+      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.setAttribute('aria-label', tr('Ещё действия', 'More actions'));
+      const replyButton = make('button', '', tr('Ответить', 'Reply'));
+      replyButton.type = 'button'; replyButton.dataset.action = 'quick-reply';
+      const forwardButton = make('button', '', tr('Переслать', 'Forward'));
+      forwardButton.type = 'button'; forwardButton.dataset.action = 'quick-forward';
+      actions.append(menuButton, replyButton, forwardButton); content.append(actions);
+    }
     if (showIdentity) {
       const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
       const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;
-      const avatar = makeAvatar(`message-author-avatar${message.mine ? ' is-mine' : ''}`, avatarValue, avatarFallback);
-      avatar.setAttribute('aria-hidden', 'true');
+      const avatar = setAvatar(make(message.mine ? 'div' : 'button', `message-author-avatar${message.mine ? ' is-mine' : ''}`), avatarValue, avatarFallback);
+      if (message.mine) avatar.setAttribute('aria-hidden', 'true');
+      else {
+        avatar.type = 'button'; avatar.dataset.action = 'open-peer-profile'; avatar.dataset.profileMessageId = message.id;
+        avatar.setAttribute('aria-label', `${tr('Открыть профиль', 'Open profile')}: ${senderName}`);
+      }
       row.append(avatar, content);
     } else row.append(make('span', 'message-author-spacer'), content);
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
@@ -2683,14 +2842,24 @@
       messageArea.querySelector('.empty-conversation')?.remove();
       messageArea.querySelector('.date-divider')?.remove();
       const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
+      const existingByClientId = new Map([...messageArea.querySelectorAll('.message-row[data-outbox-client-id]')]
+        .map((row) => [row.dataset.outboxClientId, row]));
       const desiredIds = new Set(combinedMessages.map((message) => String(message.id)));
       let cursor = messageArea.firstChild;
       combinedMessages.forEach((message, index) => {
         const id = String(message.id);
-        const existing = existingRows.get(id);
+        let existing = existingRows.get(id);
+        let settledOptimistic = false;
+        if (!existing && message.client_id && existingByClientId.has(message.client_id)) {
+          existing = existingByClientId.get(message.client_id);
+          existingRows.delete(existing.dataset.messageId);
+          settledOptimistic = true;
+        }
         const showIdentity = isMessageGroupStart(message, combinedMessages[index - 1]);
         let row = existing;
-        if (!existing || existing.dataset.messageSignature !== messageSignature(message) || existing.dataset.messageGroupStart !== String(showIdentity)) {
+        if (settledOptimistic && existing.dataset.messageGroupStart === String(showIdentity)) {
+          syncMessageRowState(existing, message, payload.chat.kind);
+        } else if (!existing || existing.dataset.messageSignature !== messageSignature(message) || existing.dataset.messageGroupStart !== String(showIdentity)) {
           row = messageRow(message, payload.chat.kind, showIdentity);
           if (existing) {
             const replacesCursor = existing === cursor;
@@ -2773,6 +2942,23 @@
     presenceTimer = window.setTimeout(heartbeatPresence, document.hidden ? 40000 : 22000);
   };
 
+  const scheduleTypingExpiry = () => {
+    window.clearTimeout(typingExpiryTimer);
+    const expiries = [];
+    for (const entries of remoteTypingByChat.values()) {
+      for (const item of entries.values()) expiries.push(Date.parse(item.expires_at || '') || Date.now());
+    }
+    if (!expiries.length) return;
+    typingExpiryTimer = window.setTimeout(() => {
+      for (const chat of serverState?.chats || []) {
+        activeRemoteTypers(chat.id);
+        if (currentView === 'chats') syncChatCardStatus(chat.id);
+      }
+      refreshHeaderStatus();
+      scheduleTypingExpiry();
+    }, Math.max(60, Math.min(...expiries) - Date.now() + 50));
+  };
+
   const handleRealtimeEvents = async (events) => {
     if (!events.length || !serverState) return;
     let refreshState = false;
@@ -2789,9 +2975,15 @@
         if (entries.size) remoteTypingByChat.set(chatId, entries);
         else remoteTypingByChat.delete(chatId);
         if (chatId === Number(activeChatId)) refreshHeaderStatus();
+        if (currentView === 'chats') syncChatCardStatus(chatId);
+        scheduleTypingExpiry();
         continue;
       }
-      if (event.kind === 'call') callSignal = true;
+      if (event.kind === 'message') playSound('incoming');
+      if (event.kind === 'call') {
+        callSignal = true;
+        if (event.payload?.status === 'ringing') playSound('call');
+      }
       refreshState = true;
       if (Number(event.chat_id) === Number(activeChatId) && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
         refreshConversation = true;
@@ -2916,7 +3108,6 @@
       renderMessages(payload, preserveScroll, chatChanged);
       if (!preserveScroll) applyDraft(chatId);
       if (chatChanged && !preserveScroll) {
-        animateCollection(messageArea);
         playMotion(app.querySelector('.chat-person'), [
           { opacity: .55, transform: 'translateX(4px)' },
           { opacity: 1, transform: 'translateX(0)' },
@@ -2925,6 +3116,7 @@
       if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
       if (currentView === 'spaces') renderSpaces();
+      if (reveal && !document.hidden) window.requestAnimationFrame(() => messageInput.focus({ preventScroll: true }));
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
       if (chatChanged) {
@@ -2945,6 +3137,95 @@
     profilePopover.querySelector('header strong').textContent = user.display_name;
     profilePopover.querySelector('header span').textContent = `@${user.username}`;
     app.querySelectorAll('.user-avatar').forEach((avatar) => setAvatar(avatar, user.avatar, user.display_name));
+  };
+
+  const openPeerProfile = (message = null) => {
+    const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
+    const profile = message && !message.mine
+      ? {
+          id: message.sender_id, display_name: message.sender, username: message.username,
+          avatar: message.avatar, bio: message.bio, online: message.online, last_seen: message.last_seen,
+          blocked_by_me: chat?.kind === 'direct' ? chat.blocked_by_me : false,
+          blocked_me: chat?.kind === 'direct' ? chat.blocked_me : false,
+        }
+      : chat?.kind === 'direct'
+        ? {
+            id: chat.peer_user_id, display_name: chat.title, username: chat.peer_username,
+            avatar: chat.avatar, bio: chat.peer_bio, online: chat.online, last_seen: chat.last_seen,
+            blocked_by_me: chat.blocked_by_me, blocked_me: chat.blocked_me,
+          }
+        : null;
+    if (!profile?.id) { showToast(tr('Откройте профиль участника по его имени в переписке', 'Open a member profile from their name in the conversation')); return; }
+    setAvatar(peerProfileAvatar, profile.avatar, profile.display_name || '?');
+    peerProfileName.textContent = profile.display_name || tr('Собеседник', 'Contact');
+    peerProfileDisplayName.textContent = profile.display_name || tr('Собеседник', 'Contact');
+    peerProfileUsername.textContent = profile.username ? `@${profile.username}` : '';
+    peerProfileUser = profile;
+    peerProfilePresence.textContent = profile.blocked_me
+      ? tr('Этот пользователь заблокировал вас', 'This user blocked you')
+      : profile.blocked_by_me
+        ? tr('Вы заблокировали этого пользователя', 'You blocked this user')
+        : formatPresence({ kind: 'direct', online: profile.online, last_seen: profile.last_seen });
+    peerProfileBio.textContent = profile.bio || tr('Пользователь пока ничего о себе не написал.', 'This user has not added a bio yet.');
+    peerBlockButton.textContent = profile.blocked_by_me ? tr('Разблокировать', 'Unblock') : tr('Заблокировать', 'Block');
+    peerBlockButton.classList.toggle('is-unblock', Boolean(profile.blocked_by_me));
+    peerProfileDialog.showModal();
+  };
+
+  const togglePeerBlock = async () => {
+    if (!peerProfileUser?.id) return;
+    const blocking = !peerProfileUser.blocked_by_me;
+    if (blocking && !window.confirm(tr(
+      `Заблокировать ${peerProfileUser.display_name}? Вы не сможете писать и звонить друг другу.`,
+      `Block ${peerProfileUser.display_name}? You will not be able to message or call each other.`,
+    ))) return;
+    peerBlockButton.disabled = true;
+    try {
+      await requestJson(`/api/users/${peerProfileUser.id}/block`, { method: blocking ? 'PUT' : 'DELETE' });
+      peerProfileDialog.close();
+      await loadState(true);
+      if (activeChatId) await openChat(activeChatId, true, false);
+      showToast(blocking ? tr('Пользователь заблокирован', 'User blocked') : tr('Пользователь разблокирован', 'User unblocked'));
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      peerBlockButton.disabled = false;
+    }
+  };
+
+  const openForwardDialog = (message) => {
+    if (!message?.id || message.deleted || message.pending || message.failed) return;
+    forwardMessage = message;
+    forwardPreview.textContent = message.media
+      ? (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF')
+      : message.attachment?.name || message.body || tr('Сообщение', 'Message');
+    forwardList.replaceChildren();
+    for (const chat of serverState?.chats || []) {
+      const button = make('button', 'forward-chat');
+      button.type = 'button'; button.dataset.forwardChatId = chat.id;
+      if (chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me)) button.disabled = true;
+      button.append(makeAvatar(`avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title));
+      const copy = make('span'); copy.append(make('strong', '', chat.title), make('small', '', chat.kind === 'group' ? tr('Группа', 'Group') : formatPresence(chat)));
+      button.append(copy); forwardList.append(button);
+    }
+    forwardDialog.showModal();
+  };
+
+  const forwardToChat = async (chatId) => {
+    if (!forwardMessage?.id || !chatId) return;
+    const sourceId = forwardMessage.id;
+    forwardList.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+    try {
+      await requestJson(`/api/messages/${sourceId}/forward`, {
+        method: 'POST', body: JSON.stringify({ chat_id: Number(chatId), client_id: crypto.randomUUID() }),
+      });
+      forwardDialog.close(); forwardMessage = null;
+      await loadState(true); await openChat(Number(chatId)); playSound('sent');
+      showToast(tr('Сообщение переслано', 'Message forwarded'));
+    } catch (error) {
+      forwardList.querySelectorAll('button').forEach((button) => { button.disabled = false; });
+      showToast(error.message);
+    }
   };
 
   const clearProfilePreviewUrl = () => {
@@ -3283,6 +3564,44 @@
       file, fileName, fileType: file.type || 'application/octet-stream', fileSize: file.size,
       kind, transcript, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     });
+  };
+
+  const pasteClipboardFiles = (event) => {
+    const files = [...(event.clipboardData?.items || [])]
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile()).filter(Boolean);
+    if (!files.length) return false;
+    event.preventDefault();
+    for (const [index, source] of files.entries()) {
+      const extension = source.type.split('/')[1]?.replace('jpeg', 'jpg') || 'bin';
+      const file = source.name
+        ? source
+        : new File([source], `clipboard-${Date.now()}-${index + 1}.${extension}`, { type: source.type || 'application/octet-stream' });
+      void uploadAttachment(file);
+    }
+    return true;
+  };
+
+  const copyMessageToClipboard = async (message) => {
+    if (!message) return;
+    const mediaUrl = message.media?.url || (String(message.attachment?.content_type || '').startsWith('image/') ? message.attachment.url : '');
+    if (mediaUrl && navigator.clipboard?.write && window.ClipboardItem) {
+      try {
+        const response = await fetch(mediaUrl, { credentials: 'same-origin' });
+        const blob = await response.blob();
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
+        showToast(tr('Изображение скопировано', 'Image copied'));
+        return;
+      } catch { /* fall through to a text copy */ }
+    }
+    const text = message.body || message.attachment?.name || mediaUrl;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const helper = document.createElement('textarea'); helper.value = text; helper.style.position = 'fixed'; helper.style.opacity = '0';
+      document.body.append(helper); helper.select(); document.execCommand('copy'); helper.remove();
+    }
+    showToast(tr('Сообщение скопировано', 'Message copied'));
   };
 
   const startRecording = async () => {
@@ -3751,11 +4070,10 @@
 
   const syncThemeControls = () => {
     const theme = currentTheme();
-    const nextTheme = themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length];
     const label = themeLabel(theme);
     const description = tr(
-      `Тема: ${label}. Нажмите для «${themeLabel(nextTheme)}», наведите для выбора`,
-      `Theme: ${label}. Click for “${themeLabel(nextTheme)}”, hover to choose`,
+      `Тема: ${label}. Нажмите, чтобы выбрать оформление`,
+      `Theme: ${label}. Click to choose an appearance`,
     );
     if (themeToggle) {
       themeToggle.dataset.currentTheme = theme;
@@ -3820,6 +4138,7 @@
     try { localStorage.setItem('takt.locale', currentLocale); } catch {}
     applyStaticLocale();
     syncThemeControls();
+    syncSoundControl();
     setAuthMode(authMode);
     profilePopover.hidden = true;
     if (serverState) {
@@ -3842,8 +4161,8 @@
       setThemePickerOpen(false, { restoreFocus: true });
     }
     if (action === 'theme') {
-      const theme = currentTheme();
-      setTheme(themeSequence[(themeSequence.indexOf(theme) + 1) % themeSequence.length]);
+      profilePopover.hidden = true;
+      setThemePickerOpen(!themeControl.classList.contains('is-open'));
     }
     if (action === 'profile') togglePopover(profilePopover);
     if (action === 'profile-settings') openProfileSettings();
@@ -3859,6 +4178,20 @@
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
     if (action === 'export') void exportData();
     if (action === 'notifications') void openNotificationSettings();
+    if (action === 'sounds') {
+      soundsEnabled = !soundsEnabled;
+      try { localStorage.setItem('takt.sounds', soundsEnabled ? 'on' : 'off'); } catch {}
+      syncSoundControl(); unlockSounds();
+      if (soundsEnabled) playSound('incoming');
+    }
+    if (action === 'reload-app') window.location.reload();
+    if (action === 'open-peer-profile') {
+      const messageId = target.dataset.profileMessageId;
+      openPeerProfile(messageId ? messagesById.get(String(messageId)) : null);
+    }
+    if (action === 'close-peer-profile') peerProfileDialog.close();
+    if (action === 'toggle-block') void togglePeerBlock();
+    if (action === 'close-forward') { forwardDialog.close(); forwardMessage = null; }
     if (action === 'close-notifications') notificationsDialog.close();
     if (action === 'notification-toggle') {
       notificationToggle.disabled = true;
@@ -3947,6 +4280,14 @@
       if (!chatCardMenu.hidden && Number(menuChatId) === Number(target.dataset.chatId)) closeChatCardMenu();
       else openChatCardMenu(target);
     }
+    if (action === 'quick-reply') {
+      const message = messagesById.get(String(target.closest('.message-row')?.dataset.messageId));
+      if (message) showReplyTarget(message);
+    }
+    if (action === 'quick-forward') {
+      const message = messagesById.get(String(target.closest('.message-row')?.dataset.messageId));
+      if (message) openForwardDialog(message);
+    }
     if (action === 'open-card-chat') { const chatId = Number(menuChatId); closeChatCardMenu(); if (chatId) void openChat(chatId); }
     if (action === 'mark-chat-unread') {
       const chatId = Number(menuChatId); closeChatCardMenu();
@@ -3962,8 +4303,9 @@
     if (action === 'restore-chat') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void restoreTrashedChat(chatId); }
     if (action === 'delete-chat-permanently') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void deleteTrashedChat(chatId); }
     if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
+    if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
-    if (action === 'menu-copy') { if (menuMessage) void navigator.clipboard.writeText(menuMessage.body).then(() => showToast(tr('Сообщение скопировано', 'Message copied'))).catch(() => showToast(tr('Не удалось скопировать', 'Could not copy the message'))); closeFloatingMenus(); }
+    if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
       const stored = favoriteMedia.get(String(menuMessage.media.provider_id));
       const item = stored || {
@@ -4001,6 +4343,8 @@
   };
 
   app.addEventListener('click', (event) => {
+    const forwardTarget = event.target.closest('[data-forward-chat-id]');
+    if (forwardTarget) { void forwardToChat(Number(forwardTarget.dataset.forwardChatId)); return; }
     const favoriteButton = event.target.closest('.giphy-favorite[data-favorite-id]');
     if (favoriteButton) {
       const item = giphyResults.get(favoriteButton.dataset.favoriteId) || favoriteMedia.get(favoriteButton.dataset.favoriteId);
@@ -4329,6 +4673,7 @@
     scheduleTyping();
   });
   messageInput.addEventListener('blur', () => stopTyping());
+  messageInput.addEventListener('paste', (event) => { pasteClipboardFiles(event); });
   messageInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   });
@@ -4337,6 +4682,17 @@
     if (file) void uploadAttachment(file);
     fileInput.value = '';
   });
+  document.addEventListener('paste', (event) => {
+    if (event.target === messageInput || event.target.closest?.('input, textarea, [contenteditable="true"]') || !activeChatId) return;
+    if (pasteClipboardFiles(event)) return;
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (!text) return;
+    event.preventDefault(); messageInput.focus({ preventScroll: true });
+    messageInput.setRangeText(text, messageInput.selectionStart, messageInput.selectionEnd, 'end');
+    messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  document.addEventListener('pointerdown', unlockSounds, { once: true, capture: true });
+  document.addEventListener('keydown', unlockSounds, { once: true, capture: true });
   authDialog.addEventListener('cancel', (event) => event.preventDefault());
   callDialog.addEventListener('cancel', (event) => { event.preventDefault(); void endCurrentCall(); });
   mediaViewer.addEventListener('cancel', (event) => { event.preventDefault(); closeMediaViewer(); });
@@ -4446,6 +4802,7 @@
   });
 
   setTheme(initialTheme, { animate: false, persist: false, announce: false });
+  syncSoundControl();
   syncComposerState();
   setAuthMode('login');
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
@@ -4460,5 +4817,6 @@
       await openChat(linkedChat);
     }
   }).catch(() => showAuth());
+  void checkForUpdate();
   schedulePoll();
 })();

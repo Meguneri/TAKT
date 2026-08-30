@@ -48,6 +48,9 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert "Такт — всё важное остаётся" in html
         assert 'data-auth-dialog' in html
         assert 'data-new-chat-dialog' in html
+    version = client.get('/api/version')
+    assert version.status_code == 200
+    assert version.get_json()['release']
 
 
 def test_security_headers_keep_the_app_restricted(tmp_path):
@@ -1289,6 +1292,58 @@ def test_group_management_sessions_invites_and_export(tmp_path):
     exported = client.get("/api/export", headers=device_one).get_json()
     assert exported["user"]["username"] == "alexey"
     assert any(chat["id"] == chat_id for chat in exported["chats"])
+
+
+def test_forward_missed_call_and_mutually_visible_user_block(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    alice = app.test_client()
+    bob = app.test_client()
+    alice_token = alice.post('/api/auth/register', json={
+        'display_name': 'Алиса', 'username': 'alice_block', 'password': 'strong-pass',
+    }).get_json()['csrf_token']
+    bob_token = bob.post('/api/auth/register', json={
+        'display_name': 'Боб', 'username': 'bob_block', 'password': 'strong-pass',
+    }).get_json()['csrf_token']
+    created = alice.post('/api/chats', headers=auth_headers(alice_token), json={
+        'kind': 'direct', 'usernames': ['bob_block'],
+    })
+    chat_id = created.get_json()['chat']['id']
+    bob_id = created.get_json()['chat']['peer_user_id']
+
+    source = alice.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(alice_token), json={
+        'body': 'Перешли меня', 'client_id': 'forward-source',
+    }).get_json()['message']
+    forwarded = alice.post(f'/api/messages/{source["id"]}/forward', headers=auth_headers(alice_token), json={
+        'chat_id': chat_id, 'client_id': 'forward-copy',
+    })
+    assert forwarded.status_code == 201
+    assert forwarded.get_json()['message']['forward']['sender'] == 'Алиса'
+
+    ringing = alice.post(f'/api/chats/{chat_id}/calls', headers=auth_headers(alice_token), json={'mode': 'audio'})
+    call_id = ringing.get_json()['call']['id']
+    declined = bob.patch(f'/api/calls/{call_id}', headers=auth_headers(bob_token), json={'status': 'declined'})
+    assert declined.status_code == 200
+    thread = bob.get(f'/api/chats/{chat_id}/messages').get_json()['messages']
+    assert any(message['kind'] == 'system' and message['body'].startswith('__TAKT_CALL__:missed:') for message in thread)
+
+    blocked = alice.put(f'/api/users/{bob_id}/block', headers=auth_headers(alice_token))
+    assert blocked.status_code == 200
+    assert blocked.get_json()['blocked_by_me'] is True
+    alice_chat = next(chat for chat in alice.get('/api/state').get_json()['chats'] if chat['id'] == chat_id)
+    bob_chat = next(chat for chat in bob.get('/api/state').get_json()['chats'] if chat['id'] == chat_id)
+    assert alice_chat['blocked_by_me'] is True and alice_chat['blocked_me'] is False
+    assert bob_chat['blocked_me'] is True and bob_chat['blocked_by_me'] is False
+    assert alice_chat['last_message'] == 'Вы заблокировали пользователя'
+    assert bob_chat['last_message'] == 'Пользователь заблокировал вас'
+    assert alice.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(alice_token), json={'body': 'Нельзя'}).status_code == 409
+    assert bob.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(bob_token), json={'body': 'Тоже нельзя'}).status_code == 409
+    assert alice.post(f'/api/chats/{chat_id}/calls', headers=auth_headers(alice_token), json={'mode': 'audio'}).status_code == 409
+    assert any(message['body'].startswith('__TAKT_BLOCK__:') for message in bob.get(f'/api/chats/{chat_id}/messages').get_json()['messages'])
+
+    unblocked = alice.delete(f'/api/users/{bob_id}/block', headers=auth_headers(alice_token))
+    assert unblocked.status_code == 200
+    assert unblocked.get_json()['blocked_by_me'] is False
+    assert bob.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(bob_token), json={'body': 'Снова можно'}).status_code == 201
 
 
 def test_transcripts_summaries_semantic_search_and_call_signaling(tmp_path):

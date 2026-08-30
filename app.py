@@ -34,6 +34,9 @@ from werkzeug.utils import secure_filename
 
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
+APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
+CALL_EVENT_PREFIX = "__TAKT_CALL__:"
+BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
@@ -71,6 +74,13 @@ CREATE TABLE IF NOT EXISTS chat_members (
     removed_at TEXT,
     PRIMARY KEY (chat_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS user_blocks (
+    blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (blocker_id, blocked_id),
+    CHECK (blocker_id != blocked_id)
+);
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -78,6 +88,7 @@ CREATE TABLE IF NOT EXISTS messages (
     body TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')),
     reply_to_id INTEGER REFERENCES messages(id),
+    forwarded_from_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
     delivered_at TEXT,
@@ -276,6 +287,7 @@ CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id);
 """
 
 ALLOWED_UPLOAD_TYPES = {
@@ -543,6 +555,7 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE messages ADD COLUMN read_at TEXT")
     for name, definition in (
         ("delivered_at", "TEXT"), ("deleted_at", "TEXT"), ("transcript", "TEXT NOT NULL DEFAULT ''"), ("client_id", "TEXT"),
+        ("forwarded_from_id", "INTEGER REFERENCES messages(id) ON DELETE SET NULL"),
     ):
         if name not in table_columns(connection, "messages"):
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
@@ -843,6 +856,70 @@ def serialize_user(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def call_event_label(body: str) -> str | None:
+    if not body.startswith(CALL_EVENT_PREFIX):
+        return None
+    return "Пропущенный видеозвонок" if body.endswith(":video") else "Пропущенный звонок"
+
+
+def block_event_label(body: str, user_id: int | None = None) -> str | None:
+    if not body.startswith(BLOCK_EVENT_PREFIX):
+        return None
+    parts = body.split(":")
+    try:
+        blocker_id = int(parts[1])
+        action = parts[2]
+    except (IndexError, ValueError):
+        return "Изменена блокировка пользователя"
+    mine = user_id is not None and blocker_id == user_id
+    if action == "unblocked":
+        return "Вы разблокировали пользователя" if mine else "Пользователь разблокировал вас"
+    return "Вы заблокировали пользователя" if mine else "Пользователь заблокировал вас"
+
+
+def system_event_label(body: str, user_id: int | None = None) -> str | None:
+    return call_event_label(body) or block_event_label(body, user_id)
+
+
+def block_state(connection: sqlite3.Connection, user_id: int, peer_id: int) -> dict[str, bool]:
+    rows = connection.execute(
+        "SELECT blocker_id, blocked_id FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+        (user_id, peer_id, peer_id, user_id),
+    ).fetchall()
+    return {
+        "blocked_by_me": any(int(row["blocker_id"]) == user_id for row in rows),
+        "blocked_me": any(int(row["blocker_id"]) == peer_id for row in rows),
+    }
+
+
+def direct_chat_block(connection: sqlite3.Connection, chat_id: int, user_id: int) -> dict[str, bool] | None:
+    chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    if not chat or chat["kind"] != "direct":
+        return None
+    peer = connection.execute(
+        "SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND removed_at IS NULL LIMIT 1",
+        (chat_id, user_id),
+    ).fetchone()
+    return block_state(connection, user_id, int(peer["user_id"])) if peer else None
+
+
+def blocked_response(connection: sqlite3.Connection, chat_id: int, user_id: int) -> tuple[Response, int] | None:
+    state = direct_chat_block(connection, chat_id, user_id)
+    if state and (state["blocked_by_me"] or state["blocked_me"]):
+        return jsonify({"error": "Переписка недоступна из-за блокировки", "code": "USER_BLOCKED", **state}), 409
+    return None
+
+
+def recently_online(value: Any) -> bool:
+    if not value:
+        return False
+    try:
+        seen_at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return seen_at >= datetime.now(UTC) - timedelta(seconds=45)
+
+
 def unlink_if_available(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
@@ -874,7 +951,9 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
         "mine": row["sender_id"] == user_id, "sender_id": row["sender_id"], "sender": row["display_name"], "client_id": row["client_id"],
+        "username": row["username"], "bio": row["bio"], "last_seen": row["last_seen"], "online": recently_online(row["last_seen"]),
         "avatar": row["avatar"], "attachment": attachment, "media": media, "reactions": list(reaction_map.values()),
+        "forward": {"id": row["forwarded_from_id"], "sender": row["forwarded_sender"]} if row["forwarded_from_id"] else None,
         "reply": {
             "id": row["reply_to_id"],
             "body": "Сообщение удалено" if row["reply_deleted_at"] else ("Стикер" if reply_media and reply_media["kind"] == "sticker" else "GIF" if reply_media else row["reply_body"]),
@@ -886,21 +965,26 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     result = dict(row)
     result["test_companion"] = False
+    preview_label = system_event_label(str(result.get("last_message") or ""), user_id)
     preview_media = provider_media_from_body(str(result.get("last_message") or ""))
-    if preview_media:
+    if preview_label:
+        result["last_message"] = preview_label
+    elif preview_media:
         result["last_message"] = "Стикер" if preview_media["kind"] == "sticker" else "GIF"
     if result["kind"] == "direct":
         other = connection.execute(
-            "SELECT u.id, u.display_name, u.avatar, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
+            "SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
             (result["id"], user_id),
         ).fetchone()
         if other:
             result["title"], result["avatar"] = other["display_name"], other["avatar"]
             result["test_companion"] = other["platform_user_id"] == TEST_COMPANION_PLATFORM_ID
             result["peer_user_id"] = int(other["id"])
+            result["peer_username"] = other["username"]
+            result["peer_bio"] = other["bio"]
             result["last_seen"] = other["last_seen"]
-            seen_at = datetime.fromisoformat(str(other["last_seen"]).replace("Z", "+00:00")) if other["last_seen"] else None
-            result["online"] = result["test_companion"] or bool(seen_at and seen_at >= datetime.now(UTC) - timedelta(seconds=45))
+            result["online"] = result["test_companion"] or recently_online(other["last_seen"])
+            result.update(block_state(connection, user_id, int(other["id"])))
     else:
         threshold = (datetime.now(UTC) - timedelta(seconds=45)).isoformat(timespec="seconds")
         online = connection.execute(
@@ -913,16 +997,19 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
 
 def message_select(where: str) -> str:
     return f"""
-        SELECT m.*, u.display_name, u.avatar, a.original_name, a.content_type,
+        SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, a.original_name, a.content_type,
                a.size AS attachment_size, a.kind AS attachment_kind,
                quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                quoted_sender.display_name AS reply_sender,
+               forwarded_sender.display_name AS forwarded_sender,
                COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
                          FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
         FROM messages m JOIN users u ON u.id = m.sender_id
         LEFT JOIN attachments a ON a.id = m.attachment_id
         LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
         LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
+        LEFT JOIN messages forwarded ON forwarded.id = m.forwarded_from_id
+        LEFT JOIN users forwarded_sender ON forwarded_sender.id = forwarded.sender_id
         WHERE {where}
     """
 
@@ -984,8 +1071,9 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     )
     sender = connection.execute("SELECT display_name FROM users WHERE id = ?", (sender_id,)).fetchone()
     message = connection.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()
-    media = provider_media_from_body(str(message["body"] if message else ""))
-    body = "Стикер" if media and media["kind"] == "sticker" else "GIF" if media else str(message["body"] if message else "")[:240]
+    raw_body = str(message["body"] if message else "")
+    media = provider_media_from_body(raw_body)
+    body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240])
     emit_chat_event(connection, chat_id, "message", {
         "message_id": message_id, "sender_id": sender_id,
         "sender": sender["display_name"] if sender else "", "body": body,
@@ -1150,7 +1238,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.get("/")
     @app.get("/messenger")
     def messenger() -> Response:
-        response = make_response(render_template("messenger.html"))
+        response = make_response(render_template("messenger.html").replace("__RELEASE_VERSION__", APP_RELEASE))
         response.headers["Cache-Control"] = "no-store"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = (
@@ -1163,6 +1251,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
+
+    @app.get("/api/version")
+    def api_version() -> Response:
+        return jsonify({"release": APP_RELEASE})
 
     @app.get("/service-worker.js")
     def service_worker() -> Response:
@@ -1594,8 +1686,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             chat_row = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
             chat = chat_for_user(connection, chat_row, user_id)
             data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            item_label = system_event_label(str(data.get("body") or ""), user_id)
             item_media = provider_media_from_body(str(data.get("body") or ""))
-            if item_media:
+            if item_label:
+                data["body"] = item_label
+            elif item_media:
                 data["body"] = "Стикер" if item_media["kind"] == "sticker" else "GIF"
             serialized_inbox.append(data)
         drafts = connection.execute(
@@ -1711,6 +1806,50 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         needle = query.casefold().lstrip("@")
         matches = [row for row in rows if needle in row["username"].casefold() or needle in row["display_name"].casefold()]
         return jsonify({"users": [serialize_user(row) for row in matches[:12]]})
+
+    @app.route("/api/users/<int:profile_user_id>/block", methods=["PUT", "DELETE"])
+    @login_required
+    @csrf_required
+    def api_user_block(profile_user_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if profile_user_id == user_id:
+            return jsonify({"error": "Нельзя заблокировать самого себя"}), 400
+        peer = connection.execute("SELECT id FROM users WHERE id = ?", (profile_user_id,)).fetchone()
+        if not peer:
+            return jsonify({"error": "Пользователь не найден"}), 404
+        chats = connection.execute(
+            """
+            SELECT c.id FROM chats c
+            JOIN chat_members mine ON mine.chat_id = c.id AND mine.user_id = ? AND mine.removed_at IS NULL
+            JOIN chat_members theirs ON theirs.chat_id = c.id AND theirs.user_id = ? AND theirs.removed_at IS NULL
+            WHERE c.kind = 'direct'
+            """,
+            (user_id, profile_user_id),
+        ).fetchall()
+        if not chats:
+            return jsonify({"error": "Общий диалог не найден"}), 404
+        now = utc_now()
+        if request.method == "PUT":
+            changed = connection.execute(
+                "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)",
+                (user_id, profile_user_id, now),
+            ).rowcount
+            action = "blocked"
+        else:
+            changed = connection.execute(
+                "DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?",
+                (user_id, profile_user_id),
+            ).rowcount
+            action = "unblocked"
+        if changed:
+            for chat in chats:
+                cursor = connection.execute(
+                    "INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'system', ?, ?)",
+                    (int(chat["id"]), user_id, f"{BLOCK_EVENT_PREFIX}{user_id}:{action}", f"block-{user_id}-{profile_user_id}-{action}-{now}", now),
+                )
+                notify_chat_members(connection, int(chat["id"]), int(cursor.lastrowid), user_id, now)
+        connection.commit()
+        return jsonify({"ok": True, "changed": bool(changed), **block_state(connection, user_id, profile_user_id)})
 
     @app.post("/api/chats")
     @login_required
@@ -1952,6 +2091,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if blocked := blocked_response(connection, chat_id, user_id):
+            return blocked
         payload, created_at = request.get_json(silent=True) or {}, utc_now()
         body = str(payload.get("body", "")).strip()
         if not body:
@@ -1991,6 +2132,51 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "duplicate": not bool(cursor.rowcount),
         }), 201 if cursor.rowcount else 200
 
+    @app.post("/api/messages/<int:message_id>/forward")
+    @login_required
+    @csrf_required
+    def api_forward_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        target_chat_id = payload.get("chat_id") if isinstance(payload.get("chat_id"), int) else 0
+        if not target_chat_id or not require_membership(connection, target_chat_id, user_id):
+            return jsonify({"error": "Чат для пересылки не найден"}), 404
+        if blocked := blocked_response(connection, target_chat_id, user_id):
+            return blocked
+        source = connection.execute(
+            """
+            SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id
+            WHERE m.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+              AND m.deleted_at IS NULL AND m.kind != 'system'
+            """,
+            (message_id, user_id),
+        ).fetchone()
+        if not source:
+            return jsonify({"error": "Сообщение для пересылки не найдено"}), 404
+        client_id = str(payload.get("client_id", "")).strip()[:80] or None
+        if client_id:
+            existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
+            if existing:
+                return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
+        created_at = utc_now()
+        cursor = connection.execute(
+            """
+            INSERT OR IGNORE INTO messages
+              (chat_id, sender_id, body, kind, forwarded_from_id, attachment_id, transcript, client_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (target_chat_id, user_id, source["body"], source["kind"], message_id, source["attachment_id"], source["transcript"], client_id, created_at),
+        )
+        forwarded_id = int(cursor.lastrowid)
+        if not cursor.rowcount and client_id:
+            stored = connection.execute("SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, client_id)).fetchone()
+            forwarded_id = int(stored["id"])
+        if cursor.rowcount:
+            notify_chat_members(connection, target_chat_id, forwarded_id, user_id, created_at)
+        connection.commit()
+        row = connection.execute(message_select("m.id = ?"), (forwarded_id,)).fetchone()
+        return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(cursor.rowcount)}), 201 if cursor.rowcount else 200
+
     @app.post("/api/chats/<int:chat_id>/media")
     @login_required
     @csrf_required
@@ -1998,6 +2184,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if blocked := blocked_response(connection, chat_id, user_id):
+            return blocked
         payload = request.get_json(silent=True) or {}
         if payload.get("provider") != "giphy":
             return jsonify({"error": "Неизвестный каталог медиа"}), 400
@@ -2045,6 +2233,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if blocked := blocked_response(connection, chat_id, user_id):
+            return blocked
         client_id = str(request.form.get("client_id", "")).strip()[:80] or None
         if client_id:
             existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
@@ -2093,7 +2283,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_attachment(attachment_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
         row = connection.execute(
-            "SELECT a.* FROM attachments a JOIN chat_members cm ON cm.chat_id = a.chat_id WHERE a.id = ? AND cm.user_id = ?",
+            """
+            SELECT DISTINCT a.* FROM attachments a
+            JOIN messages m ON m.attachment_id = a.id
+            JOIN chat_members cm ON cm.chat_id = m.chat_id
+            WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+            """,
             (attachment_id, user_id),
         ).fetchone()
         if not row:
@@ -2690,6 +2885,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if blocked := blocked_response(connection, chat_id, user_id):
+            return blocked
         count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
         if count != 2:
             return jsonify({"error": "В beta звонки доступны в личных чатах"}), 409
@@ -2728,7 +2925,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         status = str((request.get_json(silent=True) or {}).get("status", ""))
         if status not in {"active", "declined", "ended"}:
             return jsonify({"error": "Неизвестный статус звонка"}), 400
-        connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ?", (status, utc_now() if status in {"declined", "ended"} else None, call_id))
+        ended_at = utc_now() if status in {"declined", "ended"} else None
+        connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ?", (status, ended_at, call_id))
+        if call["status"] == "ringing" and status in {"declined", "ended"}:
+            created_at = ended_at or utc_now()
+            marker = f"{CALL_EVENT_PREFIX}missed:{call['mode']}"
+            event_message = connection.execute(
+                """
+                INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at)
+                VALUES (?, ?, ?, 'system', ?, ?)
+                """,
+                (int(call["chat_id"]), int(call["initiator_id"]), marker, f"call-{call_id}", created_at),
+            )
+            if event_message.rowcount:
+                notify_chat_members(connection, int(call["chat_id"]), int(event_message.lastrowid), int(call["initiator_id"]), created_at)
         emit_chat_event(connection, int(call["chat_id"]), "call", {"call_id": call_id, "status": status}, user_id)
         connection.commit()
         return jsonify({"ok": True, "status": status})

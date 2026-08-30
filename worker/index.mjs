@@ -47,6 +47,9 @@ const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map((word) => w
 const normalizeUsername = (value) => String(value || '').trim().toLowerCase().replace(/^@/, '');
 const validUsername = (value) => /^[\p{L}\p{N}_]{3,32}$/u.test(value);
 const NEXT_SESSION_REMINDER_PREFIX = 'next-session:';
+const RELEASE_VERSION = '__RELEASE_VERSION__';
+const CALL_EVENT_PREFIX = '__TAKT_CALL__:';
+const BLOCK_EVENT_PREFIX = '__TAKT_BLOCK__:';
 const TEST_COMPANION_PLATFORM_ID = 'takt:test-companion';
 const TEST_COMPANION_USERNAME = 'takt_test_companion';
 const TEST_COMPANION_NAME = 'Мира · тест';
@@ -55,6 +58,20 @@ const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '�
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
 const MLS_CIPHER_SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
+
+const callEventLabel = (body) => String(body || '').startsWith(CALL_EVENT_PREFIX)
+  ? (String(body).endsWith(':video') ? 'Пропущенный видеозвонок' : 'Пропущенный звонок')
+  : null;
+const blockEventLabel = (body, userId = null) => {
+  const value = String(body || '');
+  if (!value.startsWith(BLOCK_EVENT_PREFIX)) return null;
+  const [, rawBlockerId, action] = value.split(':');
+  const mine = userId !== null && Number(rawBlockerId) === Number(userId);
+  if (action === 'unblocked') return mine ? 'Вы разблокировали пользователя' : 'Пользователь разблокировал вас';
+  return mine ? 'Вы заблокировали пользователя' : 'Пользователь заблокировал вас';
+};
+const systemEventLabel = (body, userId = null) => callEventLabel(body) || blockEventLabel(body, userId);
+const recentlyOnline = (value) => Number.isFinite(Date.parse(value || '')) && Date.parse(value) > Date.now() - 45000;
 
 const textEncoder = new TextEncoder();
 const base64UrlToBytes = (value) => {
@@ -419,17 +436,22 @@ async function touchSession(request, db, user, renew = false) {
 
 async function chatForUser(db, row, userId) {
   const result = { ...row, test_companion: false };
+  const previewLabel = systemEventLabel(result.last_message, userId);
   const previewMedia = providerMediaFromBody(result.last_message);
-  if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
+  if (previewLabel) result.last_message = previewLabel;
+  else if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
   if (result.kind === 'direct') {
-    const other = await db.prepare('SELECT u.id, u.display_name, u.avatar, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
+    const other = await db.prepare('SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
     if (other) {
       result.title = other.display_name;
       result.avatar = other.avatar;
       result.test_companion = other.platform_user_id === TEST_COMPANION_PLATFORM_ID;
       result.peer_user_id = other.id;
+      result.peer_username = other.username;
+      result.peer_bio = other.bio || '';
       result.last_seen = other.last_seen || null;
-      result.online = result.test_companion || (Date.parse(other.last_seen || '') > Date.now() - 45000);
+      result.online = result.test_companion || recentlyOnline(other.last_seen);
+      Object.assign(result, await blockState(db, userId, other.id));
     }
   } else {
     const online = await db.prepare('SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND u.last_seen > ?')
@@ -440,16 +462,19 @@ async function chatForUser(db, row, userId) {
 }
 
 const messageSql = (where) => `
-  SELECT m.*, u.display_name, u.avatar, a.original_name, a.content_type,
+  SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, a.original_name, a.content_type,
          a.size AS attachment_size, a.kind AS attachment_kind,
          quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
          quoted_sender.display_name AS reply_sender,
+         forwarded_sender.display_name AS forwarded_sender,
          COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
                    FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
   FROM messages m JOIN users u ON u.id = m.sender_id
   LEFT JOIN attachments a ON a.id = m.attachment_id
   LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
   LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
+  LEFT JOIN messages forwarded ON forwarded.id = m.forwarded_from_id
+  LEFT JOIN users forwarded_sender ON forwarded_sender.id = forwarded.sender_id
   WHERE ${where}`;
 
 const messageJson = (row, userId) => {
@@ -480,8 +505,13 @@ const messageJson = (row, userId) => {
   mine: row.sender_id === userId,
   sender_id: row.sender_id,
   sender: row.display_name,
+  username: row.username,
+  bio: row.bio || '',
+  last_seen: row.last_seen || null,
+  online: recentlyOnline(row.last_seen),
   avatar: row.avatar,
   client_id: row.client_id || null,
+  forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
   reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body), sender: row.reply_sender } : null,
   media,
   attachment: row.attachment_id && !row.deleted_at ? {
@@ -498,6 +528,31 @@ const messageJson = (row, userId) => {
 
 async function isMember(db, chatId, userId) {
   return Boolean(await db.prepare('SELECT 1 AS ok FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId, userId).first());
+}
+
+async function blockState(db, userId, peerId) {
+  const rows = await db.prepare(`
+    SELECT blocker_id, blocked_id FROM user_blocks
+    WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)
+  `).bind(userId, peerId, peerId, userId).all();
+  return {
+    blocked_by_me: rows.results.some((row) => Number(row.blocker_id) === Number(userId)),
+    blocked_me: rows.results.some((row) => Number(row.blocker_id) === Number(peerId)),
+  };
+}
+
+async function directChatBlock(db, chatId, userId) {
+  const chat = await db.prepare('SELECT kind FROM chats WHERE id = ?').bind(chatId).first();
+  if (!chat || chat.kind !== 'direct') return null;
+  const peer = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND removed_at IS NULL LIMIT 1').bind(chatId, userId).first();
+  return peer ? blockState(db, userId, peer.user_id) : null;
+}
+
+async function blockedResponse(db, chatId, userId) {
+  const state = await directChatBlock(db, chatId, userId);
+  return state && (state.blocked_by_me || state.blocked_me)
+    ? json({ error: 'Переписка недоступна из-за блокировки', code: 'USER_BLOCKED', ...state }, 409)
+    : null;
 }
 
 async function memberRole(db, chatId, userId) {
@@ -614,11 +669,12 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   const sender = await db.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first();
   const message = await db.prepare('SELECT body FROM messages WHERE id = ?').bind(messageId).first();
   const media = providerMediaFromBody(message?.body || '');
+  const messageLabel = systemEventLabel(message?.body || '');
   await emitChatEvent(db, chatId, 'message', {
     message_id: messageId,
     sender_id: senderId,
     sender: sender?.display_name || '',
-    body: media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240),
+    body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240)),
   }, senderId);
 }
 
@@ -719,7 +775,6 @@ async function reactivateNextSessionInbox(db, userId) {
 
 async function state(db, user) {
   const cursorRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?').bind(user.id).first();
-  await ensureTestCompanion(db, user);
   await reactivateDueInbox(db, user.id);
   const chats = await db.prepare(`
     SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
@@ -780,8 +835,10 @@ async function state(db, user) {
     const sourceChat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
     const chat = await chatForUser(db, sourceChat, user.id);
     const item = { ...row, title: chat.title, avatar: chat.avatar };
+    const itemLabel = systemEventLabel(item.body, user.id);
     const itemMedia = providerMediaFromBody(item.body);
-    if (itemMedia) item.body = itemMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
+    if (itemLabel) item.body = itemLabel;
+    else if (itemMedia) item.body = itemMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
     return item;
   }));
   const callItems = await Promise.all(callRows.results.map(async (row) => {
@@ -833,6 +890,8 @@ async function messages(db, chatId, user) {
 
 async function sendMessage(request, db, chatId, user, runtime = null) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const blocked = await blockedResponse(db, chatId, user.id);
+  if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
   const body = String(payload.body || '').trim();
   if (!body) return json({ error: 'Сообщение не может быть пустым' }, 400);
@@ -869,8 +928,42 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
 }
 
+async function forwardMessage(request, db, messageId, user, runtime = null) {
+  const payload = await request.json().catch(() => ({}));
+  const targetChatId = Number.isInteger(payload.chat_id) ? payload.chat_id : 0;
+  if (!targetChatId || !await isMember(db, targetChatId, user.id)) return json({ error: 'Чат для пересылки не найден' }, 404);
+  const blocked = await blockedResponse(db, targetChatId, user.id);
+  if (blocked) return blocked;
+  const source = await db.prepare(`
+    SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id
+    WHERE m.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+      AND m.deleted_at IS NULL AND m.kind != 'system'
+  `).bind(messageId, user.id).first();
+  if (!source) return json({ error: 'Сообщение для пересылки не найдено' }, 404);
+  const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
+  if (clientId) {
+    const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
+    if (existing) return json({ message: messageJson(existing, user.id), duplicate: true });
+  }
+  const createdAt = new Date().toISOString();
+  const result = await db.prepare(`
+    INSERT OR IGNORE INTO messages
+      (chat_id, sender_id, body, kind, forwarded_from_id, attachment_id, transcript, client_id, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(targetChatId, user.id, source.body, source.kind, messageId, source.attachment_id, source.transcript || '', clientId, createdAt).run();
+  const stored = result.meta.changes
+    ? { id: result.meta.last_row_id }
+    : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  if (result.meta.changes) await notifyMembers(db, targetChatId, stored.id, user.id, createdAt);
+  const row = await db.prepare(messageSql('m.id = ?')).bind(stored.id).first();
+  if (result.meta.changes && runtime?.context && runtime?.env) runtime.context.waitUntil(sendPushForMessage(runtime.env, targetChatId, stored.id, user.id));
+  return json({ message: messageJson(row, user.id), duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
+}
+
 async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const blocked = await blockedResponse(db, chatId, user.id);
+  if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
   if (payload.provider !== 'giphy') return json({ error: 'Неизвестный каталог медиа' }, 400);
   const body = providerMediaBody(
@@ -1133,7 +1226,7 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
   ]);
   const media = providerMediaFromBody(message?.body || '');
   const senderName = sender?.display_name || 'Такт';
-  const body = media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || 'Новое сообщение').slice(0, 240);
+  const body = systemEventLabel(message?.body || '') || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || 'Новое сообщение').slice(0, 240));
   const title = chat?.kind === 'group' ? senderName + ' · ' + chat.title : senderName;
   const unreadCounts = new Map();
   await Promise.allSettled(subscriptions.results.map(async (subscription) => {
@@ -1165,6 +1258,32 @@ async function users(db, query, user) {
     ORDER BY display_name LIMIT 12
   `).bind(user.id, `%${cleaned}%`, `%${cleaned}%`).all();
   return json({ users: rows.results });
+}
+
+async function updateUserBlock(request, db, peerId, user) {
+  if (Number(peerId) === Number(user.id)) return json({ error: 'Нельзя заблокировать самого себя' }, 400);
+  const peer = await db.prepare('SELECT id FROM users WHERE id = ?').bind(peerId).first();
+  if (!peer) return json({ error: 'Пользователь не найден' }, 404);
+  const chats = await db.prepare(`
+    SELECT c.id FROM chats c
+    JOIN chat_members mine ON mine.chat_id = c.id AND mine.user_id = ? AND mine.removed_at IS NULL
+    JOIN chat_members theirs ON theirs.chat_id = c.id AND theirs.user_id = ? AND theirs.removed_at IS NULL
+    WHERE c.kind = 'direct'
+  `).bind(user.id, peerId).all();
+  if (!chats.results.length) return json({ error: 'Общий диалог не найден' }, 404);
+  const now = new Date().toISOString();
+  const result = request.method === 'PUT'
+    ? await db.prepare('INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)').bind(user.id, peerId, now).run()
+    : await db.prepare('DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?').bind(user.id, peerId).run();
+  const action = request.method === 'PUT' ? 'blocked' : 'unblocked';
+  if (result.meta.changes) {
+    for (const chat of chats.results) {
+      const notice = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'system', ?, ?)")
+        .bind(chat.id, user.id, `${BLOCK_EVENT_PREFIX}${user.id}:${action}`, `block-${user.id}-${peerId}-${action}-${now}`, now).run();
+      await notifyMembers(db, chat.id, notice.meta.last_row_id, user.id, now);
+    }
+  }
+  return json({ ok: true, changed: Boolean(result.meta.changes), ...await blockState(db, user.id, peerId) });
 }
 
 async function createChat(request, db, user) {
@@ -1289,6 +1408,8 @@ async function permanentlyDeleteChat(db, chatId, user) {
 async function uploadAttachment(request, env, chatId, user, context = null) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   if (!await isMember(env.DB, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const blocked = await blockedResponse(env.DB, chatId, user.id);
+  if (blocked) return blocked;
   const form = await request.formData();
   const clientId = String(form.get('client_id') || '').trim().slice(0, 80) || null;
   if (clientId) {
@@ -1331,8 +1452,10 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
 async function getAttachment(env, attachmentId, user) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   const row = await env.DB.prepare(`
-    SELECT a.* FROM attachments a JOIN chat_members cm ON cm.chat_id = a.chat_id
-    WHERE a.id = ? AND cm.user_id = ?
+    SELECT DISTINCT a.* FROM attachments a
+    JOIN messages m ON m.attachment_id = a.id
+    JOIN chat_members cm ON cm.chat_id = m.chat_id
+    WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
   if (!row) return json({ error: 'Файл не найден' }, 404);
   const object = await env.FILES.get(row.storage_key);
@@ -1757,6 +1880,8 @@ async function chatSummary(db, chatId, user) {
 
 async function createCall(request, db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const blocked = await blockedResponse(db, chatId, user.id);
+  if (blocked) return blocked;
   const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?').bind(chatId).first();
   if (count.total !== 2) return json({ error: 'В beta звонки доступны в личных чатах' }, 409);
   const payload = await request.json().catch(() => ({}));
@@ -1780,13 +1905,21 @@ async function callState(db, callId, user) {
 }
 
 async function updateCall(request, db, callId, user) {
-  const call = await db.prepare('SELECT chat_id FROM calls WHERE id = ?').bind(callId).first();
+  const call = await db.prepare('SELECT chat_id, initiator_id, mode, status FROM calls WHERE id = ?').bind(callId).first();
   if (!call || !await isMember(db, call.chat_id, user.id)) return json({ error: 'Звонок не найден' }, 404);
   const payload = await request.json().catch(() => ({}));
   const status = String(payload.status || '');
   if (!['active', 'declined', 'ended'].includes(status)) return json({ error: 'Неизвестный статус звонка' }, 400);
   const endedAt = ['declined', 'ended'].includes(status) ? new Date().toISOString() : null;
   await db.prepare('UPDATE calls SET status = ?, ended_at = ? WHERE id = ?').bind(status, endedAt, callId).run();
+  if (call.status === 'ringing' && ['declined', 'ended'].includes(status)) {
+    const createdAt = endedAt || new Date().toISOString();
+    const notice = await db.prepare(`
+      INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at)
+      VALUES (?, ?, ?, 'system', ?, ?)
+    `).bind(call.chat_id, call.initiator_id, `${CALL_EVENT_PREFIX}missed:${call.mode}`, `call-${callId}`, createdAt).run();
+    if (notice.meta.changes) await notifyMembers(db, call.chat_id, notice.meta.last_row_id, call.initiator_id, createdAt);
+  }
   await emitChatEvent(db, call.chat_id, 'call', { call_id: callId, status }, user.id);
   return json({ ok: true, status });
 }
@@ -1873,6 +2006,7 @@ export default {
     if (url.pathname === '/assets/fonts/onest/onest-latin.woff2') return woff2(onestLatin);
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
+      if (request.method === 'GET' && url.pathname === '/api/version') return json({ release: RELEASE_VERSION });
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);
       if (request.method === 'GET' && url.pathname === '/api/session') {
         const user = await currentUser(request, env.DB);
@@ -1930,6 +2064,8 @@ export default {
       if (sessionMatch && request.method === 'DELETE') return revokeSession(env.DB, sessionMatch[1], user);
       const profileAvatarMatch = url.pathname.match(/^\/api\/users\/(\d+)\/avatar$/);
       if (profileAvatarMatch && request.method === 'GET') return getProfileAvatar(env, Number(profileAvatarMatch[1]));
+      const userBlockMatch = url.pathname.match(/^\/api\/users\/(\d+)\/block$/);
+      if (userBlockMatch && ['PUT', 'DELETE'].includes(request.method)) return updateUserBlock(request, env.DB, Number(userBlockMatch[1]), user);
       const e2eeDeviceMatch = url.pathname.match(/^\/api\/e2ee\/devices\/([a-zA-Z0-9_-]+)$/);
       if (e2eeDeviceMatch && request.method === 'DELETE') return revokeE2eeDevice(request, env.DB, e2eeDeviceMatch[1], user);
       const e2eeApprovalMatch = url.pathname.match(/^\/api\/e2ee\/devices\/([a-zA-Z0-9_-]+)\/approve$/);
@@ -1947,6 +2083,8 @@ export default {
       const messageMatch = url.pathname.match(/^\/api\/messages\/(\d+)$/);
       if (messageMatch && request.method === 'PATCH') return updateMessage(request, env.DB, Number(messageMatch[1]), user);
       if (messageMatch && request.method === 'DELETE') return deleteMessage(env.DB, Number(messageMatch[1]), user);
+      const forwardMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/forward$/);
+      if (forwardMatch && request.method === 'POST') return forwardMessage(request, env.DB, Number(forwardMatch[1]), user, { env, context });
       const reactionMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/reactions$/);
       if (reactionMatch && request.method === 'PUT') return toggleReaction(request, env.DB, Number(reactionMatch[1]), user);
       const postponeMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/later$/);

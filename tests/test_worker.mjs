@@ -172,6 +172,10 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-avatar-crop-zoom/);
   assert.match(html, /data-chat-card-menu/);
   assert.match(html, /data-trash-dialog/);
+  assert.match(html, /data-peer-profile-dialog/);
+  assert.match(html, /data-peer-block-action/);
+  assert.match(html, /data-forward-dialog/);
+  assert.match(html, /data-update-banner/);
   assert.match(html, /data-action="trash-chat"/);
   assert.match(messengerSource, /dataset\.action = 'restore-chat'/);
   assert.match(html, /class="online-dot" aria-hidden="true" hidden/);
@@ -197,6 +201,19 @@ test('Sites worker includes private chat trash lifecycle and visibility guards',
   assert.match(workerSource, /chatTrashMatch/);
   assert.match(workerSource, /chatRestoreMatch/);
   assert.match(workerSource, /chatDeleteMatch/);
+});
+
+test('Sites worker includes forwarding, missed calls, version notices, and mutual blocking', () => {
+  assert.match(workerSource, /async function forwardMessage/);
+  assert.match(workerSource, /CALL_EVENT_PREFIX.*missed/);
+  assert.match(workerSource, /async function updateUserBlock/);
+  assert.match(workerSource, /blockedResponse/);
+  assert.match(workerSource, /\/api\/version/);
+  assert.match(messengerSource, /pasteClipboardFiles/);
+  assert.match(messengerSource, /message-quick-actions/);
+  assert.match(messengerSource, /openPeerProfile/);
+  assert.match(messengerSource, /togglePeerBlock/);
+  assert.match(messengerSource, /checkForUpdate/);
 });
 
 test('D1 mutation rate limit is atomic and returns a bounded retry window', async () => {

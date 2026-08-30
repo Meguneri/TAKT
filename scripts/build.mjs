@@ -20,6 +20,7 @@ const gaiaStarsPath = resolve(root, 'static', 'data', 'gaia-nearby-stars.csv');
 const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
 const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
 const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
+const releaseVersion = new Date().toISOString();
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, 'server'), { recursive: true });
@@ -32,6 +33,7 @@ await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
 
 let html = await readFile(templatePath, 'utf8');
 html = html
+  .replaceAll('__RELEASE_VERSION__', releaseVersion)
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
@@ -99,7 +101,8 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))
   .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
   .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))
-  .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')));
+  .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')))
+  .replaceAll('__RELEASE_VERSION__', releaseVersion);
 
 await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
 console.log('Built Takt site into dist/');

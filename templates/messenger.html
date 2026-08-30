@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830u">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830v">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -56,11 +56,12 @@
     <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></symbol>
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
+    <symbol id="icon-forward" viewBox="0 0 24 24"><path d="m14 7 5 5-5 5"/><path d="M19 12h-8a6 6 0 0 0-6 6"/></symbol>
     <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
     <symbol id="icon-restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 10V4M4 10h6"/></symbol>
   </svg>
-  <div class="messenger-app is-booting" id="messenger-app" aria-busy="true">
+  <div class="messenger-app is-booting" id="messenger-app" aria-busy="true" data-release="__RELEASE_VERSION__">
     <div class="app-shell">
       <div class="app-boot-screen" data-boot-screen role="status" aria-label="Загрузка переписок">
         <img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e" alt="" width="44" height="44">
@@ -127,8 +128,10 @@
       <main class="chat-panel has-no-chat" aria-label="Переписка">
         <header class="chat-header">
           <button class="mobile-back" type="button" data-action="mobile-back" aria-label="Назад"><svg class="ui-icon"><use href="#icon-back"/></svg></button>
-          <div class="avatar avatar-blue">&nbsp;<span class="online-dot" aria-hidden="true" hidden></span></div>
-          <div class="chat-person"><strong></strong><span></span></div>
+          <button class="chat-profile-trigger" type="button" data-action="open-peer-profile" aria-label="Открыть профиль собеседника">
+            <span class="avatar avatar-blue">&nbsp;<span class="online-dot" aria-hidden="true" hidden></span></span>
+            <span class="chat-person"><strong></strong><span></span></span>
+          </button>
           <div class="chat-actions">
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
@@ -291,6 +294,21 @@
       </form>
     </dialog>
 
+    <dialog class="peer-profile-dialog" data-peer-profile-dialog aria-labelledby="peer-profile-title">
+      <section class="dialog-shell peer-profile-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Профиль</p><h2 id="peer-profile-title" data-peer-profile-name>Собеседник</h2></div>
+          <button type="button" data-action="close-peer-profile" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="peer-profile-main">
+          <div class="peer-profile-avatar" data-peer-profile-avatar>?</div>
+          <div><strong data-peer-profile-display-name>Собеседник</strong><span data-peer-profile-username></span><small data-peer-profile-presence></small></div>
+        </div>
+        <p class="peer-profile-bio" data-peer-profile-bio></p>
+        <button class="peer-block-action" type="button" data-action="toggle-block" data-peer-block-action>Заблокировать</button>
+      </section>
+    </dialog>
+
     <dialog class="trash-dialog" data-trash-dialog aria-labelledby="trash-title">
       <section class="dialog-shell trash-shell">
         <header class="dialog-header">
@@ -299,6 +317,17 @@
         </header>
         <p class="trash-intro">Диалоги скрыты только у вас. Их можно восстановить или удалить окончательно.</p>
         <div class="trash-list" data-trash-list aria-live="polite"></div>
+      </section>
+    </dialog>
+
+    <dialog class="forward-dialog" data-forward-dialog aria-labelledby="forward-title">
+      <section class="dialog-shell forward-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Переслать сообщение</p><h2 id="forward-title">Выберите чат</h2></div>
+          <button type="button" data-action="close-forward" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <p class="forward-preview" data-forward-preview></p>
+        <div class="forward-list" data-forward-list></div>
       </section>
     </dialog>
 
@@ -424,6 +453,7 @@
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
+      <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
       <button type="button" data-action="theme"><span><svg class="ui-icon"><use href="#icon-stars"/></svg></span>Оформление <b data-theme-label>Тёмная</b></button>
@@ -450,6 +480,7 @@
         <button type="button" data-message-reaction="👍">👍</button><button type="button" data-message-reaction="❤️">❤️</button><button type="button" data-message-reaction="😂">😂</button><button type="button" data-message-reaction="😮">😮</button><button type="button" data-message-reaction="🙏">🙏</button>
       </div>
       <button type="button" data-action="menu-reply">Ответить</button>
+      <button type="button" data-action="menu-forward">Переслать</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
       <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
@@ -457,9 +488,13 @@
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
     </div>
 
+    <aside class="update-banner" hidden data-update-banner role="status">
+      <span><strong>Такт обновился</strong><small>Обновите страницу, чтобы получить новую версию.</small></span>
+      <button type="button" data-action="reload-app">Обновить</button>
+    </aside>
     <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830u"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830v"></script>
 </body>
 </html>
