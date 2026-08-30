@@ -6,6 +6,7 @@ import { inflateSync } from 'node:zlib';
 import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
+const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 
 
 class MemoryD1 {
@@ -169,6 +170,10 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-profile-avatar-input/);
   assert.match(html, /data-avatar-crop-dialog/);
   assert.match(html, /data-avatar-crop-zoom/);
+  assert.match(html, /data-chat-card-menu/);
+  assert.match(html, /data-trash-dialog/);
+  assert.match(html, /data-action="trash-chat"/);
+  assert.match(messengerSource, /dataset\.action = 'restore-chat'/);
   assert.match(html, /class="online-dot" aria-hidden="true" hidden/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
@@ -180,6 +185,18 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
   assert.doesNotMatch(html, /<div class="date-divider"/);
+});
+
+test('Sites worker includes private chat trash lifecycle and visibility guards', () => {
+  assert.match(workerSource, /cm\.trashed_at IS NULL AND cm\.removed_at IS NULL/);
+  assert.match(workerSource, /async function trashedChats/);
+  assert.match(workerSource, /async function trashChat/);
+  assert.match(workerSource, /async function restoreChat/);
+  assert.match(workerSource, /async function permanentlyDeleteChat/);
+  assert.match(workerSource, /\/api\/chats\/trash/);
+  assert.match(workerSource, /chatTrashMatch/);
+  assert.match(workerSource, /chatRestoreMatch/);
+  assert.match(workerSource, /chatDeleteMatch/);
 });
 
 test('D1 mutation rate limit is atomic and returns a bounded retry window', async () => {

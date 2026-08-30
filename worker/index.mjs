@@ -432,7 +432,7 @@ async function chatForUser(db, row, userId) {
       result.online = result.test_companion || (Date.parse(other.last_seen || '') > Date.now() - 45000);
     }
   } else {
-    const online = await db.prepare('SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND u.last_seen > ?')
+    const online = await db.prepare('SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND u.last_seen > ?')
       .bind(result.id, new Date(Date.now() - 45000).toISOString()).first();
     result.online_count = Number(online?.total || 0);
   }
@@ -497,17 +497,17 @@ const messageJson = (row, userId) => {
 };
 
 async function isMember(db, chatId, userId) {
-  return Boolean(await db.prepare('SELECT 1 AS ok FROM chat_members WHERE chat_id = ? AND user_id = ?').bind(chatId, userId).first());
+  return Boolean(await db.prepare('SELECT 1 AS ok FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId, userId).first());
 }
 
 async function memberRole(db, chatId, userId) {
-  return db.prepare('SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?').bind(chatId, userId).first();
+  return db.prepare('SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId, userId).first();
 }
 
 const eventPayload = (value) => JSON.stringify(value || {}).slice(0, 12000);
 
 async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = null) {
-  const members = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ?').bind(chatId).all();
+  const members = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId).all();
   const now = new Date().toISOString();
   const targets = members.results.filter((member) => excludedUserId === null || member.user_id !== excludedUserId);
   if (!targets.length) return;
@@ -520,7 +520,8 @@ async function emitPresenceEvent(db, user, online = true) {
   const memberships = await db.prepare(`
     SELECT other.user_id, other.chat_id FROM chat_members mine
     JOIN chat_members other ON other.chat_id = mine.chat_id AND other.user_id != mine.user_id
-    WHERE mine.user_id = ?
+    WHERE mine.user_id = ? AND mine.trashed_at IS NULL AND mine.removed_at IS NULL
+      AND other.trashed_at IS NULL AND other.removed_at IS NULL
   `).bind(user.id).all();
   if (!memberships.results.length) return;
   const now = new Date().toISOString();
@@ -600,7 +601,7 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     JOIN users recipient ON recipient.id = cm.user_id
     JOIN messages incoming ON incoming.id = ?
     LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
-    WHERE cm.chat_id = ? AND cm.user_id != ?
+    WHERE cm.chat_id = ? AND cm.user_id != ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
       AND (
         c.kind = 'direct'
         OR quoted.sender_id = cm.user_id
@@ -642,10 +643,10 @@ async function ensureTestCompanion(db, user) {
   }
   const existing = await db.prepare(`
     SELECT c.id FROM chats c
-    JOIN chat_members viewer ON viewer.chat_id = c.id AND viewer.user_id = ?
-    JOIN chat_members bot ON bot.chat_id = c.id AND bot.user_id = ?
+    JOIN chat_members viewer ON viewer.chat_id = c.id AND viewer.user_id = ? AND viewer.removed_at IS NULL
+    JOIN chat_members bot ON bot.chat_id = c.id AND bot.user_id = ? AND bot.removed_at IS NULL
     WHERE c.kind = 'direct'
-      AND (SELECT COUNT(*) FROM chat_members WHERE chat_id = c.id) = 2
+      AND (SELECT COUNT(*) FROM chat_members WHERE chat_id = c.id AND removed_at IS NULL) = 2
     LIMIT 1
   `).bind(user.id, companion.id).first();
   if (existing) return existing.id;
@@ -723,7 +724,7 @@ async function state(db, user) {
   const chats = await db.prepare(`
     SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
            cm.role AS current_role,
-           (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id) AS member_count,
+           (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
            m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
            (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
@@ -738,6 +739,7 @@ async function state(db, user) {
                ), 0)
            ), 0) AS unread_count
     FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+      AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
     LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
     ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
@@ -745,7 +747,10 @@ async function state(db, user) {
   const inbox = await db.prepare(`
     SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
            c.title, c.avatar, c.accent, m.body, m.created_at
-    FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
+    FROM inbox_items i JOIN chats c ON c.id = i.chat_id
+    JOIN chat_members cm ON cm.chat_id = i.chat_id AND cm.user_id = i.user_id
+      AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+    LEFT JOIN messages m ON m.id = i.message_id
     WHERE i.user_id = ? AND i.status IN ('active', 'later')
     ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
   `).bind(user.id).all();
@@ -755,13 +760,17 @@ async function state(db, user) {
     FROM drafts d
     LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
     LEFT JOIN users sender ON sender.id = quoted.sender_id
-    WHERE d.user_id = ? ORDER BY d.updated_at DESC
+    WHERE d.user_id = ? AND EXISTS (
+      SELECT 1 FROM chat_members cm WHERE cm.chat_id = d.chat_id AND cm.user_id = d.user_id
+        AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+    ) ORDER BY d.updated_at DESC
   `).bind(user.id).all();
   const callRows = await db.prepare(`
     SELECT calls.*, chats.title, chats.kind AS chat_kind, chats.avatar, chats.accent,
            initiator.display_name AS initiator_name
     FROM calls JOIN chats ON chats.id = calls.chat_id
     JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?
+      AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
     JOIN users initiator ON initiator.id = calls.initiator_id
     ORDER BY calls.created_at DESC LIMIT 25
   `).bind(user.id).all();
@@ -983,6 +992,7 @@ async function unreadCountForUser(db, userId) {
     SELECT COUNT(*) AS total
     FROM messages message
     JOIN chat_members membership ON membership.chat_id = message.chat_id AND membership.user_id = ?
+      AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
     WHERE message.sender_id != ?
       AND message.id > COALESCE((
         SELECT state.last_read_message_id FROM chat_read_state state
@@ -1113,6 +1123,7 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
              COALESCE(settings.timezone, 'UTC') AS timezone
       FROM push_subscriptions ps
       JOIN chat_members membership ON membership.user_id = ps.user_id AND membership.chat_id = ?
+        AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
       JOIN users ON users.id = ps.user_id
       LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
       LEFT JOIN chat_notification_settings preference
@@ -1170,7 +1181,7 @@ async function createChat(request, db, user) {
     const other = found.results[0];
     const existing = await db.prepare(`
       SELECT cm.chat_id FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
-      WHERE c.kind = 'direct' AND cm.user_id IN (?, ?)
+      WHERE c.kind = 'direct' AND cm.user_id IN (?, ?) AND cm.removed_at IS NULL
       GROUP BY cm.chat_id HAVING COUNT(*) = 2 AND COUNT(DISTINCT cm.user_id) = 2 LIMIT 1
     `).bind(user.id, other.id).first();
     if (existing) {
@@ -1188,6 +1199,91 @@ async function createChat(request, db, user) {
   await db.batch(memberIds.map((memberId) => db.prepare('INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)').bind(chatId, memberId, memberId === user.id ? 'admin' : 'member', now)));
   const chat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
   return json({ chat: await chatForUser(db, chat, user.id), existing: false }, 201);
+}
+
+async function trashedChats(db, user) {
+  const rows = await db.prepare(`
+    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+           cm.role AS current_role, cm.trashed_at,
+           (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
+           m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind,
+           m.created_at AS updated_at, m.sender_id AS last_sender_id,
+           last_sender.display_name AS last_sender, 0 AS unread_count
+    FROM chats c
+    JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+      AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
+    LEFT JOIN messages m ON m.id = (
+      SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
+    )
+    LEFT JOIN users last_sender ON last_sender.id = m.sender_id
+    ORDER BY cm.trashed_at DESC, c.id DESC
+  `).bind(user.id).all();
+  return json({ chats: await Promise.all(rows.results.map((row) => chatForUser(db, row, user.id))) });
+}
+
+async function trashChat(db, chatId, user) {
+  const membership = await db.prepare(`
+    SELECT 1 AS ok FROM chat_members
+    WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL AND trashed_at IS NULL
+  `).bind(chatId, user.id).first();
+  if (!membership) return json({ error: 'Диалог не найден' }, 404);
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare('UPDATE chat_members SET trashed_at = ? WHERE chat_id = ? AND user_id = ?').bind(now, chatId, user.id),
+    db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status IN ('active', 'later')").bind(user.id, chatId),
+  ]);
+  return json({ ok: true });
+}
+
+async function restoreChat(db, chatId, user) {
+  const membership = await db.prepare(`
+    SELECT 1 AS ok FROM chat_members
+    WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL AND trashed_at IS NOT NULL
+  `).bind(chatId, user.id).first();
+  if (!membership) return json({ error: 'Диалог не найден в корзине' }, 404);
+  await db.prepare('UPDATE chat_members SET trashed_at = NULL WHERE chat_id = ? AND user_id = ?').bind(chatId, user.id).run();
+  return json({ ok: true });
+}
+
+async function markChatUnread(db, chatId, user) {
+  const membership = await db.prepare(`
+    SELECT 1 AS ok FROM chat_members
+    WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL
+  `).bind(chatId, user.id).first();
+  if (!membership) return json({ error: 'Диалог не найден' }, 404);
+  const latest = await db.prepare('SELECT MAX(id) AS id FROM messages WHERE chat_id = ? AND sender_id != ?').bind(chatId, user.id).first();
+  const messageId = Number(latest?.id || 0);
+  if (!messageId) return json({ error: 'В диалоге пока нечего отмечать' }, 400);
+  await db.prepare(`
+    INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, chat_id) DO UPDATE SET
+      last_read_message_id = excluded.last_read_message_id, updated_at = excluded.updated_at
+  `).bind(user.id, chatId, Math.max(0, messageId - 1), new Date().toISOString()).run();
+  return json({ ok: true, unread_count: 1 });
+}
+
+async function permanentlyDeleteChat(db, chatId, user) {
+  const membership = await db.prepare(`
+    SELECT cm.role, cm.trashed_at, c.kind
+    FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
+    WHERE cm.chat_id = ? AND cm.user_id = ? AND cm.removed_at IS NULL
+  `).bind(chatId, user.id).first();
+  if (!membership?.trashed_at) return json({ error: 'Сначала переместите диалог в корзину' }, 409);
+  const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL').bind(chatId).first();
+  if (membership.kind === 'group' && membership.role === 'admin' && Number(count?.total || 0) > 1) {
+    return json({ error: 'Перед удалением группы передайте роль владельца или удалите участников' }, 409);
+  }
+  await db.batch([
+    db.prepare('UPDATE chat_members SET trashed_at = NULL, removed_at = ? WHERE chat_id = ? AND user_id = ?').bind(new Date().toISOString(), chatId, user.id),
+    db.prepare('DELETE FROM inbox_items WHERE chat_id = ? AND user_id = ?').bind(chatId, user.id),
+    db.prepare('DELETE FROM drafts WHERE chat_id = ? AND user_id = ?').bind(chatId, user.id),
+    db.prepare('DELETE FROM chat_read_state WHERE chat_id = ? AND user_id = ?').bind(chatId, user.id),
+    db.prepare('DELETE FROM chat_notification_settings WHERE chat_id = ? AND user_id = ?').bind(chatId, user.id),
+  ]);
+  const remaining = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL').bind(chatId).first();
+  if (!Number(remaining?.total || 0)) await db.prepare('DELETE FROM chats WHERE id = ?').bind(chatId).run();
+  return json({ ok: true });
 }
 
 async function uploadAttachment(request, env, chatId, user, context = null) {
@@ -1373,7 +1469,8 @@ async function chatMembers(db, chatId, user) {
   const rows = await db.prepare(`
     SELECT users.id, users.username, users.display_name, users.avatar, chat_members.role, chat_members.joined_at
     FROM chat_members JOIN users ON users.id = chat_members.user_id
-    WHERE chat_members.chat_id = ? ORDER BY chat_members.role = 'admin' DESC, users.display_name
+    WHERE chat_members.chat_id = ? AND chat_members.removed_at IS NULL
+    ORDER BY chat_members.role = 'admin' DESC, users.display_name
   `).bind(chatId).all();
   return json({ chat, current_role: role.role, members: rows.results });
 }
@@ -1386,9 +1483,14 @@ async function addChatMember(request, db, chatId, user) {
   const username = normalizeUsername(payload.username);
   const member = await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
   if (!member) return json({ error: 'Пользователь не найден' }, 404);
-  const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?').bind(chatId).first();
+  const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL').bind(chatId).first();
   if (count.total >= 100) return json({ error: 'В группе уже 100 участников' }, 409);
-  await db.prepare("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").bind(chatId, member.id, new Date().toISOString()).run();
+  await db.prepare(`
+    INSERT INTO chat_members (chat_id, user_id, role, joined_at, trashed_at, removed_at)
+    VALUES (?, ?, 'member', ?, NULL, NULL)
+    ON CONFLICT(chat_id, user_id) DO UPDATE SET role = 'member', joined_at = excluded.joined_at,
+      trashed_at = NULL, removed_at = NULL
+  `).bind(chatId, member.id, new Date().toISOString()).run();
   return chatMembers(db, chatId, user);
 }
 
@@ -1399,7 +1501,7 @@ async function updateChatMember(request, db, chatId, memberId, user) {
   const role = String(payload.role || '');
   if (!['admin', 'member'].includes(role)) return json({ error: 'Неизвестная роль' }, 400);
   if (memberId === user.id && role !== 'admin') {
-    const admins = await db.prepare("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin'").bind(chatId).first();
+    const admins = await db.prepare("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin' AND removed_at IS NULL").bind(chatId).first();
     if (admins.total <= 1) return json({ error: 'Назначьте другого администратора перед понижением роли' }, 409);
   }
   const result = await db.prepare('UPDATE chat_members SET role = ? WHERE chat_id = ? AND user_id = ?').bind(role, chatId, memberId).run();
@@ -1415,8 +1517,8 @@ async function removeChatMember(db, chatId, memberId, user) {
   const target = await memberRole(db, chatId, memberId);
   if (!target) return json({ error: 'Участник не найден' }, 404);
   if (target.role === 'admin') {
-    const admins = await db.prepare("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin'").bind(chatId).first();
-    const members = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?').bind(chatId).first();
+    const admins = await db.prepare("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin' AND removed_at IS NULL").bind(chatId).first();
+    const members = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL').bind(chatId).first();
     if (admins.total <= 1 && members.total > 1) return json({ error: 'Перед выходом назначьте другого администратора' }, 409);
   }
   await db.batch([
@@ -1818,6 +1920,7 @@ export default {
       if (request.method === 'DELETE' && url.pathname === '/api/profile/avatar') return deleteProfileAvatar(env, user);
       if (request.method === 'GET' && url.pathname === '/api/users') return users(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'POST' && url.pathname === '/api/chats') return createChat(request, env.DB, user);
+      if (request.method === 'GET' && url.pathname === '/api/chats/trash') return trashedChats(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'GET' && url.pathname === '/api/sessions') return sessions(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/export') return exportUserData(env.DB, user);
@@ -1833,6 +1936,14 @@ export default {
       if (e2eeApprovalMatch && request.method === 'PATCH') return approveE2eeDevice(request, env.DB, e2eeApprovalMatch[1], user);
       const inviteJoinMatch = url.pathname.match(/^\/api\/invites\/([a-zA-Z0-9]+)\/join$/);
       if (inviteJoinMatch && request.method === 'POST') return joinInvite(env.DB, inviteJoinMatch[1], user);
+      const chatTrashMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/trash$/);
+      if (chatTrashMatch && request.method === 'POST') return trashChat(env.DB, Number(chatTrashMatch[1]), user);
+      const chatRestoreMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/restore$/);
+      if (chatRestoreMatch && request.method === 'POST') return restoreChat(env.DB, Number(chatRestoreMatch[1]), user);
+      const chatUnreadMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/unread$/);
+      if (chatUnreadMatch && request.method === 'POST') return markChatUnread(env.DB, Number(chatUnreadMatch[1]), user);
+      const chatDeleteMatch = url.pathname.match(/^\/api\/chats\/(\d+)$/);
+      if (chatDeleteMatch && request.method === 'DELETE') return permanentlyDeleteChat(env.DB, Number(chatDeleteMatch[1]), user);
       const messageMatch = url.pathname.match(/^\/api\/messages\/(\d+)$/);
       if (messageMatch && request.method === 'PATCH') return updateMessage(request, env.DB, Number(messageMatch[1]), user);
       if (messageMatch && request.method === 'DELETE') return deleteMessage(env.DB, Number(messageMatch[1]), user);

@@ -24,6 +24,8 @@ export const schemaStatements = [
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',
     joined_at TEXT,
+    trashed_at TEXT,
+    removed_at TEXT,
     PRIMARY KEY (chat_id, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS attachments (
@@ -224,6 +226,7 @@ export const schemaStatements = [
    ON mls_key_packages(claimed_by_device_id, claim_id, device_id)
    WHERE claim_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notification_settings(chat_id, user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_members_user_visibility ON chat_members(user_id, removed_at, trashed_at, chat_id)`,
   `CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'`,
   `CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name)`,

@@ -124,6 +124,61 @@ def test_registration_login_and_user_search(tmp_path):
     assert wrong.status_code == 401
 
 
+def test_chat_trash_is_private_restorable_and_permanent_only_for_current_user(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    alice = app.test_client()
+    bob = app.test_client()
+    alice_token = alice.post("/api/auth/register", json={
+        "display_name": "Алиса", "username": "alice", "password": "strong-pass",
+    }).get_json()["csrf_token"]
+    bob_token = bob.post("/api/auth/register", json={
+        "display_name": "Боб", "username": "bob", "password": "strong-pass",
+    }).get_json()["csrf_token"]
+
+    created = alice.post(
+        "/api/chats", headers=auth_headers(alice_token),
+        json={"kind": "direct", "usernames": ["bob"]},
+    )
+    assert created.status_code == 201
+    chat_id = created.get_json()["chat"]["id"]
+    assert any(chat["id"] == chat_id for chat in bob.get("/api/state").get_json()["chats"])
+    sent = bob.post(
+        f"/api/chats/{chat_id}/messages", headers=auth_headers(bob_token), json={"body": "Привет"},
+    )
+    assert sent.status_code == 201
+    assert alice.post(f"/api/chats/{chat_id}/unread", headers=auth_headers(alice_token)).status_code == 200
+    assert next(chat for chat in alice.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)["unread_count"] == 1
+
+    moved = alice.post(f"/api/chats/{chat_id}/trash", headers=auth_headers(alice_token))
+    assert moved.status_code == 200
+    assert all(chat["id"] != chat_id for chat in alice.get("/api/state").get_json()["chats"])
+    assert alice.get(f"/api/chats/{chat_id}/messages").status_code == 404
+    trash = alice.get("/api/chats/trash").get_json()["chats"]
+    assert [chat["id"] for chat in trash] == [chat_id]
+    assert bob.get("/api/chats/trash").get_json()["chats"] == []
+    assert bob.get(f"/api/chats/{chat_id}/messages").status_code == 200
+
+    restored = alice.post(f"/api/chats/{chat_id}/restore", headers=auth_headers(alice_token))
+    assert restored.status_code == 200
+    assert any(chat["id"] == chat_id for chat in alice.get("/api/state").get_json()["chats"])
+
+    alice.post(f"/api/chats/{chat_id}/trash", headers=auth_headers(alice_token))
+    removed = alice.delete(f"/api/chats/{chat_id}", headers=auth_headers(alice_token))
+    assert removed.status_code == 200
+    assert alice.get("/api/chats/trash").get_json()["chats"] == []
+    assert alice.get(f"/api/chats/{chat_id}/messages").status_code == 404
+    bob_state = bob.get("/api/state").get_json()
+    assert any(chat["id"] == chat_id and chat["title"] == "Алиса" for chat in bob_state["chats"])
+    assert bob.get(f"/api/chats/{chat_id}/messages").status_code == 200
+
+    replacement = alice.post(
+        "/api/chats", headers=auth_headers(alice_token),
+        json={"kind": "direct", "usernames": ["bob"]},
+    )
+    assert replacement.status_code == 201
+    assert replacement.get_json()["chat"]["id"] != chat_id
+
+
 def test_profile_settings_and_avatar_are_persistent(tmp_path):
     app = make_test_app(tmp_path)
     client = app.test_client()

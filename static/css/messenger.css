@@ -435,6 +435,7 @@ body.media-viewer-open { overscroll-behavior: none; }
 .profile-popover > button span { width: 20px; color: var(--blue-dark); font-size: 15px; }
 .profile-popover > button b { margin-left: auto; color: var(--muted); font-size: 10px; }
 .profile-popover > p { margin: 7px 8px 3px; color: var(--faint); font-size: 9px; }
+.profile-popover > button [data-trash-count] { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; color: #fff; background: var(--blue); }
 .profile-shell { width: min(500px, calc(100vw - 28px)); }
 .profile-avatar-editor { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; margin-top: 20px; padding: 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--soft); }
 .profile-avatar-preview { position: relative; width: 76px; height: 76px; display: grid; place-items: center; padding: 0; overflow: hidden; border: 0; border-radius: 50%; color: #dbe7ff; background: #294579; cursor: pointer; font-size: 20px; font-weight: 800; }
@@ -554,6 +555,29 @@ body.media-viewer-open { overscroll-behavior: none; }
 .view-card-heading time { color: var(--faint); font-size: 9px; }
 .view-card-copy > span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .view-card-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; color: white; background: var(--blue); font-size: 9px; font-weight: 700; }
+.view-card-menu-button { flex: 0 0 auto; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -4px -2px 0; padding: 0; border: 0; border-radius: 9px; color: var(--muted); background: transparent; opacity: 0; cursor: pointer; transition: opacity var(--motion-short) linear, color var(--motion-short) linear, background-color var(--motion-short) linear; }
+.view-card-menu-button .ui-icon { width: 17px; height: 17px; }
+.view-card:hover .view-card-menu-button, .view-card:focus-within .view-card-menu-button, .view-card-menu-button[aria-expanded="true"] { opacity: 1; }
+.view-card-menu-button:hover { color: var(--text); background: var(--soft); }
+.chat-card-menu { position: fixed; z-index: 25; min-width: 205px; padding: 6px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-solid); box-shadow: 0 18px 45px rgba(3, 9, 20, .28); }
+.chat-card-menu button { width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; color: var(--text); background: transparent; text-align: left; font: inherit; font-size: 11px; cursor: pointer; }
+.chat-card-menu button:hover, .chat-card-menu button:focus-visible { outline: 0; background: var(--soft); }
+.chat-card-menu .danger-action { color: var(--danger, #d94c63); }
+.trash-shell { width: min(560px, calc(100vw - 28px)); }
+.trash-intro { margin: 0 0 16px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.trash-list { display: grid; gap: 8px; max-height: min(54vh, 520px); overflow: auto; }
+.trash-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.trash-item .avatar { width: 40px; height: 40px; border-radius: 50%; }
+.trash-item .avatar.is-group { border-radius: 12px; }
+.trash-item-copy { min-width: 0; display: grid; gap: 3px; }
+.trash-item-copy strong, .trash-item-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-item-copy strong { font-size: 12px; }
+.trash-item-copy span { color: var(--muted); font-size: 10px; }
+.trash-item-actions { display: flex; gap: 6px; }
+.trash-item-actions button { min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--surface-solid); font: inherit; font-size: 10px; cursor: pointer; }
+.trash-item-actions button:hover { background: var(--soft); }
+.trash-item-actions .danger-action { color: var(--danger, #d94c63); }
+.trash-list .empty-state { min-height: 190px; }
 .section-label { margin: 14px 10px 8px; color: var(--faint); font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .space-card { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 11px; margin: 5px 3px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-solid); cursor: pointer; }
 .space-card:hover { border-color: #cad6ef; transform: translateY(-1px); }
@@ -602,6 +626,7 @@ html[data-theme="dark"] .later-options button > span { background: #182338; }
 html[data-theme="dark"] .online-dot { border-color: #111a2a; }
 html[data-theme="dark"] .user-avatar { color: #c9d6ff; background: #263a5c; }
 html[data-theme="dark"] .profile-popover header .user-avatar { color: #a5e7e1; background: #244743; }
+html[data-theme="dark"] .chat-card-menu, html[data-theme="dark"] .trash-item-actions button { background: #111c30; }
 html[data-theme="dark"] .filter-chip.is-active { color: #b8c8ff; border-color: #3b5073; background: #22345e; }
 html[data-theme="dark"] .quick-actions .primary-mini { color: #b8c8ff; background: #263a5c; }
 html[data-theme="dark"] .card-main > p, html[data-theme="dark"] .context-line,
@@ -733,6 +758,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .context-card,
 html[data-theme="dark"][data-theme-variant="cosmos"] .dialog-shell,
 html[data-theme="dark"][data-theme-variant="cosmos"] .auth-shell,
 html[data-theme="dark"][data-theme-variant="cosmos"] .profile-popover,
+html[data-theme="dark"][data-theme-variant="cosmos"] .chat-card-menu,
 html[data-theme="dark"][data-theme-variant="cosmos"] .header-menu,
 html[data-theme="dark"][data-theme-variant="cosmos"] .message-menu,
 html[data-theme="dark"][data-theme-variant="cosmos"] .media-picker {
@@ -782,6 +808,10 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color:
   .message-area { padding-inline: 14px; }
   .voice-player { min-width: 225px; }
   .profile-popover { left: 14px; right: 14px; bottom: 78px; width: auto; }
+  .view-card-menu-button { opacity: 1; }
+  .trash-item { grid-template-columns: auto minmax(0, 1fr); }
+  .trash-item-actions { grid-column: 1 / -1; }
+  .trash-item-actions button { flex: 1; }
   .media-picker { right: 10px; bottom: 78px; width: calc(100% - 20px); height: min(470px, 64dvh); }
   .emoji-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .emoji-option { font-size: 23px; }

@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS chat_members (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',
     joined_at TEXT,
+    trashed_at TEXT,
+    removed_at TEXT,
     PRIMARY KEY (chat_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -531,6 +533,10 @@ def migrate_database(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
     if "joined_at" not in table_columns(connection, "chat_members"):
         connection.execute("ALTER TABLE chat_members ADD COLUMN joined_at TEXT")
+    if "trashed_at" not in table_columns(connection, "chat_members"):
+        connection.execute("ALTER TABLE chat_members ADD COLUMN trashed_at TEXT")
+    if "removed_at" not in table_columns(connection, "chat_members"):
+        connection.execute("ALTER TABLE chat_members ADD COLUMN removed_at TEXT")
     if "attachment_id" not in table_columns(connection, "messages"):
         connection.execute("ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)")
     if "read_at" not in table_columns(connection, "messages"):
@@ -546,6 +552,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE mls_key_packages ADD COLUMN claim_id TEXT")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_chat_members_user_visibility ON chat_members(user_id, removed_at, trashed_at, chat_id)"
     )
     connection.execute(
         """
@@ -822,7 +831,7 @@ def csrf_required(view: F) -> F:
 
 def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
     return connection.execute(
-        "SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)
+        "SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)
     ).fetchone() is not None
 
 
@@ -895,7 +904,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
     else:
         threshold = (datetime.now(UTC) - timedelta(seconds=45)).isoformat(timespec="seconds")
         online = connection.execute(
-            "SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND u.last_seen > ?",
+            "SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND u.last_seen > ?",
             (result["id"], threshold),
         ).fetchone()
         result["online_count"] = int(online["total"] if online else 0)
@@ -921,7 +930,7 @@ def message_select(where: str) -> str:
 def emit_chat_event(
     connection: sqlite3.Connection, chat_id: int, kind: str, payload: dict[str, Any], excluded_user_id: int | None = None
 ) -> None:
-    members = connection.execute("SELECT user_id FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchall()
+    members = connection.execute("SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id,)).fetchall()
     created_at = utc_now()
     serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))[:12000]
     connection.executemany(
@@ -939,7 +948,8 @@ def emit_presence_event(connection: sqlite3.Connection, user_id: int, online: bo
         """
         SELECT other.user_id, other.chat_id FROM chat_members mine
         JOIN chat_members other ON other.chat_id = mine.chat_id AND other.user_id != mine.user_id
-        WHERE mine.user_id = ?
+        WHERE mine.user_id = ? AND mine.trashed_at IS NULL AND mine.removed_at IS NULL
+          AND other.trashed_at IS NULL AND other.removed_at IS NULL
         """, (user_id,),
     ).fetchall()
     now = utc_now()
@@ -960,7 +970,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         JOIN users recipient ON recipient.id = cm.user_id
         JOIN messages incoming ON incoming.id = ?
         LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
-        WHERE cm.chat_id = ? AND cm.user_id != ?
+        WHERE cm.chat_id = ? AND cm.user_id != ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
           AND (
               c.kind = 'direct'
               OR quoted.sender_id = cm.user_id
@@ -1015,10 +1025,10 @@ def ensure_test_companion(connection: sqlite3.Connection, user_id: int) -> int:
     existing = connection.execute(
         """
         SELECT c.id FROM chats c
-        JOIN chat_members viewer ON viewer.chat_id = c.id AND viewer.user_id = ?
-        JOIN chat_members bot ON bot.chat_id = c.id AND bot.user_id = ?
+        JOIN chat_members viewer ON viewer.chat_id = c.id AND viewer.user_id = ? AND viewer.removed_at IS NULL
+        JOIN chat_members bot ON bot.chat_id = c.id AND bot.user_id = ? AND bot.removed_at IS NULL
         WHERE c.kind = 'direct'
-          AND (SELECT COUNT(*) FROM chat_members WHERE chat_id = c.id) = 2
+          AND (SELECT COUNT(*) FROM chat_members WHERE chat_id = c.id AND removed_at IS NULL) = 2
         LIMIT 1
         """,
         (user_id, companion_id),
@@ -1545,7 +1555,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
                    cm.role AS current_role,
-                   (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id) AS member_count,
+                   (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
                    (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
@@ -1560,6 +1570,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                          ), 0)
                    ), 0) AS unread_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+              AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
@@ -1569,7 +1580,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """
             SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
                    c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at
-            FROM inbox_items i JOIN chats c ON c.id = i.chat_id LEFT JOIN messages m ON m.id = i.message_id
+            FROM inbox_items i JOIN chats c ON c.id = i.chat_id
+            JOIN chat_members cm ON cm.chat_id = i.chat_id AND cm.user_id = i.user_id
+              AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+            LEFT JOIN messages m ON m.id = i.message_id
             WHERE i.user_id = ? AND i.status IN ('active', 'later')
             ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
             """, (user_id,),
@@ -1591,7 +1605,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             FROM drafts d
             LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
             LEFT JOIN users sender ON sender.id = quoted.sender_id
-            WHERE d.user_id = ? ORDER BY d.updated_at DESC
+            WHERE d.user_id = ? AND EXISTS (
+              SELECT 1 FROM chat_members cm WHERE cm.chat_id = d.chat_id AND cm.user_id = d.user_id
+                AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+            ) ORDER BY d.updated_at DESC
             """, (user_id,),
         ).fetchall()
         calls = connection.execute(
@@ -1600,6 +1617,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                    initiator.display_name AS initiator_name
             FROM calls JOIN chats ON chats.id = calls.chat_id
             JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?
+              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
             JOIN users initiator ON initiator.id = calls.initiator_id
             ORDER BY calls.created_at DESC LIMIT 25
             """, (user_id,),
@@ -1717,7 +1735,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             existing = connection.execute(
                 """
                 SELECT cm.chat_id FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
-                WHERE c.kind = 'direct' AND cm.user_id IN (?, ?)
+                WHERE c.kind = 'direct' AND cm.user_id IN (?, ?) AND cm.removed_at IS NULL
                 GROUP BY cm.chat_id HAVING COUNT(*) = 2 AND COUNT(DISTINCT cm.user_id) = 2 LIMIT 1
                 """, (user_id, other_id),
             ).fetchone()
@@ -1741,6 +1759,126 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         chat = connection.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
         return jsonify({"chat": chat_for_user(connection, chat, user_id), "existing": False}), 201
+
+    @app.get("/api/chats/trash")
+    @login_required
+    def api_chat_trash() -> Response:
+        user_id, connection = int(current_user_id()), get_db()
+        rows = connection.execute(
+            """
+            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+                   cm.role AS current_role, cm.trashed_at,
+                   (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
+                   m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind,
+                   m.created_at AS updated_at, m.sender_id AS last_sender_id,
+                   last_sender.display_name AS last_sender, 0 AS unread_count
+            FROM chats c
+            JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+              AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
+            LEFT JOIN messages m ON m.id = (
+              SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
+            )
+            LEFT JOIN users last_sender ON last_sender.id = m.sender_id
+            ORDER BY cm.trashed_at DESC, c.id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+        return jsonify({"chats": [chat_for_user(connection, row, user_id) for row in rows]})
+
+    @app.post("/api/chats/<int:chat_id>/trash")
+    @login_required
+    @csrf_required
+    def api_trash_chat(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        changed = connection.execute(
+            """UPDATE chat_members SET trashed_at = ?
+               WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL AND trashed_at IS NULL""",
+            (utc_now(), chat_id, user_id),
+        )
+        if not changed.rowcount:
+            return jsonify({"error": "Диалог не найден"}), 404
+        connection.execute(
+            "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status IN ('active', 'later')",
+            (user_id, chat_id),
+        )
+        connection.commit()
+        return jsonify({"ok": True})
+
+    @app.post("/api/chats/<int:chat_id>/restore")
+    @login_required
+    @csrf_required
+    def api_restore_chat(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        changed = connection.execute(
+            """UPDATE chat_members SET trashed_at = NULL
+               WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL AND trashed_at IS NOT NULL""",
+            (chat_id, user_id),
+        )
+        if not changed.rowcount:
+            return jsonify({"error": "Диалог не найден в корзине"}), 404
+        connection.commit()
+        return jsonify({"ok": True})
+
+    @app.post("/api/chats/<int:chat_id>/unread")
+    @login_required
+    @csrf_required
+    def api_mark_chat_unread(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        membership = connection.execute(
+            "SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL",
+            (chat_id, user_id),
+        ).fetchone()
+        if not membership:
+            return jsonify({"error": "Диалог не найден"}), 404
+        latest_incoming = connection.execute(
+            "SELECT MAX(id) AS id FROM messages WHERE chat_id = ? AND sender_id != ?", (chat_id, user_id)
+        ).fetchone()
+        message_id = int(latest_incoming["id"] or 0) if latest_incoming else 0
+        if not message_id:
+            return jsonify({"error": "В диалоге пока нечего отмечать"}), 400
+        now = utc_now()
+        connection.execute(
+            """INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id, chat_id) DO UPDATE SET
+                 last_read_message_id = excluded.last_read_message_id, updated_at = excluded.updated_at""",
+            (user_id, chat_id, max(0, message_id - 1), now),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "unread_count": 1})
+
+    @app.delete("/api/chats/<int:chat_id>")
+    @login_required
+    @csrf_required
+    def api_delete_chat_for_user(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        membership = connection.execute(
+            """SELECT cm.role, cm.trashed_at, c.kind
+               FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
+               WHERE cm.chat_id = ? AND cm.user_id = ? AND cm.removed_at IS NULL""",
+            (chat_id, user_id),
+        ).fetchone()
+        if not membership or not membership["trashed_at"]:
+            return jsonify({"error": "Сначала переместите диалог в корзину"}), 409
+        active_members = int(connection.execute(
+            "SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL", (chat_id,)
+        ).fetchone()["total"])
+        if membership["kind"] == "group" and membership["role"] == "admin" and active_members > 1:
+            return jsonify({"error": "Перед удалением группы передайте роль владельца или удалите участников"}), 409
+        now = utc_now()
+        connection.execute(
+            "UPDATE chat_members SET trashed_at = NULL, removed_at = ? WHERE chat_id = ? AND user_id = ?",
+            (now, chat_id, user_id),
+        )
+        for table in ("inbox_items", "drafts", "chat_read_state", "chat_notification_settings"):
+            connection.execute(f"DELETE FROM {table} WHERE chat_id = ? AND user_id = ?", (chat_id, user_id))
+        remaining = int(connection.execute(
+            "SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL", (chat_id,)
+        ).fetchone()["total"])
+        if not remaining:
+            connection.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+        connection.commit()
+        return jsonify({"ok": True})
 
     @app.get("/api/chats/<int:chat_id>/messages")
     @login_required
@@ -2140,7 +2278,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return jsonify({"ok": True})
 
     def group_members_payload(connection: sqlite3.Connection, chat_id: int, user_id: int) -> tuple[dict[str, Any] | None, int]:
-        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)).fetchone()
         if not membership:
             return None, 404
         chat = connection.execute("SELECT id, title, kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
@@ -2148,7 +2286,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """
             SELECT users.id, users.username, users.display_name, users.avatar, chat_members.role, chat_members.joined_at
             FROM chat_members JOIN users ON users.id = chat_members.user_id
-            WHERE chat_members.chat_id = ? ORDER BY chat_members.role = 'admin' DESC, users.display_name
+            WHERE chat_members.chat_id = ? AND chat_members.removed_at IS NULL
+            ORDER BY chat_members.role = 'admin' DESC, users.display_name
             """, (chat_id,),
         ).fetchall()
         return {"chat": dict(chat), "current_role": membership["role"], "members": [dict(member) for member in members]}, 200
@@ -2164,7 +2303,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_add_chat_member(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)).fetchone()
         chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if not membership or membership["role"] != "admin" or not chat or chat["kind"] != "group":
             return jsonify({"error": "Добавлять участников может администратор группы"}), 403
@@ -2172,10 +2311,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         member = connection.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
         if not member:
             return jsonify({"error": "Пользователь не найден"}), 404
-        count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
+        count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL", (chat_id,)).fetchone()["total"]
         if count >= 100:
             return jsonify({"error": "В группе уже 100 участников"}), 409
-        connection.execute("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)", (chat_id, int(member["id"]), utc_now()))
+        connection.execute(
+            """INSERT INTO chat_members (chat_id, user_id, role, joined_at, trashed_at, removed_at)
+               VALUES (?, ?, 'member', ?, NULL, NULL)
+               ON CONFLICT(chat_id, user_id) DO UPDATE SET role = 'member', joined_at = excluded.joined_at,
+                 trashed_at = NULL, removed_at = NULL""",
+            (chat_id, int(member["id"]), utc_now()),
+        )
         connection.commit()
         payload, _ = group_members_payload(connection, chat_id, user_id)
         return jsonify(payload)
@@ -2185,14 +2330,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_update_chat_member(chat_id: int, member_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        actor = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        actor = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)).fetchone()
         if not actor or actor["role"] != "admin":
             return jsonify({"error": "Изменять роли может администратор группы"}), 403
         role = str((request.get_json(silent=True) or {}).get("role", ""))
         if role not in {"admin", "member"}:
             return jsonify({"error": "Неизвестная роль"}), 400
         if member_id == user_id and role != "admin":
-            admins = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin'", (chat_id,)).fetchone()["total"]
+            admins = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin' AND removed_at IS NULL", (chat_id,)).fetchone()["total"]
             if admins <= 1:
                 return jsonify({"error": "Назначьте другого администратора перед понижением роли"}), 409
         cursor = connection.execute("UPDATE chat_members SET role = ? WHERE chat_id = ? AND user_id = ?", (role, chat_id, member_id))
@@ -2207,18 +2352,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_remove_chat_member(chat_id: int, member_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        actor = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
+        actor = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)).fetchone()
         chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if not actor or not chat or chat["kind"] != "group":
             return jsonify({"error": "Группа не найдена"}), 404
         if member_id != user_id and actor["role"] != "admin":
             return jsonify({"error": "Удалять участников может администратор группы"}), 403
-        target = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, member_id)).fetchone()
+        target = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL", (chat_id, member_id)).fetchone()
         if not target:
             return jsonify({"error": "Участник не найден"}), 404
         if target["role"] == "admin":
-            admins = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin'", (chat_id,)).fetchone()["total"]
-            members = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
+            admins = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND role = 'admin' AND removed_at IS NULL", (chat_id,)).fetchone()["total"]
+            members = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL", (chat_id,)).fetchone()["total"]
             if admins <= 1 and members > 1:
                 return jsonify({"error": "Перед выходом назначьте другого администратора"}), 409
         for table in ("drafts", "inbox_items", "chat_read_state"):

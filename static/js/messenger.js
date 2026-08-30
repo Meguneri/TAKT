@@ -50,6 +50,10 @@
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
     ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
     ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
+    ['Настройки', 'Settings'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
+    ['Диалоги скрыты только у вас. Их можно восстановить или удалить окончательно.', 'Chats are hidden only for you. You can restore or permanently delete them.'],
+    ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Пометить непрочитанным', 'Mark as unread'],
+    ['Переместить в корзину', 'Move to trash'], ['Восстановить', 'Restore'], ['Удалить навсегда', 'Delete permanently'],
     ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
@@ -168,6 +172,10 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const chatCardMenu = app.querySelector('[data-chat-card-menu]');
+  const trashDialog = app.querySelector('[data-trash-dialog]');
+  const trashList = app.querySelector('[data-trash-list]');
+  const trashCount = app.querySelector('[data-trash-count]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
   const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
   const cosmosStarfield = document.querySelector('[data-cosmos-starfield]');
@@ -324,6 +332,8 @@
   let speechRecognition = null;
   let draftTimer = 0;
   let menuMessage = null;
+  let menuChatId = null;
+  let trashedChatItems = [];
   let editingMessageId = null;
   let groupPayload = null;
   let currentCall = null;
@@ -341,6 +351,7 @@
   let viewerSuppressClick = false;
   let viewerRenderToken = 0;
   const messagesById = new Map();
+  const manuallyUnreadChats = new Set();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   let cosmosParallaxFrame = 0;
   let cosmosResizeFrame = 0;
@@ -2094,6 +2105,12 @@
         count.title = tr('Непрочитанные сообщения', 'Unread messages');
         card.append(count);
       }
+      const menu = make('button', 'view-card-menu-button');
+      menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = chat.id;
+      menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
+      menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
+      menu.innerHTML = iconMarkup('more');
+      card.append(menu);
       list.append(card);
     });
   };
@@ -2116,7 +2133,12 @@
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
       copy.append(heading, make('span', '', space.last_message || tr('Начните обсуждение', 'Start a discussion')));
-      card.append(avatar, copy); list.append(card);
+      const menu = make('button', 'view-card-menu-button');
+      menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = space.id;
+      menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
+      menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
+      menu.innerHTML = iconMarkup('more');
+      card.append(avatar, copy, menu); list.append(card);
     });
   };
 
@@ -2859,6 +2881,7 @@
 
   const openChat = async (chatId, preserveScroll = false, reveal = true) => {
     if (!chatId) return;
+    manuallyUnreadChats.delete(Number(chatId));
     const previousChatId = activeChatId;
     const chatChanged = Number(previousChatId) !== Number(chatId);
     const requestToken = ++chatRequestToken;
@@ -3040,6 +3063,90 @@
     window.setTimeout(() => profileForm.elements.display_name.focus(), 30);
   };
 
+  const formatTrashDate = (value) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat(currentLocale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
+  };
+
+  const renderTrash = () => {
+    trashList.replaceChildren();
+    trashCount.textContent = String(trashedChatItems.length);
+    trashCount.hidden = trashedChatItems.length === 0;
+    if (!trashedChatItems.length) {
+      const empty = make('div', 'empty-state');
+      empty.innerHTML = `<span>${iconMarkup('trash')}</span><strong>${tr('Корзина пуста', 'Trash is empty')}</strong><p>${tr('Удалённые диалоги появятся здесь.', 'Removed chats will appear here.')}</p>`;
+      trashList.append(empty);
+      return;
+    }
+    trashedChatItems.forEach((chat) => {
+      const item = make('article', 'trash-item'); item.dataset.trashChatId = chat.id;
+      const avatar = makeAvatar(`avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title);
+      const copy = make('div', 'trash-item-copy');
+      copy.append(make('strong', '', chat.title), make('span', '', `${tr('В корзине с', 'In trash since')} ${formatTrashDate(chat.trashed_at)}`));
+      const actions = make('div', 'trash-item-actions');
+      const restore = make('button', '', tr('Восстановить', 'Restore'));
+      restore.type = 'button'; restore.dataset.action = 'restore-chat';
+      const remove = make('button', 'danger-action', tr('Удалить навсегда', 'Delete permanently'));
+      remove.type = 'button'; remove.dataset.action = 'delete-chat-permanently';
+      actions.append(restore, remove); item.append(avatar, copy, actions); trashList.append(item);
+    });
+  };
+
+  const loadTrash = async () => {
+    trashList.setAttribute('aria-busy', 'true');
+    try {
+      const payload = await requestJson('/api/chats/trash');
+      trashedChatItems = payload.chats || [];
+      renderTrash();
+    } finally { trashList.removeAttribute('aria-busy'); }
+  };
+
+  const openTrash = () => {
+    profilePopover.hidden = true;
+    trashList.innerHTML = `<div class="empty-state"><span>${iconMarkup('trash')}</span><strong>${tr('Загружаем корзину…', 'Loading trash…')}</strong></div>`;
+    trashDialog.showModal();
+    void loadTrash().catch((error) => { trashList.replaceChildren(make('p', 'form-error', error.message)); });
+  };
+
+  const refreshAfterChatRemoval = async (removedChatId) => {
+    if (Number(activeChatId) === Number(removedChatId)) activeChatId = null;
+    await loadState(true);
+    if (serverState.chats.length) await openChat(activeChatId || serverState.chats[0].id, false, !window.matchMedia('(max-width: 820px)').matches);
+    else renderNoActiveChat();
+  };
+
+  const moveChatToTrash = async (chatId) => {
+    const chat = serverState?.chats.find((item) => Number(item.id) === Number(chatId));
+    if (!chat) return;
+    closeChatCardMenu();
+    if (!window.confirm(tr(`Переместить «${chat.title}» в корзину?`, `Move “${chat.title}” to trash?`))) return;
+    try {
+      await requestJson(`/api/chats/${chatId}/trash`, { method: 'POST' });
+      manuallyUnreadChats.delete(Number(chatId));
+      await refreshAfterChatRemoval(chatId);
+      showToast(tr('Диалог перемещён в корзину', 'Chat moved to trash'));
+    } catch (error) { showToast(error.message); }
+  };
+
+  const restoreTrashedChat = async (chatId) => {
+    try {
+      await requestJson(`/api/chats/${chatId}/restore`, { method: 'POST' });
+      await Promise.all([loadTrash(), loadState(true)]);
+      showToast(tr('Диалог восстановлен', 'Chat restored'));
+    } catch (error) { showToast(error.message); }
+  };
+
+  const deleteTrashedChat = async (chatId) => {
+    const chat = trashedChatItems.find((item) => Number(item.id) === Number(chatId));
+    if (!chat || !window.confirm(tr(`Удалить «${chat.title}» навсегда только у вас? Это действие нельзя отменить.`, `Permanently delete “${chat.title}” only for you? This cannot be undone.`))) return;
+    try {
+      await requestJson(`/api/chats/${chatId}`, { method: 'DELETE' });
+      await loadTrash();
+      showToast(tr('Диалог удалён навсегда', 'Chat permanently deleted'));
+    } catch (error) { showToast(error.message); }
+  };
+
   const saveProfileSettings = async () => {
     const submit = app.querySelector('[data-profile-save]');
     submit.disabled = true;
@@ -3094,7 +3201,7 @@
     const nextState = await requestJson('/api/state');
     realtimeCursor = Math.max(realtimeCursor, Number(nextState.event_cursor || 0));
     const activeChatIsVisible = !document.hidden && app.classList.contains('chat-open') && activeChatId;
-    if (activeChatIsVisible) {
+    if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
       const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);
       if (visibleChat) visibleChat.unread_count = 0;
     }
@@ -3322,6 +3429,34 @@
     popover.style.left = `${left}px`; popover.style.top = `${top}px`; showPopover(popover);
   };
 
+  const positionChatCardMenu = (x, y) => {
+    const width = 220;
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, x));
+    const top = Math.max(8, Math.min(window.innerHeight - 150, y));
+    chatCardMenu.style.left = `${left}px`; chatCardMenu.style.top = `${top}px`;
+    showPopover(chatCardMenu);
+    chatCardMenu.querySelector('button')?.focus({ preventScroll: true });
+  };
+
+  const openChatCardMenu = (target, coordinates = null) => {
+    const chatId = Number(target?.dataset.chatId || target?.closest?.('[data-chat-id]')?.dataset.chatId);
+    if (!chatId) return;
+    app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+    menuChatId = chatId;
+    const trigger = target?.matches?.('.view-card-menu-button') ? target : null;
+    trigger?.setAttribute('aria-expanded', 'true');
+    if (coordinates) positionChatCardMenu(coordinates.x, coordinates.y);
+    else {
+      const rect = target.getBoundingClientRect();
+      positionChatCardMenu(rect.right - 220, rect.bottom + 5);
+    }
+  };
+
+  const closeChatCardMenu = () => {
+    hidePopover(chatCardMenu);
+    app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+  };
+
   const openMessageMenu = (target) => {
     const row = target.closest('.message-row');
     const message = messagesById.get(String(row?.dataset.messageId));
@@ -3339,7 +3474,7 @@
   };
 
   const closeFloatingMenus = () => {
-    hidePopover(messageMenu); hidePopover(headerMenu);
+    hidePopover(messageMenu); hidePopover(headerMenu); closeChatCardMenu();
   };
 
   const toggleReaction = async (messageId, emoji) => {
@@ -3712,6 +3847,8 @@
     }
     if (action === 'profile') togglePopover(profilePopover);
     if (action === 'profile-settings') openProfileSettings();
+    if (action === 'trash') openTrash();
+    if (action === 'close-trash') trashDialog.close();
     if (action === 'close-profile-settings') { clearProfilePreviewUrl(); profileDialog.close(); }
     if (action === 'choose-profile-avatar') profileAvatarInput.click();
     if (action === 'close-avatar-crop') closeAvatarCrop();
@@ -3806,6 +3943,24 @@
       if (clientId) void cancelOutboxItem(clientId);
     }
     if (action === 'message-menu') openMessageMenu(target);
+    if (action === 'chat-card-menu') {
+      if (!chatCardMenu.hidden && Number(menuChatId) === Number(target.dataset.chatId)) closeChatCardMenu();
+      else openChatCardMenu(target);
+    }
+    if (action === 'open-card-chat') { const chatId = Number(menuChatId); closeChatCardMenu(); if (chatId) void openChat(chatId); }
+    if (action === 'mark-chat-unread') {
+      const chatId = Number(menuChatId); closeChatCardMenu();
+      if (chatId) void requestJson(`/api/chats/${chatId}/unread`, { method: 'POST' }).then(() => {
+        manuallyUnreadChats.add(chatId);
+        const chat = serverState?.chats.find((item) => Number(item.id) === chatId);
+        if (chat) chat.unread_count = Math.max(1, Number(chat.unread_count || 0));
+        if (currentView === 'chats') renderChats();
+        showToast(tr('Диалог отмечен непрочитанным', 'Chat marked as unread'));
+      }).catch((error) => showToast(error.message));
+    }
+    if (action === 'trash-chat') { const chatId = Number(menuChatId); if (chatId) void moveChatToTrash(chatId); }
+    if (action === 'restore-chat') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void restoreTrashedChat(chatId); }
+    if (action === 'delete-chat-permanently') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void deleteTrashedChat(chatId); }
     if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void navigator.clipboard.writeText(menuMessage.body).then(() => showToast(tr('Сообщение скопировано', 'Message copied'))).catch(() => showToast(tr('Не удалось скопировать', 'Could not copy the message'))); closeFloatingMenus(); }
@@ -3939,6 +4094,13 @@
     if (giphyOption) void sendGiphyMedia(giphyResults.get(giphyOption.dataset.giphyId));
     const person = event.target.closest('[data-person-username]');
     if (person) addPerson(person.dataset.personUsername);
+  });
+
+  app.addEventListener('contextmenu', (event) => {
+    const card = event.target.closest('.view-card[data-chat-id]');
+    if (!card) return;
+    event.preventDefault();
+    openChatCardMenu(card, { x: event.clientX, y: event.clientY });
   });
 
   app.addEventListener('keydown', (event) => {
@@ -4250,6 +4412,7 @@
     if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
     if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) hidePopover(messageMenu);
     if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
+    if (!event.target.closest('[data-chat-card-menu], [data-action="chat-card-menu"]')) closeChatCardMenu();
     if (!event.target.closest('[data-theme-control]')) setThemePickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
