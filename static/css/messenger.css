@@ -1387,7 +1387,7 @@ button.message-author, button.message-author-avatar { cursor: pointer; }
 button.message-author:hover { text-decoration: underline; text-underline-offset: 2px; }
 button.message-author-avatar { padding: 0; }
 .message-content { position: relative; }
-.message-quick-actions { position: absolute; z-index: 4; left: 2px; top: 100%; display: flex; align-items: center; gap: 3px; margin-top: 1px; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) ease; }
+.message-quick-actions { position: relative; z-index: 4; display: flex; align-items: center; gap: 3px; min-height: 23px; margin: 1px 0 0 2px; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) ease; }
 .message-row:hover .message-quick-actions, .message-row:focus-within .message-quick-actions { opacity: 1; pointer-events: auto; }
 .message-quick-actions button { min-height: 23px; padding: 2px 6px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
 .message-quick-actions button:hover { color: var(--text); background: var(--soft); }

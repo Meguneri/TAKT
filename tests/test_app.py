@@ -1154,6 +1154,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "closeReadInboxItems(chatId)" in script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
+    assert "syncTabNotification" in script
+    assert "focusComposer" in script
+    assert "position: relative; z-index: 4; display: flex" in css
     assert 'class="chat-panel has-no-chat" aria-label="Переписка"' in page.get_data(as_text=True)
     assert ".chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }" in css
     assert "const renderNoActiveChat" in script

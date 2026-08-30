@@ -362,6 +362,7 @@
     catch { return true; }
   })();
   let versionTimer = 0;
+  let latestTabSender = '';
   let rtcPeer = null;
   let callStream = null;
   let signalTimer = 0;
@@ -966,6 +967,32 @@
     sendButton.setAttribute('aria-disabled', String(!hasContent || contactBlocked));
   };
 
+  const focusComposer = ({ force = false, immediate = false } = {}) => {
+    const apply = () => {
+      if (!activeChatId || document.hidden || messageInput.disabled || !app.classList.contains('chat-open')) return;
+      if (document.querySelector('dialog[open]')) return;
+      const active = document.activeElement;
+      const editingElsewhere = active && active !== document.body && active !== messageInput
+        && active.matches?.('input, textarea, select, [contenteditable="true"]');
+      if (!force && editingElsewhere) return;
+      messageInput.focus({ preventScroll: true });
+    };
+    if (immediate) apply();
+    else {
+      window.requestAnimationFrame(apply);
+      window.setTimeout(apply, 80);
+    }
+  };
+
+  const syncTabNotification = () => {
+    const unread = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
+    const base = tr('Такт — всё важное остаётся', 'Takt — everything important stays');
+    document.title = unread
+      ? `(${unread > 99 ? '99+' : unread}) ${latestTabSender ? `${latestTabSender} · ` : ''}${tr('новое сообщение', 'new message')} — Такт`
+      : base;
+    if (!unread) latestTabSender = '';
+  };
+
   const prepareDeviceKey = async () => {
     if (!crypto.subtle || !window.indexedDB) return;
     try {
@@ -1021,10 +1048,10 @@
     if (!audioContext) return;
     const now = audioContext.currentTime;
     const notes = kind === 'call'
-      ? [[392, 0, .16, .045], [523.25, .19, .22, .05]]
+      ? [[392, 0, .16, .055], [523.25, .19, .22, .062]]
       : kind === 'sent'
         ? [[659.25, 0, .075, .024]]
-        : [[523.25, 0, .1, .032], [659.25, .1, .14, .036]];
+        : [[523.25, 0, .1, .043], [659.25, .1, .14, .048]];
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
@@ -2979,7 +3006,10 @@
         scheduleTypingExpiry();
         continue;
       }
-      if (event.kind === 'message') playSound('incoming');
+      if (event.kind === 'message') {
+        latestTabSender = String(event.payload?.sender || '');
+        playSound('incoming');
+      }
       if (event.kind === 'call') {
         callSignal = true;
         if (event.payload?.status === 'ringing') playSound('call');
@@ -3116,7 +3146,7 @@
       if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
       if (currentView === 'spaces') renderSpaces();
-      if (reveal && !document.hidden) window.requestAnimationFrame(() => messageInput.focus({ preventScroll: true }));
+      if (reveal) focusComposer({ force: chatChanged });
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
       if (chatChanged) {
@@ -3490,6 +3520,7 @@
     serverState = nextState;
     syncAttentionIndicator();
     void syncAppBadge();
+    syncTabNotification();
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
     if (lastKnownInboxIds.size && document.hidden && !backgroundPushEnabled && 'Notification' in window) {
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
@@ -3532,6 +3563,7 @@
       void syncPushSubscription(false).catch(() => {});
     }
     completeInitialBoot();
+    focusComposer({ force: true });
     scheduleOutboxFlush();
   };
 
@@ -4139,6 +4171,7 @@
     applyStaticLocale();
     syncThemeControls();
     syncSoundControl();
+    syncTabNotification();
     setAuthMode(authMode);
     profilePopover.hidden = true;
     if (serverState) {
@@ -4780,12 +4813,24 @@
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
     if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); setThemePickerOpen(false, { restoreFocus: true }); closeFloatingMenus(); }
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
+    if (!activeChatId || messageInput.disabled || document.querySelector('dialog[open]')) return;
+    const target = event.target;
+    if (target === messageInput || target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.key === ' ' && target.closest?.('button, [role="button"]')) return;
+    event.preventDefault();
+    focusComposer({ force: true, immediate: true });
+    const start = messageInput.selectionStart ?? messageInput.value.length;
+    const end = messageInput.selectionEnd ?? start;
+    messageInput.setRangeText(event.key, start, end, 'end');
+    messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       void poll();
       void heartbeatPresence();
       if (!realtimeRunning) startRealtime();
+      focusComposer();
     }
     schedulePoll();
   });

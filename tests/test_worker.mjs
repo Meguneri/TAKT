@@ -214,6 +214,9 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /openPeerProfile/);
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
+  assert.match(messengerSource, /syncTabNotification/);
+  assert.match(messengerSource, /focusComposer/);
+  assert.match(messengerSource, /messageInput\.setRangeText\(event\.key/);
 });
 
 test('D1 mutation rate limit is atomic and returns a bounded retry window', async () => {
