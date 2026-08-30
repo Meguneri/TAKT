@@ -2834,7 +2834,7 @@
       forwardButton.innerHTML = iconMarkup('forward');
       forwardButton.type = 'button'; forwardButton.dataset.action = 'quick-forward'; forwardButton.dataset.tooltip = forwardLabel;
       forwardButton.setAttribute('aria-label', forwardLabel);
-      actions.append(replyButton, forwardButton, menuButton); bubbleLine.append(actions);
+      actions.append(replyButton, forwardButton, menuButton); bubble.append(actions);
     }
     content.append(bubbleLine);
     if (showIdentity) {

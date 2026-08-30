@@ -1388,15 +1388,21 @@ button.message-author:hover { text-decoration: underline; text-underline-offset:
 button.message-author-avatar { padding: 0; }
 .message-content { position: relative; }
 .message-bubble-line { width: 100%; min-width: 0; display: flex; align-items: flex-start; gap: 6px; }
-.message-bubble-line > .message-bubble { flex: 0 1 auto; max-width: min(450px, calc(100% - 100px)); }
-.message-quick-actions { position: relative; z-index: 4; flex: 0 0 auto; display: flex; align-items: center; gap: 2px; margin-top: 2px; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) ease; }
+.message-bubble-line > .message-bubble { flex: 0 1 auto; max-width: min(450px, 72%); }
+.message-quick-actions { position: absolute; z-index: 4; left: calc(100% + 6px); top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; border: 1px solid color-mix(in srgb, var(--line-strong) 78%, transparent); border-radius: 11px; background: color-mix(in srgb, var(--surface-solid) 94%, transparent); box-shadow: 0 7px 20px rgba(10,18,34,.14); opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) ease; }
 .message-row:hover .message-quick-actions, .message-row:focus-within .message-quick-actions { opacity: 1; pointer-events: auto; }
-.message-quick-actions button { position: relative; display: grid; place-items: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; color: var(--muted); background: color-mix(in srgb, var(--surface-solid) 76%, transparent); cursor: pointer; box-shadow: 0 3px 10px rgba(10,18,34,.08); }
-.message-quick-actions button:hover, .message-quick-actions button:focus-visible { color: var(--text); border-color: var(--line); background: var(--surface-solid); }
-.message-quick-actions button::after { content: attr(data-tooltip); position: absolute; z-index: 8; left: 50%; bottom: calc(100% + 7px); width: max-content; max-width: 150px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: var(--surface-solid); box-shadow: 0 7px 20px rgba(10,18,34,.18); font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; opacity: 0; pointer-events: none; transform: translate(-50%, 3px); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) ease; }
-.message-quick-actions button:hover::after, .message-quick-actions button:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+.message-quick-actions button { position: relative; display: grid; place-items: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; color: color-mix(in srgb, var(--text) 76%, var(--muted)); background: var(--soft); cursor: pointer; }
+.message-quick-actions button:hover, .message-quick-actions button:focus-visible { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 36%, var(--line)); background: var(--soft-blue); }
+.message-quick-actions button::after { content: attr(data-tooltip); position: absolute; z-index: 8; left: calc(100% + 8px); top: 50%; width: max-content; max-width: 150px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: var(--surface-solid); box-shadow: 0 7px 20px rgba(10,18,34,.18); font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; opacity: 0; pointer-events: none; transform: translate(3px, -50%); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) ease; }
+.message-quick-actions button:hover::after, .message-quick-actions button:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 .message-quick-actions button .ui-icon { width: 15px; height: 15px; stroke-width: 1.9; }
 .message-area > .message-row .message-quick-actions .message-menu-trigger { position: relative; inset: auto; width: 28px; height: 28px; opacity: 1; }
+html[data-theme="dark"] .message-quick-actions { border-color: #3b4c69; background: rgba(17,27,44,.96); box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+html[data-theme="dark"] .message-quick-actions button { color: #c0cce0; background: rgba(124,148,190,.12); }
+html[data-theme="dark"] .message-quick-actions button:hover, html[data-theme="dark"] .message-quick-actions button:focus-visible { color: #dce5ff; border-color: #536d9c; background: #263957; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions { border-color: rgba(174,132,235,.42); background: rgba(23,13,40,.95); box-shadow: 0 8px 24px rgba(5,1,15,.42); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions button { color: #d8c9ec; background: rgba(165,117,224,.14); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions button:hover, html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions button:focus-visible { color: #f1e7ff; border-color: rgba(194,150,255,.58); background: rgba(113,70,171,.5); }
 .message-forwarded-label { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; color: var(--primary); font-size: 10px; font-weight: 750; }
 .message-forwarded-label .ui-icon { width: 14px; height: 14px; }
 .message-receipt { flex: 0 0 15px; contain: layout paint; }
@@ -1446,9 +1452,13 @@ button.message-author-avatar { padding: 0; }
   .message-quick-actions button::after { display: none; }
 }
 
+@media (max-width: 520px) {
+  .message-bubble-line > .message-bubble { max-width: calc(100% - 44px); }
+}
+
 @media (min-width: 1440px) {
   .view-card-copy > .chat-card-status { font-size: 10px; }
-  .message-bubble-line > .message-bubble { max-width: min(640px, calc(100% - 100px)); }
+  .message-bubble-line > .message-bubble { max-width: min(640px, 72%); }
 }
 
 @keyframes typing-glow {
