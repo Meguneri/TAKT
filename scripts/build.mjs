@@ -38,6 +38,7 @@ html = html
   .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1')
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1')
+  .replace(/\{\{ url_for\('static', filename='images\/cosmos-real-sky\.jpg'\) \}\}\?v=([^\"']+)/g, '/assets/images/cosmos-real-sky.jpg?v=$1')
   .replace(/\{\{ url_for\('static', filename='data\/gaia-nearby-stars\.csv'\) \}\}\?v=([^\"']+)/g, '/assets/data/gaia-nearby-stars.csv?v=$1');
 
 const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, cosmosSky, gaiaStars, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([

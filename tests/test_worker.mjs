@@ -162,6 +162,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-picker/);
   assert.match(html, /data-media-tab="favorite"/);
   assert.match(html, /data-media-viewer/);
+  assert.match(html, /src="\/assets\/images\/cosmos-real-sky\.jpg\?v=20260830p"/);
   assert.match(html, /data-notifications-dialog/);
   assert.match(html, /data-notification-settings-form/);
   assert.match(html, /data-profile-form/);
@@ -251,12 +252,12 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.theme-swatch-cosmos/);
   assert.match(css, /\.cosmos-starfield/);
   assert.match(css, /\.cosmos-panorama/);
-  assert.match(css, /cosmos-real-sky\.jpg/);
+  assert.match(css, /object-fit: cover/);
   assert.match(css, /\.cosmos-credit/);
   assert.doesNotMatch(css, /cosmos-stars-v3\.png|cosmos-sky-v2\.png/);
   assert.match(css, /backdrop-filter: saturate\(112%\)/);
-  assert.match(css, /background: rgba\(9, 7, 20, \.2\)/);
-  assert.match(css, /filter: brightness\(\.98\) contrast\(1\.18\)/);
+  assert.match(css, /background: rgba\(9, 7, 20, \.1\)/);
+  assert.match(css, /filter: brightness\(1\.26\) contrast\(1\.16\)/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);

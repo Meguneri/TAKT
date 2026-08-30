@@ -71,9 +71,9 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 [hidden] { display: none !important; }
 
 .cosmos-parallax { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; background: #020105; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
-.cosmos-panorama { position: absolute; inset: -8%; z-index: 0; background: url("../images/cosmos-real-sky.jpg") center / cover no-repeat; filter: brightness(.98) contrast(1.18) saturate(.86) hue-rotate(9deg); transform: translate3d(var(--cosmos-photo-x, 0), var(--cosmos-photo-y, 0), 0) scale(var(--cosmos-photo-scale, 1.08)); transform-origin: center; will-change: transform; }
-.cosmos-parallax::after { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(circle at 72% 18%, rgba(99, 65, 174, .09), transparent 34%), radial-gradient(circle at 16% 82%, rgba(36, 74, 145, .075), transparent 40%), linear-gradient(180deg, rgba(8, 3, 18, .04), rgba(7, 2, 16, .16)); }
-.cosmos-starfield { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; }
+.cosmos-panorama { position: absolute; inset: -8%; z-index: 0; display: block; width: 116%; height: 116%; max-width: none; object-fit: cover; object-position: 50% 51%; opacity: 1; filter: brightness(1.26) contrast(1.16) saturate(1.04) hue-rotate(7deg); transform: translate3d(var(--cosmos-photo-x, 0), var(--cosmos-photo-y, 0), 0) scale(var(--cosmos-photo-scale, 1.08)); transform-origin: center; will-change: transform; }
+.cosmos-parallax::after { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(ellipse at 50% 52%, rgba(151, 117, 204, .07), transparent 38%), linear-gradient(180deg, rgba(4, 1, 11, .015), rgba(5, 1, 13, .08)); }
+.cosmos-starfield { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; opacity: .72; }
 .cosmos-credit { position: fixed; right: max(9px, env(safe-area-inset-right)); bottom: max(5px, env(safe-area-inset-bottom)); z-index: 4; max-width: calc(100vw - 18px); overflow: hidden; padding: 2px 5px; border-radius: 5px; color: rgba(235, 230, 247, .76); opacity: 0; visibility: hidden; background: rgba(5, 2, 13, .42); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; letter-spacing: .01em; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
 .cosmos-credit:hover, .cosmos-credit:focus-visible { color: #fff; opacity: 1; outline: none; }
 .messenger-app { position: relative; z-index: 1; height: 100vh; height: 100dvh; min-height: 0; padding: clamp(8px, 1.35vh, 14px); }
@@ -643,7 +643,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax {
 html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { opacity: .72; visibility: visible; transition-delay: 0s; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .app-shell {
   border-color: rgba(174, 153, 226, .3);
-  background: rgba(9, 7, 20, .2);
+  background: rgba(9, 7, 20, .1);
   box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .045);
   backdrop-filter: saturate(112%);
 }
@@ -683,10 +683,10 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .theme-picker button:hover,
 html[data-theme="dark"][data-theme-variant="cosmos"] .theme-picker button:focus-visible { background: rgba(188, 128, 255, .12); }
 html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
 html[data-theme="dark"][data-theme-variant="cosmos"] .chat-header,
-html[data-theme="dark"][data-theme-variant="cosmos"] .composer { background: rgba(15, 12, 29, .47); }
+html[data-theme="dark"][data-theme-variant="cosmos"] .composer { background: rgba(15, 12, 29, .39); }
 html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel,
 html[data-theme="dark"][data-theme-variant="cosmos"] .message-area {
-  background: linear-gradient(180deg, rgba(7, 5, 16, .055), rgba(15, 10, 29, .13));
+  background: linear-gradient(180deg, rgba(7, 5, 16, .02), rgba(15, 10, 29, .07));
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .composer-row {
   border-color: rgba(169, 149, 218, .32);

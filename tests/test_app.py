@@ -862,6 +862,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-choice="cosmos"' in page.data
     assert b'data-cosmos-parallax' in page.data
     assert b'data-cosmos-panorama' in page.data
+    assert b'images/cosmos-real-sky.jpg' in page.data
+    assert b'fetchpriority="high"' in page.data
     assert b'data-cosmos-starfield' in page.data
     assert b'data-cosmos-catalog-url' in page.data
     assert 'ESO/S. Brunier' in page.get_data(as_text=True)
@@ -1015,11 +1017,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".theme-swatch-cosmos" in css
     assert ".cosmos-starfield" in css
     assert ".cosmos-panorama" in css
-    assert "cosmos-real-sky.jpg" in css
+    assert "object-fit: cover" in css
     assert ".cosmos-credit" in css
     assert "backdrop-filter: saturate(112%)" in css
-    assert "background: rgba(9, 7, 20, .2)" in css
-    assert "filter: brightness(.98) contrast(1.18)" in css
+    assert "background: rgba(9, 7, 20, .1)" in css
+    assert "filter: brightness(1.26) contrast(1.16)" in css
     assert "radial-gradient(circle at 50% 0, rgba(117,151,242,.14), transparent 26%)" in css
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
