@@ -872,6 +872,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'Оформление' in page.get_data(as_text=True)
     assert b'class="messenger-app is-booting"' in page.data
     assert b'data-boot-screen' in page.data
+    assert b'data-inbox-list aria-busy="true"></div>' in page.data
+    assert b'class="message-area" aria-live="polite" aria-busy="true"></section>' in page.data
+    assert b'data-attention-badge hidden>0</b>' in page.data
+    assert "Рабочая группа" not in page.get_data(as_text=True)
+    assert "Сможешь сегодня прислать итоговую таблицу" not in page.get_data(as_text=True)
     assert "Переписка, важные входящие и файлы" not in page.get_data(as_text=True)
     assert b">\xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd1\x8b<" in page.data
     assert "Пространств" not in page.get_data(as_text=True)
@@ -898,6 +903,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "visibleChat.unread_count = 0" in script
     assert "completeInitialBoot" in script
     assert "app.classList.remove('is-booting')" in script
+    assert "list.removeAttribute('aria-busy')" in script
+    assert "messageArea.removeAttribute('aria-busy')" in script
     assert ".messenger-app.is-booting .app-boot-screen" in css
     assert "matchMedia('(max-width: 820px)')" in script
     assert "item.chat_id === selectedChatId" in script

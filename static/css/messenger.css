@@ -641,6 +641,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax {
   transition-delay: 0s;
 }
 html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { opacity: .72; visibility: visible; transition-delay: 0s; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .app-boot-screen { background: #17122a; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .app-shell {
   border-color: rgba(174, 153, 226, .3);
   background: rgba(9, 7, 20, .1);

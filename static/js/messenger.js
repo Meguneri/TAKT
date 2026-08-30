@@ -1831,6 +1831,7 @@
   };
 
   const renderInbox = () => {
+    list.removeAttribute('aria-busy');
     const allItems = serverState?.inbox || [];
     const activeItems = allItems.filter((item) => item.status === 'active');
     const laterItems = allItems.filter((item) => item.status === 'later');
@@ -1904,6 +1905,7 @@
   };
 
   const renderChats = () => {
+    list.removeAttribute('aria-busy');
     syncAttentionIndicator();
     list.hidden = false;
     list.replaceChildren();
@@ -1940,6 +1942,7 @@
   };
 
   const renderSpaces = () => {
+    list.removeAttribute('aria-busy');
     list.hidden = false;
     list.replaceChildren();
     const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group');
@@ -1961,6 +1964,7 @@
   };
 
   const renderCalls = () => {
+    list.removeAttribute('aria-busy');
     list.hidden = false;
     list.replaceChildren();
     const calls = serverState?.calls || [];
@@ -2474,6 +2478,7 @@
   };
 
   const renderMessages = (payload, preserveScroll = false, force = false) => {
+    messageArea.removeAttribute('aria-busy');
     payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
     const nearBottom = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
     const oldTop = messageArea.scrollTop;
@@ -2678,6 +2683,7 @@
   };
 
   const renderNoActiveChat = () => {
+    messageArea.removeAttribute('aria-busy');
     activeChatId = null;
     renderedChatId = null;
     lastMessageId = 0;

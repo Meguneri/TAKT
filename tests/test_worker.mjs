@@ -172,6 +172,10 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /class="online-dot" aria-hidden="true" hidden/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
+  assert.match(html, /data-inbox-list aria-busy="true"><\/div>/);
+  assert.match(html, /class="message-area" aria-live="polite" aria-busy="true"><\/section>/);
+  assert.match(html, /data-attention-badge hidden>0<\/b>/);
+  assert.doesNotMatch(html, /<strong>Антон<\/strong>|<strong>Рабочая группа<\/strong>|<strong>Мама<\/strong>|Сможешь сегодня прислать итоговую таблицу/);
   assert.match(html, /Powered by <strong>GIPHY<\/strong>/);
   assert.match(html, /id="icon-mail-open"/);
   assert.doesNotMatch(html, /✓✓/);
@@ -232,6 +236,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const css = await cssResponse.text();
   assert.match(css, /\.messenger-app/);
   assert.match(css, /\.messenger-app\.is-booting \.app-boot-screen/);
+  assert.match(css, /data-theme-variant="cosmos"\] \.app-boot-screen \{ background: #17122a; \}/);
   assert.match(css, /\.media-viewer/);
   assert.match(css, /\.notification-status/);
   assert.match(css, /var\(--motion-panel\)/);
@@ -318,6 +323,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /Космос · экспериментальная/);
   assert.match(script, /completeInitialBoot/);
   assert.match(script, /app\.classList\.remove\('is-booting'\)/);
+  assert.match(script, /list\.removeAttribute\('aria-busy'\)/);
+  assert.match(script, /messageArea\.removeAttribute\('aria-busy'\)/);
   assert.equal(cosmosSkyResponse.status, 200);
   assert.equal(cosmosSkyResponse.headers.get('content-type'), 'image/jpeg');
   assert.ok((await cosmosSkyResponse.arrayBuffer()).byteLength > 1_000_000);

@@ -96,7 +96,7 @@
           </div>
           <div class="list-header-actions">
             <button class="icon-button important-shortcut" type="button" data-view="inbox" aria-label="Входящие" title="Входящие">
-              <svg class="ui-icon"><use href="#icon-inbox"/></svg><b data-attention-badge>4</b>
+            <svg class="ui-icon"><use href="#icon-inbox"/></svg><b data-attention-badge hidden>0</b>
             </button>
             <button class="icon-button" type="button" data-action="new-chat" aria-label="Новый чат"><svg class="ui-icon"><use href="#icon-plus"/></svg></button>
             <button class="icon-button search-trigger" type="button" data-action="search" aria-label="Поиск"><svg class="ui-icon"><use href="#icon-search"/></svg></button>
@@ -115,32 +115,7 @@
           <button class="filter-chip" type="button" role="tab" aria-selected="false" data-filter="later">Позже <span data-filter-count>0</span></button>
         </div>
 
-        <div class="inbox-list" data-inbox-list>
-          <article class="view-card is-active" data-chat-id="1" tabindex="0">
-            <div class="avatar avatar-blue is-person">А</div>
-            <div class="view-card-copy">
-              <div class="view-card-heading"><strong>Антон</strong><time>10:32</time></div>
-              <span>Сможешь сегодня прислать итоговую таблицу?</span>
-            </div>
-            <b class="view-card-count" aria-label="Непрочитано одно сообщение">1</b>
-          </article>
-
-          <article class="view-card" data-chat-id="2" tabindex="0">
-            <div class="avatar avatar-lilac is-group">РГ</div>
-            <div class="view-card-copy">
-              <div class="view-card-heading"><strong>Рабочая группа</strong><time>10:15</time></div>
-              <span>Ирина: Обновила макеты главного экрана</span>
-            </div>
-          </article>
-
-          <article class="view-card" data-chat-id="3" tabindex="0">
-            <div class="avatar avatar-peach">М</div>
-            <div class="view-card-copy">
-              <div class="view-card-heading"><strong>Мама</strong><time>9:47</time></div>
-              <span>Пропущенный звонок</span>
-            </div>
-          </article>
-        </div>
+        <div class="inbox-list" data-inbox-list aria-busy="true"></div>
 
         <div class="caught-up" hidden data-caught-up>
           <div>✓</div><strong>Новых входящих нет</strong><span>Можно спокойно вернуться к своим делам</span>
@@ -158,43 +133,7 @@
           </div>
         </header>
 
-        <section class="message-area" aria-live="polite">
-          <article class="message-row incoming">
-            <div class="message-bubble">
-              <p>Доброе утро! Я сверил цифры по августу. Сможешь сегодня прислать итоговую таблицу?</p>
-              <div class="message-meta"><time>10:32</time><button type="button" data-action="message-menu">•••</button></div>
-            </div>
-          </article>
-
-          <aside class="context-card task-card">
-            <div class="context-icon">✓</div>
-            <div><small>Похоже, это просьба</small><strong>Прислать итоговую таблицу сегодня</strong></div>
-            <button type="button" data-action="later">Ответить позже</button>
-          </aside>
-
-          <article class="message-row outgoing">
-            <div class="message-bubble">
-              <p>Да, отправлю после финальной сверки.</p>
-              <div class="message-meta"><time>10:34</time><span class="message-receipt" data-status="delivered" aria-label="Доставлено, не прочитано" title="Доставлено, не прочитано"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mail"/></svg></span></div>
-            </div>
-          </article>
-
-          <article class="message-row incoming voice-message">
-            <div class="message-bubble">
-              <div class="voice-player">
-                <button type="button" data-action="play-voice" aria-label="Воспроизвести">▶</button>
-                <div class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-                <span>0:36</span>
-              </div>
-              <button class="transcript-toggle" type="button" data-action="transcript">Показать расшифровку</button>
-              <div class="transcript" hidden data-transcript>
-                <p>Проверь, пожалуйста, ещё вкладку с расходами. Если всё сходится, отправь финальную версию до пяти.</p>
-                <div class="transcript-tags"><span>расходы</span><span>до 17:00</span></div>
-              </div>
-              <div class="message-meta"><time>10:36</time></div>
-            </div>
-          </article>
-        </section>
+        <section class="message-area" aria-live="polite" aria-busy="true"></section>
 
         <footer class="composer">
           <div class="attachment-popover" hidden data-attachment-popover>
