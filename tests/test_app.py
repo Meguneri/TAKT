@@ -765,6 +765,22 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     ).get_json()["message"]["attachment"]
     assert client.get(video["url"]).headers["Content-Disposition"].startswith("inline")
 
+    torrent_response = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file",
+            "file": (io.BytesIO(b"d4:infod4:name4:teste"), "sample.torrent", "application/x-bittorrent"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert torrent_response.status_code == 201
+    torrent = torrent_response.get_json()["message"]["attachment"]
+    assert torrent["content_type"] == "application/x-bittorrent"
+    torrent_download = client.get(torrent["url"])
+    assert torrent_download.data == b"d4:infod4:name4:teste"
+    assert torrent_download.headers["Content-Disposition"].startswith("attachment")
+
 
 def test_giphy_catalog_config_and_provider_messages(tmp_path):
     app = make_test_app(tmp_path, GIPHY_API_KEY="public-test-key")
@@ -1029,6 +1045,15 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "chatPanel.addEventListener('drop'" in script
     assert "upload_progress: message.upload_progress" not in script
     assert "cancel-outbox" in script
+    assert "discard-failed-message" in script
+    assert "compareMessagesChronologically" in script
+    assert "previewableAttachmentKind" in script
+    assert "applyAdaptiveMediaSize" in script
+    assert "openStandaloneMedia" in script
+    assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
+    assert 'data-action="view-peer-avatar"' in page.get_data(as_text=True)
+    assert 'data-action="view-profile-avatar"' in page.get_data(as_text=True)
+    assert 'data-file-input>' in page.get_data(as_text=True)
     assert "enqueueOutboxOperation" in script
     assert "operation: 'draft'" in script
     assert "operation: 'reaction'" in script

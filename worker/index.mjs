@@ -1419,20 +1419,22 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
   if (file.size > 16 * 1024 * 1024) return json({ error: 'Файл больше 16 МБ' }, 413);
-  const allowed = /^(image\/(jpeg|png|webp|gif)|audio\/(mpeg|mp4|ogg|wav|webm)|video\/(mp4|webm)|application\/(pdf|zip)|text\/plain)$/i;
-  if (!allowed.test(file.type)) return json({ error: 'Этот формат файла не поддерживается' }, 415);
+  const candidateContentType = String(file.type || '').toLowerCase().trim();
+  const contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(candidateContentType)
+    ? candidateContentType
+    : 'application/octet-stream';
   const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
   const keySeed = clientId
     ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${user.id}:${clientId}`)))]
       .map((byte) => byte.toString(16).padStart(2, '0')).join('')
     : crypto.randomUUID().replaceAll('-', '');
   const key = `${keySeed}${extension}`;
-  await env.FILES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
-  const kind = form.get('kind') === 'voice' || file.type.startsWith('audio/') ? 'voice' : 'file';
+  await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
+  const kind = form.get('kind') === 'voice' || contentType.startsWith('audio/') ? 'voice' : 'file';
   const transcript = kind === 'voice' ? String(form.get('transcript') || '').trim().slice(0, 8000) : '';
   const now = new Date().toISOString();
   const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, key, file.name.slice(0, 240), file.type, file.size, kind, clientId, now).run();
+    .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, kind, clientId, now).run();
   const storedAttachment = attachment.meta.changes
     ? { id: attachment.meta.last_row_id }
     : await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
@@ -1463,12 +1465,18 @@ async function getAttachment(request, env, attachmentId, user) {
   try { object = await env.FILES.get(row.storage_key, rangeRequested ? { range: request.headers } : undefined); }
   catch { return new Response(null, { status: 416, headers: { 'content-range': `bytes */${row.size}` } }); }
   if (!object) return json({ error: 'Файл недоступен' }, 404);
-  const inline = row.kind === 'voice' || /^(image|audio|video)\//.test(String(row.content_type));
+  const inlineTypes = new Set([
+    'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm',
+    'image/gif', 'image/jpeg', 'image/png', 'image/webp',
+    'video/mp4', 'video/webm',
+  ]);
+  const inline = row.kind === 'voice' || inlineTypes.has(String(row.content_type).toLowerCase());
   const headers = new Headers({
     'content-type': row.content_type,
     'cache-control': 'private, max-age=3600',
     'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
     'accept-ranges': 'bytes',
+    'x-content-type-options': 'nosniff',
   });
   if (rangeRequested && object.range) {
     const length = Number(object.range.length || 0);

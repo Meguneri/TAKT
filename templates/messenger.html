@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260830aa">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260831a">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -299,7 +299,7 @@
           <button type="button" data-action="close-profile-settings" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
         <div class="profile-avatar-editor">
-          <button class="profile-avatar-preview" type="button" data-action="choose-profile-avatar" aria-label="Выбрать аватар" data-profile-avatar-preview>АС</button>
+          <button class="profile-avatar-preview" type="button" data-action="view-profile-avatar" aria-label="Открыть фотографию профиля" data-profile-avatar-preview>АС</button>
           <div><strong>Фото профиля</strong><small>JPG, PNG или WebP · до 4 МБ</small><div class="profile-avatar-actions"><button type="button" data-action="choose-profile-avatar">Выбрать фото</button><button class="danger-action" type="button" data-action="remove-profile-avatar" data-remove-profile-avatar>Удалить</button></div></div>
         </div>
         <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp" hidden data-profile-avatar-input>
@@ -318,7 +318,7 @@
           <button type="button" data-action="close-peer-profile" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
         <div class="peer-profile-main">
-          <div class="peer-profile-avatar" data-peer-profile-avatar>?</div>
+          <button class="peer-profile-avatar" type="button" data-action="view-peer-avatar" aria-label="Открыть фотографию профиля" data-peer-profile-avatar>?</button>
           <div><strong data-peer-profile-display-name>Собеседник</strong><span data-peer-profile-username></span><small data-peer-profile-presence></small></div>
         </div>
         <p class="peer-profile-bio" data-peer-profile-bio></p>
@@ -488,6 +488,7 @@
 
     <div class="chat-card-menu" hidden data-chat-card-menu role="menu" aria-label="Действия с диалогом">
       <button type="button" role="menuitem" data-action="open-card-chat">Открыть чат</button>
+      <button type="button" role="menuitem" data-action="open-card-profile" data-card-profile-action>Открыть профиль</button>
       <button type="button" role="menuitem" data-action="mark-chat-unread">Пометить непрочитанным</button>
       <button type="button" role="menuitem" class="danger-action" data-action="trash-chat">Переместить в корзину</button>
     </div>
@@ -505,9 +506,9 @@
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
     </div>
 
-    <input type="file" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,application/zip,text/plain" multiple hidden data-file-input>
+    <input type="file" multiple hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260830aa"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260831a"></script>
 </body>
 </html>

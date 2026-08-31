@@ -464,6 +464,15 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(page, /data-attachment-drop-zone/);
   assert.doesNotMatch(script, /upload_progress: message\.upload_progress/);
   assert.match(script, /cancel-outbox/);
+  assert.match(script, /discard-failed-message/);
+  assert.match(script, /compareMessagesChronologically/);
+  assert.match(script, /previewableAttachmentKind/);
+  assert.match(script, /applyAdaptiveMediaSize/);
+  assert.match(script, /openStandaloneMedia/);
+  assert.match(page, /data-action="open-card-profile"/);
+  assert.match(page, /data-action="view-peer-avatar"/);
+  assert.match(page, /data-action="view-profile-avatar"/);
+  assert.doesNotMatch(page, /data-file-input[^>]+accept=/);
   assert.match(script, /enqueueOutboxOperation/);
   assert.match(script, /applyOutboxOperations/);
   assert.match(workerSource, /registerE2eeDevice/);
@@ -472,6 +481,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(workerSource, /UPDATE mls_key_packages SET claimed_at/);
   assert.match(workerSource, /accept-ranges/);
   assert.match(workerSource, /content-range/);
+  assert.match(workerSource, /application\/octet-stream/);
+  assert.match(workerSource, /inlineTypes\.has/);
   assert.match(workerSource, /RETURNING reference, key_package, expires_at/);
   assert.equal(serviceWorkerResponse.status, 200);
   assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');

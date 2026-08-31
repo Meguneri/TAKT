@@ -290,10 +290,10 @@ CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_
 CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id);
 """
 
-ALLOWED_UPLOAD_TYPES = {
-    "application/pdf", "application/zip", "audio/mpeg", "audio/mp4", "audio/ogg",
+INLINE_ATTACHMENT_TYPES = {
+    "audio/mpeg", "audio/mp4", "audio/ogg",
     "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp",
-    "text/plain", "video/mp4", "video/webm",
+    "video/mp4", "video/webm",
 }
 DEFAULT_SECRET_KEY = "takt-local-development-secret-change-me"
 NEXT_SESSION_REMINDER_PREFIX = "next-session:"
@@ -2243,9 +2243,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         upload = request.files.get("file")
         if not upload or not upload.filename:
             return jsonify({"error": "Выберите файл"}), 400
-        content_type = (upload.mimetype or "application/octet-stream").lower()
-        if content_type not in ALLOWED_UPLOAD_TYPES:
-            return jsonify({"error": "Этот формат файла не поддерживается"}), 415
+        candidate_content_type = (upload.mimetype or "").lower().strip()
+        content_type = candidate_content_type if re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", candidate_content_type) else "application/octet-stream"
         safe_name = secure_filename(upload.filename) or "attachment"
         key_seed = hashlib.sha256(f"{user_id}:{client_id}".encode()).hexdigest() if client_id else uuid.uuid4().hex
         storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
@@ -2296,7 +2295,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
-        display_inline = row["kind"] == "voice" or str(row["content_type"]).startswith(("image/", "audio/", "video/"))
+        display_inline = row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
         return send_file(path, mimetype=row["content_type"], as_attachment=not display_inline, download_name=row["original_name"], conditional=True)
 
     @app.patch("/api/inbox/<int:item_id>")

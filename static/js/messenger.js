@@ -53,7 +53,7 @@
     ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
     ['Настройки', 'Settings'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
     ['Диалоги скрыты только у вас. Их можно восстановить или удалить окончательно.', 'Chats are hidden only for you. You can restore or permanently delete them.'],
-    ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Пометить непрочитанным', 'Mark as unread'],
+    ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Открыть профиль', 'Open profile'], ['Пометить непрочитанным', 'Mark as unread'],
     ['Переместить в корзину', 'Move to trash'], ['Восстановить', 'Restore'], ['Удалить навсегда', 'Delete permanently'],
     ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
@@ -90,7 +90,7 @@
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
     ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
     ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
-    ['Выбрать аватар', 'Choose avatar'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
+    ['Выбрать аватар', 'Choose avatar'], ['Открыть фотографию профиля', 'Open profile photo'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
     ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
     ['Пара слов о себе', 'A few words about you'], ['Настройки сохранены', 'Settings saved'], ['Аватар удалён', 'Avatar removed'],
     ['Кадрирование', 'Crop photo'], ['Область кадрирования. Перетаскивайте фотографию или используйте стрелки', 'Crop area. Drag the photo or use the arrow keys'],
@@ -865,6 +865,15 @@
   };
 
   const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const previewableAttachmentTypes = new Set([
+    'image/gif', 'image/jpeg', 'image/png', 'image/webp',
+    'video/mp4', 'video/webm',
+  ]);
+  const previewableAttachmentKind = (contentType) => {
+    const normalized = String(contentType || '').toLowerCase().split(';', 1)[0].trim();
+    if (!previewableAttachmentTypes.has(normalized)) return '';
+    return normalized.startsWith('video/') ? 'video' : 'image';
+  };
   const avatarInitials = (value) => {
     const name = String(value || '?').trim();
     if (!name) return '?';
@@ -1059,10 +1068,10 @@
     if (!audioContext) return;
     const now = audioContext.currentTime;
     const notes = kind === 'call'
-      ? [[392, 0, .16, .12], [523.25, .19, .22, .14]]
+      ? [[392, 0, .16, .22], [523.25, .19, .22, .25]]
       : kind === 'sent'
         ? [[659.25, 0, .075, .024]]
-        : [[523.25, 0, .1, .105], [659.25, .1, .14, .12]];
+        : [[523.25, 0, .1, .22], [659.25, .1, .14, .25]];
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
@@ -1430,7 +1439,7 @@
     const userId = Number(serverState?.current_user?.id || 0);
     if (!userId) return;
     optimisticMessagesByChat.clear(); failedSendsByChat.clear(); outboxOperationsByChat.clear();
-    const items = await listOutboxItems(userId);
+    const items = (await listOutboxItems(userId)).sort((left, right) => String(left.createdAt || '').localeCompare(String(right.createdAt || '')));
     for (const item of items) {
       if (item.status === 'sending') { item.status = 'queued'; item.nextAttemptAt = 0; await putOutboxItem(item, false); }
       if (item.type === 'operation' && item.operation === 'draft') {
@@ -1479,6 +1488,7 @@
     activeUploadRequests.get(clientId)?.abort();
     await deleteOutboxItem(item); removeOutboxVisual(item); releaseOutboxPreview(clientId);
     messageArea.querySelector(`[data-message-id="pending-${clientId}"]`)?.remove();
+    if (Number(activeChatId) === Number(item.chatId)) await openChat(item.chatId, true, false).catch(() => {});
   };
 
   const pushKeyBytes = (value) => {
@@ -2333,6 +2343,17 @@
     }
   };
 
+  const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
+    const width = Number(rawWidth);
+    const height = Number(rawHeight);
+    if (!(width > 0) || !(height > 0)) return;
+    const ratio = width / height;
+    const preferred = sticker ? 260 : ratio >= 1.55 ? 560 : ratio <= .72 ? 340 : 460;
+    const naturalLimit = Math.max(sticker ? 220 : 300, Math.min(620, width));
+    figure.style.setProperty('--media-preview-width', `${Math.min(preferred, naturalLimit)}px`);
+    figure.style.aspectRatio = `${width} / ${height}`;
+  };
+
   const messageAttachment = (message) => {
     if (!message.attachment) return null;
     if (message.attachment.kind === 'voice') {
@@ -2344,7 +2365,8 @@
       player.append(audio);
       return player;
     }
-    if (String(message.attachment.content_type || '').startsWith('image/')) {
+    const previewKind = previewableAttachmentKind(message.attachment.content_type);
+    if (previewKind === 'image') {
       const figure = make('figure', 'message-media attachment-image');
       const open = make('button', 'message-media-open');
       open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
@@ -2355,10 +2377,11 @@
       const image = document.createElement('img');
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
       image.loading = 'lazy'; image.decoding = 'async';
+      image.addEventListener('load', () => applyAdaptiveMediaSize(figure, image.naturalWidth, image.naturalHeight), { once: true });
       open.append(image); figure.append(open);
       return figure;
     }
-    if (String(message.attachment.content_type || '').startsWith('video/')) {
+    if (previewKind === 'video') {
       const figure = make('figure', 'message-media attachment-video');
       const open = make('button', 'message-media-open');
       open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
@@ -2368,6 +2391,7 @@
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
       const video = document.createElement('video');
       video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
+      video.addEventListener('loadedmetadata', () => applyAdaptiveMediaSize(figure, video.videoWidth, video.videoHeight), { once: true });
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
@@ -2403,6 +2427,7 @@
       figure.classList.remove('is-loading', 'is-unavailable');
       image.hidden = false;
       figure.querySelector('.media-unavailable')?.remove();
+      applyAdaptiveMediaSize(figure, message.media.width || image.naturalWidth, message.media.height || image.naturalHeight, { sticker: message.media.kind === 'sticker' });
     });
     image.addEventListener('error', () => {
       figure.classList.remove('is-loading');
@@ -2411,7 +2436,7 @@
       if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', tr('GIF пока не загрузилась', 'GIF is not available yet')));
     });
     image.src = initialUrl;
-    if (message.media.width && message.media.height) figure.style.aspectRatio = `${message.media.width} / ${message.media.height}`;
+    applyAdaptiveMediaSize(figure, message.media.width, message.media.height, { sticker: message.media.kind === 'sticker' });
     open.append(image); figure.append(open);
     if (previewUrl && previewUrl !== message.media.url) {
       image.dataset.fullMediaUrl = message.media.url;
@@ -2591,6 +2616,19 @@
     renderMediaViewer(0, true);
   };
 
+  const openStandaloneMedia = ({ trigger, url, title, download = '' }) => {
+    if (!isAvatarImage(url)) {
+      showToast(tr('Фотография профиля не установлена', 'No profile photo is set'));
+      return;
+    }
+    viewerItems = [{ trigger, url, previewUrl: url, kind: 'image', title, providerId: '', width: null, height: null, download }];
+    viewerIndex = 0;
+    viewerSource = trigger;
+    document.body.classList.add('media-viewer-open');
+    mediaViewer.showModal();
+    renderMediaViewer(0, true);
+  };
+
   const navigateMediaViewer = (direction) => {
     const nextIndex = Math.max(0, Math.min(viewerItems.length - 1, viewerIndex + direction));
     if (nextIndex === viewerIndex) return;
@@ -2641,6 +2679,16 @@
     && String(visibleBody || '').length <= 72;
 
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
+
+  const compareMessagesChronologically = (left, right) => {
+    const leftTime = Date.parse(left?.created_at || '');
+    const rightTime = Date.parse(right?.created_at || '');
+    if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) return leftTime - rightTime;
+    const leftId = Number(left?.id);
+    const rightId = Number(right?.id);
+    if (Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId) return leftId - rightId;
+    return String(left?.client_id || left?.id || '').localeCompare(String(right?.client_id || right?.id || ''));
+  };
 
   const isMessageGroupStart = (message, previousMessage) => {
     if (message?.kind === 'system' || previousMessage?.kind === 'system') return true;
@@ -2743,7 +2791,7 @@
       return row;
     }
     const compactText = isCompactMessage(message, chatKind, visibleBody);
-    const visualAttachment = String(message.attachment?.content_type || '').startsWith('image/') || String(message.attachment?.content_type || '').startsWith('video/');
+    const visualAttachment = Boolean(previewableAttachmentKind(message.attachment?.content_type));
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
@@ -2822,7 +2870,9 @@
         const retry = make('button', 'message-retry', tr('Повторить', 'Retry'));
         retry.type = 'button';
         retry.dataset.action = 'retry-message';
-        meta.append(retry);
+        const discard = make('button', 'message-discard', tr('Удалить', 'Delete'));
+        discard.type = 'button'; discard.dataset.action = 'discard-failed-message';
+        meta.append(retry, discard);
       }
       if (message.pending && message.attachment) {
         const cancel = make('button', 'message-cancel-upload', tr('Отменить', 'Cancel'));
@@ -2865,9 +2915,12 @@
     if (showIdentity) {
       const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
       const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;
-      const avatar = setAvatar(make(message.mine ? 'div' : 'button', `message-author-avatar${message.mine ? ' is-mine' : ''}`), avatarValue, avatarFallback);
-      if (message.mine) avatar.setAttribute('aria-hidden', 'true');
-      else {
+      const avatar = setAvatar(make('button', `message-author-avatar${message.mine ? ' is-mine' : ''}`), avatarValue, avatarFallback);
+      avatar.type = 'button';
+      if (message.mine) {
+        avatar.dataset.action = 'open-own-profile';
+        avatar.setAttribute('aria-label', tr('Открыть свой профиль', 'Open your profile'));
+      } else {
         avatar.type = 'button'; avatar.dataset.action = 'open-peer-profile'; avatar.dataset.profileMessageId = message.id;
         avatar.setAttribute('aria-label', `${tr('Открыть профиль', 'Open profile')}: ${senderName}`);
       }
@@ -2892,7 +2945,8 @@
     const settledClientIds = new Set(payload.messages.map((message) => message.client_id).filter(Boolean));
     const optimisticMessages = [...(optimisticMessagesByChat.get(chatId)?.values() || [])]
       .filter((message) => !settledClientIds.has(message.client_id));
-    const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])];
+    const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])]
+      .sort(compareMessagesChronologically);
     const newRows = [];
     messagesById.clear();
 
@@ -3204,8 +3258,8 @@
     app.querySelectorAll('.user-avatar').forEach((avatar) => setAvatar(avatar, user.avatar, user.display_name));
   };
 
-  const openPeerProfile = (message = null) => {
-    const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
+  const openPeerProfile = (message = null, chatOverride = null) => {
+    const chat = chatOverride || serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
     const profile = message && !message.mine
       ? {
           id: message.sender_id, display_name: message.sender, username: message.username,
@@ -3706,7 +3760,7 @@
 
   const copyMessageToClipboard = async (message) => {
     if (!message) return;
-    const mediaUrl = message.media?.url || (String(message.attachment?.content_type || '').startsWith('image/') ? message.attachment.url : '');
+    const mediaUrl = message.media?.url || (previewableAttachmentKind(message.attachment?.content_type) === 'image' ? message.attachment.url : '');
     if (mediaUrl && navigator.clipboard?.write && window.ClipboardItem) {
       try {
         const response = await fetch(mediaUrl, { credentials: 'same-origin' });
@@ -3873,7 +3927,7 @@
   const positionChatCardMenu = (x, y) => {
     const width = 220;
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, x));
-    const top = Math.max(8, Math.min(window.innerHeight - 150, y));
+    const top = Math.max(8, Math.min(window.innerHeight - 190, y));
     chatCardMenu.style.left = `${left}px`; chatCardMenu.style.top = `${top}px`;
     showPopover(chatCardMenu);
     chatCardMenu.querySelector('button')?.focus({ preventScroll: true });
@@ -3884,6 +3938,9 @@
     if (!chatId) return;
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
     menuChatId = chatId;
+    const chat = serverState?.chats.find((item) => Number(item.id) === chatId);
+    const profileAction = chatCardMenu.querySelector('[data-card-profile-action]');
+    if (profileAction) profileAction.hidden = chat?.kind !== 'direct' || !chat.peer_user_id;
     const trigger = target?.matches?.('.view-card-menu-button') ? target : null;
     trigger?.setAttribute('aria-expanded', 'true');
     if (coordinates) positionChatCardMenu(coordinates.x, coordinates.y);
@@ -4289,10 +4346,17 @@
     }
     if (action === 'profile') togglePopover(profilePopover);
     if (action === 'profile-settings') openProfileSettings();
+    if (action === 'open-own-profile') openProfileSettings();
     if (action === 'trash') openTrash();
     if (action === 'close-trash') trashDialog.close();
     if (action === 'close-profile-settings') { clearProfilePreviewUrl(); profileDialog.close(); }
     if (action === 'choose-profile-avatar') profileAvatarInput.click();
+    if (action === 'view-profile-avatar') openStandaloneMedia({
+      trigger: profileAvatarPreview,
+      url: profilePreviewUrl || serverState?.current_user?.avatar,
+      title: tr('Фотография профиля', 'Profile photo'),
+      download: `${serverState?.current_user?.username || 'profile'}-avatar`,
+    });
     if (action === 'close-avatar-crop') closeAvatarCrop();
     if (action === 'apply-avatar-crop') void applyAvatarCrop();
     if (action === 'remove-profile-avatar') void removeProfileAvatar();
@@ -4312,6 +4376,12 @@
       const messageId = target.dataset.profileMessageId;
       openPeerProfile(messageId ? messagesById.get(String(messageId)) : null);
     }
+    if (action === 'view-peer-avatar') openStandaloneMedia({
+      trigger: peerProfileAvatar,
+      url: peerProfileUser?.avatar,
+      title: peerProfileUser?.display_name || tr('Фотография профиля', 'Profile photo'),
+      download: `${peerProfileUser?.username || 'profile'}-avatar`,
+    });
     if (action === 'close-peer-profile') peerProfileDialog.close();
     if (action === 'toggle-block') void togglePeerBlock();
     if (action === 'close-forward') { forwardDialog.close(); forwardMessage = null; }
@@ -4403,6 +4473,14 @@
       if (!chatCardMenu.hidden && Number(menuChatId) === Number(target.dataset.chatId)) closeChatCardMenu();
       else openChatCardMenu(target);
     }
+    if (action === 'discard-failed-message') {
+      const row = target.closest('.message-row');
+      if (row?.dataset.outboxClientId) { void cancelOutboxItem(row.dataset.outboxClientId); return; }
+      const chatId = Number(row?.dataset.chatId || activeChatId);
+      failedSendsByChat.set(chatId, (failedSendsByChat.get(chatId) || []).filter((message) => String(message.id) !== row?.dataset.messageId));
+      row?.remove();
+      if (chatId) void openChat(chatId, true, false);
+    }
     if (action === 'quick-reply') {
       const message = messagesById.get(String(target.closest('.message-row')?.dataset.messageId));
       if (message) showReplyTarget(message);
@@ -4412,6 +4490,11 @@
       if (message) openForwardDialog(message);
     }
     if (action === 'open-card-chat') { const chatId = Number(menuChatId); closeChatCardMenu(); if (chatId) void openChat(chatId); }
+    if (action === 'open-card-profile') {
+      const chat = serverState?.chats.find((item) => Number(item.id) === Number(menuChatId));
+      closeChatCardMenu();
+      if (chat?.kind === 'direct') openPeerProfile(null, chat);
+    }
     if (action === 'mark-chat-unread') {
       const chatId = Number(menuChatId); closeChatCardMenu();
       if (chatId) void requestJson(`/api/chats/${chatId}/unread`, { method: 'POST' }).then(() => {
@@ -4545,7 +4628,11 @@
     const attachment = event.target.closest('[data-attachment]');
     if (attachment) {
       attachmentPopover.hidden = true;
-      if (attachment.dataset.attachment === 'voice') void startRecording(); else fileInput.click();
+      if (attachment.dataset.attachment === 'voice') void startRecording();
+      else {
+        fileInput.accept = attachment.dataset.attachment === 'photo' ? 'image/*,video/*' : '';
+        fileInput.click();
+      }
     }
     const mediaTabButton = event.target.closest('[data-media-tab]');
     if (mediaTabButton) {
