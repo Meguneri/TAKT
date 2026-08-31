@@ -1129,6 +1129,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".cosmos-panorama" in css
     assert "object-fit: cover" in css
     assert ".cosmos-credit" in css
+    assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .messenger-app { padding-bottom: max(16px, 1.4vh, env(safe-area-inset-bottom)); }' in css
+    assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }' in css
     assert "backdrop-filter: saturate(112%)" in css
     assert "background: rgba(9, 7, 20, .18)" in css
     assert "filter: blur(.55px) brightness(.78) contrast(.92)" in css

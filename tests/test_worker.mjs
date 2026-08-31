@@ -300,6 +300,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.theme-control:hover \.theme-picker/);
   assert.match(css, /\.theme-swatch-cosmos/);
   assert.match(css, /\.cosmos-starfield/);
+  assert.match(css, /\.messenger-app \{ padding-bottom: max\(16px, 1\.4vh, env\(safe-area-inset-bottom\)\); \}/);
+  assert.match(css, /\.cosmos-credit \{ display: none; \}/);
   assert.match(css, /\.cosmos-panorama/);
   assert.match(css, /object-fit: cover/);
   assert.match(css, /\.cosmos-credit/);
