@@ -314,6 +314,8 @@
   let chatRequestToken = 0;
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
+  const conversationRenderChunkSize = 18;
+  const conversationRenderStart = new Map();
   const conversationDirty = new Set();
   const conversationWarmRequests = new Map();
   const mediaDimensionCache = new Map();
@@ -389,6 +391,8 @@
   let pendingIceCandidates = [];
   let devicePublicKey = '';
   let renderedChatId = null;
+  let loadingEarlierMessages = false;
+  let earlierMessagesFrame = 0;
   let viewerItems = [];
   let viewerIndex = -1;
   let viewerSource = null;
@@ -1207,6 +1211,7 @@
     if (!normalizedUserId) return;
     if (conversationCacheUserId !== normalizedUserId) {
       conversationCache.clear();
+      conversationRenderStart.clear();
       conversationDirty.clear();
       mediaDimensionCache.clear();
       reportedMediaDimensions.clear();
@@ -2481,14 +2486,18 @@
   };
 
   const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
-    const previewWidth = sticker ? 260 : 560;
-    figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
-    const bubble = figure.closest('.message-bubble');
-    bubble?.style.setProperty('--media-preview-width', `${previewWidth}px`);
     const width = Number(rawWidth);
     const height = Number(rawHeight);
-    if (!(width > 0) || !(height > 0)) return;
-    figure.style.setProperty('--media-aspect-ratio', `${width} / ${height}`);
+    const previewRatio = width > 0 && height > 0 ? Math.max(.72, Math.min(2, width / height)) : null;
+    const previewWidth = sticker ? 260 : previewRatio ? Math.min(560, Math.round(480 * previewRatio)) : 560;
+    figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
+    figure.dataset.mediaPreviewWidth = String(previewWidth);
+    const bubble = figure.closest('.message-bubble');
+    bubble?.style.setProperty('--media-preview-width', `${previewWidth}px`);
+    if (!previewRatio) return;
+    figure.style.setProperty('--media-aspect-ratio', String(previewRatio));
+    figure.dataset.mediaNaturalWidth = String(width);
+    figure.dataset.mediaNaturalHeight = String(height);
     figure.dataset.mediaSized = 'true';
   };
 
@@ -2520,7 +2529,7 @@
     }
     const previewKind = previewableAttachmentKind(message.attachment.content_type);
     if (previewKind === 'image') {
-      const figure = make('figure', 'message-media attachment-image');
+      const figure = make('figure', 'message-media attachment-image is-loading');
       const open = make('button', 'message-media-open');
       open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
       open.dataset.mediaPreviewUrl = message.attachment.url; open.dataset.mediaKind = 'image';
@@ -2530,13 +2539,20 @@
       const image = document.createElement('img');
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
       image.loading = 'lazy'; image.decoding = 'async';
-      image.addEventListener('load', () => discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight), { once: true });
+      image.addEventListener('load', () => {
+        figure.classList.remove('is-loading', 'is-unavailable');
+        discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight);
+      }, { once: true });
+      image.addEventListener('error', () => {
+        figure.classList.remove('is-loading');
+        figure.classList.add('is-unavailable');
+      }, { once: true });
       prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
       return figure;
     }
     if (previewKind === 'video') {
-      const figure = make('figure', 'message-media attachment-video');
+      const figure = make('figure', 'message-media attachment-video is-loading');
       const open = make('button', 'message-media-open');
       open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
       open.dataset.mediaPreviewUrl = ''; open.dataset.mediaKind = 'video';
@@ -2544,13 +2560,18 @@
       open.dataset.mediaDownload = message.attachment.name || 'takt-video';
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
       const video = document.createElement('video');
-      video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
+      video.src = message.attachment.url; video.preload = 'auto'; video.muted = true; video.playsInline = true;
       video.addEventListener('loadedmetadata', () => {
         discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight);
-        if (Number.isFinite(video.duration) && video.duration > 0 && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
           try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); }
           catch { /* the play button remains a stable fallback */ }
         }
+      }, { once: true });
+      video.addEventListener('loadeddata', () => figure.classList.remove('is-loading', 'is-unavailable'), { once: true });
+      video.addEventListener('error', () => {
+        figure.classList.remove('is-loading');
+        figure.classList.add('is-unavailable');
       }, { once: true });
       prepareAdaptiveMedia(figure, message);
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
@@ -3006,6 +3027,10 @@
     if (attachment) bubble.append(attachment);
     const media = providerMedia(message);
     if (media) bubble.append(media);
+    const visualMedia = media || (attachment?.matches?.('.message-media') ? attachment : null);
+    if (visualMedia?.dataset.mediaPreviewWidth) {
+      bubble.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
+    }
     const repeatsAttachmentName = Boolean(message.attachment && visibleBody && visibleBody === message.attachment.name);
     if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.pending && message.attachment) {
@@ -3091,6 +3116,24 @@
     return row;
   };
 
+  const syncEarlierMessagesControl = (chatId, hiddenCount) => {
+    const existing = messageArea.querySelector('.earlier-messages');
+    if (!(hiddenCount > 0)) {
+      existing?.remove();
+      return null;
+    }
+    const control = existing || make('button', 'earlier-messages');
+    control.type = 'button';
+    control.dataset.action = 'load-earlier-messages';
+    control.dataset.chatId = String(chatId);
+    control.textContent = tr(
+      `Показать предыдущие сообщения · ${hiddenCount}`,
+      `Show earlier messages · ${hiddenCount}`,
+    );
+    if (!existing) messageArea.prepend(control);
+    return control;
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     messageArea.removeAttribute('aria-busy');
     payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
@@ -3108,22 +3151,39 @@
       .filter((message) => !settledClientIds.has(message.client_id));
     const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])]
       .sort(compareMessagesChronologically);
+    let windowStart = conversationRenderStart.get(chatId);
+    if (!sameConversation || !Number.isInteger(windowStart)) {
+      windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
+    } else {
+      windowStart = Math.max(0, Math.min(windowStart, combinedMessages.length));
+      if (!preserveScroll && nearBottom && combinedMessages.length - windowStart > conversationRenderChunkSize + 6) {
+        windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
+      }
+    }
+    conversationRenderStart.set(chatId, windowStart);
+    const visibleMessages = combinedMessages.slice(windowStart);
     const newRows = [];
     messagesById.clear();
 
     if (!sameConversation) {
       releaseObservedMedia(messageArea);
       messageArea.replaceChildren();
-      combinedMessages.forEach((message, index) => messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[index - 1]))));
+      syncEarlierMessagesControl(chatId, windowStart);
+      visibleMessages.forEach((message, index) => {
+        const sourceIndex = windowStart + index;
+        messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[sourceIndex - 1])));
+      });
     } else {
       messageArea.querySelector('.empty-conversation')?.remove();
       messageArea.querySelector('.date-divider')?.remove();
+      messageArea.querySelector('.conversation-placeholder')?.remove();
+      const earlierControl = syncEarlierMessagesControl(chatId, windowStart);
       const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
       const existingByClientId = new Map([...messageArea.querySelectorAll('.message-row[data-outbox-client-id]')]
         .map((row) => [row.dataset.outboxClientId, row]));
-      const desiredIds = new Set(combinedMessages.map((message) => String(message.id)));
-      let cursor = messageArea.firstChild;
-      combinedMessages.forEach((message, index) => {
+      const desiredIds = new Set(visibleMessages.map((message) => String(message.id)));
+      let cursor = earlierControl?.nextSibling || messageArea.firstChild;
+      visibleMessages.forEach((message, index) => {
         const id = String(message.id);
         let existing = existingRows.get(id);
         let settledOptimistic = false;
@@ -3132,7 +3192,8 @@
           existingRows.delete(existing.dataset.messageId);
           settledOptimistic = true;
         }
-        const showIdentity = isMessageGroupStart(message, combinedMessages[index - 1]);
+        const sourceIndex = windowStart + index;
+        const showIdentity = isMessageGroupStart(message, combinedMessages[sourceIndex - 1]);
         let row = existing;
         if (settledOptimistic && !message.attachment && !message.media && existing.dataset.messageGroupStart === String(showIdentity)) {
           syncMessageRowState(existing, message, payload.chat.kind);
@@ -3162,11 +3223,26 @@
     }
     renderedChatId = Number(payload.chat.id);
     lastMessageId = payload.messages.at(-1)?.id || 0;
-    if (!preserveScroll) scrollConversationToEnd(false);
+    if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
+    else if (!preserveScroll) scrollConversationToEnd(false);
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else if (anchor?.isConnected) messageArea.scrollTop = oldTop + (anchor.getBoundingClientRect().top - areaTop - anchorOffset);
     else messageArea.scrollTop = oldTop;
     newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
+  };
+
+  const revealEarlierMessages = () => {
+    const chatId = Number(activeChatId);
+    const payload = conversationCache.get(chatId);
+    const currentStart = conversationRenderStart.get(chatId);
+    if (!payload || !Number.isInteger(currentStart) || currentStart <= 0 || loadingEarlierMessages) return;
+    loadingEarlierMessages = true;
+    const previousHeight = messageArea.scrollHeight;
+    const previousTop = messageArea.scrollTop;
+    conversationRenderStart.set(chatId, Math.max(0, currentStart - conversationRenderChunkSize));
+    renderMessages(payload, true, false);
+    messageArea.scrollTop = previousTop + Math.max(0, messageArea.scrollHeight - previousHeight);
+    window.requestAnimationFrame(() => { loadingEarlierMessages = false; });
   };
 
   const wait = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
@@ -4618,6 +4694,7 @@
 
   const handleAction = (action, target) => {
     if (!action) return;
+    if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
     if (action === 'mobile-back') app.classList.remove('chat-open');
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
@@ -4689,7 +4766,7 @@
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
       else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
-        conversationCache.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
+        conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
       });
@@ -5209,6 +5286,11 @@
   });
   document.addEventListener('dragend', hideAttachmentDropZone);
   window.addEventListener('blur', hideAttachmentDropZone);
+  messageArea.addEventListener('scroll', () => {
+    if (messageArea.scrollTop > 140 || !messageArea.querySelector('.earlier-messages')) return;
+    window.cancelAnimationFrame(earlierMessagesFrame);
+    earlierMessagesFrame = window.requestAnimationFrame(revealEarlierMessages);
+  }, { passive: true });
   document.addEventListener('paste', (event) => {
     if (event.target === messageInput || event.target.closest?.('input, textarea, [contenteditable="true"]') || !activeChatId) return;
     if (pasteClipboardFiles(event)) return;

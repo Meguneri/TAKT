@@ -1079,6 +1079,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "messages?peek=1" in script
     assert "renderConversationPlaceholder" in script
     assert "discoverAdaptiveMedia" in script
+    assert "conversationRenderChunkSize = 18" in script
+    assert "conversationRenderStart" in script
+    assert "syncEarlierMessagesControl" in script
+    assert "revealEarlierMessages" in script
+    assert "combinedMessages.slice(windowStart)" in script
+    assert "video.preload = 'auto'" in script
+    assert "Math.max(.72, Math.min(2, width / height))" in script
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
     assert 'data-action="view-peer-avatar"' in page.get_data(as_text=True)
@@ -1097,6 +1104,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".giphy-grid" in css
     assert ".message-media" in css
     assert ".provider-media.is-loading" in css
+    assert ".earlier-messages" in css
+    assert "inline-size: 100%" in css
+    assert "object-fit: cover" in css
     assert ".media-viewer" in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
