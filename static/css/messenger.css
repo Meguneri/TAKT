@@ -1529,14 +1529,16 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
 .message-area > .message-row.has-identity:first-child { margin-top: auto; }
 .message-area > :where(.message-row, .context-card, .date-divider, .empty-conversation) { flex: 0 0 auto; }
 
-.message-row.has-media .message-bubble-line { width: fit-content; max-width: 100%; }
+.message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
 .message-row.has-media .message-bubble {
-  width: min(calc(var(--media-preview-width, 560px) + 14px), calc(72vw + 14px), 100%);
-  max-width: min(620px, 100%);
+  flex: 0 0 auto;
+  inline-size: min(calc(var(--media-preview-width, 560px) + 14px), calc(72vw + 14px));
+  max-inline-size: calc(100% - 8px);
 }
 .message-row.has-media .message-media {
   --media-preview-width: 560px;
-  width: min(var(--media-preview-width), 72vw, 100%);
+  inline-size: min(var(--media-preview-width), 72vw);
+  max-inline-size: 100%;
   contain: layout paint;
 }
 .message-row.has-media .message-media-open {
@@ -1558,6 +1560,24 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
   contain: layout paint;
 }
 .message-row.has-media .provider-media.is-sticker .message-media-open { background: transparent; }
+
+.conversation-placeholder {
+  width: min(360px, calc(100% - 32px));
+  display: grid;
+  gap: 9px;
+  margin: auto;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface-solid) 58%, transparent);
+}
+.conversation-placeholder i { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--line-strong) 78%, transparent); }
+.conversation-placeholder i:nth-child(1) { width: 72%; }
+.conversation-placeholder i:nth-child(2) { width: 100%; }
+.conversation-placeholder i:nth-child(3) { width: 48%; }
+.conversation-placeholder.has-error { color: var(--muted); text-align: center; }
+.conversation-placeholder.has-error strong { color: var(--text); }
+.conversation-placeholder.has-error span { font-size: 12px; line-height: 1.45; }
 
 .view-card { position: relative; }
 .view-card-menu-button {

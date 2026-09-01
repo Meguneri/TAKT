@@ -863,29 +863,31 @@ async function state(db, user) {
   });
 }
 
-async function messages(db, chatId, user) {
+async function messages(db, chatId, user, peek = false) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  const readAt = new Date().toISOString();
-  const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
-    .bind(user.id, chatId).first();
-  const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?').bind(chatId).first();
-  await db.batch([
-    db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
-      .bind(readAt, readAt, chatId, user.id),
-    db.prepare(`
-      INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
-      SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
-      ON CONFLICT(user_id, chat_id) DO UPDATE SET
-        last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
-        updated_at = excluded.updated_at
-    `).bind(user.id, chatId, readAt, chatId),
-    db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'")
-      .bind(user.id, chatId),
-  ]);
-  if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
-    await emitChatEvent(db, chatId, 'read', {
-      user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
-    });
+  if (!peek) {
+    const readAt = new Date().toISOString();
+    const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
+      .bind(user.id, chatId).first();
+    const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?').bind(chatId).first();
+    await db.batch([
+      db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
+        .bind(readAt, readAt, chatId, user.id),
+      db.prepare(`
+        INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+        SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
+        ON CONFLICT(user_id, chat_id) DO UPDATE SET
+          last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
+          updated_at = excluded.updated_at
+      `).bind(user.id, chatId, readAt, chatId),
+      db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'")
+        .bind(user.id, chatId),
+    ]);
+    if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
+      await emitChatEvent(db, chatId, 'read', {
+        user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
+      });
+    }
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
   const rows = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.created_at, m.id LIMIT 500`).bind(chatId).all();
@@ -1497,6 +1499,25 @@ async function getAttachment(request, env, attachmentId, user) {
   }
   headers.set('content-length', String(row.size));
   return new Response(object.body, { headers });
+}
+
+async function updateAttachmentDimensions(request, db, attachmentId, user) {
+  const payload = await request.json().catch(() => ({}));
+  const width = Number(payload.width);
+  const height = Number(payload.height);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 8192 || height > 8192) {
+    return json({ error: 'Некорректный размер медиа' }, 400);
+  }
+  const visible = await db.prepare(`
+    SELECT 1 FROM attachments a
+    JOIN messages m ON m.attachment_id = a.id
+    JOIN chat_members cm ON cm.chat_id = m.chat_id
+    WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+  `).bind(attachmentId, user.id).first();
+  if (!visible) return json({ error: 'Файл не найден' }, 404);
+  await db.prepare('UPDATE attachments SET width = COALESCE(width, ?), height = COALESCE(height, ?) WHERE id = ?')
+    .bind(width, height, attachmentId).run();
+  return json({ ok: true, width, height });
 }
 
 async function updateInbox(request, db, itemId, user) {
@@ -2120,7 +2141,7 @@ export default {
       const postponeMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/later$/);
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
-      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user);
+      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('peek') === '1');
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
       const typingMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/typing$/);
       if (typingMatch && request.method === 'POST') return updateTyping(request, env.DB, Number(typingMatch[1]), user);
@@ -2150,6 +2171,8 @@ export default {
       if (uploadMatch && request.method === 'POST') return uploadAttachment(request, env, Number(uploadMatch[1]), user, context);
       const attachmentMatch = url.pathname.match(/^\/api\/attachments\/(\d+)$/);
       if (attachmentMatch && request.method === 'GET') return getAttachment(request, env, Number(attachmentMatch[1]), user);
+      const attachmentDimensionsMatch = url.pathname.match(/^\/api\/attachments\/(\d+)\/dimensions$/);
+      if (attachmentDimensionsMatch && request.method === 'PATCH') return updateAttachmentDimensions(request, env.DB, Number(attachmentDimensionsMatch[1]), user);
       const inboxMatch = url.pathname.match(/^\/api\/inbox\/(\d+)$/);
       if (inboxMatch && request.method === 'PATCH') return updateInbox(request, env.DB, Number(inboxMatch[1]), user);
       return json({ error: 'Маршрут не найден' }, 404);

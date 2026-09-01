@@ -2089,34 +2089,35 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        read_at = utc_now()
-        previous_read = connection.execute(
-            "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
-        ).fetchone()
-        latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
-        connection.execute(
-            "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
-            (read_at, read_at, chat_id, user_id),
-        )
-        connection.execute(
-            """
-            INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
-            SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
-            ON CONFLICT(user_id, chat_id) DO UPDATE SET
-                last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
-                updated_at = excluded.updated_at
-            """,
-            (user_id, chat_id, read_at, chat_id),
-        )
-        connection.execute(
-            "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'",
-            (user_id, chat_id),
-        )
-        if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
-            emit_chat_event(connection, chat_id, "read", {
-                "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
-            })
-        connection.commit()
+        if request.args.get("peek") != "1":
+            read_at = utc_now()
+            previous_read = connection.execute(
+                "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
+            ).fetchone()
+            latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
+            connection.execute(
+                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
+                (read_at, read_at, chat_id, user_id),
+            )
+            connection.execute(
+                """
+                INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+                SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
+                ON CONFLICT(user_id, chat_id) DO UPDATE SET
+                    last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, chat_id, read_at, chat_id),
+            )
+            connection.execute(
+                "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'",
+                (user_id, chat_id),
+            )
+            if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
+                emit_chat_event(connection, chat_id, "read", {
+                    "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
+                })
+            connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
         return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows]})
@@ -2369,6 +2370,36 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Файл недоступен"}), 404
         display_inline = row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
         return send_file(path, mimetype=row["content_type"], as_attachment=not display_inline, download_name=row["original_name"], conditional=True)
+
+    @app.patch("/api/attachments/<int:attachment_id>/dimensions")
+    @login_required
+    @csrf_required
+    def api_attachment_dimensions(attachment_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        try:
+            width, height = int(payload.get("width")), int(payload.get("height"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Некорректный размер медиа"}), 400
+        if not (1 <= width <= 8192 and 1 <= height <= 8192):
+            return jsonify({"error": "Некорректный размер медиа"}), 400
+        visible = connection.execute(
+            """
+            SELECT 1 FROM attachments a
+            JOIN messages m ON m.attachment_id = a.id
+            JOIN chat_members cm ON cm.chat_id = m.chat_id
+            WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+            """,
+            (attachment_id, user_id),
+        ).fetchone()
+        if not visible:
+            return jsonify({"error": "Файл не найден"}), 404
+        connection.execute(
+            "UPDATE attachments SET width = COALESCE(width, ?), height = COALESCE(height, ?) WHERE id = ?",
+            (width, height, attachment_id),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "width": width, "height": height})
 
     @app.patch("/api/inbox/<int:item_id>")
     @login_required

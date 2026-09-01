@@ -298,6 +298,12 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     assert direct["last_sender_id"] != anton_state["current_user"]["id"]
     assert direct["unread_count"] == 1
     assert any(item["body"] == "Сообщение между двумя аккаунтами" for item in anton_state["inbox"])
+    peeked = anton.get(f"/api/chats/{chat_id}/messages?peek=1")
+    assert peeked.status_code == 200
+    assert any(message["body"] == "Сообщение между двумя аккаунтами" for message in peeked.get_json()["messages"])
+    peek_state = anton.get("/api/state").get_json()
+    assert next(chat for chat in peek_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
+    assert any(item["chat_id"] == chat_id for item in peek_state["inbox"])
     anton.get(f"/api/chats/{chat_id}/messages")
     read_state = anton.get("/api/state").get_json()
     assert next(chat for chat in read_state["chats"] if chat["id"] == chat_id)["unread_count"] == 0
@@ -766,6 +772,23 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         content_type="multipart/form-data",
     ).get_json()["message"]["attachment"]
     assert client.get(video["url"]).headers["Content-Disposition"].startswith("inline")
+    learned = client.patch(
+        f"/api/attachments/{video['id']}/dimensions",
+        headers=auth_headers(token),
+        json={"width": 640, "height": 360},
+    )
+    assert learned.status_code == 200
+    assert (learned.get_json()["width"], learned.get_json()["height"]) == (640, 360)
+    updated_video = next(
+        message["attachment"] for message in client.get("/api/chats/1/messages").get_json()["messages"]
+        if (message.get("attachment") or {}).get("id") == video["id"]
+    )
+    assert (updated_video["width"], updated_video["height"]) == (640, 360)
+    assert client.patch(
+        f"/api/attachments/{video['id']}/dimensions",
+        headers=auth_headers(token),
+        json={"width": 0, "height": 360},
+    ).status_code == 400
 
     torrent_response = client.post(
         "/api/chats/1/attachments",
@@ -1051,6 +1074,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "compareMessagesChronologically" in script
     assert "previewableAttachmentKind" in script
     assert "applyAdaptiveMediaSize" in script
+    assert "indexedDB.open('takt-conversations', 1)" in script
+    assert "hydrateConversationCache" in script
+    assert "messages?peek=1" in script
+    assert "renderConversationPlaceholder" in script
+    assert "discoverAdaptiveMedia" in script
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
     assert 'data-action="view-peer-avatar"' in page.get_data(as_text=True)

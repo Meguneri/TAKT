@@ -471,11 +471,17 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /applyAdaptiveMediaSize/);
   assert.match(script, /conversationCache/);
   assert.match(script, /rememberConversation/);
+  assert.match(script, /indexedDB\.open\('takt-conversations', 1\)/);
+  assert.match(script, /hydrateConversationCache/);
+  assert.match(script, /messages\?peek=1/);
+  assert.match(script, /renderConversationPlaceholder/);
+  assert.match(script, /discoverAdaptiveMedia/);
   assert.match(script, /readUploadMediaDimensions/);
   assert.match(script, /form\.append\('width'/);
   assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
   assert.match(css, /\.message-area > \.message-row\.has-identity:first-child \{ margin-top: auto; \}/);
   assert.match(css, /--media-preview-width: 560px/);
+  assert.match(css, /\.message-row\.has-media \.message-bubble-line \{ width: 100%/);
   assert.match(css, /\.chat-panel::after \{ content: none; \}/);
   assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
   assert.match(workerSource, /attachment_width/);

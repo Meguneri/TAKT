@@ -314,6 +314,12 @@
   let chatRequestToken = 0;
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
+  const conversationDirty = new Set();
+  const conversationWarmRequests = new Map();
+  const mediaDimensionCache = new Map();
+  const reportedMediaDimensions = new Set();
+  let conversationCacheUserId = null;
+  let conversationDatabasePromise = null;
   let pollBusy = false;
   let pollTimer = 0;
   let realtimeCursor = 0;
@@ -1128,6 +1134,130 @@
     return data;
   };
 
+  const openConversationDatabase = () => {
+    if (!window.indexedDB) return Promise.resolve(null);
+    conversationDatabasePromise ||= new Promise((resolve, reject) => {
+      const request = indexedDB.open('takt-conversations', 1);
+      request.addEventListener('upgradeneeded', () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains('snapshots')) {
+          const snapshots = database.createObjectStore('snapshots', { keyPath: 'key' });
+          snapshots.createIndex('userId', 'userId');
+        }
+        if (!database.objectStoreNames.contains('mediaDimensions')) {
+          const dimensions = database.createObjectStore('mediaDimensions', { keyPath: 'key' });
+          dimensions.createIndex('userId', 'userId');
+        }
+      });
+      request.addEventListener('success', () => resolve(request.result));
+      request.addEventListener('error', () => reject(request.error));
+      request.addEventListener('blocked', () => reject(new Error('IndexedDB upgrade blocked')));
+    }).catch(() => null);
+    return conversationDatabasePromise;
+  };
+
+  const indexedRequest = (request) => new Promise((resolve, reject) => {
+    request.addEventListener('success', () => resolve(request.result));
+    request.addEventListener('error', () => reject(request.error));
+  });
+
+  const conversationSnapshotKey = (userId, chatId) => `${Number(userId)}:${Number(chatId)}`;
+  const mediaDimensionKey = (message) => {
+    if (message?.attachment?.id) return `attachment:${message.attachment.id}`;
+    if (message?.media?.provider_id) return `provider:${message.media.provider || 'giphy'}:${message.media.provider_id}`;
+    const url = message?.attachment?.url || message?.media?.url || '';
+    return url ? `url:${url}` : '';
+  };
+
+  const persistConversationSnapshot = async (payload) => {
+    const userId = Number(serverState?.current_user?.id);
+    const chatId = Number(payload?.chat?.id);
+    if (!userId || !chatId) return;
+    const database = await openConversationDatabase();
+    if (!database) return;
+    const transaction = database.transaction('snapshots', 'readwrite');
+    transaction.objectStore('snapshots').put({
+      key: conversationSnapshotKey(userId, chatId), userId, chatId,
+      payload, updatedAt: Date.now(),
+    });
+    await new Promise((resolve) => {
+      transaction.addEventListener('complete', resolve, { once: true });
+      transaction.addEventListener('error', resolve, { once: true });
+      transaction.addEventListener('abort', resolve, { once: true });
+    });
+    const records = await indexedRequest(database.transaction('snapshots').objectStore('snapshots').index('userId').getAll(userId)).catch(() => []);
+    const stale = records.sort((left, right) => Number(right.updatedAt || 0) - Number(left.updatedAt || 0)).slice(conversationCacheLimit);
+    if (!stale.length) return;
+    const prune = database.transaction('snapshots', 'readwrite');
+    stale.forEach((record) => prune.objectStore('snapshots').delete(record.key));
+  };
+
+  const persistMediaDimensions = async (key, width, height) => {
+    const userId = Number(serverState?.current_user?.id);
+    if (!userId || !key) return;
+    const database = await openConversationDatabase();
+    if (!database) return;
+    database.transaction('mediaDimensions', 'readwrite').objectStore('mediaDimensions').put({
+      key: `${userId}:${key}`, userId, mediaKey: key, width, height, updatedAt: Date.now(),
+    });
+  };
+
+  const hydrateConversationCache = async (userId, chats) => {
+    const normalizedUserId = Number(userId);
+    if (!normalizedUserId) return;
+    if (conversationCacheUserId !== normalizedUserId) {
+      conversationCache.clear();
+      conversationDirty.clear();
+      mediaDimensionCache.clear();
+      reportedMediaDimensions.clear();
+      conversationCacheUserId = normalizedUserId;
+    }
+    const database = await openConversationDatabase();
+    if (!database) return;
+    const chatIds = new Set((chats || []).map((chat) => Number(chat.id)));
+    const snapshotsRequest = database.transaction('snapshots').objectStore('snapshots').index('userId').getAll(normalizedUserId);
+    const dimensionsRequest = database.transaction('mediaDimensions').objectStore('mediaDimensions').index('userId').getAll(normalizedUserId);
+    const [snapshots, dimensions] = await Promise.all([
+      indexedRequest(snapshotsRequest).catch(() => []),
+      indexedRequest(dimensionsRequest).catch(() => []),
+    ]);
+    snapshots
+      .filter((record) => chatIds.has(Number(record.chatId)) && record.payload?.chat?.id)
+      .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
+      .slice(-conversationCacheLimit)
+      .forEach((record) => conversationCache.set(Number(record.chatId), record.payload));
+    dimensions.forEach((record) => {
+      if (record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0) {
+        mediaDimensionCache.set(record.mediaKey, { width: Number(record.width), height: Number(record.height) });
+      }
+    });
+  };
+
+  const knownMediaDimensions = (message) => {
+    const source = message?.attachment || message?.media;
+    const width = Number(source?.width);
+    const height = Number(source?.height);
+    if (width > 0 && height > 0) return { width, height };
+    return mediaDimensionCache.get(mediaDimensionKey(message)) || null;
+  };
+
+  const learnMediaDimensions = (message, rawWidth, rawHeight) => {
+    const width = Math.round(Number(rawWidth));
+    const height = Math.round(Number(rawHeight));
+    const key = mediaDimensionKey(message);
+    if (!key || !(width > 0) || !(height > 0) || width > 8192 || height > 8192) return;
+    const previous = mediaDimensionCache.get(key);
+    if (previous?.width === width && previous?.height === height) return;
+    mediaDimensionCache.set(key, { width, height });
+    void persistMediaDimensions(key, width, height).catch(() => {});
+    const attachmentId = Number(message?.attachment?.id);
+    if (!attachmentId || (Number(message.attachment.width) > 0 && Number(message.attachment.height) > 0) || reportedMediaDimensions.has(attachmentId)) return;
+    reportedMediaDimensions.add(attachmentId);
+    void requestJson(`/api/attachments/${attachmentId}/dimensions`, {
+      method: 'PATCH', body: JSON.stringify({ width, height }),
+    }).catch(() => reportedMediaDimensions.delete(attachmentId));
+  };
+
   const checkForUpdate = async () => {
     window.clearTimeout(versionTimer);
     try {
@@ -1286,7 +1416,7 @@
   };
 
   const renderOutboxItem = (item, animate = false) => {
-    conversationCache.delete(Number(item.chatId));
+    conversationDirty.add(Number(item.chatId));
     removeOutboxVisual(item);
     const message = outboxMessage(item);
     if (message.failed) failedSendsByChat.set(item.chatId, [...(failedSendsByChat.get(item.chatId) || []), message]);
@@ -2351,15 +2481,30 @@
   };
 
   const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
+    const previewWidth = sticker ? 260 : 560;
+    figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
+    const bubble = figure.closest('.message-bubble');
+    bubble?.style.setProperty('--media-preview-width', `${previewWidth}px`);
     const width = Number(rawWidth);
     const height = Number(rawHeight);
     if (!(width > 0) || !(height > 0)) return;
-    const previewWidth = sticker ? 260 : 560;
-    figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
     figure.style.setProperty('--media-aspect-ratio', `${width} / ${height}`);
-    const bubble = figure.closest('.message-bubble');
-    bubble?.style.setProperty('--media-preview-width', `${previewWidth}px`);
     figure.dataset.mediaSized = 'true';
+  };
+
+  const prepareAdaptiveMedia = (figure, message, options = {}) => {
+    const dimensions = knownMediaDimensions(message);
+    applyAdaptiveMediaSize(figure, dimensions?.width, dimensions?.height, options);
+    return Boolean(dimensions);
+  };
+
+  const discoverAdaptiveMedia = (figure, message, rawWidth, rawHeight, options = {}) => {
+    learnMediaDimensions(message, rawWidth, rawHeight);
+    if (figure.dataset.mediaSized === 'true') return;
+    /* Keep this first paint stable. The learned ratio is used on the next render
+       and is also reported for uploaded attachments. */
+    figure.dataset.mediaDiscovered = 'true';
+    applyAdaptiveMediaSize(figure, null, null, options);
   };
 
   const messageAttachment = (message) => {
@@ -2385,8 +2530,8 @@
       const image = document.createElement('img');
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
       image.loading = 'lazy'; image.decoding = 'async';
-      image.addEventListener('load', () => applyAdaptiveMediaSize(figure, image.naturalWidth, image.naturalHeight), { once: true });
-      applyAdaptiveMediaSize(figure, message.attachment.width, message.attachment.height);
+      image.addEventListener('load', () => discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight), { once: true });
+      prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
       return figure;
     }
@@ -2400,8 +2545,14 @@
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
       const video = document.createElement('video');
       video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
-      video.addEventListener('loadedmetadata', () => applyAdaptiveMediaSize(figure, video.videoWidth, video.videoHeight), { once: true });
-      applyAdaptiveMediaSize(figure, message.attachment.width, message.attachment.height);
+      video.addEventListener('loadedmetadata', () => {
+        discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight);
+        if (Number.isFinite(video.duration) && video.duration > 0 && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+          try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); }
+          catch { /* the play button remains a stable fallback */ }
+        }
+      }, { once: true });
+      prepareAdaptiveMedia(figure, message);
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
@@ -2437,7 +2588,7 @@
       figure.classList.remove('is-loading', 'is-unavailable');
       image.hidden = false;
       figure.querySelector('.media-unavailable')?.remove();
-      applyAdaptiveMediaSize(figure, message.media.width || image.naturalWidth, message.media.height || image.naturalHeight, { sticker: message.media.kind === 'sticker' });
+      discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, { sticker: message.media.kind === 'sticker' });
     });
     image.addEventListener('error', () => {
       figure.classList.remove('is-loading');
@@ -2446,7 +2597,7 @@
       if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', tr('GIF пока не загрузилась', 'GIF is not available yet')));
     });
     image.src = initialUrl;
-    applyAdaptiveMediaSize(figure, message.media.width, message.media.height, { sticker: message.media.kind === 'sticker' });
+    prepareAdaptiveMedia(figure, message, { sticker: message.media.kind === 'sticker' });
     open.append(image); figure.append(open);
     if (previewUrl && previewUrl !== message.media.url) {
       image.dataset.fullMediaUrl = message.media.url;
@@ -3110,7 +3261,7 @@
         playSound('incoming');
       }
       if (event.chat_id && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
-        conversationCache.delete(Number(event.chat_id));
+        conversationDirty.add(Number(event.chat_id));
       }
       if (event.kind === 'call') {
         callSignal = true;
@@ -3185,14 +3336,78 @@
     if (draft?.reply) showReplyTarget(draft.reply); else clearReply();
   };
 
-  const rememberConversation = (payload) => {
+  const rememberConversation = (payload, { persist = true } = {}) => {
     const chatId = Number(payload?.chat?.id);
     if (!chatId) return;
     conversationCache.delete(chatId);
     conversationCache.set(chatId, payload);
+    conversationDirty.delete(chatId);
     while (conversationCache.size > conversationCacheLimit) {
       conversationCache.delete(conversationCache.keys().next().value);
     }
+    if (persist) void persistConversationSnapshot(payload).catch(() => {});
+  };
+
+  const warmConversation = (chatId) => {
+    const targetChatId = Number(chatId);
+    if (!targetChatId) return Promise.resolve(null);
+    if (conversationWarmRequests.has(targetChatId)) return conversationWarmRequests.get(targetChatId);
+    const userId = Number(serverState?.current_user?.id);
+    const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1`)
+      .then((payload) => {
+        if (Number(serverState?.current_user?.id) !== userId) return null;
+        rememberConversation(payload);
+        return payload;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (conversationWarmRequests.get(targetChatId) === request) conversationWarmRequests.delete(targetChatId);
+      });
+    conversationWarmRequests.set(targetChatId, request);
+    return request;
+  };
+
+  const warmConversationCache = async (chats = serverState?.chats || []) => {
+    const candidates = chats
+      .filter((chat) => Number(chat.id) !== Number(activeChatId))
+      .filter((chat) => !conversationCache.has(Number(chat.id)) || conversationDirty.has(Number(chat.id)))
+      .slice(0, conversationCacheLimit);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < candidates.length) {
+        const chat = candidates[cursor++];
+        await warmConversation(chat.id);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, candidates.length) }, worker));
+  };
+
+  const syncActiveConversationCard = (chatId) => {
+    if (currentView === 'inbox') {
+      renderInbox();
+      return;
+    }
+    list.querySelectorAll('[data-chat-id]').forEach((card) => {
+      card.classList.toggle('is-active', Number(card.dataset.chatId) === Number(chatId));
+    });
+    const active = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
+    active?.classList.remove('has-unread');
+    active?.querySelector('.view-card-count')?.remove();
+  };
+
+  const renderConversationPlaceholder = (chatId, error = '') => {
+    releaseObservedMedia(messageArea);
+    messagesById.clear();
+    renderedChatId = Number(chatId);
+    lastMessageId = 0;
+    const placeholder = make('div', `conversation-placeholder${error ? ' has-error' : ''}`);
+    if (error) {
+      placeholder.append(make('strong', '', tr('История пока недоступна', 'Conversation is unavailable')), make('span', '', error));
+    } else {
+      placeholder.setAttribute('aria-label', tr('Обновляем сообщения', 'Refreshing messages'));
+      placeholder.append(make('i'), make('i'), make('i'));
+    }
+    messageArea.replaceChildren(placeholder);
   };
 
   const syncOpenChatChrome = (chat) => {
@@ -3234,29 +3449,29 @@
 
   const openChat = async (chatId, preserveScroll = false, reveal = true) => {
     if (!chatId) return;
-    manuallyUnreadChats.delete(Number(chatId));
+    chatId = Number(chatId);
+    manuallyUnreadChats.delete(chatId);
     const previousChatId = activeChatId;
-    const chatChanged = Number(previousChatId) !== Number(chatId);
+    const chatChanged = Number(renderedChatId) !== chatId;
     const requestToken = ++chatRequestToken;
     let displayedCachedConversation = false;
     if (chatChanged) {
       if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
-      chatPanel.classList.add('is-loading');
       messageArea.setAttribute('aria-busy', 'true');
       if (reveal) app.classList.add('chat-open');
-      if (currentView === 'inbox') renderInbox();
-      if (currentView === 'chats') renderChats();
-      if (currentView === 'spaces') renderSpaces();
-      const cached = conversationCache.get(Number(chatId));
+      syncActiveConversationCard(chatId);
+      const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
+      if (stateChat) syncOpenChatChrome(stateChat);
+      const cached = conversationCache.get(chatId);
       if (cached) {
-        syncOpenChatChrome(cached.chat);
-        renderMessages(cached, false, true);
-        applyDraft(chatId);
+        const visiblePayload = stateChat ? { ...cached, chat: { ...cached.chat, ...stateChat } } : cached;
+        renderMessages(visiblePayload, false, true);
         displayedCachedConversation = true;
-        if (reveal) focusComposer({ force: true });
-      }
+      } else renderConversationPlaceholder(chatId);
+      applyDraft(chatId);
+      if (reveal) focusComposer({ force: true });
     } else if (reveal) app.classList.add('chat-open');
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
@@ -3267,23 +3482,13 @@
       syncOpenChatChrome(payload.chat);
       renderMessages(payload, displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       if (!preserveScroll && !displayedCachedConversation) applyDraft(chatId);
-      if (currentView === 'inbox') renderInbox();
-      if (currentView === 'chats') renderChats();
-      if (currentView === 'spaces') renderSpaces();
-      if (reveal) focusComposer({ force: chatChanged });
+      syncActiveConversationCard(chatId);
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
-      if (chatChanged && !displayedCachedConversation) {
-        activeChatId = previousChatId;
-        if (!previousChatId) renderNoActiveChat();
-        if (currentView === 'inbox') renderInbox();
-        if (currentView === 'chats') renderChats();
-        if (currentView === 'spaces') renderSpaces();
-      }
+      if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
       showToast(error.message);
     } finally {
       if (requestToken === chatRequestToken) {
-        chatPanel.classList.remove('is-loading');
         messageArea.removeAttribute('aria-busy');
       }
     }
@@ -3668,6 +3873,7 @@
     if (!activeChatId) renderNoActiveChat();
     if (serverState.incoming_call && (!currentCall || currentCall.id !== serverState.incoming_call.id)) showIncomingCall(serverState.incoming_call);
     refreshHeaderStatus();
+    if (conversationCacheUserId === Number(serverState.current_user?.id)) void warmConversationCache(serverState.chats).catch(() => {});
     return serverState;
   };
 
@@ -3678,11 +3884,15 @@
       ++favoriteRequestToken; favoriteLoadPromise = null;
       favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
     }
-    await restoreOutbox();
+    await Promise.all([
+      hydrateConversationCache(state.current_user.id, state.chats),
+      restoreOutbox(),
+    ]);
     void loadFavoriteMedia().catch(() => {});
     if (state.chats.length) {
       const revealChat = !window.matchMedia('(max-width: 820px)').matches;
-      await openChat(activeChatId || state.chats[0].id, false, revealChat);
+      void openChat(activeChatId || state.chats[0].id, false, revealChat).catch(() => {});
+      void warmConversationCache(state.chats).catch(() => {});
     }
     else renderNoActiveChat();
     startRealtime();
@@ -4479,6 +4689,7 @@
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
       else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
+        conversationCache.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
       });
