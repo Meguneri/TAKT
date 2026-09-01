@@ -469,6 +469,20 @@ const messageSql = (where) => `
          quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
          quoted_sender.display_name AS reply_sender,
          forwarded_sender.display_name AS forwarded_sender,
+         COALESCE((
+           SELECT json_group_array(json_object(
+             'id', grouped.id, 'name', grouped.original_name,
+             'content_type', grouped.content_type, 'size', grouped.size,
+             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+           ))
+           FROM (
+             SELECT grouped_attachment.*
+             FROM message_attachments grouped_link
+             JOIN attachments grouped_attachment ON grouped_attachment.id = grouped_link.attachment_id
+             WHERE grouped_link.message_id = m.id
+             ORDER BY grouped_link.position, grouped_attachment.id
+           ) AS grouped
+         ), '[]') AS attachments_json,
          COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
                    FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
   FROM messages m JOIN users u ON u.id = m.sender_id
@@ -482,6 +496,8 @@ const messageSql = (where) => `
 const messageJson = (row, userId) => {
   let rawReactions = [];
   try { rawReactions = JSON.parse(row.reactions_json || '[]'); } catch { rawReactions = []; }
+  let rawAttachments = [];
+  try { rawAttachments = JSON.parse(row.attachments_json || '[]'); } catch { rawAttachments = []; }
   const reactionMap = new Map();
   rawReactions.forEach((reaction) => {
     const current = reactionMap.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false };
@@ -491,6 +507,28 @@ const messageJson = (row, userId) => {
   });
   const media = row.deleted_at ? null : providerMediaFromBody(row.body);
   const replyMedia = row.reply_to_id && !row.reply_deleted_at ? providerMediaFromBody(row.reply_body) : null;
+  const attachments = row.deleted_at ? [] : rawAttachments
+    .filter((attachment) => attachment && attachment.id)
+    .map((attachment) => ({
+      id: attachment.id,
+      name: attachment.name || 'Вложение',
+      content_type: attachment.content_type || 'application/octet-stream',
+      size: attachment.size || 0,
+      kind: attachment.kind || 'file',
+      width: attachment.width || null,
+      height: attachment.height || null,
+      url: `/api/attachments/${attachment.id}`,
+    }));
+  if (!row.deleted_at && !attachments.length && row.attachment_id) attachments.push({
+    id: row.attachment_id,
+    name: row.original_name,
+    content_type: row.content_type,
+    size: row.attachment_size,
+    kind: row.attachment_kind,
+    width: row.attachment_width || null,
+    height: row.attachment_height || null,
+    url: `/api/attachments/${row.attachment_id}`,
+  });
   return ({
   id: row.id,
   chat_id: row.chat_id,
@@ -516,16 +554,8 @@ const messageJson = (row, userId) => {
   forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
   reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body), sender: row.reply_sender } : null,
   media,
-  attachment: row.attachment_id && !row.deleted_at ? {
-    id: row.attachment_id,
-    name: row.original_name,
-    content_type: row.content_type,
-    size: row.attachment_size,
-    kind: row.attachment_kind,
-    width: row.attachment_width || null,
-    height: row.attachment_height || null,
-    url: `/api/attachments/${row.attachment_id}`,
-  } : null,
+  attachment: attachments[0] || null,
+  attachments,
   reactions: [...reactionMap.values()],
   });
 };
@@ -960,7 +990,13 @@ async function forwardMessage(request, db, messageId, user, runtime = null) {
   const stored = result.meta.changes
     ? { id: result.meta.last_row_id }
     : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  if (result.meta.changes) await notifyMembers(db, targetChatId, stored.id, user.id, createdAt);
+  if (result.meta.changes) {
+    await db.prepare(`
+      INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position)
+      SELECT ?, attachment_id, position FROM message_attachments WHERE message_id = ?
+    `).bind(stored.id, messageId).run();
+    await notifyMembers(db, targetChatId, stored.id, user.id, createdAt);
+  }
   const row = await db.prepare(messageSql('m.id = ?')).bind(stored.id).first();
   if (result.meta.changes && runtime?.context && runtime?.env) runtime.context.waitUntil(sendPushForMessage(runtime.env, targetChatId, stored.id, user.id));
   return json({ message: messageJson(row, user.id), duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
@@ -1418,9 +1454,18 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   if (blocked) return blocked;
   const form = await request.formData();
   const clientId = String(form.get('client_id') || '').trim().slice(0, 80) || null;
+  const messageClientId = String(form.get('message_client_id') || '').trim().slice(0, 80) || clientId;
+  const position = Number(form.get('position') || 0);
+  const total = Number(form.get('total') || 1);
+  if (!Number.isInteger(position) || !Number.isInteger(total) || position < 0 || position >= 8 || total < 1 || total > 8 || position >= total) {
+    return json({ error: 'Некорректная медиагруппа' }, 400);
+  }
   if (clientId) {
-    const existing = await env.DB.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) return json({ message: messageJson(existing, user.id), duplicate: true });
+    const existingAttachment = await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
+    if (existingAttachment) {
+      const existing = await env.DB.prepare(messageSql('m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)')).bind(existingAttachment.id).first();
+      if (existing) return json({ message: messageJson(existing, user.id), duplicate: true });
+    }
   }
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
@@ -1450,24 +1495,38 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const storedAttachment = attachment.meta.changes
     ? { id: attachment.meta.last_row_id }
     : await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, kind === 'voice' ? 'Голосовое сообщение' : file.name.slice(0, 240), kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, clientId, now).run();
-  const storedMessage = message.meta.changes
-    ? { id: message.meta.last_row_id }
-    : await env.DB.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  if (message.meta.changes && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
+  let storedMessage = messageClientId
+    ? await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first()
+    : null;
+  if (storedMessage && Number(storedMessage.chat_id) !== Number(chatId)) return json({ error: 'Идентификатор медиагруппы уже используется' }, 409);
+  let messageCreated = !storedMessage;
+  if (messageCreated) {
+    const body = kind === 'voice' ? 'Голосовое сообщение' : (total > 1 ? `Медиа · ${total}` : file.name.slice(0, 240));
+    const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(chatId, user.id, body, kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, messageClientId, now).run();
+    storedMessage = message.meta.changes
+      ? { id: message.meta.last_row_id, chat_id: chatId }
+      : await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first();
+    messageCreated = Boolean(message.meta.changes);
+  }
+  await env.DB.prepare('INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) VALUES (?, ?, ?)')
+    .bind(storedMessage.id, storedAttachment.id, position).run();
+  if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
     await notifyMembers(env.DB, chatId, storedMessage.id, user.id, now);
+  } else if (!messageCreated && attachment.meta.changes) {
+    await emitChatEvent(env.DB, chatId, 'chat', { message_id: storedMessage.id, attachments_updated: true }, user.id);
   }
   const row = await env.DB.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
-  if (context && message.meta.changes) context.waitUntil(sendPushForMessage(env, chatId, storedMessage.id, user.id));
-  return json({ message: messageJson(row, user.id), duplicate: !message.meta.changes }, message.meta.changes ? 201 : 200);
+  if (context && messageCreated) context.waitUntil(sendPushForMessage(env, chatId, storedMessage.id, user.id));
+  return json({ message: messageJson(row, user.id), duplicate: !attachment.meta.changes }, attachment.meta.changes ? 201 : 200);
 }
 
 async function getAttachment(request, env, attachmentId, user) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   const row = await env.DB.prepare(`
     SELECT DISTINCT a.* FROM attachments a
-    JOIN messages m ON m.attachment_id = a.id
+    JOIN message_attachments ma ON ma.attachment_id = a.id
+    JOIN messages m ON m.id = ma.message_id
     JOIN chat_members cm ON cm.chat_id = m.chat_id
     WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
@@ -1485,7 +1544,8 @@ async function getAttachment(request, env, attachmentId, user) {
   const inline = row.kind === 'voice' || inlineTypes.has(String(row.content_type).toLowerCase());
   const headers = new Headers({
     'content-type': row.content_type,
-    'cache-control': 'private, max-age=3600',
+    'cache-control': 'private, max-age=3600, stale-while-revalidate=60',
+    vary: 'Cookie',
     'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
     'accept-ranges': 'bytes',
     'x-content-type-options': 'nosniff',
@@ -1510,7 +1570,8 @@ async function updateAttachmentDimensions(request, db, attachmentId, user) {
   }
   const visible = await db.prepare(`
     SELECT 1 FROM attachments a
-    JOIN messages m ON m.attachment_id = a.id
+    JOIN message_attachments ma ON ma.attachment_id = a.id
+    JOIN messages m ON m.id = ma.message_id
     JOIN chat_members cm ON cm.chat_id = m.chat_id
     WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();

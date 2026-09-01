@@ -7,6 +7,7 @@ import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentions
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 
 
@@ -221,12 +222,30 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /has-message-content/);
   assert.match(messengerSource, /message-quick-actions/);
   assert.match(messengerSource, /message-bubble-line/);
-  assert.match(messengerSource, /dataset\.tooltip = replyLabel/);
+  assert.match(messengerSource, /conversationViewCache/);
+  assert.match(messengerSource, /cacheConversationView\(renderedChatId\)/);
+  assert.match(messengerSource, /restoreConversationView\(chatId\)/);
+  assert.match(messengerSource, /image\.loading = 'eager'/);
+  assert.match(messengerSource, /dataset\.tooltip = menuLabel/);
+  assert.doesNotMatch(messengerSource, /dataset\.action = 'quick-reply'/);
+  assert.doesNotMatch(messengerSource, /dataset\.action = 'quick-forward'/);
+  assert.match(messengerSource, /openMessageMenu\(message, \{ x: event\.clientX, y: event\.clientY \}\)/);
   assert.match(messengerSource, /bubble\.append\(actions\)/);
   assert.match(messengerSource, /openPeerProfile/);
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
   assert.match(messengerSource, /syncTabNotification/);
+  assert.match(messengerSource, /\[\[220, 0, \.18, \.018\], \[440, 0, \.16, \.022\], \[554\.37, \.018, \.15, \.016\], \[659\.25, \.036, \.14, \.013\]\]/);
+  assert.match(messengerSource, /kind === 'sent' \? 'sawtooth' : 'sine'/);
+  assert.match(messengerSource, /audioContext\.createBiquadFilter\(\)/);
+  assert.match(messengerSource, /uploadAttachmentAlbum/);
+  assert.match(messengerSource, /messageAttachmentAlbum/);
+  assert.match(messengerSource, /form\.append\('message_client_id', item\.clientId\)/);
+  assert.match(messengerCss, /\.message-media-album/);
+  assert.match(messengerCss, /--scrollbar-thumb-hover/);
+  assert.match(messengerCss, /\*::-webkit-scrollbar-thumb:hover/);
+  assert.match(workerSource, /message_attachments/);
+  assert.match(workerSource, /attachments_json/);
   assert.match(messengerSource, /focusComposer/);
   assert.match(messengerSource, /messageInput\.setRangeText\(event\.key/);
 });
@@ -455,7 +474,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /menuMessage\.media/);
   assert.match(script, /type: 'media'/);
   assert.match(script, /preview_url: item\.previewUrl/);
-  assert.match(script, /message\.pending \? 'eager' : 'lazy'/);
+  assert.match(script, /image\.loading = 'eager'/);
   assert.match(script, /optimisticMessagesByChat/);
   assert.match(script, /syncMessageRowState/);
   assert.match(script, /downloadViewerMedia/);
@@ -489,7 +508,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /revealEarlierMessages/);
   assert.match(script, /combinedMessages\.slice\(windowStart\)/);
   assert.match(script, /video\.preload = 'auto'/);
-  assert.match(script, /Math\.max\(\.45, Math\.min\(2\.4, width \/ height\)\)/);
+  assert.match(script, /Math\.min\(1, maxPreviewWidth \/ width, maxPreviewHeight \/ height\)/);
+  assert.match(script, /previewRatio = hasNaturalSize \? width \/ height : null/);
+  assert.match(script, /applyAdaptiveMediaSize\(figure, rawWidth, rawHeight, options\)/);
+  assert.doesNotMatch(script, /if \(figure\.dataset\.mediaSized === 'true'\) return/);
+  assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\)[\s\S]+?object-fit: contain;/);
   assert.match(script, /readUploadMediaDimensions/);
   assert.match(script, /form\.append\('width'/);
   assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
@@ -499,13 +522,20 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.earlier-messages/);
   assert.match(css, /inline-size: 100%/);
   assert.match(css, /\.attachment-video \.message-media-open > video \{ object-fit: contain; \}/);
-  assert.match(css, /\.message-reactions \{[^}]+width: max-content/);
+  assert.match(css, /\.message-reactions \{[^}]+align-self: stretch/);
+  assert.match(css, /\.message-reactions \{[^}]+border-radius: 0 0 14px 14px/);
+  assert.match(css, /\.message-reaction \{[^}]+min-height: 32px/);
+  assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
+  assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
+  assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions/);
+  assert.match(script, /bubbleStack\.append\(bubble\);\s+if \(reactions\) bubbleStack\.append\(reactions\);\s+bubbleLine\.append\(bubbleStack\)/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]+\.message-quick-actions \{ display: none; \}/);
   assert.match(script, /event\.target\.closest\('\.message-row\[data-message-id\]'/);
   assert.match(css, /\.chat-panel::after \{ content: none; \}/);
   assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
   assert.match(workerSource, /attachment_width/);
   assert.match(workerSource, /private, no-cache, max-age=0, must-revalidate/);
+  assert.match(workerSource, /private, max-age=3600, stale-while-revalidate=60/);
   assert.match(script, /openStandaloneMedia/);
   assert.match(page, /data-action="open-card-profile"/);
   assert.match(page, /data-action="view-peer-avatar"/);

@@ -320,6 +320,8 @@
   let chatRequestToken = 0;
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
+  const conversationViewCache = new Map();
+  const conversationViewCacheLimit = window.matchMedia('(max-width: 820px)').matches ? 3 : 6;
   const conversationRenderChunkSize = 18;
   const conversationRenderStart = new Map();
   const conversationDirty = new Set();
@@ -1112,16 +1114,24 @@
     const notes = kind === 'call'
       ? [[392, 0, .16, .22], [523.25, .19, .22, .25]]
       : kind === 'sent'
-        ? [[659.25, 0, .075, .024]]
+        ? [[220, 0, .18, .018], [440, 0, .16, .022], [554.37, .018, .15, .016], [659.25, .036, .14, .013]]
         : [[523.25, 0, .1, .22], [659.25, .1, .14, .25]];
+    const sentFilter = kind === 'sent' ? audioContext.createBiquadFilter() : null;
+    if (sentFilter) {
+      sentFilter.type = 'lowpass';
+      sentFilter.Q.value = .72;
+      sentFilter.frequency.setValueAtTime(1500, now);
+      sentFilter.frequency.exponentialRampToValueAtTime(720, now + .2);
+      sentFilter.connect(audioContext.destination);
+    }
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
-      oscillator.type = 'sine'; oscillator.frequency.value = frequency;
+      oscillator.type = kind === 'sent' ? 'sawtooth' : 'sine'; oscillator.frequency.value = frequency;
       gain.gain.setValueAtTime(.0001, now + delay);
       gain.gain.exponentialRampToValueAtTime(volume, now + delay + .018);
       gain.gain.exponentialRampToValueAtTime(.0001, now + delay + duration);
-      oscillator.connect(gain).connect(audioContext.destination);
+      oscillator.connect(gain).connect(sentFilter || audioContext.destination);
       oscillator.start(now + delay); oscillator.stop(now + delay + duration + .03);
     }
   };
@@ -1240,6 +1250,7 @@
     const normalizedUserId = Number(userId);
     if (!normalizedUserId) return;
     if (conversationCacheUserId !== normalizedUserId) {
+      clearConversationViewCache();
       conversationCache.clear();
       conversationRenderStart.clear();
       conversationDirty.clear();
@@ -1356,16 +1367,20 @@
     });
   };
 
-  const outboxPreviewUrl = (item) => {
-    if (!item.file) return '';
-    if (!outboxObjectUrls.has(item.clientId)) outboxObjectUrls.set(item.clientId, URL.createObjectURL(item.file));
-    return outboxObjectUrls.get(item.clientId);
+  const outboxPreviewUrl = (item, attachment = item) => {
+    if (!attachment.file) return '';
+    const key = `${item.clientId}:${attachment.clientId || ''}`;
+    if (!outboxObjectUrls.has(key)) outboxObjectUrls.set(key, URL.createObjectURL(attachment.file));
+    return outboxObjectUrls.get(key);
   };
 
   const releaseOutboxPreview = (clientId) => {
-    const url = outboxObjectUrls.get(clientId);
-    if (url) URL.revokeObjectURL(url);
-    outboxObjectUrls.delete(clientId);
+    const prefix = `${clientId}:`;
+    for (const [key, url] of outboxObjectUrls) {
+      if (!key.startsWith(prefix)) continue;
+      URL.revokeObjectURL(url);
+      outboxObjectUrls.delete(key);
+    }
   };
 
   const registerOutboxOperation = (item) => {
@@ -1416,6 +1431,7 @@
       sender: serverState?.current_user?.display_name || tr('Вы', 'You'),
       avatar: serverState?.current_user?.avatar || '',
       attachment: null,
+      attachments: [],
       media: item.type === 'media' ? item.media : null,
       created_at: item.createdAt,
       client_id: item.clientId,
@@ -1438,6 +1454,19 @@
         width: item.width || null,
         height: item.height || null,
       };
+      message.attachments = [message.attachment];
+    }
+    if (item.type === 'album') {
+      message.attachments = item.attachments.map((attachment) => ({
+        kind: attachment.kind,
+        url: outboxPreviewUrl(item, attachment),
+        name: attachment.fileName,
+        content_type: attachment.fileType,
+        size: attachment.fileSize,
+        width: attachment.width || null,
+        height: attachment.height || null,
+      }));
+      message.attachment = message.attachments[0] || null;
     }
     return message;
   };
@@ -1478,7 +1507,7 @@
   const retryDelay = (attempts) => Math.min(30000, 800 * (2 ** Math.min(5, Math.max(0, attempts - 1))));
   const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
 
-  const uploadOutboxAttachment = (item, onProgress) => new Promise((resolve, reject) => {
+  const uploadOutboxAttachment = (item, onProgress, attachment = item, position = 0, total = 1) => new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     activeUploadRequests.set(item.clientId, request);
     request.open('POST', `/api/chats/${item.chatId}/attachments`);
@@ -1499,12 +1528,15 @@
     request.addEventListener('error', () => { activeUploadRequests.delete(item.clientId); reject(new TypeError('Network request failed')); });
     request.addEventListener('abort', () => { activeUploadRequests.delete(item.clientId); const error = new Error(tr('Загрузка отменена', 'Upload cancelled')); error.cancelled = true; reject(error); });
     const form = new FormData();
-    form.append('file', item.file, item.fileName);
-    form.append('kind', item.kind);
-    form.append('client_id', item.clientId);
-    if (item.width) form.append('width', String(item.width));
-    if (item.height) form.append('height', String(item.height));
-    if (item.transcript) form.append('transcript', item.transcript);
+    form.append('file', attachment.file, attachment.fileName);
+    form.append('kind', attachment.kind);
+    form.append('client_id', attachment.clientId || item.clientId);
+    form.append('message_client_id', item.clientId);
+    form.append('position', String(position));
+    form.append('total', String(total));
+    if (attachment.width) form.append('width', String(attachment.width));
+    if (attachment.height) form.append('height', String(attachment.height));
+    if (attachment.transcript) form.append('transcript', attachment.transcript);
     request.send(form);
   });
 
@@ -1521,6 +1553,17 @@
         item.progress = progress; renderOutboxItem(item);
         if (Date.now() - lastProgressWrite > 250) { lastProgressWrite = Date.now(); void putOutboxItem(item, false); }
       });
+    }
+    if (item.type === 'album') {
+      let response = null;
+      const total = item.attachments.length;
+      for (const [position, attachment] of item.attachments.entries()) {
+        response = await uploadOutboxAttachment(item, (progress) => {
+          item.progress = Math.min(99, Math.round(((position * 100) + progress) / total));
+          renderOutboxItem(item);
+        }, attachment, position, total);
+      }
+      return response;
     }
     const endpoint = item.type === 'media' ? 'media' : 'messages';
     const body = item.type === 'media'
@@ -1569,7 +1612,7 @@
       const blockedChats = new Set();
       for (const item of items) {
         if (blockedChats.has(item.chatId) || item.status === 'failed' || Number(item.nextAttemptAt || 0) > Date.now()) continue;
-        item.status = 'sending'; item.progress = item.type === 'attachment' ? Number(item.progress || 0) : 0;
+        item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
         try {
@@ -2518,12 +2561,18 @@
   const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
     const width = Number(rawWidth);
     const height = Number(rawHeight);
-    const previewRatio = width > 0 && height > 0 ? Math.max(.45, Math.min(2.4, width / height)) : null;
-    const previewWidth = sticker ? 260 : previewRatio ? Math.min(560, Math.max(220, Math.round(480 * previewRatio))) : 560;
+    const hasNaturalSize = width > 0 && height > 0;
+    const maxPreviewWidth = sticker ? 260 : 560;
+    const maxPreviewHeight = sticker ? 280 : 520;
+    const previewScale = hasNaturalSize
+      ? Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)
+      : 1;
+    const previewWidth = hasNaturalSize ? Math.max(1, Math.round(width * previewScale)) : maxPreviewWidth;
+    const previewRatio = hasNaturalSize ? width / height : null;
     figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
     figure.dataset.mediaPreviewWidth = String(previewWidth);
-    const bubble = figure.closest('.message-bubble');
-    bubble?.style.setProperty('--media-preview-width', `${previewWidth}px`);
+    const bubbleStack = figure.closest('.message-bubble-stack');
+    if (!figure.closest('.message-media-album')) bubbleStack?.style.setProperty('--media-preview-width', `${previewWidth}px`);
     if (!previewRatio) return;
     figure.style.setProperty('--media-aspect-ratio', String(previewRatio));
     figure.dataset.mediaNaturalWidth = String(width);
@@ -2539,11 +2588,8 @@
 
   const discoverAdaptiveMedia = (figure, message, rawWidth, rawHeight, options = {}) => {
     learnMediaDimensions(message, rawWidth, rawHeight);
-    if (figure.dataset.mediaSized === 'true') return;
-    /* Keep this first paint stable. The learned ratio is used on the next render
-       and is also reported for uploaded attachments. */
     figure.dataset.mediaDiscovered = 'true';
-    applyAdaptiveMediaSize(figure, null, null, options);
+    applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options);
   };
 
   const messageAttachment = (message) => {
@@ -2568,7 +2614,7 @@
       open.setAttribute('aria-label', tr('Открыть изображение', 'Open image'));
       const image = document.createElement('img');
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
-      image.loading = 'lazy'; image.decoding = 'async';
+      image.loading = 'eager'; image.decoding = 'async';
       image.addEventListener('load', () => {
         figure.classList.remove('is-loading', 'is-unavailable');
         discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight);
@@ -2619,6 +2665,22 @@
     return link;
   };
 
+  const messageAttachmentAlbum = (message) => {
+    if (!Array.isArray(message.attachments) || message.attachments.length < 2) return null;
+    const album = make('div', `message-media-album media-count-${Math.min(4, message.attachments.length)}`);
+    album.setAttribute('aria-label', currentLocale === 'en'
+      ? `${message.attachments.length} media attachments`
+      : `Медиагруппа: ${message.attachments.length}`);
+    message.attachments.forEach((attachment, index) => {
+      const item = messageAttachment({ ...message, attachment, attachments: [] });
+      if (!item) return;
+      item.classList.add('message-media-album-item');
+      item.dataset.albumPosition = String(index);
+      album.append(item);
+    });
+    return album.children.length > 1 ? album : null;
+  };
+
   const providerMedia = (message) => {
     if (!message.media?.url) return null;
     const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'} is-loading`);
@@ -2634,7 +2696,7 @@
     const previewUrl = message.media.preview_url || '';
     const initialUrl = previewUrl || message.media.url;
     image.alt = message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF';
-    image.loading = message.pending ? 'eager' : 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
+    image.loading = 'eager'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
     image.addEventListener('load', () => {
       figure.classList.remove('is-loading', 'is-unavailable');
       image.hidden = false;
@@ -2909,6 +2971,7 @@
     edited_at: message.edited_at, deleted_at: message.deleted_at,
     deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed,
     attachment: message.attachment,
+    attachments: message.attachments,
     media: message.media ? {
       provider: message.media.provider, provider_id: message.media.provider_id,
       kind: message.media.kind, url: message.media.url, preview_url: message.media.preview_url,
@@ -2918,7 +2981,7 @@
   });
 
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
-    && !message.deleted && !message.failed && !message.attachment && !message.media && !message.reply
+    && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
     && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n')
     && String(visibleBody || '').length <= 72;
 
@@ -2974,10 +3037,11 @@
     row.dataset.messageSignature = messageSignature(message);
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
     const bubble = row.querySelector('.message-bubble');
-    const oldReactions = bubble?.querySelector('.message-reactions');
+    const bubbleStack = row.querySelector('.message-bubble-stack');
+    const oldReactions = row.querySelector('.message-reactions');
     const nextReactions = messageReactions(message);
     if (nextReactions && oldReactions) oldReactions.replaceWith(nextReactions);
-    else if (nextReactions) bubble?.insertBefore(nextReactions, bubble.querySelector('.message-meta'));
+    else if (nextReactions) bubbleStack?.append(nextReactions);
     else oldReactions?.remove();
     const progress = bubble?.querySelector('.message-upload-progress');
     if (progress) {
@@ -3036,7 +3100,8 @@
       return row;
     }
     const compactText = isCompactMessage(message, chatKind, visibleBody);
-    const visualAttachment = Boolean(previewableAttachmentKind(message.attachment?.content_type));
+    const visualAttachment = (message.attachments?.length ? message.attachments : [message.attachment])
+      .filter(Boolean).some((attachment) => Boolean(previewableAttachmentKind(attachment.content_type)));
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.reactions?.length ? ' has-reactions' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
@@ -3068,6 +3133,7 @@
       author.append(make('strong', '', senderName));
       content.append(author);
     }
+    const bubbleStack = make('div', 'message-bubble-stack');
     const bubble = make('div', 'message-bubble');
     if (message.forward) {
       const forwarded = make('div', 'message-forwarded-label');
@@ -3086,15 +3152,16 @@
       quote.append(quoteIcon, quoteCopy);
       bubble.append(quote);
     }
-    const attachment = messageAttachment(message);
+    const attachment = messageAttachmentAlbum(message) || messageAttachment(message);
     if (attachment) bubble.append(attachment);
     const media = providerMedia(message);
     if (media) bubble.append(media);
-    const visualMedia = media || (attachment?.matches?.('.message-media') ? attachment : null);
+    const visualMedia = media || (attachment?.matches?.('.message-media, .message-media-album') ? attachment : null);
     if (visualMedia?.dataset.mediaPreviewWidth) {
-      bubble.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
+      bubbleStack.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
     }
-    const repeatsAttachmentName = Boolean(message.attachment && visibleBody && visibleBody === message.attachment.name);
+    if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '560px');
+    const repeatsAttachmentName = Boolean(message.attachments?.length > 1 || (message.attachment && visibleBody && visibleBody === message.attachment.name));
     if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.pending && message.attachment) {
       const progress = make('div', 'message-upload-progress');
@@ -3110,7 +3177,6 @@
       bubble.append(toggle, transcript);
     }
     const reactions = messageReactions(message);
-    if (reactions) bubble.append(reactions);
     const meta = make('div', 'message-meta');
     meta.append(make('time', '', formatTime(message.created_at)));
     if (message.edited_at) meta.append(make('span', 'message-edited', tr('изменено', 'edited')));
@@ -3140,7 +3206,6 @@
     }
     bubble.append(meta);
     const bubbleLine = make('div', 'message-bubble-line');
-    bubbleLine.append(bubble);
     if (!message.pending && !message.failed && !message.deleted) {
       const actions = make('div', 'message-quick-actions');
       const menuButton = make('button', 'message-menu-trigger');
@@ -3148,18 +3213,11 @@
       const menuLabel = tr('Ещё действия', 'More actions');
       menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.dataset.tooltip = menuLabel;
       menuButton.setAttribute('aria-label', menuLabel);
-      const replyButton = make('button');
-      const replyLabel = tr('Ответить', 'Reply');
-      replyButton.innerHTML = iconMarkup('reply');
-      replyButton.type = 'button'; replyButton.dataset.action = 'quick-reply'; replyButton.dataset.tooltip = replyLabel;
-      replyButton.setAttribute('aria-label', replyLabel);
-      const forwardButton = make('button');
-      const forwardLabel = tr('Переслать', 'Forward');
-      forwardButton.innerHTML = iconMarkup('forward');
-      forwardButton.type = 'button'; forwardButton.dataset.action = 'quick-forward'; forwardButton.dataset.tooltip = forwardLabel;
-      forwardButton.setAttribute('aria-label', forwardLabel);
-      actions.append(replyButton, forwardButton, menuButton); bubble.append(actions);
+      actions.append(menuButton); bubble.append(actions);
     }
+    bubbleStack.append(bubble);
+    if (reactions) bubbleStack.append(reactions);
+    bubbleLine.append(bubbleStack);
     content.append(bubbleLine);
     if (showIdentity) {
       const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
@@ -3477,6 +3535,47 @@
     renderComposerAttachments(chatId);
   };
 
+  const discardConversationView = (chatId) => {
+    const view = conversationViewCache.get(Number(chatId));
+    if (!view) return;
+    releaseObservedMedia(view.fragment);
+    view.fragment.querySelectorAll('video, audio').forEach((media) => {
+      media.pause(); media.removeAttribute('src'); media.load();
+    });
+    conversationViewCache.delete(Number(chatId));
+  };
+
+  const clearConversationViewCache = () => {
+    [...conversationViewCache.keys()].forEach(discardConversationView);
+  };
+
+  const cacheConversationView = (chatId = renderedChatId) => {
+    const normalizedChatId = Number(chatId);
+    if (!normalizedChatId || Number(renderedChatId) !== normalizedChatId || !messageArea.querySelector('.message-row')) return;
+    discardConversationView(normalizedChatId);
+    releaseObservedMedia(messageArea);
+    const scrollTop = messageArea.scrollTop;
+    const fragment = document.createDocumentFragment();
+    fragment.append(...messageArea.childNodes);
+    conversationViewCache.set(normalizedChatId, { fragment, scrollTop });
+    while (conversationViewCache.size > conversationViewCacheLimit) {
+      discardConversationView(conversationViewCache.keys().next().value);
+    }
+  };
+
+  const restoreConversationView = (chatId) => {
+    const normalizedChatId = Number(chatId);
+    const view = conversationViewCache.get(normalizedChatId);
+    if (!view) return false;
+    conversationViewCache.delete(normalizedChatId);
+    messageArea.replaceChildren(view.fragment);
+    messageArea.classList.toggle('has-message-content', Boolean(messageArea.querySelector('.message-row')));
+    messageArea.querySelectorAll('[data-full-media-url]').forEach((image) => mediaFullObserver?.observe(image));
+    messageArea.scrollTop = view.scrollTop;
+    renderedChatId = normalizedChatId;
+    return true;
+  };
+
   const rememberConversation = (payload, { persist = true } = {}) => {
     const chatId = Number(payload?.chat?.id);
     if (!chatId) return;
@@ -3484,7 +3583,9 @@
     conversationCache.set(chatId, payload);
     conversationDirty.delete(chatId);
     while (conversationCache.size > conversationCacheLimit) {
-      conversationCache.delete(conversationCache.keys().next().value);
+      const staleChatId = conversationCache.keys().next().value;
+      conversationCache.delete(staleChatId);
+      discardConversationView(staleChatId);
     }
     if (persist) void persistConversationSnapshot(payload).catch(() => {});
   };
@@ -3572,6 +3673,7 @@
   };
 
   const renderNoActiveChat = () => {
+    clearConversationViewCache();
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
     activeChatId = null;
@@ -3600,6 +3702,7 @@
     const requestToken = ++chatRequestToken;
     let displayedCachedConversation = false;
     if (chatChanged) {
+      cacheConversationView(renderedChatId);
       if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
@@ -3611,7 +3714,8 @@
       const cached = conversationCache.get(chatId);
       if (cached) {
         const visiblePayload = stateChat ? { ...cached, chat: { ...cached.chat, ...stateChat } } : cached;
-        renderMessages(visiblePayload, false, true);
+        const restoredView = restoreConversationView(chatId);
+        renderMessages(visiblePayload, restoredView, !restoredView);
         displayedCachedConversation = true;
       } else renderConversationPlaceholder(chatId);
       applyDraft(chatId);
@@ -4063,7 +4167,22 @@
         reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
       });
     }
-    for (const attachment of stagedAttachments) await uploadAttachment(attachment.file, attachment.kind, '', chatId);
+    const visualAttachments = stagedAttachments.filter((attachment) => ['image', 'video'].includes(attachment.kind));
+    const albumAttachments = visualAttachments.length > 1 ? new Set(visualAttachments) : new Set();
+    if (albumAttachments.size) {
+      const batches = [];
+      for (let offset = 0; offset < visualAttachments.length; offset += 8) batches.push(visualAttachments.slice(offset, offset + 8));
+      if (batches.length > 1 && batches.at(-1).length === 1) batches.at(-2).push(...batches.pop());
+      for (const batch of batches) {
+        if (batch.length > 8) {
+          await uploadAttachmentAlbum(batch.slice(0, 8), chatId);
+          await uploadAttachment(batch[8].file, batch[8].kind, '', chatId);
+        } else await uploadAttachmentAlbum(batch, chatId);
+      }
+    }
+    for (const attachment of stagedAttachments) {
+      if (!albumAttachments.has(attachment)) await uploadAttachment(attachment.file, attachment.kind, '', chatId);
+    }
     const drafts = serverState?.drafts || [];
     const draftIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
     if (draftIndex >= 0) drafts.splice(draftIndex, 1);
@@ -4133,26 +4252,58 @@
     } finally { URL.revokeObjectURL(url); }
   };
 
-  const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId) => {
-    const chatId = Number(targetChatId);
-    if (!file || !chatId) return;
+  const prepareAttachmentForUpload = async (file, kind = 'file', transcript = '') => {
+    if (!file) return null;
     let uploadFile = file;
     if (kind !== 'voice') {
       try { uploadFile = await compressImageForUpload(file); }
       catch { uploadFile = file; }
     }
-    if (uploadFile.size > 16 * 1024 * 1024) { showToast(tr('Файл больше 16 МБ', 'The file is larger than 16 MB')); return; }
+    if (uploadFile.size > 16 * 1024 * 1024) { showToast(tr('Файл больше 16 МБ', 'The file is larger than 16 MB')); return null; }
     if (uploadFile !== file) {
       showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`);
     }
     const dimensions = kind === 'voice' ? null : await readUploadMediaDimensions(uploadFile);
     const fileName = uploadFile.name || `voice-${Date.now()}.webm`;
-    await enqueueOutboxItem({
-      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'attachment',
-      body: kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : fileName,
-      file: uploadFile, fileName, fileType: uploadFile.type || 'application/octet-stream', fileSize: uploadFile.size,
+    return {
+      clientId: crypto.randomUUID(), file: uploadFile, fileName,
+      fileType: uploadFile.type || 'application/octet-stream', fileSize: uploadFile.size,
       width: dimensions?.width || null, height: dimensions?.height || null,
-      kind, transcript, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
+      kind, transcript,
+    };
+  };
+
+  const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId) => {
+    const chatId = Number(targetChatId);
+    if (!file || !chatId) return;
+    const prepared = await prepareAttachmentForUpload(file, kind, transcript);
+    if (!prepared) return;
+    await enqueueOutboxItem({
+      ...prepared, userId: Number(serverState.current_user.id), chatId, type: 'attachment',
+      body: kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : prepared.fileName,
+      createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
+    });
+  };
+
+  const uploadAttachmentAlbum = async (stagedAttachments, targetChatId = activeChatId) => {
+    const chatId = Number(targetChatId);
+    if (!chatId || stagedAttachments.length < 2) return;
+    const attachments = [];
+    for (const attachment of stagedAttachments) {
+      const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind);
+      if (prepared) attachments.push(prepared);
+    }
+    if (attachments.length < 2) {
+      if (attachments[0]) await enqueueOutboxItem({
+        ...attachments[0], userId: Number(serverState.current_user.id), chatId, type: 'attachment', body: attachments[0].fileName,
+        createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
+      });
+      return;
+    }
+    await enqueueOutboxItem({
+      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'album',
+      body: currentLocale === 'en' ? `Media · ${attachments.length}` : `Медиа · ${attachments.length}`,
+      attachments, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     });
   };
 
@@ -4443,7 +4594,7 @@
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
   };
 
-  const openMessageMenu = (target) => {
+  const openMessageMenu = (target, coordinates = null) => {
     const row = target.closest('.message-row');
     const message = messagesById.get(String(row?.dataset.messageId));
     if (!message || message.deleted) return;
@@ -4456,7 +4607,12 @@
       const active = favoriteMedia.has(String(message.media.provider_id));
       mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
     }
-    positionPopover(messageMenu, target);
+    if (coordinates) {
+      const width = 210;
+      const left = Math.max(8, Math.min(window.innerWidth - width - 8, coordinates.x));
+      const top = Math.max(8, Math.min(window.innerHeight - 280, coordinates.y));
+      messageMenu.style.left = `${left}px`; messageMenu.style.top = `${top}px`; showPopover(messageMenu);
+    } else positionPopover(messageMenu, target);
   };
 
   const closeFloatingMenus = () => {
@@ -4811,6 +4967,7 @@
     profilePopover.hidden = true;
     if (serverState) {
       switchView(currentView);
+      clearConversationViewCache();
       renderedChatId = null;
       if (activeChatId) void openChat(activeChatId, true, app.classList.contains('chat-open'));
     }
@@ -4892,7 +5049,7 @@
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
       else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
-        conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
+        clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
@@ -4972,14 +5129,6 @@
       failedSendsByChat.set(chatId, (failedSendsByChat.get(chatId) || []).filter((message) => String(message.id) !== row?.dataset.messageId));
       row?.remove();
       if (chatId) void openChat(chatId, true, false);
-    }
-    if (action === 'quick-reply') {
-      const message = messagesById.get(String(target.closest('.message-row')?.dataset.messageId));
-      if (message) showReplyTarget(message);
-    }
-    if (action === 'quick-forward') {
-      const message = messagesById.get(String(target.closest('.message-row')?.dataset.messageId));
-      if (message) openForwardDialog(message);
     }
     if (action === 'open-card-chat') { const chatId = Number(menuChatId); closeChatCardMenu(); if (chatId) void openChat(chatId); }
     if (action === 'open-card-profile') {
@@ -5160,7 +5309,7 @@
     const message = event.target.closest('.message-row[data-message-id]');
     if (message && !event.target.closest('button, a, input, textarea, video, audio')) {
       event.preventDefault();
-      openMessageMenu(message.querySelector('.message-bubble') || message);
+      openMessageMenu(message, { x: event.clientX, y: event.clientY });
       return;
     }
     const card = event.target.closest('.view-card[data-chat-id]');

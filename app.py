@@ -37,7 +37,7 @@ from takt_maintenance import create_sqlite_snapshot
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
-DATABASE_SCHEMA_VERSION = 17
+DATABASE_SCHEMA_VERSION = 18
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -114,6 +114,12 @@ CREATE TABLE IF NOT EXISTS attachments (
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
     client_id TEXT,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS message_attachments (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    attachment_id INTEGER NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (message_id, attachment_id)
 );
 CREATE TABLE IF NOT EXISTS profile_avatars (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -297,6 +303,7 @@ CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_message_attachments_attachment ON message_attachments(attachment_id, message_id);
 CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id);
 """
 
@@ -616,6 +623,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL"
     )
     connection.execute(
+        "INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) SELECT id, attachment_id, 0 FROM messages WHERE attachment_id IS NOT NULL"
+    )
+    connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_mls_key_package_claim ON mls_key_packages(claimed_by_device_id, claim_id, device_id) WHERE claim_id IS NOT NULL"
     )
 
@@ -670,7 +680,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0017_attachment_dimensions", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0018_message_attachments", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -996,14 +1006,30 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         current = reaction_map.setdefault(reaction["emoji"], {"emoji": reaction["emoji"], "count": 0, "mine": False})
         current["count"] += 1
         current["mine"] = current["mine"] or int(reaction["user_id"]) == user_id
-    attachment = None
-    if row["attachment_id"] and not row["deleted_at"]:
-        attachment = {
-            "id": row["attachment_id"], "name": row["original_name"],
-            "content_type": row["content_type"], "size": row["attachment_size"],
-            "kind": row["attachment_kind"], "width": row["attachment_width"],
-            "height": row["attachment_height"], "url": f"/api/attachments/{row['attachment_id']}",
-        }
+    attachments: list[dict[str, Any]] = []
+    if not row["deleted_at"]:
+        try:
+            raw_attachments = json.loads(row["attachments_json"] or "[]")
+        except (json.JSONDecodeError, TypeError):
+            raw_attachments = []
+        for item in raw_attachments:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            attachments.append({
+                "id": item["id"], "name": item.get("name") or "Вложение",
+                "content_type": item.get("content_type") or "application/octet-stream",
+                "size": item.get("size") or 0, "kind": item.get("kind") or "file",
+                "width": item.get("width"), "height": item.get("height"),
+                "url": f"/api/attachments/{item['id']}",
+            })
+        if not attachments and row["attachment_id"]:
+            attachments.append({
+                "id": row["attachment_id"], "name": row["original_name"],
+                "content_type": row["content_type"], "size": row["attachment_size"],
+                "kind": row["attachment_kind"], "width": row["attachment_width"],
+                "height": row["attachment_height"], "url": f"/api/attachments/{row['attachment_id']}",
+            })
+    attachment = attachments[0] if attachments else None
     media = None if row["deleted_at"] else provider_media_from_body(str(row["body"] or ""))
     reply_media = provider_media_from_body(str(row["reply_body"] or "")) if row["reply_to_id"] and not row["reply_deleted_at"] else None
     return {
@@ -1014,7 +1040,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
         "mine": row["sender_id"] == user_id, "sender_id": row["sender_id"], "sender": row["display_name"], "client_id": row["client_id"],
         "username": row["username"], "bio": row["bio"], "last_seen": row["last_seen"], "online": recently_online(row["last_seen"]),
-        "avatar": row["avatar"], "attachment": attachment, "media": media, "reactions": list(reaction_map.values()),
+        "avatar": row["avatar"], "attachment": attachment, "attachments": attachments, "media": media, "reactions": list(reaction_map.values()),
         "forward": {"id": row["forwarded_from_id"], "sender": row["forwarded_sender"]} if row["forwarded_from_id"] else None,
         "reply": {
             "id": row["reply_to_id"],
@@ -1065,6 +1091,20 @@ def message_select(where: str) -> str:
                quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                quoted_sender.display_name AS reply_sender,
                forwarded_sender.display_name AS forwarded_sender,
+               COALESCE((
+                   SELECT json_group_array(json_object(
+                       'id', grouped.id, 'name', grouped.original_name,
+                       'content_type', grouped.content_type, 'size', grouped.size,
+                       'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+                   ))
+                   FROM (
+                       SELECT grouped_attachment.*
+                       FROM message_attachments grouped_link
+                       JOIN attachments grouped_attachment ON grouped_attachment.id = grouped_link.attachment_id
+                       WHERE grouped_link.message_id = m.id
+                       ORDER BY grouped_link.position, grouped_attachment.id
+                   ) AS grouped
+               ), '[]') AS attachments_json,
                COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
                          FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
         FROM messages m JOIN users u ON u.id = m.sender_id
@@ -2237,6 +2277,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             stored = connection.execute("SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, client_id)).fetchone()
             forwarded_id = int(stored["id"])
         if cursor.rowcount:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position)
+                SELECT ?, attachment_id, position FROM message_attachments WHERE message_id = ?
+                """,
+                (forwarded_id, message_id),
+            )
             notify_chat_members(connection, target_chat_id, forwarded_id, user_id, created_at)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (forwarded_id,)).fetchone()
@@ -2301,10 +2348,25 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         client_id = str(request.form.get("client_id", "")).strip()[:80] or None
+        message_client_id = str(request.form.get("message_client_id", "")).strip()[:80] or client_id
+        try:
+            attachment_position = int(request.form.get("position", 0))
+            attachment_total = int(request.form.get("total", 1))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Некорректная медиагруппа"}), 400
+        if not (0 <= attachment_position < 8 and 1 <= attachment_total <= 8 and attachment_position < attachment_total):
+            return jsonify({"error": "Некорректная медиагруппа"}), 400
         if client_id:
-            existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
-            if existing:
-                return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
+            existing_attachment = connection.execute(
+                "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
+            ).fetchone()
+            if existing_attachment:
+                existing = connection.execute(
+                    message_select("m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)"),
+                    (int(existing_attachment["id"]),),
+                ).fetchone()
+                if existing:
+                    return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
         upload = request.files.get("file")
         if not upload or not upload.filename:
             return jsonify({"error": "Выберите файл"}), 400
@@ -2336,19 +2398,38 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
             ).fetchone()
             attachment_id = int(stored_attachment["id"])
-        cursor = connection.execute(
-            "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, "Голосовое сообщение" if attachment_kind == "voice" else upload.filename[:240], "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, client_id, created_at),
-        )
-        message_id = int(cursor.lastrowid)
-        if not message_id and client_id:
-            stored_message = connection.execute("SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, client_id)).fetchone()
+        stored_message = connection.execute(
+            "SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
+        ).fetchone() if message_client_id else None
+        if stored_message and int(stored_message["chat_id"]) != chat_id:
+            return jsonify({"error": "Идентификатор медиагруппы уже используется"}), 409
+        message_created = stored_message is None
+        if message_created:
+            message_body = "Голосовое сообщение" if attachment_kind == "voice" else (f"Медиа · {attachment_total}" if attachment_total > 1 else upload.filename[:240])
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (chat_id, user_id, message_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, message_client_id, created_at),
+            )
+            message_id = int(cursor.lastrowid)
+            if not message_id and message_client_id:
+                stored_message = connection.execute(
+                    "SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
+                ).fetchone()
+                message_id = int(stored_message["id"])
+                message_created = False
+        else:
             message_id = int(stored_message["id"])
-        if cursor.rowcount and respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
+        connection.execute(
+            "INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) VALUES (?, ?, ?)",
+            (message_id, attachment_id, attachment_position),
+        )
+        if message_created and respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
+        elif not message_created and attachment_cursor.rowcount:
+            emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True}, user_id)
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
-        return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(cursor.rowcount)}), 201 if cursor.rowcount else 200
+        return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(attachment_cursor.rowcount)}), 201 if attachment_cursor.rowcount else 200
 
     @app.get("/api/attachments/<int:attachment_id>")
     @login_required
@@ -2357,7 +2438,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         row = connection.execute(
             """
             SELECT DISTINCT a.* FROM attachments a
-            JOIN messages m ON m.attachment_id = a.id
+            JOIN message_attachments ma ON ma.attachment_id = a.id
+            JOIN messages m ON m.id = ma.message_id
             JOIN chat_members cm ON cm.chat_id = m.chat_id
             WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             """,
@@ -2369,7 +2451,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
         display_inline = row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
-        return send_file(path, mimetype=row["content_type"], as_attachment=not display_inline, download_name=row["original_name"], conditional=True)
+        response = make_response(send_file(
+            path,
+            mimetype=row["content_type"],
+            as_attachment=not display_inline,
+            download_name=row["original_name"],
+            conditional=True,
+        ))
+        response.headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=60"
+        response.headers["Vary"] = "Cookie"
+        return response
 
     @app.patch("/api/attachments/<int:attachment_id>/dimensions")
     @login_required
@@ -2386,7 +2477,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         visible = connection.execute(
             """
             SELECT 1 FROM attachments a
-            JOIN messages m ON m.attachment_id = a.id
+            JOIN message_attachments ma ON ma.attachment_id = a.id
+            JOIN messages m ON m.id = ma.message_id
             JOIN chat_members cm ON cm.chat_id = m.chat_id
             WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             """,

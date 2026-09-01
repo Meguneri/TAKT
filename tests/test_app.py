@@ -744,6 +744,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert uploaded.status_code == 201
     attachment = uploaded.get_json()["message"]["attachment"]
     assert attachment["name"] == "brief.txt"
+    assert uploaded.get_json()["message"]["attachments"] == [attachment]
     assert client.get(attachment["url"]).data == b"hello takt"
     assert app.test_client().get(attachment["url"]).status_code == 401
     duplicate = client.post(
@@ -756,6 +757,52 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert duplicate.get_json()["duplicate"] is True
     assert duplicate.get_json()["message"]["id"] == uploaded.get_json()["message"]["id"]
 
+    album_first = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file", "client_id": "album-file-1", "message_client_id": "album-message-1",
+            "position": "0", "total": "2", "width": "120", "height": "80",
+            "file": (io.BytesIO(b"first-image"), "first.png", "image/png"),
+        },
+        content_type="multipart/form-data",
+    )
+    album_second = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file", "client_id": "album-file-2", "message_client_id": "album-message-1",
+            "position": "1", "total": "2", "width": "640", "height": "360",
+            "file": (io.BytesIO(b"second-image"), "second.png", "image/png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert album_first.status_code == album_second.status_code == 201
+    assert album_first.get_json()["message"]["id"] == album_second.get_json()["message"]["id"]
+    album_message = album_second.get_json()["message"]
+    assert album_message["body"] == "Медиа · 2"
+    assert [item["name"] for item in album_message["attachments"]] == ["first.png", "second.png"]
+    assert album_message["attachment"] == album_message["attachments"][0]
+    assert client.get(album_message["attachments"][0]["url"]).data == b"first-image"
+    album_duplicate = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file", "client_id": "album-file-2", "message_client_id": "album-message-1",
+            "position": "1", "total": "2",
+            "file": (io.BytesIO(b"second-image"), "second.png", "image/png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert album_duplicate.status_code == 200
+    assert album_duplicate.get_json()["duplicate"] is True
+    assert len(album_duplicate.get_json()["message"]["attachments"]) == 2
+    stored_album = next(
+        message for message in client.get("/api/chats/1/messages").get_json()["messages"]
+        if message["id"] == album_message["id"]
+    )
+    assert [item["id"] for item in stored_album["attachments"]] == [item["id"] for item in album_message["attachments"]]
+
     image = client.post(
         "/api/chats/1/attachments",
         headers=auth_headers(token),
@@ -763,7 +810,10 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         content_type="multipart/form-data",
     ).get_json()["message"]["attachment"]
     assert (image["width"], image["height"]) == (320, 180)
-    assert client.get(image["url"]).headers["Content-Disposition"].startswith("inline")
+    cached_image = client.get(image["url"])
+    assert cached_image.headers["Content-Disposition"].startswith("inline")
+    assert cached_image.headers["Cache-Control"] == "private, max-age=3600, stale-while-revalidate=60"
+    assert cached_image.headers["Vary"] == "Cookie"
 
     video = client.post(
         "/api/chats/1/attachments",
@@ -1052,7 +1102,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "takt.emoji.recent" in script
     assert "type: 'media'" in script
     assert "preview_url: item.previewUrl" in script
-    assert "message.pending ? 'eager' : 'lazy'" in script
+    assert "image.loading = 'eager'" in script
     assert "optimisticMessagesByChat" in script
     assert "syncMessageRowState" in script
     assert "downloadViewerMedia" in script
@@ -1085,14 +1135,24 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "renderConversationPlaceholder" in script
     assert "discoverAdaptiveMedia" in script
     assert "conversationRenderChunkSize = 18" in script
+    assert "conversationViewCache" in script
+    assert "cacheConversationView(renderedChatId)" in script
+    assert "restoreConversationView(chatId)" in script
+    assert "image.loading = 'eager'" in script
     assert "row.classList.toggle('has-reactions'" in script
+    assert "bubbleStack?.append(nextReactions)" in script
+    assert "if (reactions) bubbleStack.append(reactions)" in script
     assert "conversationRenderStart" in script
     assert "has-message-content" in script
     assert "syncEarlierMessagesControl" in script
     assert "revealEarlierMessages" in script
     assert "combinedMessages.slice(windowStart)" in script
     assert "video.preload = 'auto'" in script
-    assert "Math.max(.45, Math.min(2.4, width / height))" in script
+    assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
+    assert "previewRatio = hasNaturalSize ? width / height : null" in script
+    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" in script
+    assert "if (figure.dataset.mediaSized === 'true') return" not in script
+    assert "object-fit: contain;" in css
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
     assert 'data-action="view-peer-avatar"' in page.get_data(as_text=True)
@@ -1111,6 +1171,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".giphy-grid" in css
     assert ".message-media" in css
     assert ".provider-media.is-loading" in css
+    assert ".message-row.has-reactions .message-bubble" in css
+    assert "border-radius: 0 0 14px 14px" in css
     assert ".earlier-messages" in css
     assert "inline-size: 100%" in css
     assert "object-fit: cover" in css
@@ -1241,8 +1303,22 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
+    assert "[[220, 0, .18, .018], [440, 0, .16, .022], [554.37, .018, .15, .016], [659.25, .036, .14, .013]]" in script
+    assert "kind === 'sent' ? 'sawtooth' : 'sine'" in script
+    assert "audioContext.createBiquadFilter()" in script
+    assert "uploadAttachmentAlbum" in script
+    assert "messageAttachmentAlbum" in script
+    assert "form.append('message_client_id', item.clientId)" in script
+    assert ".message-media-album" in css
+    assert "--scrollbar-thumb-hover" in css
+    assert "*::-webkit-scrollbar-thumb:hover" in css
     assert "focusComposer" in script
     assert "message-bubble-line" in script
+    assert "actions.append(menuButton); bubble.append(actions)" in script
+    assert ".message-row.outgoing .message-quick-actions" not in css
+    assert "dataset.action = 'quick-reply'" not in script
+    assert "dataset.action = 'quick-forward'" not in script
+    assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in script
     assert "content: attr(data-tooltip)" in css
     assert "flex-direction: column" in css
     assert "html[data-theme=\"dark\"] .message-quick-actions" in css
@@ -1323,6 +1399,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "ALTER TABLE attachments ADD COLUMN width INTEGER" in dimensions_migration
     assert "ALTER TABLE attachments ADD COLUMN height INTEGER" in dimensions_migration
     assert "0017_attachment_dimensions" in dimensions_migration
+    album_migration = (ROOT / "drizzle" / "0018_message_attachments.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS message_attachments" in album_migration
+    assert "SELECT id, attachment_id, 0 FROM messages" in album_migration
+    assert "idx_message_attachments_attachment" in album_migration
+    assert "0018_message_attachments" in album_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
