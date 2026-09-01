@@ -1,0 +1,162 @@
+import sqlite3
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import app as app_module
+from app import DATABASE_SCHEMA_VERSION, create_app
+from takt_maintenance import MaintenanceError, create_backup, restore_backup, verify_backup, verify_sqlite_file
+
+
+def make_app(tmp_path: Path, database_name: str = "takt.sqlite3"):
+    return create_app({
+        "TESTING": True,
+        "DEMO_MODE": False,
+        "DATABASE": str(tmp_path / database_name),
+        "UPLOAD_FOLDER": str(tmp_path / "uploads"),
+        "BACKUP_FOLDER": str(tmp_path / "backups"),
+        "SECRET_KEY": "maintenance-test-secret",
+    })
+
+
+def create_legacy_database(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """CREATE TABLE users (
+          id INTEGER PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE,
+          display_name TEXT NOT NULL,
+          avatar TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )"""
+    )
+    connection.execute(
+        "INSERT INTO users (id, username, display_name, avatar, created_at) VALUES (1, 'legacy', 'До миграции', 'ДМ', '2026-01-01T00:00:00+00:00')"
+    )
+    connection.commit()
+    connection.close()
+
+
+def seed_blob_references(database: Path, uploads: Path) -> None:
+    attachment = b"takt attachment\n"
+    avatar = b"avatar bytes\n"
+    uploads.mkdir(parents=True, exist_ok=True)
+    (uploads / "attachment.bin").write_bytes(attachment)
+    avatar_dir = uploads / "profile-avatars"
+    avatar_dir.mkdir()
+    (avatar_dir / "avatar.png").write_bytes(avatar)
+    connection = sqlite3.connect(database)
+    connection.execute(
+        "INSERT INTO users (id, username, display_name, avatar, created_at) VALUES (1, 'backup_user', 'До копии', 'ДК', '2026-01-01T00:00:00+00:00')"
+    )
+    connection.execute(
+        "INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Backup chat', 'direct', 'B', '2026-01-01T00:00:00+00:00')"
+    )
+    connection.execute(
+        "INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (1, 1, 'member', '2026-01-01T00:00:00+00:00')"
+    )
+    connection.execute(
+        """INSERT INTO attachments
+           (id, chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at)
+           VALUES (1, 1, 1, 'attachment.bin', 'attachment.bin', 'application/octet-stream', ?, 'file', '2026-01-01T00:00:00+00:00')""",
+        (len(attachment),),
+    )
+    connection.execute(
+        """INSERT INTO profile_avatars (user_id, storage_key, content_type, size, updated_at)
+           VALUES (1, 'avatar.png', 'image/png', ?, '2026-01-01T00:00:00+00:00')""",
+        (len(avatar),),
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_backup_is_verified_and_restore_is_recoverable(tmp_path):
+    make_app(tmp_path)
+    database, uploads = tmp_path / "takt.sqlite3", tmp_path / "uploads"
+    seed_blob_references(database, uploads)
+    archive = tmp_path / "backups" / "takt-backup.zip"
+
+    created = create_backup(database, uploads, archive)
+    verified = verify_backup(archive)
+    assert created["upload_count"] == verified["upload_count"] == 2
+    assert verified["database_user_version"] == DATABASE_SCHEMA_VERSION
+
+    connection = sqlite3.connect(database)
+    connection.execute("UPDATE users SET display_name = 'После копии' WHERE id = 1")
+    connection.commit()
+    connection.close()
+    (uploads / "attachment.bin").write_bytes(b"changed")
+
+    restored = restore_backup(archive, database, uploads, confirm_app_stopped=True)
+    assert Path(str(restored["pre_restore_backup"])).is_file()
+    verify_backup(Path(str(restored["pre_restore_backup"])))
+    connection = sqlite3.connect(database)
+    assert connection.execute("SELECT display_name FROM users WHERE id = 1").fetchone()[0] == "До копии"
+    connection.close()
+    assert (uploads / "attachment.bin").read_bytes() == b"takt attachment\n"
+    assert (uploads / "profile-avatars" / "avatar.png").read_bytes() == b"avatar bytes\n"
+
+
+def test_backup_rejects_tampering_and_missing_referenced_uploads(tmp_path):
+    make_app(tmp_path)
+    database, uploads = tmp_path / "takt.sqlite3", tmp_path / "uploads"
+    seed_blob_references(database, uploads)
+    archive = tmp_path / "backup.zip"
+    create_backup(database, uploads, archive)
+
+    corrupted = tmp_path / "corrupted.zip"
+    with zipfile.ZipFile(archive, "r") as source, zipfile.ZipFile(corrupted, "w") as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "uploads/attachment.bin":
+                data += b"tampered"
+            target.writestr(info, data)
+    with pytest.raises(MaintenanceError, match="checksum mismatch"):
+        verify_backup(corrupted)
+
+    (uploads / "attachment.bin").unlink()
+    with pytest.raises(MaintenanceError, match="referenced upload"):
+        create_backup(database, uploads, tmp_path / "incomplete.zip")
+
+    with pytest.raises(MaintenanceError, match="outside"):
+        create_backup(database, uploads, uploads / "unsafe-backup.zip")
+
+
+def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
+    database = tmp_path / "legacy.sqlite3"
+    create_legacy_database(database)
+    make_app(tmp_path, database.name)
+
+    assert verify_sqlite_file(database)["user_version"] == DATABASE_SCHEMA_VERSION
+    backups = list((tmp_path / "backups").glob("pre-migration-v0-to-v16-*.sqlite3"))
+    assert len(backups) == 1
+    assert verify_sqlite_file(backups[0])["user_version"] == 0
+    connection = sqlite3.connect(database)
+    assert connection.execute(
+        "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
+    ).fetchone()[0] == "0016_backup_baseline"
+    connection.close()
+
+
+def test_failed_sqlite_migration_rolls_back_without_touching_legacy_data(tmp_path, monkeypatch):
+    database = tmp_path / "legacy.sqlite3"
+    create_legacy_database(database)
+
+    def fail_migration(_connection):
+        raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(app_module, "migrate_database", fail_migration)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        make_app(tmp_path, database.name)
+
+    connection = sqlite3.connect(database)
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert connection.execute("SELECT display_name FROM users WHERE id = 1").fetchone()[0] == "До миграции"
+    assert connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chats'"
+    ).fetchone() is None
+    connection.close()
+    backups = list((tmp_path / "backups").glob("pre-migration-v0-to-v16-*.sqlite3"))
+    assert len(backups) == 1
+    assert verify_sqlite_file(backups[0])["integrity"] == "ok"

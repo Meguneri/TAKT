@@ -9,5 +9,7 @@ venv/
 dist/
 .site-artifacts/
 instance/*.sqlite3
+instance/backups/
+*.takt-backup.zip
 crypto/**/target/
 crypto/**/pkg/

@@ -83,6 +83,25 @@ docker compose -f docker-compose.vps.yml up -d --build
 
 Контейнер не публикует отдельный порт наружу: предполагается, что внешний Caddy или другой reverse proxy находится в Docker-сети `edge` и направляет трафик на `takt:8000`.
 
+## Резервные копии и восстановление
+
+SQLite-версия создаёт единый архив базы, вложений и аватаров. Архив проверяется до завершения команды: сверяются SHA-256, целостность SQLite, внешние ключи и наличие каждого файла, на который ссылается база.
+
+```bash
+python scripts/takt-data.py backup --database instance/takt.sqlite3 --uploads instance/uploads --output instance/backups/takt-backup.zip
+python scripts/takt-data.py verify --archive instance/backups/takt-backup.zip
+```
+
+На VPS те же команды выполняются внутри контейнера с путями `/data/takt.sqlite3`, `/data/uploads` и `/data/backups/...`. Восстановление разрешено только после остановки приложения и требует двух явных подтверждений; перед заменой данных инструмент автоматически создаёт ещё одну полную копию текущего состояния.
+
+```bash
+docker compose -f docker-compose.vps.yml stop takt
+docker compose -f docker-compose.vps.yml run --rm --no-deps takt python scripts/takt-data.py restore --archive /data/backups/takt-backup.zip --database /data/takt.sqlite3 --uploads /data/uploads --confirm-app-stopped --yes
+docker compose -f docker-compose.vps.yml up -d
+```
+
+При изменении локальной схемы «Такт» сначала сохраняет проверенный снимок SQLite в `TAKT_BACKUP_FOLDER`, затем применяет DDL одной транзакцией. Правила эксплуатации, ограничения и отдельный план для D1/R2 описаны в [`docs/BACKUPS.md`](docs/BACKUPS.md).
+
 ## Проверка
 
 ```powershell

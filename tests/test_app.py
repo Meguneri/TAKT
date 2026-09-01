@@ -1268,6 +1268,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "idx_mls_key_packages_available" in e2ee_migration
     assert "idx_mls_key_package_claim" in e2ee_migration
     assert "PRAGMA optimize" in e2ee_migration
+    backup_migration = (ROOT / "drizzle" / "0016_backup_baseline.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS schema_migrations" in backup_migration
+    assert "0016_backup_baseline" in backup_migration
+    assert "PRAGMA optimize" in backup_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

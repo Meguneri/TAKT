@@ -32,9 +32,12 @@ from flask import (
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
+from takt_maintenance import create_sqlite_snapshot
+
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
+DATABASE_SCHEMA_VERSION = 16
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -266,6 +269,11 @@ CREATE TABLE IF NOT EXISTS api_rate_limits (
     bucket_start INTEGER NOT NULL,
     count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (scope, subject_hash, bucket_start)
+);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id);
@@ -536,6 +544,21 @@ def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
+def sql_statements(script: str) -> list[str]:
+    statements: list[str] = []
+    pending = ""
+    for line in script.splitlines(keepends=True):
+        pending += line
+        if sqlite3.complete_statement(pending):
+            statement = pending.strip()
+            if statement:
+                statements.append(statement)
+            pending = ""
+    if pending.strip():
+        raise RuntimeError("Incomplete SQLite schema statement")
+    return statements
+
+
 def migrate_database(connection: sqlite3.Connection) -> None:
     for name, definition in (
         ("password_hash", "TEXT"), ("platform_user_id", "TEXT"),
@@ -595,30 +618,62 @@ def init_database(app: Flask) -> None:
     database = Path(str(app.config["DATABASE"]))
     database.parent.mkdir(parents=True, exist_ok=True)
     Path(str(app.config["UPLOAD_FOLDER"])).mkdir(parents=True, exist_ok=True)
+    database_existed = database.is_file() and database.stat().st_size > 0
     connection = sqlite3.connect(database)
-    connection.execute("PRAGMA foreign_keys = ON")
-    had_chat_read_state = connection.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
-    ).fetchone() is not None
-    connection.executescript(SCHEMA)
-    migrate_database(connection)
-    if app.config["DEMO_MODE"]:
-        seed_database(connection)
-    else:
-        remove_test_companion_from_production(connection)
-    if not had_chat_read_state:
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 30000")
+        current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        if current_version > DATABASE_SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema v{current_version} is newer than this Takt release (v{DATABASE_SCHEMA_VERSION})"
+            )
+        if database_existed and current_version < DATABASE_SCHEMA_VERSION:
+            backup_folder = Path(str(app.config["BACKUP_FOLDER"]))
+            backup_folder.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(backup_folder, 0o700)
+            except OSError:
+                pass
+            backup_name = (
+                f"pre-migration-v{current_version}-to-v{DATABASE_SCHEMA_VERSION}-"
+                f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}.sqlite3"
+            )
+            create_sqlite_snapshot(connection, backup_folder / backup_name)
+
+        had_chat_read_state = connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
+        ).fetchone() is not None
+        connection.execute("BEGIN IMMEDIATE")
+        for statement in sql_statements(SCHEMA):
+            connection.execute(statement)
+        migrate_database(connection)
+        if app.config["DEMO_MODE"]:
+            seed_database(connection)
+        else:
+            remove_test_companion_from_production(connection)
+        if not had_chat_read_state:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
+                SELECT cm.user_id, cm.chat_id, COALESCE(MAX(m.id), 0), ?
+                FROM chat_members cm LEFT JOIN messages m ON m.chat_id = cm.chat_id
+                GROUP BY cm.user_id, cm.chat_id
+                """,
+                (utc_now(),),
+            )
         connection.execute(
-            """
-            INSERT OR IGNORE INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
-            SELECT cm.user_id, cm.chat_id, COALESCE(MAX(m.id), 0), ?
-            FROM chat_members cm LEFT JOIN messages m ON m.chat_id = cm.chat_id
-            GROUP BY cm.user_id, cm.chat_id
-            """,
-            (utc_now(),),
+            "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            (DATABASE_SCHEMA_VERSION, "0016_backup_baseline", utc_now()),
         )
-    connection.execute("PRAGMA optimize")
-    connection.commit()
-    connection.close()
+        connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
+        connection.execute("PRAGMA optimize")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def remove_test_companion_from_production(connection: sqlite3.Connection) -> None:
@@ -1180,6 +1235,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         TESTING=False,
         DATABASE=os.getenv("TAKT_DATABASE", str(Path(app.instance_path) / "takt.sqlite3")),
         UPLOAD_FOLDER=os.getenv("TAKT_UPLOAD_FOLDER", str(Path(app.instance_path) / "uploads")),
+        BACKUP_FOLDER=os.getenv("TAKT_BACKUP_FOLDER", str(Path(app.instance_path) / "backups")),
         GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),

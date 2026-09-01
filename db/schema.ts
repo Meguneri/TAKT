@@ -214,6 +214,18 @@ export const schemaStatements = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS api_rate_limits (
+    scope TEXT NOT NULL,
+    subject_hash TEXT NOT NULL,
+    bucket_start INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (scope, subject_hash, bucket_start)
+  )`,
+  `CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id) WHERE client_id IS NOT NULL`,
@@ -241,4 +253,5 @@ export const schemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_start)`,
 ] as const;
