@@ -207,6 +207,7 @@ def test_profile_settings_and_avatar_are_persistent(tmp_path):
     avatar = client.get(avatar_url)
     assert avatar.status_code == 200
     assert avatar.mimetype == "image/png"
+    assert avatar.headers["Cache-Control"] == "private, no-cache, max-age=0, must-revalidate"
     assert avatar.data == png
     avatar.close()
 
@@ -752,9 +753,10 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     image = client.post(
         "/api/chats/1/attachments",
         headers=auth_headers(token),
-        data={"kind": "file", "file": (io.BytesIO(b"gif89a"), "preview.gif")},
+        data={"kind": "file", "width": "320", "height": "180", "file": (io.BytesIO(b"gif89a"), "preview.gif")},
         content_type="multipart/form-data",
     ).get_json()["message"]["attachment"]
+    assert (image["width"], image["height"]) == (320, 180)
     assert client.get(image["url"]).headers["Content-Disposition"].startswith("inline")
 
     video = client.post(
@@ -1149,7 +1151,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".view-card .avatar.is-group { border-radius: 11px; }" in css
     assert ".chat-header .avatar.is-group { border-radius: 11px; }" in css
     assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
-    assert "payload.chat.kind === 'group' ? 'is-group' : 'is-person'" in script
+    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
     assert "grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr)" in css
     assert "width: min(2360px, 100%)" in css
     assert "grid-template-columns: clamp(84px, 3.8vw, 96px) clamp(340px, 16.5vw, 420px)" in css
@@ -1190,7 +1192,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'data-view="inbox" aria-label="Входящие"' in page.get_data(as_text=True)
-    assert "closeReadInboxItems(chatId)" in script
+    assert "closeReadInboxItems(Number(chat.id))" in script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
@@ -1272,6 +1274,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS schema_migrations" in backup_migration
     assert "0016_backup_baseline" in backup_migration
     assert "PRAGMA optimize" in backup_migration
+    dimensions_migration = (ROOT / "drizzle" / "0017_attachment_dimensions.sql").read_text(encoding="utf-8")
+    assert "ALTER TABLE attachments ADD COLUMN width INTEGER" in dimensions_migration
+    assert "ALTER TABLE attachments ADD COLUMN height INTEGER" in dimensions_migration
+    assert "0017_attachment_dimensions" in dimensions_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

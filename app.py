@@ -37,7 +37,7 @@ from takt_maintenance import create_sqlite_snapshot
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
-DATABASE_SCHEMA_VERSION = 16
+DATABASE_SCHEMA_VERSION = 17
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -109,6 +109,8 @@ CREATE TABLE IF NOT EXISTS attachments (
     original_name TEXT NOT NULL,
     content_type TEXT NOT NULL,
     size INTEGER NOT NULL,
+    width INTEGER,
+    height INTEGER,
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
     client_id TEXT,
     created_at TEXT NOT NULL
@@ -584,6 +586,10 @@ def migrate_database(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
     if "client_id" not in table_columns(connection, "attachments"):
         connection.execute("ALTER TABLE attachments ADD COLUMN client_id TEXT")
+    if "width" not in table_columns(connection, "attachments"):
+        connection.execute("ALTER TABLE attachments ADD COLUMN width INTEGER")
+    if "height" not in table_columns(connection, "attachments"):
+        connection.execute("ALTER TABLE attachments ADD COLUMN height INTEGER")
     if "claim_id" not in table_columns(connection, "mls_key_packages"):
         connection.execute("ALTER TABLE mls_key_packages ADD COLUMN claim_id TEXT")
     connection.execute(
@@ -664,7 +670,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0016_backup_baseline", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0017_attachment_dimensions", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -995,7 +1001,8 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         attachment = {
             "id": row["attachment_id"], "name": row["original_name"],
             "content_type": row["content_type"], "size": row["attachment_size"],
-            "kind": row["attachment_kind"], "url": f"/api/attachments/{row['attachment_id']}",
+            "kind": row["attachment_kind"], "width": row["attachment_width"],
+            "height": row["attachment_height"], "url": f"/api/attachments/{row['attachment_id']}",
         }
     media = None if row["deleted_at"] else provider_media_from_body(str(row["body"] or ""))
     reply_media = provider_media_from_body(str(row["reply_body"] or "")) if row["reply_to_id"] and not row["reply_deleted_at"] else None
@@ -1054,6 +1061,7 @@ def message_select(where: str) -> str:
     return f"""
         SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, a.original_name, a.content_type,
                a.size AS attachment_size, a.kind AS attachment_kind,
+               a.width AS attachment_width, a.height AS attachment_height,
                quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                quoted_sender.display_name AS reply_sender,
                forwarded_sender.display_name AS forwarded_sender,
@@ -1399,7 +1407,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, storage_key, content_type, len(data), now),
         )
-        connection.execute("UPDATE users SET avatar = ? WHERE id = ?", (f"/api/users/{user_id}/avatar?v={int(time.time())}", user_id))
+        connection.execute("UPDATE users SET avatar = ? WHERE id = ?", (f"/api/users/{user_id}/avatar?v={uuid.uuid4().hex}", user_id))
         connection.commit()
         if previous and previous["storage_key"] != storage_key:
             unlink_if_available(avatar_dir / str(previous["storage_key"]))
@@ -1433,7 +1441,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not path.is_file():
             return jsonify({"error": "Аватар недоступен"}), 404
         response = make_response(send_file(path, mimetype=str(row["content_type"]), conditional=True))
-        response.headers["Cache-Control"] = "private, max-age=86400"
+        response.headers["Cache-Control"] = "private, no-cache, max-age=0, must-revalidate"
         return response
 
     @app.get("/api/media/config")
@@ -2307,11 +2315,19 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
         upload.save(target)
         attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
+        def media_dimension(name: str) -> int | None:
+            try:
+                value = int(str(request.form.get(name, "")).strip())
+            except (TypeError, ValueError):
+                return None
+            return value if 1 <= value <= 8192 else None
+        media_width = media_dimension("width")
+        media_height = media_dimension("height")
         transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
         created_at = utc_now()
         attachment_cursor = connection.execute(
-            "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, attachment_kind, client_id, created_at),
+            "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, media_width, media_height, attachment_kind, client_id, created_at),
         )
         attachment_id = int(attachment_cursor.lastrowid)
         if not attachment_id and client_id:

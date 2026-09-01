@@ -398,7 +398,8 @@ async function getProfileAvatar(env, userId) {
   return new Response(object.body, { headers: {
     'content-type': row.content_type,
     'content-length': String(row.size),
-    'cache-control': 'private, max-age=86400',
+    'cache-control': 'private, no-cache, max-age=0, must-revalidate',
+    ...(object.httpEtag ? { etag: object.httpEtag } : {}),
     'x-content-type-options': 'nosniff',
   } });
 }
@@ -464,6 +465,7 @@ async function chatForUser(db, row, userId) {
 const messageSql = (where) => `
   SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, a.original_name, a.content_type,
          a.size AS attachment_size, a.kind AS attachment_kind,
+         a.width AS attachment_width, a.height AS attachment_height,
          quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
          quoted_sender.display_name AS reply_sender,
          forwarded_sender.display_name AS forwarded_sender,
@@ -520,6 +522,8 @@ const messageJson = (row, userId) => {
     content_type: row.content_type,
     size: row.attachment_size,
     kind: row.attachment_kind,
+    width: row.attachment_width || null,
+    height: row.attachment_height || null,
     url: `/api/attachments/${row.attachment_id}`,
   } : null,
   reactions: [...reactionMap.values()],
@@ -1431,10 +1435,16 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const key = `${keySeed}${extension}`;
   await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
   const kind = form.get('kind') === 'voice' || contentType.startsWith('audio/') ? 'voice' : 'file';
+  const mediaDimension = (name) => {
+    const value = Number(form.get(name));
+    return Number.isInteger(value) && value >= 1 && value <= 8192 ? value : null;
+  };
+  const mediaWidth = mediaDimension('width');
+  const mediaHeight = mediaDimension('height');
   const transcript = kind === 'voice' ? String(form.get('transcript') || '').trim().slice(0, 8000) : '';
   const now = new Date().toISOString();
-  const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, kind, clientId, now).run();
+  const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, mediaWidth, mediaHeight, kind, clientId, now).run();
   const storedAttachment = attachment.meta.changes
     ? { id: attachment.meta.last_row_id }
     : await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();

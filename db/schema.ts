@@ -43,6 +43,8 @@ export const schemaStatements = [
     original_name TEXT NOT NULL,
     content_type TEXT NOT NULL,
     size INTEGER NOT NULL,
+    width INTEGER,
+    height INTEGER,
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
     client_id TEXT,
     created_at TEXT NOT NULL

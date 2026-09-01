@@ -1520,3 +1520,63 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
   from { opacity: 0; transform: scale(.994); }
   to { opacity: 1; transform: scale(1); }
 }
+
+/* Stable conversation geometry: keep the newest messages near the composer,
+   reserve media dimensions before decoding and avoid hidden controls taking
+   permanent space in the chat list. */
+.message-area { display: flex; flex-direction: column; }
+.message-area > :first-child,
+.message-area > .message-row.has-identity:first-child { margin-top: auto; }
+.message-area > :where(.message-row, .context-card, .date-divider, .empty-conversation) { flex: 0 0 auto; }
+
+.message-row.has-media .message-bubble-line { width: fit-content; max-width: 100%; }
+.message-row.has-media .message-bubble {
+  width: min(calc(var(--media-preview-width, 560px) + 14px), calc(72vw + 14px), 100%);
+  max-width: min(620px, 100%);
+}
+.message-row.has-media .message-media {
+  --media-preview-width: 560px;
+  width: min(var(--media-preview-width), 72vw, 100%);
+  contain: layout paint;
+}
+.message-row.has-media .message-media-open {
+  width: 100%;
+  height: auto;
+  display: grid;
+  place-items: center;
+  aspect-ratio: var(--media-aspect-ratio, 16 / 10);
+  background: color-mix(in srgb, #050912 88%, var(--surface-solid));
+}
+.message-row.has-media .message-media-open > :where(img, video) {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+.message-row.has-media .provider-media.is-sticker {
+  --media-preview-width: 260px;
+  contain: layout paint;
+}
+.message-row.has-media .provider-media.is-sticker .message-media-open { background: transparent; }
+
+.view-card { position: relative; }
+.view-card-menu-button {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  margin: 0;
+  transform: translateY(-50%);
+}
+.view-card-count { position: absolute; right: 9px; bottom: 9px; }
+.view-card-copy > :where(.chat-card-preview, .chat-card-status) { padding-right: 30px; }
+.view-card-heading time { margin-left: auto; transition: opacity var(--motion-fast) ease; }
+.view-card:where(:hover, :focus-within) .view-card-heading time { opacity: 0; }
+
+.chat-panel::after { content: none; }
+.chat-panel.is-loading .message-area { opacity: 1; }
+
+@media (min-width: 1800px) and (min-height: 900px) {
+  .view-card-menu-button { right: 12px; }
+  .view-card-count { right: 12px; bottom: 12px; }
+  .view-card-copy > :where(.chat-card-preview, .chat-card-status) { padding-right: 34px; }
+}

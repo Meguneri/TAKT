@@ -129,13 +129,13 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     make_app(tmp_path, database.name)
 
     assert verify_sqlite_file(database)["user_version"] == DATABASE_SCHEMA_VERSION
-    backups = list((tmp_path / "backups").glob("pre-migration-v0-to-v16-*.sqlite3"))
+    backups = list((tmp_path / "backups").glob(f"pre-migration-v0-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3"))
     assert len(backups) == 1
     assert verify_sqlite_file(backups[0])["user_version"] == 0
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-    ).fetchone()[0] == "0016_backup_baseline"
+    ).fetchone()[0] == "0017_attachment_dimensions"
     connection.close()
 
 
@@ -157,6 +157,6 @@ def test_failed_sqlite_migration_rolls_back_without_touching_legacy_data(tmp_pat
         "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chats'"
     ).fetchone() is None
     connection.close()
-    backups = list((tmp_path / "backups").glob("pre-migration-v0-to-v16-*.sqlite3"))
+    backups = list((tmp_path / "backups").glob(f"pre-migration-v0-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3"))
     assert len(backups) == 1
     assert verify_sqlite_file(backups[0])["integrity"] == "ok"

@@ -346,7 +346,6 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /const themeSequence = \['dark', 'cosmos', 'light'\]/);
   assert.match(script, /setThemePickerOpen/);
   assert.match(script, /chat\.kind === 'group' \? 'is-group' : 'is-person'/);
-  assert.match(script, /payload\.chat\.kind === 'group' \? 'is-group' : 'is-person'/);
   assert.match(script, /action === 'set-theme'/);
   assert.match(script, /scheduleCosmosParallax/);
   assert.match(script, /buildCosmosStars/);
@@ -410,7 +409,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /\/api\/notifications\/settings/);
   assert.match(script, /activeChatIsVisible/);
   assert.match(script, /visibleChat\.unread_count = 0/);
-  assert.match(script, /closeReadInboxItems\(chatId\)/);
+  assert.match(script, /closeReadInboxItems\(Number\(chat\.id\)\)/);
   assert.match(workerSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
   assert.match(script, /document\.startViewTransition/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
@@ -470,6 +469,17 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /compareMessagesChronologically/);
   assert.match(script, /previewableAttachmentKind/);
   assert.match(script, /applyAdaptiveMediaSize/);
+  assert.match(script, /conversationCache/);
+  assert.match(script, /rememberConversation/);
+  assert.match(script, /readUploadMediaDimensions/);
+  assert.match(script, /form\.append\('width'/);
+  assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
+  assert.match(css, /\.message-area > \.message-row\.has-identity:first-child \{ margin-top: auto; \}/);
+  assert.match(css, /--media-preview-width: 560px/);
+  assert.match(css, /\.chat-panel::after \{ content: none; \}/);
+  assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
+  assert.match(workerSource, /attachment_width/);
+  assert.match(workerSource, /private, no-cache, max-age=0, must-revalidate/);
   assert.match(script, /openStandaloneMedia/);
   assert.match(page, /data-action="open-card-profile"/);
   assert.match(page, /data-action="view-peer-avatar"/);

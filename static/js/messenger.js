@@ -312,6 +312,8 @@
   let avatarCropDrag = null;
   let pendingProfileAvatarFile = null;
   let chatRequestToken = 0;
+  const conversationCache = new Map();
+  const conversationCacheLimit = 12;
   let pollBusy = false;
   let pollTimer = 0;
   let realtimeCursor = 0;
@@ -1268,6 +1270,8 @@
         name: item.fileName,
         content_type: item.fileType,
         size: item.fileSize,
+        width: item.width || null,
+        height: item.height || null,
       };
     }
     return message;
@@ -1282,6 +1286,7 @@
   };
 
   const renderOutboxItem = (item, animate = false) => {
+    conversationCache.delete(Number(item.chatId));
     removeOutboxVisual(item);
     const message = outboxMessage(item);
     if (message.failed) failedSendsByChat.set(item.chatId, [...(failedSendsByChat.get(item.chatId) || []), message]);
@@ -1332,6 +1337,8 @@
     form.append('file', item.file, item.fileName);
     form.append('kind', item.kind);
     form.append('client_id', item.clientId);
+    if (item.width) form.append('width', String(item.width));
+    if (item.height) form.append('height', String(item.height));
     if (item.transcript) form.append('transcript', item.transcript);
     request.send(form);
   });
@@ -2347,11 +2354,12 @@
     const width = Number(rawWidth);
     const height = Number(rawHeight);
     if (!(width > 0) || !(height > 0)) return;
-    const ratio = width / height;
-    const preferred = sticker ? 260 : ratio >= 1.55 ? 560 : ratio <= .72 ? 340 : 460;
-    const naturalLimit = Math.max(sticker ? 220 : 300, Math.min(620, width));
-    figure.style.setProperty('--media-preview-width', `${Math.min(preferred, naturalLimit)}px`);
-    figure.style.aspectRatio = `${width} / ${height}`;
+    const previewWidth = sticker ? 260 : 560;
+    figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
+    figure.style.setProperty('--media-aspect-ratio', `${width} / ${height}`);
+    const bubble = figure.closest('.message-bubble');
+    bubble?.style.setProperty('--media-preview-width', `${previewWidth}px`);
+    figure.dataset.mediaSized = 'true';
   };
 
   const messageAttachment = (message) => {
@@ -2378,6 +2386,7 @@
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
       image.loading = 'lazy'; image.decoding = 'async';
       image.addEventListener('load', () => applyAdaptiveMediaSize(figure, image.naturalWidth, image.naturalHeight), { once: true });
+      applyAdaptiveMediaSize(figure, message.attachment.width, message.attachment.height);
       open.append(image); figure.append(open);
       return figure;
     }
@@ -2392,6 +2401,7 @@
       const video = document.createElement('video');
       video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
       video.addEventListener('loadedmetadata', () => applyAdaptiveMediaSize(figure, video.videoWidth, video.videoHeight), { once: true });
+      applyAdaptiveMediaSize(figure, message.attachment.width, message.attachment.height);
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
@@ -3099,6 +3109,9 @@
         latestTabSender = String(event.payload?.sender || '');
         playSound('incoming');
       }
+      if (event.chat_id && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
+        conversationCache.delete(Number(event.chat_id));
+      }
       if (event.kind === 'call') {
         callSignal = true;
         if (event.payload?.status === 'ringing') playSound('call');
@@ -3172,6 +3185,35 @@
     if (draft?.reply) showReplyTarget(draft.reply); else clearReply();
   };
 
+  const rememberConversation = (payload) => {
+    const chatId = Number(payload?.chat?.id);
+    if (!chatId) return;
+    conversationCache.delete(chatId);
+    conversationCache.set(chatId, payload);
+    while (conversationCache.size > conversationCacheLimit) {
+      conversationCache.delete(conversationCache.keys().next().value);
+    }
+  };
+
+  const syncOpenChatChrome = (chat) => {
+    if (!chat) return;
+    const stateChat = serverState?.chats.find((item) => Number(item.id) === Number(chat.id));
+    if (stateChat) {
+      stateChat.unread_count = 0;
+      Object.assign(stateChat, { ...stateChat, ...chat });
+    }
+    closeReadInboxItems(Number(chat.id));
+    headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`;
+    setAvatar(headerAvatar, chat.avatar, chat.title);
+    headerName.textContent = chat.title;
+    const presenceChat = { ...stateChat, ...chat };
+    syncHeaderPresence(presenceChat);
+    headerStatus.textContent = formatPresence(presenceChat);
+    refreshHeaderStatus();
+    app.querySelector('[data-group-action]').hidden = chat.kind !== 'group';
+    chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
+  };
+
   const renderNoActiveChat = () => {
     messageArea.removeAttribute('aria-busy');
     activeChatId = null;
@@ -3196,49 +3238,42 @@
     const previousChatId = activeChatId;
     const chatChanged = Number(previousChatId) !== Number(chatId);
     const requestToken = ++chatRequestToken;
+    let displayedCachedConversation = false;
     if (chatChanged) {
       if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
       chatPanel.classList.add('is-loading');
+      messageArea.setAttribute('aria-busy', 'true');
       if (reveal) app.classList.add('chat-open');
       if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
       if (currentView === 'spaces') renderSpaces();
+      const cached = conversationCache.get(Number(chatId));
+      if (cached) {
+        syncOpenChatChrome(cached.chat);
+        renderMessages(cached, false, true);
+        applyDraft(chatId);
+        displayedCachedConversation = true;
+        if (reveal) focusComposer({ force: true });
+      }
     } else if (reveal) app.classList.add('chat-open');
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
-      const stateChat = serverState?.chats.find((chat) => chat.id === chatId);
-      if (stateChat) stateChat.unread_count = 0;
-      closeReadInboxItems(chatId);
-      headerAvatar.className = `avatar avatar-${payload.chat.accent || 'blue'} ${payload.chat.kind === 'group' ? 'is-group' : 'is-person'}`;
-      setAvatar(headerAvatar, payload.chat.avatar, payload.chat.title);
-      headerName.textContent = payload.chat.title;
-      const presenceChat = { ...stateChat, ...payload.chat };
-      if (stateChat) Object.assign(stateChat, presenceChat);
-      syncHeaderPresence(presenceChat);
-      headerStatus.textContent = formatPresence(presenceChat);
-      refreshHeaderStatus();
-      app.querySelector('[data-group-action]').hidden = payload.chat.kind !== 'group';
-      app.querySelector('.chat-panel').setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${payload.chat.title}`);
-      renderMessages(payload, preserveScroll, chatChanged);
-      if (!preserveScroll) applyDraft(chatId);
-      if (chatChanged && !preserveScroll) {
-        playMotion(app.querySelector('.chat-person'), [
-          { opacity: .55, transform: 'translateX(4px)' },
-          { opacity: 1, transform: 'translateX(0)' },
-        ], { duration: 170 });
-      }
+      rememberConversation(payload);
+      syncOpenChatChrome(payload.chat);
+      renderMessages(payload, displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      if (!preserveScroll && !displayedCachedConversation) applyDraft(chatId);
       if (currentView === 'inbox') renderInbox();
       if (currentView === 'chats') renderChats();
       if (currentView === 'spaces') renderSpaces();
       if (reveal) focusComposer({ force: chatChanged });
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
-      if (chatChanged) {
+      if (chatChanged && !displayedCachedConversation) {
         activeChatId = previousChatId;
         if (!previousChatId) renderNoActiveChat();
         if (currentView === 'inbox') renderInbox();
@@ -3247,7 +3282,10 @@
       }
       showToast(error.message);
     } finally {
-      if (requestToken === chatRequestToken) chatPanel.classList.remove('is-loading');
+      if (requestToken === chatRequestToken) {
+        chatPanel.classList.remove('is-loading');
+        messageArea.removeAttribute('aria-busy');
+      }
     }
   };
 
@@ -3263,7 +3301,8 @@
     const profile = message && !message.mine
       ? {
           id: message.sender_id, display_name: message.sender, username: message.username,
-          avatar: message.avatar, bio: message.bio, online: message.online, last_seen: message.last_seen,
+          avatar: chat?.kind === 'direct' && Number(chat.peer_user_id) === Number(message.sender_id) ? chat.avatar : message.avatar,
+          bio: message.bio, online: message.online, last_seen: message.last_seen,
           blocked_by_me: chat?.kind === 'direct' ? chat.blocked_by_me : false,
           blocked_me: chat?.kind === 'direct' ? chat.blocked_me : false,
         }
@@ -3701,6 +3740,41 @@
     } finally { bitmap.close?.(); }
   };
 
+  const readUploadMediaDimensions = async (file) => {
+    const type = String(file?.type || '').toLowerCase();
+    if (type.startsWith('image/') && type !== 'image/svg+xml') {
+      let bitmap;
+      try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+      catch {
+        try { bitmap = await createImageBitmap(file); }
+        catch { return null; }
+      }
+      const dimensions = { width: bitmap.width, height: bitmap.height };
+      bitmap.close?.();
+      return dimensions;
+    }
+    if (!type.startsWith('video/')) return null;
+    const url = URL.createObjectURL(file);
+    try {
+      return await new Promise((resolve) => {
+        const video = document.createElement('video');
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          video.removeAttribute('src');
+          resolve(value);
+        };
+        const timer = window.setTimeout(() => finish(null), 4000);
+        video.preload = 'metadata'; video.muted = true; video.playsInline = true;
+        video.addEventListener('loadedmetadata', () => finish({ width: video.videoWidth, height: video.videoHeight }), { once: true });
+        video.addEventListener('error', () => finish(null), { once: true });
+        video.src = url;
+      });
+    } finally { URL.revokeObjectURL(url); }
+  };
+
   const uploadAttachment = async (file, kind = 'file', transcript = '') => {
     if (!file || !activeChatId) return;
     let uploadFile = file;
@@ -3712,12 +3786,14 @@
     if (uploadFile !== file) {
       showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`);
     }
+    const dimensions = kind === 'voice' ? null : await readUploadMediaDimensions(uploadFile);
     const chatId = Number(activeChatId);
     const fileName = uploadFile.name || `voice-${Date.now()}.webm`;
     await enqueueOutboxItem({
       clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'attachment',
       body: kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : fileName,
       file: uploadFile, fileName, fileType: uploadFile.type || 'application/octet-stream', fileSize: uploadFile.size,
+      width: dimensions?.width || null, height: dimensions?.height || null,
       kind, transcript, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     });
   };
