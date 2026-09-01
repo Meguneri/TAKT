@@ -7,6 +7,7 @@ import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentions
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 
 
 class MemoryD1 {
@@ -212,6 +213,12 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(workerSource, /blockedResponse/);
   assert.match(workerSource, /\/api\/version/);
   assert.match(messengerSource, /pasteClipboardFiles/);
+  assert.match(messengerSource, /stageComposerFiles/);
+  assert.match(messengerSource, /composerAttachmentDrafts/);
+  assert.match(messengerPage, /data-composer-attachments/);
+  assert.match(messengerPage, /data-media-viewer-video-controls/);
+  assert.match(messengerSource, /syncViewerVideoControls/);
+  assert.match(messengerSource, /has-message-content/);
   assert.match(messengerSource, /message-quick-actions/);
   assert.match(messengerSource, /message-bubble-line/);
   assert.match(messengerSource, /dataset\.tooltip = replyLabel/);
@@ -482,16 +489,19 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /revealEarlierMessages/);
   assert.match(script, /combinedMessages\.slice\(windowStart\)/);
   assert.match(script, /video\.preload = 'auto'/);
-  assert.match(script, /Math\.max\(\.72, Math\.min\(2, width \/ height\)\)/);
+  assert.match(script, /Math\.max\(\.45, Math\.min\(2\.4, width \/ height\)\)/);
   assert.match(script, /readUploadMediaDimensions/);
   assert.match(script, /form\.append\('width'/);
   assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
-  assert.match(css, /\.message-area > \.message-row\.has-identity:first-child \{ margin-top: auto; \}/);
+  assert.match(css, /\.message-area\.has-message-content::before/);
   assert.match(css, /--media-preview-width: 560px/);
   assert.match(css, /\.message-row\.has-media \.message-bubble-line \{ width: 100%/);
   assert.match(css, /\.earlier-messages/);
   assert.match(css, /inline-size: 100%/);
-  assert.match(css, /object-fit: cover/);
+  assert.match(css, /\.attachment-video \.message-media-open > video \{ object-fit: contain; \}/);
+  assert.match(css, /\.message-reactions \{[^}]+width: max-content/);
+  assert.match(css, /@media \(hover: none\) \{[\s\S]+\.message-quick-actions \{ display: none; \}/);
+  assert.match(script, /event\.target\.closest\('\.message-row\[data-message-id\]'/);
   assert.match(css, /\.chat-panel::after \{ content: none; \}/);
   assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
   assert.match(workerSource, /attachment_width/);

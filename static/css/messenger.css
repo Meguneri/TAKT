@@ -266,8 +266,9 @@ h1, h2, h3, p { margin-top: 0; }
 .message-row.is-failed .message-receipt { color: #b83a4d; }
 .message-row.is-deleted .message-bubble > p { color: var(--faint); font-style: italic; }
 .message-edited { font-size: 10px; }
-.message-reactions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-.message-reaction { min-height: 28px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 14px; color: var(--muted); background: var(--surface-solid); cursor: pointer; font-size: 12px; }
+.message-row.has-reactions .message-bubble { margin-bottom: 14px; }
+.message-reactions { position: absolute; z-index: 2; left: 8px; bottom: -16px; display: inline-flex; flex-wrap: wrap; gap: 4px; width: max-content; max-width: calc(100% - 16px); margin: 0; }
+.message-reaction { min-width: 0; min-height: 24px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: var(--surface-solid); box-shadow: 0 3px 9px rgba(20,31,55,.09); cursor: pointer; font-size: 11px; line-height: 1; white-space: nowrap; }
 .message-reaction.is-mine { color: var(--blue-dark); border-color: #b9caf5; background: var(--soft-blue); }
 .message-retry { padding: 2px 5px; border: 0; border-radius: 6px; color: #a72c3e; background: #ffe0e5; cursor: pointer; font-size: inherit; font-weight: 750; }
 .message-discard { padding: 2px 5px; border: 0; border-radius: 6px; color: var(--muted); background: color-mix(in srgb, var(--muted) 11%, transparent); cursor: pointer; font-size: inherit; font-weight: 750; }
@@ -297,6 +298,15 @@ h1, h2, h3, p { margin-top: 0; }
 .replying strong { font-size: 10px; color: var(--blue-dark); }
 .replying small { color: var(--muted); font-size: 9px; }
 .replying button { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.composer-attachments { display: flex; gap: 8px; max-width: 100%; overflow-x: auto; padding: 2px 2px 8px; scrollbar-width: thin; }
+.composer-attachments[hidden] { display: none; }
+.composer-attachment { position: relative; flex: 0 0 70px; width: 70px; height: 70px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 13px; color: var(--text); background: var(--soft); box-shadow: 0 5px 15px rgba(25, 40, 70, .08); }
+.composer-attachment > :where(img, video) { width: 100%; height: 100%; display: block; object-fit: cover; }
+.composer-attachment-file { display: grid; place-items: center; align-content: center; gap: 4px; padding: 8px; }
+.composer-attachment-file .ui-icon { width: 22px; height: 22px; color: var(--blue-dark); }
+.composer-attachment-file small { width: 100%; overflow: hidden; color: var(--muted); font-size: 8px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.composer-attachment-remove { position: absolute; z-index: 2; top: 4px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid rgba(255,255,255,.46); border-radius: 999px; color: white; background: rgba(12,20,35,.74); box-shadow: 0 3px 8px rgba(4,9,18,.24); cursor: pointer; font-size: 16px; line-height: 1; }
+.composer-attachment-remove:hover { background: rgba(12,20,35,.92); transform: scale(1.04); }
 
 .caught-up { min-height: 0; flex: 1; place-items: center; align-content: center; padding: 30px; text-align: center; }
 .caught-up:not([hidden]) { display: grid; }
@@ -395,6 +405,15 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .media-viewer-stage img, .media-viewer-stage video { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; user-select: none; -webkit-user-drag: none; }
 .media-viewer-stage img { cursor: zoom-in; }
 .media-viewer-stage video { background: #03060b; }
+.media-viewer-stage.is-video { grid-template-rows: minmax(0, 1fr) auto; row-gap: 8px; padding: 8px 0 4px; }
+.media-viewer-stage.is-video video { grid-row: 1; min-height: 0; max-height: 100%; }
+.media-viewer-video-controls { grid-row: 2; width: min(680px, calc(100% - 12px)); min-height: 46px; display: grid; grid-template-columns: 38px minmax(90px, 1fr) auto 38px 38px; align-items: center; gap: 8px; padding: 5px 7px; border: 1px solid rgba(255,255,255,.14); border-radius: 14px; color: #edf2ff; background: rgba(14,22,36,.92); box-shadow: 0 10px 28px rgba(0,0,0,.32); backdrop-filter: blur(12px); }
+.media-viewer-video-controls[hidden] { display: none; }
+.media-viewer-video-controls button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; color: inherit; background: rgba(255,255,255,.08); cursor: pointer; }
+.media-viewer-video-controls button:hover, .media-viewer-video-controls button:focus-visible { color: white; background: rgba(255,255,255,.16); }
+.media-viewer-video-controls .ui-icon { width: 18px; height: 18px; }
+.media-viewer-video-controls input { width: 100%; accent-color: #7f9cff; cursor: pointer; }
+.media-viewer-video-controls time { min-width: 78px; color: #b8c3d6; font-size: 10px; font-variant-numeric: tabular-nums; text-align: center; }
 .media-viewer-stage.is-sticker img { max-width: min(58vw, 520px); max-height: min(66vh, 620px); }
 .media-viewer-stage.is-zoomed { overflow: auto; touch-action: pan-x pan-y; }
 .media-viewer-stage.is-zoomed img { transform: scale(1.65); cursor: zoom-out; }
@@ -1422,6 +1441,14 @@ button.message-author-avatar { padding: 0; }
 .message-quick-actions button:hover::after, .message-quick-actions button:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 .message-quick-actions button .ui-icon { width: 18px; height: 18px; stroke-width: 1.9; }
 .message-area > .message-row .message-quick-actions .message-menu-trigger { position: relative; inset: auto; width: 34px; height: 34px; opacity: 1; }
+.message-row.is-compact .message-quick-actions { top: 50%; flex-direction: row; gap: 2px; padding: 2px; transform: translateY(-50%); }
+.message-row.outgoing.is-compact .message-quick-actions { right: calc(100% + 6px); left: auto; }
+.message-row.is-compact .message-quick-actions button,
+.message-area > .message-row.is-compact .message-quick-actions .message-menu-trigger { width: 30px; min-width: 30px; height: 30px; min-height: 30px; border-radius: 8px; }
+.message-row.is-compact .message-quick-actions button .ui-icon { width: 16px; height: 16px; }
+.message-row.is-compact .message-quick-actions button::after { top: auto; bottom: calc(100% + 7px); left: 50%; transform: translate(-50%, 3px); }
+.message-row.is-compact .message-quick-actions button:hover::after,
+.message-row.is-compact .message-quick-actions button:focus-visible::after { transform: translate(-50%, 0); }
 html[data-theme="dark"] .message-quick-actions { border-color: #3b4c69; background: rgba(17,27,44,.96); box-shadow: 0 8px 24px rgba(0,0,0,.3); }
 html[data-theme="dark"] .message-quick-actions button { color: #c0cce0; background: rgba(124,148,190,.12); }
 html[data-theme="dark"] .message-quick-actions button:hover, html[data-theme="dark"] .message-quick-actions button:focus-visible { color: #dce5ff; border-color: #536d9c; background: #263957; }
@@ -1495,13 +1522,15 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
 }
 
 @media (hover: none) {
-  .message-quick-actions { opacity: 1; pointer-events: auto; }
+  .message-quick-actions { display: none; }
   .message-quick-actions button::after { display: none; }
 }
 
 @media (max-width: 520px) {
   .message-bubble-line > .message-bubble { max-width: calc(100% - 50px); }
   .message-row.has-media .message-bubble-line > .message-bubble { max-width: calc(100% - 8px); }
+  .media-viewer-video-controls { grid-template-columns: 34px minmax(60px, 1fr) 34px 34px; gap: 5px; }
+  .media-viewer-video-controls time { display: none; }
   .update-banner { width: calc(100% - 16px); grid-template-columns: 34px minmax(0, 1fr); margin: 8px 8px 0; padding: 9px; }
   .update-banner button { grid-column: 2; justify-self: start; }
 }
@@ -1525,8 +1554,9 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
    reserve media dimensions before decoding and avoid hidden controls taking
    permanent space in the chat list. */
 .message-area { display: flex; flex-direction: column; }
+.message-area.has-message-content::before { content: ""; flex: 1 1 0; min-height: 0; }
 .message-area > :first-child,
-.message-area > .message-row.has-identity:first-child { margin-top: auto; }
+.message-area > .message-row.has-identity:first-child { margin-top: 0; }
 .message-area > :where(.message-row, .context-card, .date-divider, .empty-conversation, .earlier-messages) { flex: 0 0 auto; }
 
 .message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
@@ -1555,6 +1585,7 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
   max-height: none;
   object-fit: cover;
 }
+.message-row.has-media .attachment-video .message-media-open > video { object-fit: contain; }
 .message-row.has-media .attachment-video { aspect-ratio: auto; }
 .message-row.has-media .attachment-video .message-media-open { height: auto; aspect-ratio: var(--media-aspect-ratio, 16 / 10); }
 .message-row.has-media .provider-media.is-sticker {

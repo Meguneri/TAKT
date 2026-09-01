@@ -163,6 +163,7 @@
   const messageArea = app.querySelector('.message-area');
   const messageInput = app.querySelector('[data-message-input]');
   const composerRow = app.querySelector('.composer-row');
+  const composerAttachments = app.querySelector('[data-composer-attachments]');
   const sendButton = app.querySelector('.send-button');
   const replying = app.querySelector('[data-replying]');
   const toast = app.querySelector('[data-toast]');
@@ -264,6 +265,11 @@
   const mediaViewerStage = app.querySelector('[data-media-viewer-stage]');
   const mediaViewerImage = app.querySelector('[data-media-viewer-image]');
   const mediaViewerVideo = app.querySelector('[data-media-viewer-video]');
+  const mediaViewerVideoControls = app.querySelector('[data-media-viewer-video-controls]');
+  const mediaViewerVideoProgress = app.querySelector('[data-viewer-video-progress]');
+  const mediaViewerVideoTime = app.querySelector('[data-viewer-video-time]');
+  const mediaViewerPlayIcon = app.querySelector('[data-viewer-play-icon]');
+  const mediaViewerVolumeIcon = app.querySelector('[data-viewer-volume-icon]');
   const mediaViewerTitle = app.querySelector('[data-media-viewer-title]');
   const mediaViewerMeta = app.querySelector('[data-media-viewer-meta]');
   const mediaViewerCounter = app.querySelector('[data-media-viewer-counter]');
@@ -347,6 +353,7 @@
   const outboxObjectUrls = new Map();
   const activeUploadRequests = new Map();
   const outboxMemory = new Map();
+  const composerAttachmentDrafts = new Map();
   const outboxTabId = crypto.randomUUID();
   const outboxChannel = 'BroadcastChannel' in window ? new BroadcastChannel('takt-outbox-v1') : null;
   let outboxDatabasePromise = null;
@@ -894,23 +901,44 @@
   };
   const setAvatar = (node, value, fallback = '?') => {
     if (!node) return node;
-    const dot = [...node.children].find((child) => child.classList.contains('online-dot')) || null;
     const safeFallback = avatarInitials(fallback);
-    node.classList.remove('has-avatar-image');
-    node.replaceChildren();
-    if (isAvatarImage(value)) {
-      const image = document.createElement('img');
-      image.alt = '';
-      image.src = String(value);
+    const avatarValue = isAvatarImage(value) ? String(value) : String(value || safeFallback);
+    const imageValue = isAvatarImage(avatarValue);
+    if (node.dataset.avatarValue === avatarValue) return node;
+    node.dataset.avatarValue = avatarValue;
+    const token = crypto.randomUUID();
+    node.dataset.avatarLoadToken = token;
+    const currentDot = () => [...node.children].find((child) => child.classList.contains('online-dot')) || null;
+    const commitFallback = () => {
+      if (node.dataset.avatarLoadToken !== token) return;
+      const dot = currentDot();
+      node.classList.remove('has-avatar-image');
+      node.replaceChildren(document.createTextNode(imageValue ? safeFallback : avatarValue));
+      if (dot) node.append(dot);
+    };
+    if (!imageValue) {
+      commitFallback();
+      return node;
+    }
+    const image = document.createElement('img');
+    image.alt = '';
+    image.decoding = 'async';
+    image.addEventListener('load', () => {
+      if (node.dataset.avatarLoadToken !== token) return;
+      const dot = currentDot();
       node.classList.add('has-avatar-image');
-      image.addEventListener('error', () => {
+      node.replaceChildren(image);
+      if (dot) node.append(dot);
+    }, { once: true });
+    image.addEventListener('error', () => {
+      if (node.dataset.avatarLoadToken === token) {
+        delete node.dataset.avatarValue;
         node.classList.remove('has-avatar-image');
-        node.replaceChildren(document.createTextNode(safeFallback));
-        if (dot) node.append(dot);
-      }, { once: true });
-      node.append(image);
-    } else node.append(document.createTextNode(String(value || safeFallback)));
-    if (dot) node.append(dot);
+        commitFallback();
+      }
+    }, { once: true });
+    image.src = avatarValue;
+    if (!node.childNodes.length) commitFallback();
     return node;
   };
   const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
@@ -985,8 +1013,10 @@
     if (popover.hidden || popover.dataset.closing === 'true') showPopover(popover); else hidePopover(popover);
   };
 
+  const composerDraftAttachments = (chatId = activeChatId) => composerAttachmentDrafts.get(Number(chatId)) || [];
+
   const syncComposerState = () => {
-    const hasContent = Boolean(messageInput.value.trim());
+    const hasContent = Boolean(messageInput.value.trim()) || composerDraftAttachments().length > 0;
     const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
     const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
     composerRow.classList.toggle('has-content', hasContent);
@@ -2488,8 +2518,8 @@
   const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
     const width = Number(rawWidth);
     const height = Number(rawHeight);
-    const previewRatio = width > 0 && height > 0 ? Math.max(.72, Math.min(2, width / height)) : null;
-    const previewWidth = sticker ? 260 : previewRatio ? Math.min(560, Math.round(480 * previewRatio)) : 560;
+    const previewRatio = width > 0 && height > 0 ? Math.max(.45, Math.min(2.4, width / height)) : null;
+    const previewWidth = sticker ? 260 : previewRatio ? Math.min(560, Math.max(220, Math.round(480 * previewRatio))) : 560;
     figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
     figure.dataset.mediaPreviewWidth = String(previewWidth);
     const bubble = figure.closest('.message-bubble');
@@ -2669,6 +2699,35 @@
     ], { duration: motionValue('--motion-long', 320), easing: easingValue('--ease-enter', 'cubic-bezier(.05, .7, .1, 1)') });
   };
 
+  const formatPlaybackTime = (seconds) => {
+    const value = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+    return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+  };
+
+  const syncViewerVideoControls = () => {
+    const duration = Number.isFinite(mediaViewerVideo.duration) ? mediaViewerVideo.duration : 0;
+    const currentTime = Number.isFinite(mediaViewerVideo.currentTime) ? mediaViewerVideo.currentTime : 0;
+    mediaViewerVideoProgress.value = duration > 0 ? String(Math.round((currentTime / duration) * 1000)) : '0';
+    mediaViewerVideoProgress.disabled = !(duration > 0);
+    mediaViewerVideoTime.textContent = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
+    mediaViewerPlayIcon.setAttribute('href', mediaViewerVideo.paused ? '#icon-play' : '#icon-pause');
+    mediaViewerVolumeIcon.setAttribute('href', mediaViewerVideo.muted || mediaViewerVideo.volume === 0 ? '#icon-volume-off' : '#icon-volume');
+    const playButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-play"]');
+    const muteButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-mute"]');
+    playButton.setAttribute('aria-label', mediaViewerVideo.paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause'));
+    muteButton.setAttribute('aria-label', mediaViewerVideo.muted || mediaViewerVideo.volume === 0 ? tr('Включить звук', 'Unmute') : tr('Выключить звук', 'Mute'));
+  };
+
+  const toggleViewerVideoPlayback = () => {
+    if (mediaViewerVideo.paused) void mediaViewerVideo.play().catch(() => {});
+    else mediaViewerVideo.pause();
+  };
+
+  const openViewerVideoFullscreen = () => {
+    if (typeof mediaViewerVideo.requestFullscreen === 'function') void mediaViewerVideo.requestFullscreen().catch(() => {});
+    else mediaViewerVideo.webkitEnterFullscreen?.();
+  };
+
   const renderMediaViewer = (direction = 0, animateFromSource = false) => {
     const item = viewerItems[viewerIndex];
     if (!item) return;
@@ -2688,6 +2747,7 @@
     if (isVideo) mediaViewerImage.removeAttribute('src');
     mediaViewerImage.hidden = isVideo;
     mediaViewerVideo.hidden = !isVideo;
+    mediaViewerVideoControls.hidden = !isVideo;
     mediaViewerError.hidden = true;
     mediaViewerImage.alt = item.title;
     mediaViewerTitle.textContent = item.title || tr('Медиа', 'Media');
@@ -2741,9 +2801,10 @@
       mediaViewerError.hidden = false;
     };
     if (isVideo) {
-      mediaViewerVideo.onloadeddata = reveal;
+      mediaViewerVideo.onloadeddata = () => { syncViewerVideoControls(); reveal(); };
       mediaViewerVideo.onerror = showError;
       mediaViewerVideo.src = item.url; mediaViewerVideo.load();
+      syncViewerVideoControls();
     } else {
       mediaViewerImage.onload = reveal;
       mediaViewerImage.onerror = showError;
@@ -2829,6 +2890,7 @@
       mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
       mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
       mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
+      mediaViewerVideoControls.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerStage.classList.remove('is-loading', 'is-zoomed', 'is-video', 'has-error');
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
@@ -2908,6 +2970,7 @@
     if (message.client_id) row.dataset.outboxClientId = message.client_id;
     row.classList.toggle('is-pending', Boolean(message.pending));
     row.classList.toggle('is-failed', Boolean(message.failed));
+    row.classList.toggle('has-reactions', Boolean(message.reactions?.length));
     row.dataset.messageSignature = messageSignature(message);
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
     const bubble = row.querySelector('.message-bubble');
@@ -2975,7 +3038,7 @@
     const compactText = isCompactMessage(message, chatKind, visibleBody);
     const visualAttachment = Boolean(previewableAttachmentKind(message.attachment?.content_type));
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
-    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
+    const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.reactions?.length ? ' has-reactions' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
     row.dataset.messageSignature = messageSignature(message);
     const senderName = message.mine ? tr('Вы', 'You') : (message.sender || tr('Собеседник', 'Contact'));
@@ -3151,6 +3214,7 @@
       .filter((message) => !settledClientIds.has(message.client_id));
     const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])]
       .sort(compareMessagesChronologically);
+    messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
     let windowStart = conversationRenderStart.get(chatId);
     if (!sameConversation || !Number.isInteger(windowStart)) {
       windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
@@ -3410,6 +3474,7 @@
     messageInput.value = draft?.body || '';
     messageInput.dispatchEvent(new Event('input'));
     if (draft?.reply) showReplyTarget(draft.reply); else clearReply();
+    renderComposerAttachments(chatId);
   };
 
   const rememberConversation = (payload, { persist = true } = {}) => {
@@ -3473,6 +3538,7 @@
 
   const renderConversationPlaceholder = (chatId, error = '') => {
     releaseObservedMedia(messageArea);
+    messageArea.classList.remove('has-message-content');
     messagesById.clear();
     renderedChatId = Number(chatId);
     lastMessageId = 0;
@@ -3507,6 +3573,7 @@
 
   const renderNoActiveChat = () => {
     messageArea.removeAttribute('aria-busy');
+    messageArea.classList.remove('has-message-content');
     activeChatId = null;
     renderedChatId = null;
     lastMessageId = 0;
@@ -3514,6 +3581,7 @@
     clearReply();
     messageInput.value = '';
     messageInput.style.height = 'auto';
+    renderComposerAttachments(null);
     syncComposerState();
     chatPanel.classList.add('has-no-chat');
     chatPanel.classList.remove('is-loading');
@@ -3984,14 +4052,18 @@
   const sendMessage = async () => {
     const body = String(messageInput.value).trim();
     const chatId = Number(activeChatId);
-    if (!body || !chatId) return;
+    const stagedAttachments = [...composerDraftAttachments(chatId)];
+    if ((!body && !stagedAttachments.length) || !chatId) return;
     stopTyping(chatId);
     const replySnapshot = replyTarget ? { ...replyTarget } : null;
-    await enqueueOutboxItem({
-      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
-      reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
-    });
-    messageInput.value = ''; messageInput.style.height = 'auto'; clearReply(); syncComposerState();
+    messageInput.value = ''; messageInput.style.height = 'auto'; clearReply(); clearComposerAttachments(chatId); syncComposerState();
+    if (body) {
+      await enqueueOutboxItem({
+        clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
+        reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
+      });
+    }
+    for (const attachment of stagedAttachments) await uploadAttachment(attachment.file, attachment.kind, '', chatId);
     const drafts = serverState?.drafts || [];
     const draftIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
     if (draftIndex >= 0) drafts.splice(draftIndex, 1);
@@ -4061,8 +4133,9 @@
     } finally { URL.revokeObjectURL(url); }
   };
 
-  const uploadAttachment = async (file, kind = 'file', transcript = '') => {
-    if (!file || !activeChatId) return;
+  const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId) => {
+    const chatId = Number(targetChatId);
+    if (!file || !chatId) return;
     let uploadFile = file;
     if (kind !== 'voice') {
       try { uploadFile = await compressImageForUpload(file); }
@@ -4073,7 +4146,6 @@
       showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`);
     }
     const dimensions = kind === 'voice' ? null : await readUploadMediaDimensions(uploadFile);
-    const chatId = Number(activeChatId);
     const fileName = uploadFile.name || `voice-${Date.now()}.webm`;
     await enqueueOutboxItem({
       clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'attachment',
@@ -4098,10 +4170,62 @@
     attachmentDropZone.setAttribute('aria-hidden', 'true');
     chatPanel.classList.remove('is-dragging-files');
   };
-  const uploadDroppedFiles = async (files) => {
-    const accepted = [...files].filter((file) => file instanceof File && file.size > 0).slice(0, 8);
-    for (const file of accepted) await uploadAttachment(file);
-    if (files.length > accepted.length) showToast(tr('За один раз можно отправить до 8 файлов', 'You can send up to 8 files at once'));
+  const releaseComposerAttachment = (attachment) => {
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+  };
+
+  const renderComposerAttachments = (chatId = activeChatId) => {
+    const attachments = chatId ? composerDraftAttachments(chatId) : [];
+    composerAttachments.hidden = !attachments.length;
+    composerAttachments.replaceChildren(...attachments.map((attachment) => {
+      const preview = make('figure', `composer-attachment${attachment.previewUrl ? '' : ' composer-attachment-file'}`);
+      if (attachment.previewUrl) {
+        const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
+        visual.src = attachment.previewUrl;
+        if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
+        else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
+        preview.append(visual);
+      } else {
+        preview.innerHTML = `${iconMarkup('file')}<small></small>`;
+        preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
+      }
+      const remove = make('button', 'composer-attachment-remove', '×');
+      remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
+      remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
+      preview.append(remove);
+      return preview;
+    }));
+    syncComposerState();
+  };
+
+  const clearComposerAttachments = (chatId = activeChatId) => {
+    const key = Number(chatId);
+    const attachments = composerAttachmentDrafts.get(key) || [];
+    attachments.forEach(releaseComposerAttachment);
+    composerAttachmentDrafts.delete(key);
+    if (key === Number(activeChatId)) renderComposerAttachments(key);
+  };
+
+  const stageComposerFiles = (files) => {
+    const chatId = Number(activeChatId);
+    if (!chatId || messageInput.disabled) return false;
+    const current = composerDraftAttachments(chatId);
+    const available = Math.max(0, 8 - current.length);
+    const accepted = [...files].filter((file) => file instanceof File && file.size > 0).slice(0, available);
+    if (!accepted.length) return false;
+    const additions = accepted.map((file) => {
+      const type = String(file.type || '').toLowerCase();
+      const kind = type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
+      return {
+        id: crypto.randomUUID(), file, kind,
+        previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
+      };
+    });
+    composerAttachmentDrafts.set(chatId, [...current, ...additions]);
+    renderComposerAttachments(chatId);
+    focusComposer({ force: true, immediate: true });
+    if (files.length > accepted.length) showToast(tr('К сообщению можно прикрепить до 8 файлов', 'You can attach up to 8 files to a message'));
+    return true;
   };
 
   const pasteClipboardFiles = (event) => {
@@ -4110,13 +4234,15 @@
       .map((item) => item.getAsFile()).filter(Boolean);
     if (!files.length) return false;
     event.preventDefault();
+    const normalized = [];
     for (const [index, source] of files.entries()) {
       const extension = source.type.split('/')[1]?.replace('jpeg', 'jpg') || 'bin';
       const file = source.name
         ? source
         : new File([source], `clipboard-${Date.now()}-${index + 1}.${extension}`, { type: source.type || 'application/octet-stream' });
-      void uploadAttachment(file);
+      normalized.push(file);
     }
+    stageComposerFiles(normalized);
     return true;
   };
 
@@ -4768,7 +4894,9 @@
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
-        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null; profilePopover.hidden = true; showAuth();
+        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null;
+        composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
+        profilePopover.hidden = true; showAuth();
       });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
@@ -4906,6 +5034,9 @@
     if (action === 'viewer-next') navigateMediaViewer(1);
     if (action === 'viewer-favorite') { const item = viewerFavoriteItem(); if (item) void toggleMediaFavorite(item); }
     if (action === 'viewer-download') void downloadViewerMedia();
+    if (action === 'viewer-toggle-play') toggleViewerVideoPlayback();
+    if (action === 'viewer-toggle-mute') { mediaViewerVideo.muted = !mediaViewerVideo.muted; syncViewerVideoControls(); }
+    if (action === 'viewer-video-fullscreen') openViewerVideoFullscreen();
     if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied')))).catch((error) => showToast(error.message));
     if (action === 'leave-group') {
       if (window.confirm(tr('Выйти из этой группы?', 'Leave this group?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из группы', 'You left the group')); }).catch((error) => showToast(error.message));
@@ -4913,6 +5044,17 @@
   };
 
   app.addEventListener('click', (event) => {
+    const removeComposerAttachment = event.target.closest('[data-remove-composer-attachment]');
+    if (removeComposerAttachment) {
+      const chatId = Number(activeChatId);
+      const attachments = composerDraftAttachments(chatId);
+      const removed = attachments.find((attachment) => attachment.id === removeComposerAttachment.dataset.removeComposerAttachment);
+      if (removed) releaseComposerAttachment(removed);
+      const remaining = attachments.filter((attachment) => attachment !== removed);
+      if (remaining.length) composerAttachmentDrafts.set(chatId, remaining); else composerAttachmentDrafts.delete(chatId);
+      renderComposerAttachments(chatId);
+      return;
+    }
     const forwardTarget = event.target.closest('[data-forward-chat-id]');
     if (forwardTarget) { void forwardToChat(Number(forwardTarget.dataset.forwardChatId)); return; }
     const favoriteButton = event.target.closest('.giphy-favorite[data-favorite-id]');
@@ -5015,6 +5157,12 @@
   });
 
   app.addEventListener('contextmenu', (event) => {
+    const message = event.target.closest('.message-row[data-message-id]');
+    if (message && !event.target.closest('button, a, input, textarea, video, audio')) {
+      event.preventDefault();
+      openMessageMenu(message.querySelector('.message-bubble') || message);
+      return;
+    }
     const card = event.target.closest('.view-card[data-chat-id]');
     if (!card) return;
     event.preventDefault();
@@ -5253,7 +5401,7 @@
   });
   fileInput.addEventListener('change', () => {
     const files = [...(fileInput.files || [])];
-    if (files.length) void uploadDroppedFiles(files);
+    if (files.length) stageComposerFiles(files);
     fileInput.value = '';
   });
   compressUploadsInput?.addEventListener('change', () => {
@@ -5282,7 +5430,7 @@
     event.preventDefault();
     const files = [...(event.dataTransfer?.files || [])];
     hideAttachmentDropZone();
-    if (files.length) void uploadDroppedFiles(files);
+    if (files.length) stageComposerFiles(files);
   });
   document.addEventListener('dragend', hideAttachmentDropZone);
   window.addEventListener('blur', hideAttachmentDropZone);
@@ -5327,14 +5475,22 @@
   };
   mediaViewer.addEventListener('click', (event) => {
     if (viewerSuppressClick) { viewerSuppressClick = false; return; }
-    if (event.target.closest?.('.media-viewer-actions, .media-viewer-nav')) return;
+    if (event.target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls')) return;
     if (event.target === mediaViewerImage) { toggleViewerZoom(); return; }
     if (event.target === mediaViewerVideo) return;
     closeMediaViewer();
   });
   mediaViewerVideo.addEventListener('dblclick', () => {
-    if (typeof mediaViewerVideo.requestFullscreen === 'function') void mediaViewerVideo.requestFullscreen().catch(() => {});
-    else if (typeof mediaViewerVideo.webkitEnterFullscreen === 'function') mediaViewerVideo.webkitEnterFullscreen();
+    openViewerVideoFullscreen();
+  });
+  mediaViewerVideo.addEventListener('click', toggleViewerVideoPlayback);
+  ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
+    mediaViewerVideo.addEventListener(eventName, syncViewerVideoControls);
+  });
+  mediaViewerVideoProgress.addEventListener('input', () => {
+    if (!Number.isFinite(mediaViewerVideo.duration) || mediaViewerVideo.duration <= 0) return;
+    mediaViewerVideo.currentTime = (Number(mediaViewerVideoProgress.value) / 1000) * mediaViewerVideo.duration;
+    syncViewerVideoControls();
   });
   mediaViewerImage.addEventListener('keydown', (event) => {
     if (!['Enter', ' '].includes(event.key)) return;

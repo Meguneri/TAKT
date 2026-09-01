@@ -1042,9 +1042,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'data-media-tab="favorite"' in page.get_data(as_text=True)
     assert "data-media-viewer" in page.get_data(as_text=True)
     assert "data-media-viewer-video" in page.get_data(as_text=True)
+    assert "data-media-viewer-video-controls" in page.get_data(as_text=True)
     assert "api.giphy.com/v1" in script
     assert "/api/media/favorites" in script
     assert "openMediaViewer" in script
+    assert "syncViewerVideoControls" in script
     assert "closeMediaViewer" in script
     assert "favoriteMedia" in script
     assert "takt.emoji.recent" in script
@@ -1067,7 +1069,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "request.upload.addEventListener('progress'" in script
     assert "compressImageForUpload" in script
     assert "data-attachment-drop-zone" in page.get_data(as_text=True)
+    assert "data-composer-attachments" in page.get_data(as_text=True)
     assert "chatPanel.addEventListener('drop'" in script
+    assert "stageComposerFiles" in script
+    assert "composerAttachmentDrafts" in script
     assert "upload_progress: message.upload_progress" not in script
     assert "cancel-outbox" in script
     assert "discard-failed-message" in script
@@ -1080,12 +1085,14 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "renderConversationPlaceholder" in script
     assert "discoverAdaptiveMedia" in script
     assert "conversationRenderChunkSize = 18" in script
+    assert "row.classList.toggle('has-reactions'" in script
     assert "conversationRenderStart" in script
+    assert "has-message-content" in script
     assert "syncEarlierMessagesControl" in script
     assert "revealEarlierMessages" in script
     assert "combinedMessages.slice(windowStart)" in script
     assert "video.preload = 'auto'" in script
-    assert "Math.max(.72, Math.min(2, width / height))" in script
+    assert "Math.max(.45, Math.min(2.4, width / height))" in script
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
     assert 'data-action="view-peer-avatar"' in page.get_data(as_text=True)

@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260829e">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260829e">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260829e">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260901b">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260901e">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -54,6 +54,10 @@
     <symbol id="icon-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
     <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="icon-volume" viewBox="0 0 24 24"><path d="M5 10h4l4-4v12l-4-4H5v-4ZM16 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="icon-volume-off" viewBox="0 0 24 24"><path d="M5 10h4l4-4v12l-4-4H5v-4ZM17 9l4 4M21 9l-4 4"/></symbol>
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
     <symbol id="icon-forward" viewBox="0 0 24 24"><path d="m14 7 5 5-5 5"/><path d="M19 12h-8a6 6 0 0 0-6 6"/></symbol>
@@ -176,6 +180,7 @@
             <div class="media-results" data-media-results></div>
             <p class="giphy-attribution" hidden data-giphy-attribution><span aria-hidden="true"><i></i><i></i><i></i><i></i></span>Powered by <strong>GIPHY</strong></p>
           </section>
+          <div class="composer-attachments" hidden data-composer-attachments aria-label="Вложения перед отправкой"></div>
           <div class="replying" hidden data-replying><span></span><div><strong>Ответ</strong><small></small></div><button type="button" data-action="cancel-reply">×</button></div>
           <div class="composer-row">
             <button class="attach-button" type="button" data-action="attach" aria-label="Вложение"><svg class="ui-icon"><use href="#icon-paperclip"/></svg></button>
@@ -434,7 +439,14 @@
         <button class="media-viewer-nav is-previous" type="button" data-action="viewer-previous" aria-label="Предыдущее медиа"><svg class="ui-icon"><use href="#icon-chevron-left"/></svg></button>
         <div class="media-viewer-stage" data-media-viewer-stage>
           <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
-          <video controls playsinline preload="metadata" data-media-viewer-video hidden></video>
+          <video playsinline preload="metadata" data-media-viewer-video hidden></video>
+          <div class="media-viewer-video-controls" hidden data-media-viewer-video-controls>
+            <button type="button" data-action="viewer-toggle-play" aria-label="Воспроизвести"><svg class="ui-icon"><use href="#icon-play" data-viewer-play-icon/></svg></button>
+            <input type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео" data-viewer-video-progress>
+            <time data-viewer-video-time>0:00 / 0:00</time>
+            <button type="button" data-action="viewer-toggle-mute" aria-label="Выключить звук"><svg class="ui-icon"><use href="#icon-volume" data-viewer-volume-icon/></svg></button>
+            <button type="button" data-action="viewer-video-fullscreen" aria-label="Полный экран"><svg class="ui-icon"><use href="#icon-expand"/></svg></button>
+          </div>
           <p class="media-viewer-error" data-media-viewer-error hidden>Не удалось загрузить медиа</p>
         </div>
         <button class="media-viewer-nav is-next" type="button" data-action="viewer-next" aria-label="Следующее медиа"><svg class="ui-icon"><use href="#icon-chevron-right"/></svg></button>
@@ -509,6 +521,6 @@
     <input type="file" multiple hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260901b"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260901e"></script>
 </body>
 </html>
