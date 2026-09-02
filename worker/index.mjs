@@ -129,6 +129,72 @@ async function consumeRateLimit(db, scope, subject, limit, windowSeconds, nowMil
   };
 }
 
+const OPERATIONAL_METRIC_DIMENSIONS = {
+  delivery_latency_ms: new Set(['realtime']),
+  realtime_reconnect: new Set(['events']),
+  upload_error: new Set(['network', '4xx', '5xx', 'unknown']),
+  push_failure: new Set(['expired', 'rejected', 'network']),
+};
+const CLIENT_OPERATIONAL_METRICS = new Set(['realtime_reconnect', 'upload_error']);
+const OPERATIONAL_METRIC_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+let lastOperationalMetricCleanupBucket = -1;
+
+function normalizeOperationalMetric(sample, clientOnly = false) {
+  if (!sample || typeof sample !== 'object' || Array.isArray(sample)) return null;
+  const metric = String(sample.metric || '');
+  if (!OPERATIONAL_METRIC_DIMENSIONS[metric] || (clientOnly && !CLIENT_OPERATIONAL_METRICS.has(metric))) return null;
+  const dimension = String(sample.dimension || 'none');
+  if (!OPERATIONAL_METRIC_DIMENSIONS[metric].has(dimension)) return null;
+  const numericValue = Number(sample.value ?? 1);
+  if (!Number.isFinite(numericValue)) return null;
+  const maximum = metric === 'delivery_latency_ms' ? 24 * 60 * 60 * 1000 : 1;
+  return { metric, dimension, value: Math.max(0, Math.min(maximum, Math.round(numericValue))) };
+}
+
+async function recordOperationalMetric(db, metric, dimension, value = 1, nowMilliseconds = Date.now()) {
+  const sample = normalizeOperationalMetric({ metric, dimension, value });
+  if (!sample) return false;
+  const bucketStart = Math.floor(nowMilliseconds / 3600000) * 3600;
+  if (lastOperationalMetricCleanupBucket !== bucketStart) {
+    await db.prepare('DELETE FROM operational_metrics WHERE bucket_start < ?')
+      .bind(Math.floor((nowMilliseconds - OPERATIONAL_METRIC_RETENTION_MS) / 1000)).run();
+    lastOperationalMetricCleanupBucket = bucketStart;
+  }
+  await db.prepare(`
+    INSERT INTO operational_metrics (bucket_start, metric, dimension, sample_count, value_total, value_max)
+    VALUES (?, ?, ?, 1, ?, ?)
+    ON CONFLICT(bucket_start, metric, dimension) DO UPDATE SET
+      sample_count = operational_metrics.sample_count + 1,
+      value_total = operational_metrics.value_total + excluded.value_total,
+      value_max = MAX(operational_metrics.value_max, excluded.value_max)
+  `).bind(bucketStart, sample.metric, sample.dimension, sample.value, sample.value).run();
+  return true;
+}
+
+async function collectOperationalMetrics(request, db) {
+  const payload = await request.json().catch(() => ({}));
+  const rawSamples = payload.samples;
+  if (!Array.isArray(rawSamples) || !rawSamples.length || rawSamples.length > 20) {
+    return json({ error: 'Ожидается от 1 до 20 технических метрик' }, 400);
+  }
+  const samples = rawSamples.map((sample) => normalizeOperationalMetric(sample, true));
+  if (samples.some((sample) => !sample)) return json({ error: 'Неизвестная техническая метрика' }, 400);
+  for (const sample of samples) await recordOperationalMetric(db, sample.metric, sample.dimension, sample.value);
+  return json({ accepted: samples.length });
+}
+
+async function recordDeliveryLatency(db, createdAt, deliveredAt) {
+  const latency = Date.parse(deliveredAt) - Date.parse(String(createdAt || ''));
+  if (!Number.isFinite(latency)) return;
+  try { await recordOperationalMetric(db, 'delivery_latency_ms', 'realtime', Math.max(0, latency)); }
+  catch { /* observability must never interrupt message delivery */ }
+}
+
+async function safelyRecordOperationalMetric(db, metric, dimension, value = 1) {
+  try { return await recordOperationalMetric(db, metric, dimension, value); }
+  catch { return false; }
+}
+
 const rateLimitResponse = ({ limit, remaining, retryAfter }) => json({
   error: 'Слишком много запросов. Попробуйте чуть позже',
   code: 'RATE_LIMITED',
@@ -149,6 +215,8 @@ async function enforceMutationRateLimit(db, request, url, user) {
     scope = 'upload'; limit = 20; windowSeconds = 600;
   } else if (url.pathname === '/api/profile/avatar') {
     scope = 'upload'; limit = 20; windowSeconds = 600;
+  } else if (url.pathname === '/api/metrics') {
+    scope = 'metrics'; limit = 30; windowSeconds = 60;
   } else if (/^\/api\/chats\/\d+\/invites$/.test(url.pathname)) {
     scope = 'invite'; limit = 20; windowSeconds = 3600;
   } else if (url.pathname === '/api/push/test') {
@@ -644,7 +712,8 @@ async function realtimeEvents(db, url, user) {
     const updated = await db.prepare('UPDATE messages SET delivered_at = ? WHERE id = ? AND sender_id != ? AND delivered_at IS NULL')
       .bind(deliveredAt, event.payload.message_id, user.id).run();
     if (updated.meta.changes) {
-      const sender = await db.prepare('SELECT sender_id, chat_id FROM messages WHERE id = ?').bind(event.payload.message_id).first();
+      const sender = await db.prepare('SELECT sender_id, chat_id, created_at FROM messages WHERE id = ?').bind(event.payload.message_id).first();
+      await recordDeliveryLatency(db, sender.created_at, deliveredAt);
       await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'read', ?, ?)")
         .bind(sender.sender_id, sender.chat_id, eventPayload({ message_id: event.payload.message_id, delivered_at: deliveredAt }), deliveredAt).run();
     }
@@ -900,6 +969,9 @@ async function messages(db, chatId, user, peek = false) {
     const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
       .bind(user.id, chatId).first();
     const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?').bind(chatId).first();
+    const newlyDelivered = await db.prepare(
+      'SELECT created_at FROM messages WHERE chat_id = ? AND sender_id != ? AND delivered_at IS NULL'
+    ).bind(chatId, user.id).all();
     await db.batch([
       db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
         .bind(readAt, readAt, chatId, user.id),
@@ -913,6 +985,9 @@ async function messages(db, chatId, user, peek = false) {
       db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'")
         .bind(user.id, chatId),
     ]);
+    for (const deliveredMessage of newlyDelivered.results) {
+      await recordDeliveryLatency(db, deliveredMessage.created_at, readAt).catch(() => {});
+    }
     if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
       await emitChatEvent(db, chatId, 'read', {
         user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
@@ -1234,13 +1309,20 @@ async function testPushSubscription(request, env, user) {
       badge_count: await unreadCountForUser(env.DB, user.id),
     });
     if (response.status === 404 || response.status === 410) {
+      await safelyRecordOperationalMetric(env.DB, 'push_failure', 'expired');
       await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subscription.id).run();
       return json({ error: 'Подписка устарела. Включите уведомления заново.' }, 410);
     }
-    if (!response.ok) return json({ error: 'Сервис уведомлений временно недоступен' }, 502);
+    if (!response.ok) {
+      await safelyRecordOperationalMetric(env.DB, 'push_failure', 'rejected');
+      return json({ error: 'Сервис уведомлений временно недоступен' }, 502);
+    }
     await env.DB.prepare('UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?').bind(new Date().toISOString(), subscription.id).run();
     return json({ ok: true });
-  } catch { return json({ error: 'Не удалось отправить тестовое уведомление' }, 502); }
+  } catch {
+    await safelyRecordOperationalMetric(env.DB, 'push_failure', 'network');
+    return json({ error: 'Не удалось отправить тестовое уведомление' }, 502);
+  }
 }
 
 async function sendPushForMessage(env, chatId, messageId, senderId) {
@@ -1282,11 +1364,16 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
       };
       const response = await sendWebPush(env, subscription, payload);
       if (response.status === 404 || response.status === 410) {
+        await safelyRecordOperationalMetric(env.DB, 'push_failure', 'expired');
         await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subscription.id).run();
       } else if (response.ok) {
         await env.DB.prepare('UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?').bind(new Date().toISOString(), subscription.id).run();
+      } else {
+        await safelyRecordOperationalMetric(env.DB, 'push_failure', 'rejected');
       }
-    } catch { /* a later message retries this endpoint */ }
+    } catch {
+      await safelyRecordOperationalMetric(env.DB, 'push_failure', 'network');
+    }
   }));
 }
 
@@ -2142,6 +2229,7 @@ export default {
       const user = userOrResponse;
       const rateLimited = await enforceMutationRateLimit(env.DB, request, url, user);
       if (rateLimited) return rateLimited;
+      if (request.method === 'POST' && url.pathname === '/api/metrics') return collectOperationalMetrics(request, env.DB);
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/e2ee/devices/current') return registerE2eeDevice(request, env.DB, user);
       if (request.method === 'POST' && url.pathname === '/api/e2ee/key-packages/claim') return claimE2eeKeyPackages(request, env.DB, user);
@@ -2243,4 +2331,4 @@ export default {
   }
 };
 
-export { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization };
+export { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, vapidAuthorization };

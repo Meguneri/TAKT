@@ -229,6 +229,15 @@ export const schemaStatements = [
     count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (scope, subject_hash, bucket_start)
   )`,
+  `CREATE TABLE IF NOT EXISTS operational_metrics (
+    bucket_start INTEGER NOT NULL,
+    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'realtime_reconnect', 'upload_error', 'push_failure')),
+    dimension TEXT NOT NULL DEFAULT 'none',
+    sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
+    value_total INTEGER NOT NULL DEFAULT 0 CHECK (value_total >= 0),
+    value_max INTEGER NOT NULL DEFAULT 0 CHECK (value_max >= 0),
+    PRIMARY KEY (bucket_start, metric, dimension)
+  )`,
   `CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -263,4 +272,5 @@ export const schemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_start)`,
+  `CREATE INDEX IF NOT EXISTS idx_operational_metrics_metric_bucket ON operational_metrics(metric, bucket_start)`,
 ] as const;

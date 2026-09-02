@@ -1,5 +1,6 @@
 import base64
 import io
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -336,6 +337,13 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     delivered = next(message for message in alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if message["id"] == message_id)
     assert delivered["delivered_at"] is not None
     assert delivered["read_at"] is None
+    connection = sqlite3.connect(app.config["DATABASE"])
+    delivery_metric = connection.execute(
+        "SELECT sample_count, value_total, value_max FROM operational_metrics WHERE metric = 'delivery_latency_ms' AND dimension = 'realtime'"
+    ).fetchone()
+    connection.close()
+    assert delivery_metric and delivery_metric[0] >= 1
+    assert 0 <= delivery_metric[2] <= 24 * 60 * 60 * 1000
 
     typing = anton.post(
         f"/api/chats/{chat_id}/typing", headers=auth_headers(anton_token), json={"typing": True},
@@ -356,6 +364,38 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={})
     assert presence.status_code == 200
     assert presence.get_json()["online"] is True
+
+
+def test_operational_metrics_are_aggregated_without_personal_identifiers(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+
+    accepted = client.post("/api/metrics", headers=auth_headers(token), json={"samples": [
+        {"metric": "realtime_reconnect", "dimension": "events", "value": 1},
+        {"metric": "upload_error", "dimension": "network", "value": 1},
+        {"metric": "upload_error", "dimension": "network", "value": 1},
+    ]})
+    assert accepted.status_code == 200
+    assert accepted.get_json() == {"accepted": 3}
+    assert client.post("/api/metrics", headers=auth_headers(token), json={"samples": [
+        {"metric": "delivery_latency_ms", "dimension": "realtime", "value": 25},
+    ]}).status_code == 400
+    assert client.post("/api/metrics", headers=auth_headers(token), json={"samples": [
+        {"metric": "upload_error", "dimension": "private-message-body", "value": 1},
+    ]}).status_code == 400
+
+    connection = sqlite3.connect(app.config["DATABASE"])
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(operational_metrics)")}
+    rows = connection.execute(
+        "SELECT metric, dimension, sample_count, value_total, value_max FROM operational_metrics ORDER BY metric, dimension"
+    ).fetchall()
+    connection.close()
+    assert columns == {"bucket_start", "metric", "dimension", "sample_count", "value_total", "value_max"}
+    assert rows == [
+        ("realtime_reconnect", "events", 1, 1, 1),
+        ("upload_error", "network", 2, 2, 1),
+    ]
 
 
 def test_bad_network_delay_replay_and_cursor_recovery(tmp_path):
@@ -1421,6 +1461,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "SELECT id, attachment_id, 0 FROM messages" in album_migration
     assert "idx_message_attachments_attachment" in album_migration
     assert "0018_message_attachments" in album_migration
+    metrics_migration = (ROOT / "drizzle" / "0019_operational_metrics.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS operational_metrics" in metrics_migration
+    assert "idx_operational_metrics_metric_bucket" in metrics_migration
+    assert "0019_operational_metrics" in metrics_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

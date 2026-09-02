@@ -342,6 +342,11 @@
   let realtimeRunning = false;
   let realtimeConnected = false;
   let realtimeRetryMs = 500;
+  let realtimeEverConnected = false;
+  let realtimeReconnectPending = false;
+  const operationalMetricQueue = [];
+  let operationalMetricFlushTimer = 0;
+  let operationalMetricFlushing = false;
   let presenceTimer = 0;
   let typingTimer = 0;
   let typingExpiryTimer = 0;
@@ -1268,6 +1273,41 @@
     return data;
   };
 
+  const flushOperationalMetrics = async (keepalive = false) => {
+    window.clearTimeout(operationalMetricFlushTimer);
+    operationalMetricFlushTimer = 0;
+    if (operationalMetricFlushing || !operationalMetricQueue.length || !serverState?.current_user?.id || !navigator.onLine) return;
+    const samples = operationalMetricQueue.splice(0, 20);
+    operationalMetricFlushing = true;
+    try {
+      await requestJson('/api/metrics', { method: 'POST', body: JSON.stringify({ samples }), keepalive });
+    } catch (error) {
+      if (!error.status || error.status >= 500) operationalMetricQueue.unshift(...samples);
+    } finally {
+      operationalMetricFlushing = false;
+      if (operationalMetricQueue.length) {
+        operationalMetricFlushTimer = window.setTimeout(() => { void flushOperationalMetrics(); }, 15000);
+      }
+    }
+  };
+
+  const recordOperationalMetric = (metric, dimension, value = 1) => {
+    operationalMetricQueue.push({ metric, dimension, value });
+    if (operationalMetricQueue.length > 50) operationalMetricQueue.splice(0, operationalMetricQueue.length - 50);
+    if (operationalMetricQueue.length >= 10) void flushOperationalMetrics();
+    else if (!operationalMetricFlushTimer) {
+      operationalMetricFlushTimer = window.setTimeout(() => { void flushOperationalMetrics(); }, 2000);
+    }
+  };
+
+  const uploadErrorDimension = (error) => {
+    const status = Number(error?.status || 0);
+    if (!status) return 'network';
+    if (status >= 500) return '5xx';
+    if (status >= 400) return '4xx';
+    return 'unknown';
+  };
+
   const openConversationDatabase = () => {
     if (!window.indexedDB) return Promise.resolve(null);
     conversationDatabasePromise ||= new Promise((resolve, reject) => {
@@ -1711,6 +1751,9 @@
           await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
         } catch (error) {
           if (error.cancelled) continue;
+          if (['attachment', 'album'].includes(item.type)) {
+            recordOperationalMetric('upload_error', uploadErrorDimension(error));
+          }
           item.attempts = Number(item.attempts || 0) + 1;
           const retryable = transientOutboxError(error);
           if (item.type === 'operation' && !retryable) {
@@ -3586,6 +3629,9 @@
           const payload = await requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
             signal: realtimeAbort.signal,
           });
+          if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
+          realtimeReconnectPending = false;
+          realtimeEverConnected = true;
           realtimeConnected = true;
           realtimeRetryMs = 500;
           realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
@@ -3593,6 +3639,7 @@
         } catch (error) {
           if (!realtimeRunning || error?.name === 'AbortError') break;
           realtimeConnected = false;
+          if (realtimeEverConnected) realtimeReconnectPending = true;
           await wait(realtimeRetryMs + Math.round(Math.random() * 250));
           realtimeRetryMs = Math.min(10000, realtimeRetryMs * 2);
         }
@@ -5830,7 +5877,7 @@
     }
     schedulePoll();
   });
-  window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); });
+  window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => app.classList.add('is-offline'));
   outboxChannel?.addEventListener('message', (event) => {
     if (event.data?.source === outboxTabId || Number(event.data?.userId) !== Number(serverState?.current_user?.id || 0)) return;
@@ -5838,6 +5885,7 @@
   });
   window.addEventListener('pagehide', () => {
     captureConversationViewport();
+    void flushOperationalMetrics(true);
     stopTyping();
     realtimeRunning = false;
     realtimeAbort?.abort();

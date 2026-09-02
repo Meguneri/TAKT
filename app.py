@@ -37,7 +37,7 @@ from takt_maintenance import create_sqlite_snapshot
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
-DATABASE_SCHEMA_VERSION = 18
+DATABASE_SCHEMA_VERSION = 19
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -278,6 +278,15 @@ CREATE TABLE IF NOT EXISTS api_rate_limits (
     count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (scope, subject_hash, bucket_start)
 );
+CREATE TABLE IF NOT EXISTS operational_metrics (
+    bucket_start INTEGER NOT NULL,
+    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'realtime_reconnect', 'upload_error', 'push_failure')),
+    dimension TEXT NOT NULL DEFAULT 'none',
+    sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
+    value_total INTEGER NOT NULL DEFAULT 0 CHECK (value_total >= 0),
+    value_max INTEGER NOT NULL DEFAULT 0 CHECK (value_max >= 0),
+    PRIMARY KEY (bucket_start, metric, dimension)
+);
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -300,6 +309,7 @@ CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_start);
+CREATE INDEX IF NOT EXISTS idx_operational_metrics_metric_bucket ON operational_metrics(metric, bucket_start);
 CREATE INDEX IF NOT EXISTS idx_inbox_user_status ON inbox_items(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
@@ -329,6 +339,77 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+OPERATIONAL_METRIC_DIMENSIONS = {
+    "delivery_latency_ms": {"realtime"},
+    "realtime_reconnect": {"events"},
+    "upload_error": {"network", "4xx", "5xx", "unknown"},
+    "push_failure": {"expired", "rejected", "network"},
+}
+CLIENT_OPERATIONAL_METRICS = {"realtime_reconnect", "upload_error"}
+OPERATIONAL_METRIC_RETENTION_SECONDS = 90 * 24 * 60 * 60
+_last_operational_metric_cleanup_bucket: int | None = None
+
+
+def normalize_operational_metric(sample: object, client_only: bool = False) -> tuple[str, str, int] | None:
+    if not isinstance(sample, dict):
+        return None
+    metric = str(sample.get("metric") or "")
+    if metric not in OPERATIONAL_METRIC_DIMENSIONS or (client_only and metric not in CLIENT_OPERATIONAL_METRICS):
+        return None
+    dimension = str(sample.get("dimension") or "none")
+    if dimension not in OPERATIONAL_METRIC_DIMENSIONS[metric]:
+        return None
+    try:
+        value = int(sample.get("value", 1))
+    except (TypeError, ValueError):
+        return None
+    maximum = 24 * 60 * 60 * 1000 if metric == "delivery_latency_ms" else 1
+    return metric, dimension, max(0, min(maximum, value))
+
+
+def record_operational_metric(
+    connection: sqlite3.Connection, metric: str, dimension: str, value: int = 1, now_seconds: int | None = None
+) -> bool:
+    global _last_operational_metric_cleanup_bucket
+    normalized = normalize_operational_metric({"metric": metric, "dimension": dimension, "value": value})
+    if not normalized:
+        return False
+    metric, dimension, value = normalized
+    now = int(time.time()) if now_seconds is None else int(now_seconds)
+    bucket_start = now - now % 3600
+    if _last_operational_metric_cleanup_bucket != bucket_start:
+        connection.execute(
+            "DELETE FROM operational_metrics WHERE bucket_start < ?",
+            (now - OPERATIONAL_METRIC_RETENTION_SECONDS,),
+        )
+        _last_operational_metric_cleanup_bucket = bucket_start
+    connection.execute(
+        """
+        INSERT INTO operational_metrics (bucket_start, metric, dimension, sample_count, value_total, value_max)
+        VALUES (?, ?, ?, 1, ?, ?)
+        ON CONFLICT(bucket_start, metric, dimension) DO UPDATE SET
+            sample_count = operational_metrics.sample_count + 1,
+            value_total = operational_metrics.value_total + excluded.value_total,
+            value_max = MAX(operational_metrics.value_max, excluded.value_max)
+        """,
+        (bucket_start, metric, dimension, value, value),
+    )
+    return True
+
+
+def record_delivery_latency(connection: sqlite3.Connection, created_at: object, delivered_at: str) -> None:
+    try:
+        created = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+        delivered = datetime.fromisoformat(delivered_at.replace("Z", "+00:00"))
+        latency_ms = max(0, round((delivered - created).total_seconds() * 1000))
+    except (TypeError, ValueError):
+        return
+    try:
+        record_operational_metric(connection, "delivery_latency_ms", "realtime", latency_ms)
+    except sqlite3.Error:
+        pass
 
 
 def canonical_base64url(value: object, minimum: int, maximum: int) -> tuple[str, bytes] | None:
@@ -680,7 +761,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0018_message_attachments", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0019_operational_metrics", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1329,6 +1410,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         window = int(app.config["RATE_LIMIT_MUTATION_WINDOW"])
         if re.fullmatch(r"/api/chats/\d+/attachments", request.path) or request.path == "/api/profile/avatar":
             scope, limit, window = "upload", int(app.config["RATE_LIMIT_UPLOADS"]), int(app.config["RATE_LIMIT_UPLOAD_WINDOW"])
+        elif request.path == "/api/metrics":
+            scope, limit, window = "metrics", 30, 60
         elif re.fullmatch(r"/api/chats/\d+/invites", request.path):
             scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
         return enforce_request_limit(scope, f"user:{user_id}:device:{device}", limit, window)
@@ -1868,7 +1951,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 (delivered_at, message_id, user_id),
             )
             if updated.rowcount:
-                sender = connection.execute("SELECT sender_id, chat_id FROM messages WHERE id = ?", (message_id,)).fetchone()
+                sender = connection.execute("SELECT sender_id, chat_id, created_at FROM messages WHERE id = ?", (message_id,)).fetchone()
+                record_delivery_latency(connection, sender["created_at"], delivered_at)
                 connection.execute(
                     "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'read', ?, ?)",
                     (int(sender["sender_id"]), int(sender["chat_id"]), json.dumps({
@@ -1877,6 +1961,25 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 )
         connection.commit()
         return jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
+
+    @app.post("/api/metrics")
+    @login_required
+    @csrf_required
+    def api_operational_metrics() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True) or {}
+        raw_samples = payload.get("samples")
+        if not isinstance(raw_samples, list) or not raw_samples or len(raw_samples) > 20:
+            return jsonify({"error": "Ожидается от 1 до 20 технических метрик"}), 400
+        samples = [normalize_operational_metric(sample, client_only=True) for sample in raw_samples]
+        if any(sample is None for sample in samples):
+            return jsonify({"error": "Неизвестная техническая метрика"}), 400
+        connection = get_db()
+        accepted = 0
+        for sample in samples:
+            if sample and record_operational_metric(connection, *sample):
+                accepted += 1
+        connection.commit()
+        return jsonify({"accepted": accepted})
 
     @app.post("/api/presence")
     @login_required
@@ -2135,10 +2238,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
             ).fetchone()
             latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
+            newly_delivered = connection.execute(
+                "SELECT created_at FROM messages WHERE chat_id = ? AND sender_id != ? AND delivered_at IS NULL",
+                (chat_id, user_id),
+            ).fetchall()
             connection.execute(
                 "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
                 (read_at, read_at, chat_id, user_id),
             )
+            for delivered_message in newly_delivered:
+                record_delivery_latency(connection, delivered_message["created_at"], read_at)
             connection.execute(
                 """
                 INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)

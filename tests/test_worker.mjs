@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 
-import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, vapidAuthorization } from '../dist/server/index.js';
+import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
@@ -16,6 +16,7 @@ class MemoryD1 {
     this.users = [];
     this.favorites = [];
     this.rateLimits = [];
+    this.operationalMetrics = [];
     this.nextUserId = 1;
   }
 
@@ -82,6 +83,29 @@ class MemoryD1 {
             item.scope === scope && item.subject_hash === subjectHash && item.bucket_start < cutoff
           ));
           return { meta: { changes: previousLength - database.rateLimits.length } };
+        }
+        if (sql.startsWith('DELETE FROM operational_metrics')) {
+          const [cutoff] = this.args;
+          const previousLength = database.operationalMetrics.length;
+          database.operationalMetrics = database.operationalMetrics.filter((item) => item.bucket_start >= cutoff);
+          return { meta: { changes: previousLength - database.operationalMetrics.length } };
+        }
+        if (sql.startsWith('INSERT INTO operational_metrics')) {
+          const [bucketStart, metric, dimension, valueTotal, valueMax] = this.args;
+          const existing = database.operationalMetrics.find((item) => (
+            item.bucket_start === bucketStart && item.metric === metric && item.dimension === dimension
+          ));
+          if (existing) {
+            existing.sample_count += 1;
+            existing.value_total += valueTotal;
+            existing.value_max = Math.max(existing.value_max, valueMax);
+          } else {
+            database.operationalMetrics.push({
+              bucket_start: bucketStart, metric, dimension, sample_count: 1,
+              value_total: valueTotal, value_max: valueMax,
+            });
+          }
+          return { meta: { changes: 1 } };
         }
         if (sql.startsWith('INSERT INTO users ')) {
           const [username, displayName, avatar, platformUserId, lastSeen, createdAt] = this.args;
@@ -269,6 +293,23 @@ test('D1 mutation rate limit is atomic and returns a bounded retry window', asyn
   assert.equal(blocked.remaining, 0);
   assert.equal(blocked.retryAfter, 47);
   assert.equal(otherUser.allowed, true);
+});
+
+test('operational metrics are allowlisted, bounded, and aggregated without identifiers', async () => {
+  const database = new MemoryD1();
+  const now = 1_800_123_456_789;
+  assert.deepEqual(normalizeOperationalMetric({ metric: 'upload_error', dimension: 'network', value: 9 }, true), {
+    metric: 'upload_error', dimension: 'network', value: 1,
+  });
+  assert.equal(normalizeOperationalMetric({ metric: 'delivery_latency_ms', dimension: 'realtime', value: 25 }, true), null);
+  assert.equal(normalizeOperationalMetric({ metric: 'upload_error', dimension: 'message-text', value: 1 }, true), null);
+  await recordOperationalMetric(database, 'delivery_latency_ms', 'realtime', 125, now);
+  await recordOperationalMetric(database, 'delivery_latency_ms', 'realtime', 275, now);
+  assert.deepEqual(database.operationalMetrics, [{
+    bucket_start: Math.floor(now / 3600000) * 3600,
+    metric: 'delivery_latency_ms', dimension: 'realtime', sample_count: 2,
+    value_total: 400, value_max: 275,
+  }]);
 });
 
 test('published Worker rejects an abusive mutation burst with retry headers', async () => {
