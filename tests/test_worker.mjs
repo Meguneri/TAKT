@@ -244,6 +244,12 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /\.message-media-album/);
   assert.match(messengerCss, /--scrollbar-thumb-hover/);
   assert.match(messengerCss, /\*::-webkit-scrollbar-thumb:hover/);
+  assert.match(messengerCss, /--font-ui: clamp\(\.875rem/);
+  assert.match(messengerCss, /--font-micro: clamp\(\.6875rem/);
+  assert.match(messengerCss, /text-size-adjust: 100%/);
+  assert.match(messengerCss, /button, textarea, input, select \{ font: inherit; \}/);
+  assert.match(messengerCss, /\.chat-card-menu button \{ min-height: 40px; font-size: var\(--font-supporting\)/);
+  assert.match(messengerCss, /\.profile-popover > button \{ min-height: 44px; \}/);
   assert.match(workerSource, /message_attachments/);
   assert.match(workerSource, /attachments_json/);
   assert.match(messengerSource, /focusComposer/);

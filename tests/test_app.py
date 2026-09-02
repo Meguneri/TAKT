@@ -1323,6 +1323,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css
     assert "*::-webkit-scrollbar-thumb:hover" in css
+    assert "--font-ui: clamp(.875rem" in css
+    assert "--font-micro: clamp(.6875rem" in css
+    assert "text-size-adjust: 100%" in css
+    assert "button, textarea, input, select { font: inherit; }" in css
+    assert ".chat-card-menu button { min-height: 40px; font-size: var(--font-supporting)" in css
+    assert ".profile-popover > button { min-height: 44px; }" in css
     assert "focusComposer" in script
     assert "message-bubble-line" in script
     assert "actions.append(menuButton); bubble.append(actions)" in script

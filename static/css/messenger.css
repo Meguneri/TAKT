@@ -59,6 +59,10 @@
   --viewer-muted: #70809a;
   --viewer-video-controls: rgba(250, 252, 255, .94);
   --viewer-shadow: 0 10px 28px rgba(39, 54, 85, .16);
+  --font-ui: clamp(.875rem, .83rem + .16vw, 1rem);
+  --font-supporting: clamp(.8125rem, .78rem + .12vw, .875rem);
+  --font-caption: clamp(.75rem, .72rem + .1vw, .8125rem);
+  --font-micro: clamp(.6875rem, .66rem + .08vw, .75rem);
   --shadow: 0 22px 70px rgba(39, 54, 85, .14), 0 3px 14px rgba(39, 54, 85, .06);
   --motion-instant: 80ms;
   --motion-fast: 120ms;
@@ -97,9 +101,10 @@
 *::-webkit-scrollbar-corner { background: transparent; }
 .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ui-icon { width: 21px; height: 21px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+html { font-size: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { height: 100%; min-height: 0; }
 body { margin: 0; overflow: hidden; isolation: isolate; background: radial-gradient(circle at 80% 8%, #fff 0, transparent 27%), linear-gradient(145deg, #f8f9fc 0%, var(--bg) 70%); color: var(--text); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-button, textarea, input { font: inherit; }
+button, textarea, input, select { font: inherit; }
 button { color: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 237, .25); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -914,7 +919,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color:
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 
 /* Compact desktop density; touch layouts restore larger targets below. */
-body { font-size: 14px; }
+body { font-size: var(--font-ui); }
 .rail-button small { font-size: 8.5px; }
 .eyebrow { font-size: 10.5px; }
 .list-header h1 { font-size: 22px; }
@@ -1752,4 +1757,114 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
   .view-card-menu-button { right: 12px; }
   .view-card-count { right: 12px; bottom: 12px; }
   .view-card-copy > :where(.chat-card-preview, .chat-card-status) { padding-right: 34px; }
+}
+
+/* Native, adaptive typography floor. Secondary information remains visually
+   quieter without falling below a readable size or ignoring browser text zoom. */
+.cosmos-credit,
+.rail-button small,
+.rail-button b,
+.card-heading time,
+.message-meta,
+.context-card small,
+.message-upload-progress small,
+.composer-attachment-file small,
+.giphy-attribution,
+.search-answer small,
+.search-source time,
+.dialog-privacy,
+.later-options small,
+.profile-popover > p,
+.notification-timezone,
+.view-card-heading time,
+.view-card-count,
+.section-label,
+.space-card small,
+.important-shortcut b,
+.profile-popover > button .language-code,
+.call-event-message small,
+.media-caption,
+.view-card-copy > .chat-card-status,
+.earlier-messages { font-size: var(--font-micro); }
+
+.brand-name,
+.eyebrow,
+.attention-summary span,
+.attention-summary button,
+.quick-actions button,
+.summary-link,
+.context-line,
+.chat-person span,
+.message-author,
+.message-quote strong,
+.context-card strong,
+.context-card button,
+.voice-player > span,
+.message-edited,
+.transcript-toggle,
+.transcript-tags span,
+.replying strong,
+.replying small,
+.caught-up span,
+.attachment-popover small,
+.media-picker-tabs button,
+.media-viewer-copy span,
+.media-viewer-actions :where(button, a),
+.media-viewer-video-controls time,
+.media-viewer-shell > footer,
+.search-hints button,
+.search-empty p,
+.search-source strong,
+.search-source span,
+.private-note,
+.private-note textarea,
+.profile-popover header span,
+.profile-popover > button,
+.profile-popover > button b,
+.profile-avatar-editor small,
+.profile-avatar-actions button,
+.profile-shell .form-field > span small,
+.notification-status small,
+.notification-test-row small,
+.notification-switch small,
+.chat-notification-settings small,
+.notification-status > button,
+.notification-test-row > button,
+.quiet-hours label,
+.summary-source small,
+.member-row small,
+.session-row small,
+.member-row button,
+.session-row button,
+.group-actions button,
+.security-note,
+.view-card-copy > span,
+.trash-intro,
+.trash-item-copy span,
+.trash-item-actions button,
+.call-card-copy span,
+.call-card > button,
+.file-card small,
+.auth-language-toggle,
+.auth-hint,
+.message-quick-actions button::after,
+.message-forwarded-label,
+.call-event-message strong,
+.update-banner small,
+.update-banner button,
+.conversation-placeholder.has-error span { font-size: var(--font-caption); }
+
+.chat-card-menu button { min-height: 40px; font-size: var(--font-supporting); line-height: 1.35; }
+
+@media (max-width: 820px) {
+  :root {
+    --font-ui: 1rem;
+    --font-supporting: clamp(.875rem, .84rem + .14vw, .9375rem);
+    --font-caption: clamp(.8125rem, .78rem + .12vw, .875rem);
+    --font-micro: clamp(.75rem, .72rem + .1vw, .8125rem);
+  }
+  .chat-card-menu button,
+  .header-menu > button,
+  .message-menu > button,
+  .profile-popover > button { min-height: 44px; }
 }
