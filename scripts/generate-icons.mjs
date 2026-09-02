@@ -5,9 +5,27 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const iconDirectory = resolve(root, 'static', 'icons');
-const gradientStart = [100, 103, 242];
-const gradientEnd = [24, 191, 175];
-const waveform = [[9.5, 20.5], [13.5, 20.5], [16.25, 14.5], [20.5, 26], [23.5, 18], [26, 22], [30.5, 22]];
+const shapes = [
+  {
+    kind: 'polyline',
+    points: [[32, 8], ...Array.from({ length: 9 }, (_, index) => {
+      const angle = -Math.PI / 2 - (Math.PI / 2) * index / 8;
+      return [12 + 4 * Math.cos(angle), 12 + 4 * Math.sin(angle)];
+    }), [8, 19]],
+    radius: 4,
+    color: [123, 92, 245],
+  },
+  {
+    kind: 'polyline',
+    points: [[8, 32], ...Array.from({ length: 9 }, (_, index) => {
+      const angle = Math.PI / 2 - (Math.PI / 2) * index / 8;
+      return [28 + 4 * Math.cos(angle), 28 + 4 * Math.sin(angle)];
+    }), [32, 21]],
+    radius: 4,
+    color: [37, 188, 174],
+  },
+  { kind: 'rotatedBox', centerX: 20, centerY: 20, halfWidth: 2.5, halfHeight: 2.5, radius: 1.6, angle: Math.PI / 4, color: [63, 141, 235] },
+];
 const samples = 4;
 
 const crcTable = new Uint32Array(256);
@@ -33,20 +51,37 @@ const chunk = (type, data = Buffer.alloc(0)) => {
   return result;
 };
 
-const roundedRectangle = (x, y) => {
-  const nearestX = Math.max(12, Math.min(28, x));
-  const nearestY = Math.max(12, Math.min(23, y));
-  return Math.hypot(x - nearestX, y - nearestY) <= 8;
+const insideRoundedBox = (x, y, { left, top, right, bottom, radii }) => {
+  if (x < left || x > right || y < top || y > bottom) return false;
+  const corners = [
+    [left, top, 1, 1, radii[0]],
+    [right, top, -1, 1, radii[1]],
+    [right, bottom, -1, -1, radii[2]],
+    [left, bottom, 1, -1, radii[3]],
+  ];
+  return corners.every(([cornerX, cornerY, directionX, directionY, radius]) => {
+    if (!radius) return true;
+    const centerX = cornerX + directionX * radius;
+    const centerY = cornerY + directionY * radius;
+    const insideCorner = directionX * (x - centerX) < 0 && directionY * (y - centerY) < 0;
+    return !insideCorner || Math.hypot(x - centerX, y - centerY) <= radius;
+  });
 };
 
-const triangle = (x, y) => {
-  const [a, b, c] = [[11.5, 37], [13, 31], [21, 31]];
-  const sign = (p1, p2, p3) => (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1]);
-  const point = [x, y];
-  const d1 = sign(point, a, b);
-  const d2 = sign(point, b, c);
-  const d3 = sign(point, c, a);
-  return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+const insideRotatedBox = (x, y, shape) => {
+  const cosine = Math.cos(shape.angle);
+  const sine = Math.sin(shape.angle);
+  const offsetX = x - shape.centerX;
+  const offsetY = y - shape.centerY;
+  const localX = offsetX * cosine + offsetY * sine;
+  const localY = -offsetX * sine + offsetY * cosine;
+  return insideRoundedBox(localX, localY, {
+    left: -shape.halfWidth,
+    top: -shape.halfHeight,
+    right: shape.halfWidth,
+    bottom: shape.halfHeight,
+    radii: [shape.radius, shape.radius, shape.radius, shape.radius],
+  });
 };
 
 const distanceToSegment = (x, y, start, end) => {
@@ -57,7 +92,15 @@ const distanceToSegment = (x, y, start, end) => {
   return Math.hypot(x - (start[0] + position * dx), y - (start[1] + position * dy));
 };
 
-const onWaveform = (x, y) => waveform.slice(1).some((end, index) => distanceToSegment(x, y, waveform[index], end) <= 1.25);
+const insidePolyline = (x, y, shape) => shape.points.slice(1)
+  .some((end, index) => distanceToSegment(x, y, shape.points[index], end) <= shape.radius);
+
+const shapeAt = (x, y) => shapes.find((shape) => {
+  if (shape.kind === 'circle') return Math.hypot(x - shape.centerX, y - shape.centerY) <= shape.radius;
+  if (shape.kind === 'rotatedBox') return insideRotatedBox(x, y, shape);
+  if (shape.kind === 'polyline') return insidePolyline(x, y, shape);
+  return insideRoundedBox(x, y, shape);
+});
 
 const renderIcon = (size) => {
   const pixels = Buffer.alloc(size * size * 4);
@@ -69,16 +112,9 @@ const renderIcon = (size) => {
         for (let sx = 0; sx < samples; sx += 1) {
           const x = ((px + (sx + .5) / samples) / size) * 40;
           const y = ((py + (sy + .5) / samples) / size) * 40;
-          if (!roundedRectangle(x, y) && !triangle(x, y)) continue;
-          const mix = Math.max(0, Math.min(1, ((x - 7) + (y - 6)) / 55));
-          let localRed = gradientStart[0] + (gradientEnd[0] - gradientStart[0]) * mix;
-          let localGreen = gradientStart[1] + (gradientEnd[1] - gradientStart[1]) * mix;
-          let localBlue = gradientStart[2] + (gradientEnd[2] - gradientStart[2]) * mix;
-          if (onWaveform(x, y)) {
-            localRed = 255;
-            localGreen = 255;
-            localBlue = 255;
-          }
+          const shape = shapeAt(x, y);
+          if (!shape) continue;
+          const [localRed, localGreen, localBlue] = shape.color;
           red += localRed;
           green += localGreen;
           blue += localBlue;
