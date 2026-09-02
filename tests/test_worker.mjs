@@ -201,8 +201,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-peer-profile-dialog/);
   assert.match(html, /data-peer-block-action/);
   assert.match(html, /data-forward-dialog/);
-  assert.match(html, /data-update-banner/);
-  assert.match(html, /class="update-banner-icon"/);
+  assert.doesNotMatch(html, /data-update-banner/);
+  assert.match(html, /data-update-indicator/);
   assert.match(html, /id="icon-check"/);
   assert.match(html, /data-action="trash-chat"/);
   assert.match(messengerSource, /dataset\.action = 'restore-chat'/);
@@ -270,6 +270,10 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /openPeerProfile/);
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
+  assert.match(messengerSource, /app\.classList\.add\('has-update'\)/);
+  assert.match(messengerCss, /\.messenger-app\.has-update \.app-shell/);
+  assert.match(messengerCss, /@keyframes update-ready-frame/);
+  assert.doesNotMatch(messengerCss, /\.update-banner/);
   assert.match(messengerSource, /syncTabNotification/);
   assert.match(messengerSource, /\[\[220, 0, \.18, \.018\], \[440, 0, \.16, \.022\], \[554\.37, \.018, \.15, \.016\], \[659\.25, \.036, \.14, \.013\]\]/);
   assert.match(messengerSource, /kind === 'sent' \? 'sawtooth' : 'sine'/);

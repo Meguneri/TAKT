@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260902m">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260902m">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260903a">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260903b">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -84,6 +84,7 @@
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
         </nav>
         <div class="rail-bottom">
+          <button class="update-indicator" type="button" data-action="reload-app" data-update-indicator hidden aria-label="Доступно обновление — обновить страницу" title="Доступно обновление — обновить страницу"><svg class="ui-icon"><use href="#icon-check"/></svg></button>
           <div class="theme-control" data-theme-control>
             <button class="quiet-mode" type="button" data-action="theme" data-theme-toggle aria-label="Сменить тему" title="Тема: Тёмная" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use data-theme-icon href="#icon-moon"/></svg></button>
             <div class="theme-picker" data-theme-picker role="menu" aria-label="Оформление">
@@ -147,12 +148,6 @@
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
-
-        <aside class="update-banner" hidden data-update-banner role="status" aria-live="polite">
-          <span class="update-banner-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-check"/></svg></span>
-          <span class="update-banner-copy"><strong>Обновление готово</strong><small>Новая версия уже доступна. Обновите страницу, когда удобно.</small></span>
-          <button type="button" data-action="reload-app">Обновить страницу</button>
-        </aside>
 
         <section class="message-area" aria-live="polite" aria-busy="true"></section>
 
@@ -547,6 +542,6 @@
     <input type="file" multiple hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260903a"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260903b"></script>
 </body>
 </html>

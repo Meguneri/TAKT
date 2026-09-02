@@ -116,8 +116,7 @@
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
-    ['Такт обновился', 'Takt was updated'], ['Обновите страницу, чтобы получить новую версию.', 'Refresh the page to get the new version.'], ['Обновить', 'Refresh'],
-    ['Обновление готово', 'Update ready'], ['Новая версия уже доступна. Обновите страницу, когда удобно.', 'A new version is ready. Refresh when convenient.'], ['Обновить страницу', 'Refresh page'],
+    ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
@@ -202,7 +201,7 @@
   const forwardDialog = app.querySelector('[data-forward-dialog]');
   const forwardPreview = app.querySelector('[data-forward-preview]');
   const forwardList = app.querySelector('[data-forward-list]');
-  const updateBanner = app.querySelector('[data-update-banner]');
+  const updateIndicator = app.querySelector('[data-update-indicator]');
   const soundsLabel = app.querySelector('[data-sounds-label]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
   const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
@@ -1453,7 +1452,10 @@
     try {
       const response = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
       const data = await response.json();
-      if (data.release && clientRelease !== 'dev' && data.release !== clientRelease) updateBanner.hidden = false;
+      if (data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
+        updateIndicator.hidden = false;
+        app.classList.add('has-update');
+      }
     } catch { /* the next check retries */ }
     versionTimer = window.setTimeout(checkForUpdate, 45000);
   };

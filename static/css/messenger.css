@@ -140,6 +140,10 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .rail-button:hover { color: #20385f; background: rgba(255,255,255,.58); }
 .rail-button.is-active { color: #20385f; background: rgba(255,255,255,.86); box-shadow: 0 7px 18px rgba(44,66,105,.12), inset 0 0 0 1px rgba(151,170,207,.22); }
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
+.update-indicator { width: 31px; height: 31px; display: grid; place-items: center; padding: 0; border: 1px solid color-mix(in srgb, #32b778 52%, var(--line)); border-radius: 10px; color: #138a55; background: color-mix(in srgb, #32b778 15%, var(--surface-solid)); box-shadow: 0 4px 13px rgba(30,151,95,.14), inset 0 1px 0 rgba(255,255,255,.28); cursor: pointer; }
+.update-indicator[hidden] { display: none; }
+.update-indicator .ui-icon { width: 19px; height: 19px; stroke-width: 2.5; }
+.update-indicator:hover, .update-indicator:focus-visible { color: #087344; border-color: color-mix(in srgb, #32b778 72%, var(--line)); background: color-mix(in srgb, #32b778 23%, var(--surface-solid)); box-shadow: 0 5px 17px rgba(30,151,95,.2), inset 0 1px 0 rgba(255,255,255,.32); }
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
 .quiet-mode { position: relative; display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-radius: 10px; color: #52698f; background: rgba(38,59,98,.08); }
 .theme-control { position: relative; z-index: 30; display: grid; place-items: center; }
@@ -717,6 +721,8 @@ html[data-theme="dark"] .nav-rail { color: #dbe5ff; border-color: #2b3850; backg
 html[data-theme="dark"] .brand-mark { color: #e5ecff; border-color: rgba(98,119,157,.3); background: rgba(28,42,66,.58); box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 9px 24px rgba(0,0,0,.16); }
 html[data-theme="dark"] .brand-icon { background: transparent; }
 html[data-theme="dark"] .rail-nav, html[data-theme="dark"] .rail-bottom { border-color: rgba(98,119,157,.28); background: rgba(21,33,53,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.035); }
+html[data-theme="dark"] .update-indicator { color: #83e3b3; border-color: rgba(72,199,137,.46); background: rgba(45,176,112,.15); box-shadow: 0 4px 15px rgba(28,165,98,.12), inset 0 1px 0 rgba(255,255,255,.05); }
+html[data-theme="dark"] .update-indicator:hover, html[data-theme="dark"] .update-indicator:focus-visible { color: #b5f3d2; border-color: rgba(91,220,156,.68); background: rgba(50,191,122,.24); }
 html[data-theme="dark"] .rail-button { color: #9daccc; }
 html[data-theme="dark"] .rail-button:hover { color: white; background: rgba(255,255,255,.065); }
 html[data-theme="dark"] .rail-button.is-active { color: white; background: rgba(110,143,245,.15); box-shadow: 0 8px 20px rgba(0,0,0,.17), inset 0 0 0 1px rgba(141,168,246,.14); }
@@ -929,7 +935,10 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color:
 @media (max-width: 520px) {
   .app-shell { grid-template-columns: 1fr; }
   .nav-rail { position: fixed; inset: auto 0 0; z-index: 12; height: 70px; flex-direction: row; padding: 7px 12px calc(7px + env(safe-area-inset-bottom)); }
-  .brand-mark, .rail-bottom { display: none; }
+  .brand-mark { display: none; }
+  .rail-bottom { position: absolute; top: 7px; right: 7px; z-index: 13; width: 44px; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; pointer-events: none; }
+  .rail-bottom > :not(.update-indicator) { display: none; }
+  .rail-bottom .update-indicator { width: 44px; height: 44px; border-radius: 14px; pointer-events: auto; }
   .rail-nav { flex-direction: row; justify-content: space-around; gap: 3px; width: 100%; max-width: none; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .rail-button { min-height: 52px; }
   .rail-button b { top: 1px; right: calc(50% - 24px); }
@@ -1488,6 +1497,7 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   .app-shell, dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: none !important; }
   .media-viewer[open] > .media-viewer-shell { animation: backdrop-enter var(--motion-fast) linear both !important; }
   .media-viewer-stage img { transition: none !important; }
+  .messenger-app.has-update .app-shell { box-shadow: var(--shadow), 0 0 0 1px rgba(63,205,137,.28), 0 0 12px rgba(46,190,119,.16); }
 }
 
 @keyframes favorite-pop {
@@ -1587,23 +1597,11 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .forward-chat > span { min-width: 0; display: grid; gap: 2px; }
 .forward-chat strong, .forward-chat small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .forward-chat small { color: var(--muted); }
-.update-banner { position: relative; z-index: 8; flex: 0 0 auto; align-self: flex-end; width: min(440px, calc(100% - 24px)); display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 9px 9px 9px 10px; border: 1px solid color-mix(in srgb, #37b77c 42%, var(--line)); border-radius: 14px; color: var(--text); background: color-mix(in srgb, var(--surface-solid) 96%, #37b77c 4%); box-shadow: 0 8px 24px rgba(10,18,34,.14); animation: update-banner-in var(--motion-panel) var(--ease-out); }
-.update-banner[hidden] { display: none; }
-.update-banner-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: #168a5a; background: color-mix(in srgb, #37b77c 16%, transparent); }
-.update-banner-icon .ui-icon { width: 20px; height: 20px; stroke-width: 2.4; }
-.update-banner-copy { min-width: 0; display: grid; gap: 2px; }
-.update-banner strong { font-size: 12px; }
-.update-banner small { color: var(--muted); font-size: 10px; line-height: 1.35; }
-.update-banner button { min-height: 34px; padding: 0 11px; border: 1px solid color-mix(in srgb, #37b77c 45%, var(--line)); border-radius: 9px; color: #0f754c; background: color-mix(in srgb, #37b77c 13%, var(--surface-solid)); cursor: pointer; font-size: 11px; font-weight: 760; }
-.update-banner button:hover, .update-banner button:focus-visible { color: #075b39; background: color-mix(in srgb, #37b77c 21%, var(--surface-solid)); }
-html[data-theme="dark"] .update-banner { background: color-mix(in srgb, #17253a 94%, #37b77c 6%); box-shadow: 0 10px 28px rgba(0,0,0,.26); }
-html[data-theme="dark"] .update-banner-icon { color: #81dfb2; background: rgba(55,183,124,.17); }
-html[data-theme="dark"] .update-banner button { color: #a5ecc8; background: rgba(55,183,124,.13); }
-html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .update-banner button:focus-visible { color: #d2f8e4; background: rgba(55,183,124,.22); }
+.messenger-app.has-update .app-shell { outline: 1px solid rgba(63,205,137,.42); outline-offset: -1px; animation: update-ready-frame 3.8s ease-in-out infinite; }
 
-@keyframes update-banner-in {
-  from { opacity: 0; transform: translateY(-5px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes update-ready-frame {
+  0%, 100% { box-shadow: var(--shadow), 0 0 0 1px rgba(46,190,119,.12), 0 0 9px rgba(46,190,119,.1); }
+  50% { box-shadow: var(--shadow), 0 0 0 1px rgba(82,225,156,.38), 0 0 18px rgba(46,190,119,.22); }
 }
 
 @media (max-width: 820px) {
@@ -1623,8 +1621,6 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
   .message-reaction { min-height: 30px; padding: 4px 9px; font-size: 12px; }
   .media-viewer-video-controls { grid-template-columns: 34px minmax(60px, 1fr) 34px 34px; gap: 5px; }
   .media-viewer-video-controls time { display: none; }
-  .update-banner { width: calc(100% - 16px); grid-template-columns: 34px minmax(0, 1fr); margin: 8px 8px 0; padding: 9px; }
-  .update-banner button { grid-column: 2; justify-self: start; }
 }
 
 @media (min-width: 1440px) {
@@ -1889,8 +1885,6 @@ html[data-theme="dark"] .update-banner button:hover, html[data-theme="dark"] .up
 .message-quick-actions button::after,
 .message-forwarded-label,
 .call-event-message strong,
-.update-banner small,
-.update-banner button,
 .conversation-placeholder.has-error span { font-size: var(--font-caption); }
 
 .chat-card-menu button { min-height: 40px; font-size: var(--font-supporting); line-height: 1.35; }
