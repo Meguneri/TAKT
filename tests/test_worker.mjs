@@ -308,6 +308,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.messenger-app\.is-booting \.app-boot-screen/);
   assert.match(css, /data-theme-variant="cosmos"\] \.app-boot-screen \{ background: #17122a; \}/);
   assert.match(css, /\.media-viewer/);
+  assert.match(css, /--viewer-backdrop/);
+  assert.match(css, /background: var\(--viewer-shell\)/);
+  assert.match(css, /\.theme-control > \.quiet-mode:hover/);
+  assert.match(css, /transform: translateX\(-4px\)/);
+  assert.doesNotMatch(css, /translateX\(-5px\) scale\(\.98\)/);
   assert.match(css, /\.notification-status/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
@@ -504,6 +509,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /discoverAdaptiveMedia/);
   assert.match(script, /conversationRenderChunkSize = 18/);
   assert.match(script, /conversationRenderStart/);
+  assert.match(script, /conversationViewportStorageKey/);
+  assert.match(script, /restoreStoredConversationViewport/);
+  assert.match(script, /messageArea\.scrollTop = messageArea\.scrollHeight/);
+  assert.match(script, /sessionStorage\.setItem\(conversationViewportStorageKey/);
   assert.match(script, /syncEarlierMessagesControl/);
   assert.match(script, /revealEarlierMessages/);
   assert.match(script, /combinedMessages\.slice\(windowStart\)/);

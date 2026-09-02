@@ -1143,6 +1143,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "bubbleStack?.append(nextReactions)" in script
     assert "if (reactions) bubbleStack.append(reactions)" in script
     assert "conversationRenderStart" in script
+    assert "conversationViewportStorageKey" in script
+    assert "restoreStoredConversationViewport" in script
+    assert "messageArea.scrollTop = messageArea.scrollHeight" in script
+    assert "sessionStorage.setItem(conversationViewportStorageKey" in script
     assert "has-message-content" in script
     assert "syncEarlierMessagesControl" in script
     assert "revealEarlierMessages" in script
@@ -1177,6 +1181,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "inline-size: 100%" in css
     assert "object-fit: cover" in css
     assert ".media-viewer" in css
+    assert "--viewer-backdrop" in css
+    assert "background: var(--viewer-shell)" in css
+    assert ".theme-control > .quiet-mode:hover" in css
+    assert "transform: translateX(-4px)" in css
+    assert "translateX(-5px) scale(.98)" not in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
     assert "theme-gradient-transition" in script
@@ -1184,6 +1193,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "const themeSequence = ['dark', 'cosmos', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
+    assert "theme enabled" not in script
+    assert "Включена тема" not in script
     assert "scheduleCosmosParallax" in script
     assert "buildCosmosStars" in script
     assert "drawCosmosStarfield" in script

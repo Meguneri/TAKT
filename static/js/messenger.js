@@ -324,12 +324,17 @@
   const conversationViewCacheLimit = window.matchMedia('(max-width: 820px)').matches ? 3 : 6;
   const conversationRenderChunkSize = 18;
   const conversationRenderStart = new Map();
+  const conversationViewportStorageKey = 'takt.conversation.viewport.v1';
   const conversationDirty = new Set();
   const conversationWarmRequests = new Map();
   const mediaDimensionCache = new Map();
   const reportedMediaDimensions = new Set();
   let conversationCacheUserId = null;
   let conversationDatabasePromise = null;
+  let pendingConversationViewport = null;
+  let conversationEndFrame = 0;
+  let conversationViewportFrame = 0;
+  let conversationViewportRestoreFrame = 0;
   let pollBusy = false;
   let pollTimer = 0;
   let realtimeCursor = 0;
@@ -982,11 +987,96 @@
     { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
   ], { duration: 190 });
 
+  const readConversationViewport = (userId) => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(conversationViewportStorageKey) || 'null');
+      if (!saved || saved.version !== 1 || Number(saved.userId) !== Number(userId) || !Number(saved.chatId)) return null;
+      return {
+        version: 1,
+        userId: Number(saved.userId),
+        chatId: Number(saved.chatId),
+        atEnd: Boolean(saved.atEnd),
+        messageId: saved.messageId == null ? '' : String(saved.messageId),
+        offset: Number.isFinite(Number(saved.offset)) ? Number(saved.offset) : 0,
+      };
+    } catch { return null; }
+  };
+
+  const writeConversationViewport = (viewport) => {
+    if (!viewport?.userId || !viewport?.chatId) return;
+    try { sessionStorage.setItem(conversationViewportStorageKey, JSON.stringify({ version: 1, ...viewport })); } catch {}
+  };
+
+  const captureConversationViewport = () => {
+    const userId = Number(serverState?.current_user?.id);
+    const chatId = Number(activeChatId);
+    if (!userId || !chatId || Number(renderedChatId) !== chatId || !messageArea.querySelector('.message-row')) return null;
+    const distanceToEnd = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
+    const viewport = { userId, chatId, atEnd: distanceToEnd < 100, messageId: '', offset: 0 };
+    if (!viewport.atEnd) {
+      const areaTop = messageArea.getBoundingClientRect().top;
+      const row = [...messageArea.querySelectorAll('.message-row[data-message-id]')]
+        .find((candidate) => candidate.getBoundingClientRect().bottom > areaTop + 1);
+      if (row) {
+        viewport.messageId = row.dataset.messageId || '';
+        viewport.offset = Math.round((row.getBoundingClientRect().top - areaTop) * 100) / 100;
+      }
+    }
+    writeConversationViewport(viewport);
+    return viewport;
+  };
+
+  const scheduleConversationViewportCapture = () => {
+    window.cancelAnimationFrame(conversationViewportFrame);
+    conversationViewportFrame = window.requestAnimationFrame(captureConversationViewport);
+  };
+
   const scrollConversationToEnd = (smooth = false) => {
-    window.requestAnimationFrame(() => messageArea.scrollTo({
-      top: messageArea.scrollHeight,
-      behavior: smooth && !motionPreference.matches ? 'smooth' : 'auto',
-    }));
+    const chatId = Number(activeChatId);
+    const useSmoothScroll = smooth && !motionPreference.matches;
+    window.cancelAnimationFrame(conversationEndFrame);
+    if (useSmoothScroll) {
+      messageArea.scrollTo({ top: messageArea.scrollHeight, behavior: 'smooth' });
+      scheduleConversationViewportCapture();
+      return;
+    }
+    const applyEndPosition = () => {
+      if (Number(activeChatId) !== chatId || Number(renderedChatId) !== chatId) return;
+      messageArea.scrollTop = messageArea.scrollHeight;
+    };
+    applyEndPosition();
+    conversationEndFrame = window.requestAnimationFrame(() => {
+      applyEndPosition();
+      scheduleConversationViewportCapture();
+    });
+  };
+
+  const restoreStoredConversationViewport = (chatId) => {
+    const viewport = pendingConversationViewport;
+    if (!viewport || Number(viewport.chatId) !== Number(chatId)) return false;
+    if (viewport.atEnd) {
+      pendingConversationViewport = null;
+      scrollConversationToEnd(false);
+      return true;
+    }
+    const row = [...messageArea.querySelectorAll('.message-row[data-message-id]')]
+      .find((candidate) => candidate.dataset.messageId === viewport.messageId);
+    if (!row) return false;
+    const applySavedPosition = () => {
+      if (Number(activeChatId) !== Number(chatId) || !row.isConnected) return;
+      const areaTop = messageArea.getBoundingClientRect().top;
+      const delta = row.getBoundingClientRect().top - areaTop - viewport.offset;
+      messageArea.scrollTop = Math.max(0, messageArea.scrollTop + delta);
+    };
+    window.cancelAnimationFrame(conversationEndFrame);
+    window.cancelAnimationFrame(conversationViewportRestoreFrame);
+    applySavedPosition();
+    conversationViewportRestoreFrame = window.requestAnimationFrame(() => {
+      applySavedPosition();
+      scheduleConversationViewportCapture();
+    });
+    pendingConversationViewport = null;
+    return true;
   };
 
   const showPopover = (popover) => {
@@ -3273,9 +3363,16 @@
     const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])]
       .sort(compareMessagesChronologically);
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
+    const storedAnchorIndex = pendingConversationViewport
+      && Number(pendingConversationViewport.chatId) === chatId
+      && !pendingConversationViewport.atEnd
+      ? combinedMessages.findIndex((message) => String(message.id) === pendingConversationViewport.messageId)
+      : -1;
     let windowStart = conversationRenderStart.get(chatId);
     if (!sameConversation || !Number.isInteger(windowStart)) {
-      windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
+      windowStart = storedAnchorIndex >= 0
+        ? Math.max(0, storedAnchorIndex - 2)
+        : Math.max(0, combinedMessages.length - conversationRenderChunkSize);
     } else {
       windowStart = Math.max(0, Math.min(windowStart, combinedMessages.length));
       if (!preserveScroll && nearBottom && combinedMessages.length - windowStart > conversationRenderChunkSize + 6) {
@@ -3345,7 +3442,9 @@
     }
     renderedChatId = Number(payload.chat.id);
     lastMessageId = payload.messages.at(-1)?.id || 0;
-    if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
+    const restoredStoredViewport = restoreStoredConversationViewport(chatId);
+    if (restoredStoredViewport) { /* session restore has already applied the exact anchor */ }
+    else if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
     else if (!preserveScroll) scrollConversationToEnd(false);
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else if (anchor?.isConnected) messageArea.scrollTop = oldTop + (anchor.getBoundingClientRect().top - areaTop - anchorOffset);
@@ -3552,6 +3651,7 @@
   const cacheConversationView = (chatId = renderedChatId) => {
     const normalizedChatId = Number(chatId);
     if (!normalizedChatId || Number(renderedChatId) !== normalizedChatId || !messageArea.querySelector('.message-row')) return;
+    captureConversationViewport();
     discardConversationView(normalizedChatId);
     releaseObservedMedia(messageArea);
     const scrollTop = messageArea.scrollTop;
@@ -3573,6 +3673,7 @@
     messageArea.querySelectorAll('[data-full-media-url]').forEach((image) => mediaFullObserver?.observe(image));
     messageArea.scrollTop = view.scrollTop;
     renderedChatId = normalizedChatId;
+    scheduleConversationViewportCapture();
     return true;
   };
 
@@ -3706,6 +3807,9 @@
       if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
+      if (!pendingConversationViewport || Number(pendingConversationViewport.chatId) !== chatId) {
+        writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
+      }
       messageArea.setAttribute('aria-busy', 'true');
       if (reveal) app.classList.add('chat-open');
       syncActiveConversationCard(chatId);
@@ -3729,6 +3833,10 @@
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat);
       renderMessages(payload, displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
+        pendingConversationViewport = null;
+        scrollConversationToEnd(false);
+      }
       if (!preserveScroll && !displayedCachedConversation) applyDraft(chatId);
       syncActiveConversationCard(chatId);
     } catch (error) {
@@ -4117,7 +4225,14 @@
     const sessionCount = profilePopover.querySelector('[data-action="sessions"] b');
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
     if (activeChatId && !serverState.chats.some((chat) => Number(chat.id) === Number(activeChatId))) activeChatId = null;
-    if (!activeChatId && serverState.chats.length) activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
+    if (!activeChatId && serverState.chats.length) {
+      const savedViewport = readConversationViewport(serverState.current_user?.id);
+      const savedChat = savedViewport && serverState.chats.some((chat) => Number(chat.id) === Number(savedViewport.chatId));
+      if (savedChat) {
+        activeChatId = savedViewport.chatId;
+        pendingConversationViewport = savedViewport;
+      } else activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
+    }
     if (!activeChatId) renderNoActiveChat();
     if (serverState.incoming_call && (!currentCall || currentCall.id !== serverState.incoming_call.id)) showIncomingCall(serverState.incoming_call);
     refreshHeaderStatus();
@@ -4912,7 +5027,7 @@
     }
   };
 
-  const setTheme = (requestedTheme, { animate = true, persist = true, announce = true } = {}) => {
+  const setTheme = (requestedTheme, { animate = true, persist = true } = {}) => {
     const root = document.documentElement;
     const nextTheme = normalizeTheme(requestedTheme);
     const previousTheme = currentTheme();
@@ -4953,7 +5068,6 @@
     if (persist) {
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
     }
-    if (announce && previousTheme !== nextTheme) showToast(tr(`Включена тема «${themeLabel(nextTheme)}»`, `“${themeLabel(nextTheme)}” theme enabled`));
   };
 
   const toggleLocale = () => {
@@ -5584,6 +5698,7 @@
   document.addEventListener('dragend', hideAttachmentDropZone);
   window.addEventListener('blur', hideAttachmentDropZone);
   messageArea.addEventListener('scroll', () => {
+    scheduleConversationViewportCapture();
     if (messageArea.scrollTop > 140 || !messageArea.querySelector('.earlier-messages')) return;
     window.cancelAnimationFrame(earlierMessagesFrame);
     earlierMessagesFrame = window.requestAnimationFrame(revealEarlierMessages);
@@ -5722,12 +5837,13 @@
     void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', () => {
+    captureConversationViewport();
     stopTyping();
     realtimeRunning = false;
     realtimeAbort?.abort();
   });
 
-  setTheme(initialTheme, { animate: false, persist: false, announce: false });
+  setTheme(initialTheme, { animate: false, persist: false });
   syncSoundControl();
   syncComposerState();
   setAuthMode('login');
