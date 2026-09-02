@@ -39,7 +39,7 @@ from takt_maintenance import create_sqlite_snapshot
 
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
-APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
+APP_RELEASE = os.environ.get("TAKT_RELEASE") or f"source-{Path(__file__).stat().st_mtime_ns}"
 DATABASE_SCHEMA_VERSION = 20
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
