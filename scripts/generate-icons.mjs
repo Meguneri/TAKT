@@ -5,26 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const iconDirectory = resolve(root, 'static', 'icons');
-const shapes = [
-  {
-    kind: 'polyline',
-    points: [[32, 8], ...Array.from({ length: 9 }, (_, index) => {
-      const angle = -Math.PI / 2 - (Math.PI / 2) * index / 8;
-      return [12 + 4 * Math.cos(angle), 12 + 4 * Math.sin(angle)];
-    }), [8, 19]],
-    radius: 4,
-    color: [123, 92, 245],
-  },
-  {
-    kind: 'polyline',
-    points: [[8, 32], ...Array.from({ length: 9 }, (_, index) => {
-      const angle = Math.PI / 2 - (Math.PI / 2) * index / 8;
-      return [28 + 4 * Math.cos(angle), 28 + 4 * Math.sin(angle)];
-    }), [32, 21]],
-    radius: 4,
-    color: [37, 188, 174],
-  },
-  { kind: 'rotatedBox', centerX: 20, centerY: 20, halfWidth: 2.5, halfHeight: 2.5, radius: 1.6, angle: Math.PI / 4, color: [63, 141, 235] },
+const gradientStops = [
+  { offset: 0, color: [128, 100, 244] },
+  { offset: 0.52, color: [74, 143, 234] },
+  { offset: 1, color: [47, 192, 181] },
 ];
 const samples = 4;
 
@@ -51,38 +35,23 @@ const chunk = (type, data = Buffer.alloc(0)) => {
   return result;
 };
 
-const insideRoundedBox = (x, y, { left, top, right, bottom, radii }) => {
-  if (x < left || x > right || y < top || y > bottom) return false;
-  const corners = [
-    [left, top, 1, 1, radii[0]],
-    [right, top, -1, 1, radii[1]],
-    [right, bottom, -1, -1, radii[2]],
-    [left, bottom, 1, -1, radii[3]],
+const cubicPoint = (start, controlA, controlB, end, position) => {
+  const inverse = 1 - position;
+  return [
+    inverse ** 3 * start[0] + 3 * inverse ** 2 * position * controlA[0] + 3 * inverse * position ** 2 * controlB[0] + position ** 3 * end[0],
+    inverse ** 3 * start[1] + 3 * inverse ** 2 * position * controlA[1] + 3 * inverse * position ** 2 * controlB[1] + position ** 3 * end[1],
   ];
-  return corners.every(([cornerX, cornerY, directionX, directionY, radius]) => {
-    if (!radius) return true;
-    const centerX = cornerX + directionX * radius;
-    const centerY = cornerY + directionY * radius;
-    const insideCorner = directionX * (x - centerX) < 0 && directionY * (y - centerY) < 0;
-    return !insideCorner || Math.hypot(x - centerX, y - centerY) <= radius;
-  });
 };
 
-const insideRotatedBox = (x, y, shape) => {
-  const cosine = Math.cos(shape.angle);
-  const sine = Math.sin(shape.angle);
-  const offsetX = x - shape.centerX;
-  const offsetY = y - shape.centerY;
-  const localX = offsetX * cosine + offsetY * sine;
-  const localY = -offsetX * sine + offsetY * cosine;
-  return insideRoundedBox(localX, localY, {
-    left: -shape.halfWidth,
-    top: -shape.halfHeight,
-    right: shape.halfWidth,
-    bottom: shape.halfHeight,
-    radii: [shape.radius, shape.radius, shape.radius, shape.radius],
-  });
-};
+const curveSegments = [
+  [[8.5, 22], [12.5, 22], [13, 13.5], [18, 13.5]],
+  [[18, 13.5], [22.5, 13.5], [19.5, 27], [24, 27]],
+  [[24, 27], [28.5, 27], [27.5, 19.5], [31.5, 19.5]],
+];
+const waveform = curveSegments.flatMap((segment, segmentIndex) => Array.from({ length: 17 }, (_, index) => {
+  if (segmentIndex && index === 0) return null;
+  return cubicPoint(...segment, index / 16);
+}).filter(Boolean));
 
 const distanceToSegment = (x, y, start, end) => {
   const dx = end[0] - start[0];
@@ -92,15 +61,17 @@ const distanceToSegment = (x, y, start, end) => {
   return Math.hypot(x - (start[0] + position * dx), y - (start[1] + position * dy));
 };
 
-const insidePolyline = (x, y, shape) => shape.points.slice(1)
-  .some((end, index) => distanceToSegment(x, y, shape.points[index], end) <= shape.radius);
+const onWaveform = (x, y) => waveform.slice(1)
+  .some((end, index) => distanceToSegment(x, y, waveform[index], end) <= 1.8);
 
-const shapeAt = (x, y) => shapes.find((shape) => {
-  if (shape.kind === 'circle') return Math.hypot(x - shape.centerX, y - shape.centerY) <= shape.radius;
-  if (shape.kind === 'rotatedBox') return insideRotatedBox(x, y, shape);
-  if (shape.kind === 'polyline') return insidePolyline(x, y, shape);
-  return insideRoundedBox(x, y, shape);
-});
+const gradientColor = (mix) => {
+  const upperIndex = gradientStops.findIndex(({ offset }) => offset >= mix);
+  if (upperIndex <= 0) return gradientStops[0].color;
+  const lower = gradientStops[upperIndex - 1];
+  const upper = gradientStops[upperIndex];
+  const localMix = (mix - lower.offset) / (upper.offset - lower.offset);
+  return lower.color.map((channel, index) => channel + (upper.color[index] - channel) * localMix);
+};
 
 const renderIcon = (size) => {
   const pixels = Buffer.alloc(size * size * 4);
@@ -112,9 +83,10 @@ const renderIcon = (size) => {
         for (let sx = 0; sx < samples; sx += 1) {
           const x = ((px + (sx + .5) / samples) / size) * 40;
           const y = ((py + (sy + .5) / samples) / size) * 40;
-          const shape = shapeAt(x, y);
-          if (!shape) continue;
-          const [localRed, localGreen, localBlue] = shape.color;
+          if (Math.hypot(x - 20, y - 20) > 17) continue;
+          const mix = Math.max(0, Math.min(1, ((x - 7) + (y - 6)) / 55));
+          let [localRed, localGreen, localBlue] = gradientColor(mix);
+          if (onWaveform(x, y)) localRed = localGreen = localBlue = 255;
           red += localRed;
           green += localGreen;
           blue += localBlue;

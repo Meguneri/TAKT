@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 from urllib.parse import urlsplit
+from urllib.request import Request as UrlRequest, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import (
@@ -30,6 +32,7 @@ from flask import (
     session,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from takt_maintenance import create_sqlite_snapshot
@@ -335,10 +338,90 @@ PROVIDER_MEDIA_PREFIX = "__TAKT_GIPHY__:1:"
 PROVIDER_MEDIA_V2_PREFIX = "__TAKT_GIPHY__:2:"
 MLS_CIPHER_SUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"
 F = TypeVar("F", bound=Callable[..., Any])
+ERROR_CODE_BY_STATUS = {
+    400: "BAD_REQUEST",
+    401: "AUTH_REQUIRED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    413: "PAYLOAD_TOO_LARGE",
+    415: "UNSUPPORTED_MEDIA_TYPE",
+    429: "RATE_LIMITED",
+    500: "INTERNAL_ERROR",
+    502: "UPSTREAM_ERROR",
+    503: "SERVICE_UNAVAILABLE",
+    504: "UPSTREAM_TIMEOUT",
+}
+ALERT_THROTTLE_SECONDS = 5 * 60
+_last_server_alert_at: dict[str, float] = {}
+_server_alert_lock = threading.Lock()
 
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def normalize_request_id(value: object) -> str:
+    candidate = str(value or "").strip()
+    if re.fullmatch(r"(?:[A-Fa-f0-9]{16,64}|[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12})", candidate):
+        return candidate
+    return uuid.uuid4().hex
+
+
+def safe_server_event(error: BaseException, request_id: str, route: str, method: str) -> dict[str, str]:
+    """Return operational context only; never include request data or exception messages."""
+    return {
+        "event": "server_error",
+        "severity": "error",
+        "request_id": request_id,
+        "release": APP_RELEASE,
+        "method": method,
+        "route": route,
+        "error_type": type(error).__name__,
+        "occurred_at": utc_now(),
+    }
+
+
+def _deliver_server_alert(webhook_url: str, webhook_token: str, event: dict[str, str]) -> None:
+    try:
+        parsed = urlsplit(webhook_url)
+        if parsed.scheme != "https" or not parsed.netloc:
+            return
+        headers = {"Content-Type": "application/json", "User-Agent": "Takt-Server-Alert/1"}
+        if webhook_token:
+            headers["Authorization"] = f"Bearer {webhook_token}"
+        alert_request = UrlRequest(
+            webhook_url,
+            data=json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode(),
+            headers=headers,
+            method="POST",
+        )
+        with urlopen(alert_request, timeout=3):
+            pass
+    except Exception:
+        # Alert delivery must not leak its URL/token or cause a second application failure.
+        return
+
+
+def schedule_server_alert(config: dict[str, Any], event: dict[str, str]) -> bool:
+    webhook_url = str(config.get("ALERT_WEBHOOK_URL") or "").strip()
+    if not webhook_url:
+        return False
+    alert_key = f"{event['method']}:{event['route']}:{event['error_type']}"
+    now = time.monotonic()
+    with _server_alert_lock:
+        previous = _last_server_alert_at.get(alert_key, 0)
+        if now - previous < max(1, int(config.get("ALERT_THROTTLE_SECONDS") or ALERT_THROTTLE_SECONDS)):
+            return False
+        _last_server_alert_at[alert_key] = now
+    threading.Thread(
+        target=_deliver_server_alert,
+        args=(webhook_url, str(config.get("ALERT_WEBHOOK_TOKEN") or ""), event),
+        name="takt-server-alert",
+        daemon=True,
+    ).start()
+    return True
 
 
 OPERATIONAL_METRIC_DIMENSIONS = {
@@ -1378,6 +1461,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         RATE_LIMIT_UPLOAD_WINDOW=600,
         RATE_LIMIT_INVITES=20,
         RATE_LIMIT_INVITE_WINDOW=3600,
+        ALERT_WEBHOOK_URL=os.getenv("TAKT_ALERT_WEBHOOK_URL", ""),
+        ALERT_WEBHOOK_TOKEN=os.getenv("TAKT_ALERT_WEBHOOK_TOKEN", ""),
+        ALERT_THROTTLE_SECONDS=ALERT_THROTTLE_SECONDS,
         PRODUCTION_MODE=production_mode,
         BIND_HOST=bind_host,
     )
@@ -1394,6 +1480,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             get_db(), scope, subject, max(1, int(limit)), max(1, int(window_seconds))
         )
         return None if allowed else rate_limit_response(limit, remaining, retry_after)
+
+    @app.before_request
+    def assign_request_id() -> None:
+        g.request_id = normalize_request_id(request.headers.get("X-Request-ID"))
 
     @app.before_request
     def limit_authenticated_mutations() -> tuple[Response, int] | None:
@@ -1418,9 +1508,41 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.after_request
     def secure_response(response: Response) -> Response:
+        request_id = str(getattr(g, "request_id", normalize_request_id(None)))
+        response.headers["X-Request-ID"] = request_id
+        if request.path.startswith("/api/") and response.status_code >= 400 and response.is_json:
+            payload = response.get_json(silent=True)
+            if isinstance(payload, dict) and payload.get("error"):
+                payload.setdefault("code", ERROR_CODE_BY_STATUS.get(response.status_code, "REQUEST_FAILED"))
+                payload.setdefault("request_id", request_id)
+                response.set_data(app.json.dumps(payload) + "\n")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         return response
+
+    @app.errorhandler(HTTPException)
+    def structured_http_error(error: HTTPException) -> tuple[Response, int] | HTTPException:
+        if not request.path.startswith("/api/"):
+            return error
+        status = int(error.code or 500)
+        message = {
+            404: "Маршрут не найден",
+            405: "Метод не поддерживается",
+        }.get(status, "Не удалось выполнить запрос")
+        return jsonify({"error": message, "code": ERROR_CODE_BY_STATUS.get(status, "REQUEST_FAILED")}), status
+
+    @app.errorhandler(Exception)
+    def unexpected_server_error(error: Exception) -> tuple[Response, int]:
+        request_id = str(getattr(g, "request_id", normalize_request_id(None)))
+        route = request.url_rule.rule if request.url_rule else "/api/<unmatched>"
+        event = safe_server_event(error, request_id, route, request.method)
+        app.logger.error("takt_server_event=%s", json.dumps(event, ensure_ascii=False, separators=(",", ":")))
+        schedule_server_alert(app.config, event)
+        return jsonify({
+            "error": "Не удалось выполнить запрос. Повторите попытку чуть позже",
+            "code": "INTERNAL_ERROR",
+            "request_id": request_id,
+        }), 500
 
     @app.get("/")
     @app.get("/messenger")

@@ -16,6 +16,8 @@ services:
       TAKT_HOST: 0.0.0.0
       TAKT_DEMO_MODE: "0"
       TAKT_COOKIE_SECURE: "1"
+      TAKT_ALERT_WEBHOOK_URL: "${TAKT_ALERT_WEBHOOK_URL:-}"
+      TAKT_ALERT_WEBHOOK_TOKEN: "${TAKT_ALERT_WEBHOOK_TOKEN:-}"
       GIPHY_API_KEY: "${GIPHY_API_KEY}"
     volumes:
       - takt-data:/data

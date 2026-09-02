@@ -341,9 +341,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
   const fontResponse = await worker.fetch(new Request('https://takt.test/assets/fonts/onest/onest-cyrillic.woff2'), {});
-  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260902j'), {});
-  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260902j'), {});
-  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260902j'), {});
+  const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260902m'), {});
+  const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260902m'), {});
+  const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260902m'), {});
   const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky.jpg?v=20260830m'), {});
   const gaiaCatalogResponse = await worker.fetch(new Request('https://takt.test/assets/data/gaia-nearby-stars.csv?v=20260830m'), {});
   const page = await pageResponse.text();
@@ -616,14 +616,14 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(faviconResponse.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
   const favicon = await faviconResponse.text();
   assert.match(favicon, /<svg[^>]+viewBox="0 0 40 40"/);
-  assert.match(favicon, /data-takt-icon="dialogue-cycle"/);
-  assert.match(favicon, /M32 8H12C9\.79086/);
-  assert.match(favicon, /rotate\(45 20 20\)/);
+  assert.match(favicon, /data-takt-icon="flow-signal"/);
+  assert.match(favicon, /linearGradient id="takt-flow"/);
+  assert.match(favicon, /M8\.5 22C12\.5 22 13 13\.5 18 13\.5/);
   assert.doesNotMatch(favicon, /#2E9EFF|#0C79D8|#68C4FF/);
   assert.equal(manifestResponse.status, 200);
   assert.equal(manifestResponse.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
   const manifest = await manifestResponse.text();
-  assert.match(manifest, /favicon\.svg\?v=20260902j/);
+  assert.match(manifest, /favicon\.svg\?v=20260902m/);
   assert.match(manifest, /icons\/app-icon-512\.png/);
   assert.equal(appIconResponse.status, 200);
   assert.equal(appIconResponse.headers.get('content-type'), 'image/png');
@@ -642,11 +642,48 @@ test('built Sites worker serves its static assets without an asset binding', asy
 
 
 test('built Sites worker fails closed without configured storage', async () => {
-  const response = await worker.fetch(new Request('https://takt.test/api/state'), {});
+  const response = await worker.fetch(new Request('https://takt.test/api/state', {
+    headers: { 'x-request-id': '3123456789abcdef' },
+  }), {});
   const payload = await response.json();
 
   assert.equal(response.status, 503);
   assert.equal(payload.error, 'Хранилище не подключено');
+  assert.equal(payload.code, 'SERVICE_UNAVAILABLE');
+  assert.equal(payload.request_id, '3123456789abcdef');
+  assert.equal(response.headers.get('x-request-id'), '3123456789abcdef');
+});
+
+
+test('built Sites worker reports unexpected failures without private request or exception data', async () => {
+  const originalConsoleError = console.error;
+  const logged = [];
+  console.error = (value) => logged.push(String(value));
+  try {
+    const response = await worker.fetch(new Request('https://takt.test/api/state?message=private-conversation', {
+      headers: {
+        'x-request-id': '4123456789abcdef',
+        'oai-authenticated-user-id': 'private-user-id',
+        authorization: 'Bearer private-token',
+      },
+    }), {
+      DB: { prepare() { throw new Error('private conversation must not leak'); } },
+    });
+    const payload = await response.json();
+
+    assert.equal(response.status, 500);
+    assert.equal(response.headers.get('x-request-id'), '4123456789abcdef');
+    assert.equal(payload.code, 'INTERNAL_ERROR');
+    assert.equal(payload.request_id, '4123456789abcdef');
+    assert.equal(logged.length, 1);
+    const event = JSON.parse(logged[0]);
+    assert.equal(event.route, '/api/state');
+    assert.equal(event.error_type, 'Error');
+    assert.equal(event.request_id, '4123456789abcdef');
+    assert.doesNotMatch(logged[0], /private-conversation|private-user-id|private-token/);
+  } finally {
+    console.error = originalConsoleError;
+  }
 });
 
 

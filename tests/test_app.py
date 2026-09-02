@@ -63,6 +63,39 @@ def test_security_headers_keep_the_app_restricted(tmp_path):
     assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
+def test_api_errors_are_traceable_without_logging_private_content(tmp_path, caplog):
+    app = make_test_app(tmp_path)
+
+    @app.get("/api/test-failure")
+    def fail_safely():
+        raise RuntimeError("private conversation and bearer-secret-must-not-leak")
+
+    with caplog.at_level("ERROR"):
+        response = app.test_client().get("/api/test-failure", headers={"X-Request-ID": "0123456789abcdef"})
+
+    payload = response.get_json()
+    assert response.status_code == 500
+    assert response.headers["X-Request-ID"] == "0123456789abcdef"
+    assert payload["code"] == "INTERNAL_ERROR"
+    assert payload["request_id"] == "0123456789abcdef"
+    structured_log = next(record.message for record in caplog.records if "takt_server_event=" in record.message)
+    assert '"route":"/api/test-failure"' in structured_log
+    assert '"error_type":"RuntimeError"' in structured_log
+    assert "private conversation" not in structured_log
+    assert "bearer-secret" not in structured_log
+
+    expected = app.test_client().get("/api/state", headers={"X-Request-ID": "1123456789abcdef"})
+    assert expected.status_code == 401
+    assert expected.get_json()["code"] == "AUTH_REQUIRED"
+    assert expected.get_json()["request_id"] == "1123456789abcdef"
+
+    missing = app.test_client().get("/api/no-such-route", headers={"X-Request-ID": "2123456789abcdef"})
+    assert missing.status_code == 404
+    assert missing.is_json
+    assert missing.get_json()["code"] == "NOT_FOUND"
+    assert missing.get_json()["request_id"] == "2123456789abcdef"
+
+
 def test_api_requires_login_and_demo_session_returns_state(tmp_path):
     client = make_test_app(tmp_path).test_client()
     assert client.get("/api/state").status_code == 401
@@ -1079,7 +1112,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
     assert manifest.status_code == 200
-    assert b'"src": "favicon.svg?v=20260902j"' in manifest.data
+    assert b'"src": "favicon.svg?v=20260902m"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]

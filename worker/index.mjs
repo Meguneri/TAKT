@@ -14,10 +14,21 @@ const onestCyrillicExt = __ONEST_CYRILLIC_EXT_FONT_JSON__;
 const onestCyrillic = __ONEST_CYRILLIC_FONT_JSON__;
 const onestLatin = __ONEST_LATIN_FONT_JSON__;
 
-const json = (data, status = 200, extraHeaders = {}) => new Response(JSON.stringify(data), {
-  status,
-  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders }
-});
+const ERROR_CODE_BY_STATUS = new Map([
+  [400, 'BAD_REQUEST'], [401, 'AUTH_REQUIRED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'],
+  [405, 'METHOD_NOT_ALLOWED'], [409, 'CONFLICT'], [413, 'PAYLOAD_TOO_LARGE'], [415, 'UNSUPPORTED_MEDIA_TYPE'],
+  [429, 'RATE_LIMITED'], [500, 'INTERNAL_ERROR'], [502, 'UPSTREAM_ERROR'],
+  [503, 'SERVICE_UNAVAILABLE'], [504, 'UPSTREAM_TIMEOUT'],
+]);
+const json = (data, status = 200, extraHeaders = {}) => {
+  const payload = status >= 400 && data?.error && !data.code
+    ? { ...data, code: ERROR_CODE_BY_STATUS.get(status) || 'REQUEST_FAILED' }
+    : data;
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders }
+  });
+};
 
 const png = (base64) => new Response(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)), {
   headers: {
@@ -48,6 +59,8 @@ const normalizeUsername = (value) => String(value || '').trim().toLowerCase().re
 const validUsername = (value) => /^[\p{L}\p{N}_]{3,32}$/u.test(value);
 const NEXT_SESSION_REMINDER_PREFIX = 'next-session:';
 const RELEASE_VERSION = '__RELEASE_VERSION__';
+const ALERT_THROTTLE_MS = 5 * 60 * 1000;
+const lastServerAlertAt = new Map();
 const CALL_EVENT_PREFIX = '__TAKT_CALL__:';
 const BLOCK_EVENT_PREFIX = '__TAKT_BLOCK__:';
 const TEST_COMPANION_PLATFORM_ID = 'takt:test-companion';
@@ -72,6 +85,44 @@ const blockEventLabel = (body, userId = null) => {
 };
 const systemEventLabel = (body, userId = null) => callEventLabel(body) || blockEventLabel(body, userId);
 const recentlyOnline = (value) => Number.isFinite(Date.parse(value || '')) && Date.parse(value) > Date.now() - 45000;
+
+const normalizeRequestId = (value) => {
+  const candidate = String(value || '').trim();
+  return /^(?:[A-Fa-f0-9]{16,64}|[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12})$/.test(candidate)
+    ? candidate : crypto.randomUUID().replaceAll('-', '');
+};
+const safeRouteLabel = (pathname) => pathname.split('/').map((segment) => {
+  if (/^\d+$/.test(segment) || /^[a-f0-9-]{24,}$/i.test(segment) || /^[A-Za-z0-9_-]{12,}$/.test(segment)) return ':id';
+  return segment;
+}).join('/') || '/';
+const safeServerEvent = (error, requestId, request) => ({
+  event: 'server_error',
+  severity: 'error',
+  request_id: requestId,
+  release: RELEASE_VERSION,
+  method: request.method,
+  route: safeRouteLabel(new URL(request.url).pathname),
+  error_type: error?.constructor?.name || 'Error',
+  occurred_at: new Date().toISOString(),
+});
+const sendServerAlert = async (env, event) => {
+  const webhookUrl = String(env.TAKT_ALERT_WEBHOOK_URL || '').trim();
+  if (!webhookUrl) return false;
+  let parsed;
+  try { parsed = new URL(webhookUrl); } catch { return false; }
+  if (parsed.protocol !== 'https:') return false;
+  const key = `${event.method}:${event.route}:${event.error_type}`;
+  const now = Date.now();
+  if (now - (lastServerAlertAt.get(key) || 0) < ALERT_THROTTLE_MS) return false;
+  lastServerAlertAt.set(key, now);
+  const headers = { 'content-type': 'application/json', 'user-agent': 'Takt-Server-Alert/1' };
+  const token = String(env.TAKT_ALERT_WEBHOOK_TOKEN || '').trim();
+  if (token) headers.authorization = `Bearer ${token}`;
+  try {
+    const response = await fetch(webhookUrl, { method: 'POST', headers, body: JSON.stringify(event) });
+    return response.ok;
+  } catch { return false; }
+};
 
 const textEncoder = new TextEncoder();
 const base64UrlToBytes = (value) => {
@@ -2162,9 +2213,8 @@ async function search(db, query, user) {
   return json({ query: cleaned, results });
 }
 
-export default {
-  async fetch(request, env, context) {
-    const url = new URL(request.url);
+async function handleRequest(request, env, context) {
+  const url = new URL(request.url);
     if (url.pathname === '/assets/messenger.css') return new Response(stylesheet, { headers: {
       'content-type': 'text/css; charset=utf-8',
       'cache-control': 'public, max-age=3600',
@@ -2326,8 +2376,39 @@ export default {
       if (inboxMatch && request.method === 'PATCH') return updateInbox(request, env.DB, Number(inboxMatch[1]), user);
       return json({ error: 'Маршрут не найден' }, 404);
     }
-    if (url.pathname !== '/' && url.pathname !== '/messenger') return new Response('Not found', { status: 404 });
-    return new Response(page, { headers: pageHeaders });
+  if (url.pathname !== '/' && url.pathname !== '/messenger') return new Response('Not found', { status: 404 });
+  return new Response(page, { headers: pageHeaders });
+}
+
+async function finalizeApiResponse(response, requestId, request) {
+  if (!new URL(request.url).pathname.startsWith('/api/')) return response;
+  const headers = new Headers(response.headers);
+  headers.set('x-request-id', requestId);
+  if (response.status >= 400 && response.headers.get('content-type')?.includes('application/json')) {
+    const payload = await response.clone().json().catch(() => null);
+    if (payload && typeof payload === 'object') {
+      payload.request_id ||= requestId;
+      return new Response(JSON.stringify(payload), { status: response.status, statusText: response.statusText, headers });
+    }
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+export default {
+  async fetch(request, env, context) {
+    const requestId = normalizeRequestId(request.headers.get('x-request-id'));
+    try {
+      return await finalizeApiResponse(await handleRequest(request, env, context), requestId, request);
+    } catch (error) {
+      const event = safeServerEvent(error, requestId, request);
+      console.error(JSON.stringify(event));
+      if (context?.waitUntil) context.waitUntil(sendServerAlert(env, event));
+      return json({
+        error: 'Не удалось выполнить запрос. Повторите попытку чуть позже',
+        code: 'INTERNAL_ERROR',
+        request_id: requestId,
+      }, 500, { 'x-request-id': requestId });
+    }
   }
 };
 
