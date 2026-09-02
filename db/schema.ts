@@ -99,6 +99,24 @@ export const schemaStatements = [
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoked_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    use_count INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS abuse_reports (
+    id INTEGER PRIMARY KEY,
+    reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    subject_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    message_excerpt TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL CHECK (reason IN ('spam', 'scam', 'harassment', 'other')),
+    details TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'actioned')),
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TEXT,
+    resolution TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS app_sessions (
@@ -249,6 +267,8 @@ export const schemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_reactions_message ON message_reactions(message_id)`,
   `CREATE INDEX IF NOT EXISTS idx_drafts_user_updated ON drafts(user_id, updated_at)`,
   `CREATE INDEX IF NOT EXISTS idx_invites_chat ON chat_invites(chat_id, expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_abuse_reports_chat_status ON abuse_reports(chat_id, status, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_abuse_reports_open_message ON abuse_reports(reporter_id, message_id) WHERE message_id IS NOT NULL AND status = 'open'`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_user_seen ON app_sessions(user_id, last_seen)`,
   `CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id)`,

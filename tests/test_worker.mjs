@@ -231,6 +231,18 @@ test('Sites worker includes private chat trash lifecycle and visibility guards',
   assert.match(workerSource, /chatDeleteMatch/);
 });
 
+test('Sites worker includes message reports, group moderation, and revocable invites', () => {
+  assert.match(workerSource, /async function reportMessage/);
+  assert.match(workerSource, /async function chatModeration/);
+  assert.match(workerSource, /async function reviewReport/);
+  assert.match(workerSource, /async function revokeInvite/);
+  assert.match(workerSource, /scope = 'report'; limit = 12; windowSeconds = 3600/);
+  assert.match(workerSource, /messageReportMatch/);
+  assert.match(workerSource, /reportReviewMatch/);
+  assert.match(workerSource, /moderationMatch/);
+  assert.match(workerSource, /inviteRevokeMatch/);
+});
+
 test('Sites worker includes forwarding, missed calls, version notices, and mutual blocking', () => {
   assert.match(workerSource, /async function forwardMessage/);
   assert.match(workerSource, /CALL_EVENT_PREFIX.*missed/);

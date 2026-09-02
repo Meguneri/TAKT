@@ -81,6 +81,12 @@
     ['Изменить текст', 'Edit text'], ['Текст', 'Text'], ['Сохранить', 'Save'], ['По исходным сообщениям', 'From original messages'],
     ['Кратко о разговоре', 'Conversation summary'], ['Участники', 'Members'], ['@логин нового участника', '@username of new member'],
     ['Добавить', 'Add'], ['Скопировать приглашение', 'Copy invite link'], ['Выйти из группы', 'Leave group'],
+    ['Модерация группы', 'Group moderation'], ['Жалобы участников и активные приглашения', 'Member reports and active invites'],
+    ['Очередь жалоб', 'Report queue'], ['Приглашения', 'Invites'], ['Пожаловаться на сообщение', 'Report message'],
+    ['Жалоба попадёт администраторам группы. В личном чате она сохранится для модерации сервиса.', 'Group admins will receive this report. In a direct chat it will be saved for service moderation.'],
+    ['Причина', 'Reason'], ['Спам', 'Spam'], ['Мошенничество', 'Scam'], ['Оскорбления или травля', 'Harassment or bullying'], ['Другое', 'Other'],
+    ['Комментарий', 'Comment'], ['необязательно, до 500 символов', 'optional, up to 500 characters'], ['Коротко опишите проблему', 'Briefly describe the issue'],
+    ['Отправить жалобу', 'Send report'],
     ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
     ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
     ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
@@ -108,7 +114,7 @@
     ['Сохранить настройки', 'Save settings'],
     ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
-    ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
+    ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Такт обновился', 'Takt was updated'], ['Обновите страницу, чтобы получить новую версию.', 'Refresh the page to get the new version.'], ['Обновить', 'Refresh'],
     ['Обновление готово', 'Update ready'], ['Новая версия уже доступна. Обновите страницу, когда удобно.', 'A new version is ready. Refresh when convenient.'], ['Обновить страницу', 'Refresh page'],
@@ -238,6 +244,13 @@
   const groupDialog = app.querySelector('[data-group-dialog]');
   const memberList = app.querySelector('[data-member-list]');
   const memberAddForm = app.querySelector('[data-member-add-form]');
+  const groupModeration = app.querySelector('[data-group-moderation]');
+  const moderationList = app.querySelector('[data-moderation-list]');
+  const moderationCount = app.querySelector('[data-moderation-count]');
+  const inviteList = app.querySelector('[data-invite-list]');
+  const reportDialog = app.querySelector('[data-report-dialog]');
+  const reportForm = app.querySelector('[data-report-form]');
+  const reportError = app.querySelector('[data-report-error]');
   const sessionsDialog = app.querySelector('[data-sessions-dialog]');
   const sessionList = app.querySelector('[data-session-list]');
   const notificationsDialog = app.querySelector('[data-notifications-dialog]');
@@ -288,6 +301,7 @@
   let replyTarget = null;
   let pendingInboxId = null;
   let pendingLaterMessageId = null;
+  let reportingMessage = null;
   let serverState = null;
   let csrfToken = '';
   let hostedAuth = false;
@@ -4763,6 +4777,7 @@
     menuMessage = message;
     messageMenu.querySelector('[data-edit-own-message]').hidden = !message.mine || Boolean(message.attachment) || Boolean(message.media);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
+    messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
     const mediaAction = messageMenu.querySelector('[data-media-message]');
     mediaAction.hidden = !message.media?.provider_id;
     if (message.media?.provider_id) {
@@ -4825,6 +4840,80 @@
     await enqueueOutboxOperation({ key: `delete-${id}`, chatId, method: 'DELETE', url: `/api/messages/${id}`, operation: 'delete' });
   };
 
+  const openReportMessage = () => {
+    if (!menuMessage || menuMessage.mine || menuMessage.kind === 'system') return;
+    reportingMessage = menuMessage;
+    reportForm.reset();
+    reportError.hidden = true;
+    closeFloatingMenus();
+    reportDialog.showModal();
+  };
+
+  const reportReasonLabel = (reason) => ({
+    spam: tr('Спам', 'Spam'),
+    scam: tr('Мошенничество', 'Scam'),
+    harassment: tr('Оскорбления или травля', 'Harassment or bullying'),
+    other: tr('Другое', 'Other'),
+  }[reason] || reason);
+
+  const renderGroupModeration = (payload) => {
+    const reports = payload.reports || [];
+    const invites = payload.invites || [];
+    moderationCount.hidden = !reports.length;
+    moderationCount.textContent = String(reports.length);
+    moderationList.replaceChildren();
+    if (!reports.length) moderationList.append(make('p', 'moderation-empty', tr('Новых жалоб нет', 'No new reports')));
+    reports.forEach((report) => {
+      const row = make('article', 'moderation-item');
+      const heading = make('div', 'moderation-item-heading');
+      heading.append(
+        make('strong', '', report.subject_name || tr('Удалённый пользователь', 'Deleted user')),
+        make('small', '', `${reportReasonLabel(report.reason)} · ${formatTime(report.created_at)}`),
+      );
+      const excerpt = make('p', 'moderation-excerpt', report.message_excerpt || tr('Вложение или сообщение без текста', 'Attachment or message without text'));
+      row.append(heading, excerpt);
+      if (report.details) row.append(make('p', 'moderation-details', report.details));
+      row.append(make('small', 'moderation-reporter', `${tr('Сообщил', 'Reported by')}: ${report.reporter_name} (@${report.reporter_username})`));
+      const actions = make('div', 'moderation-actions');
+      const dismiss = make('button', '', tr('Нарушения нет', 'No violation'));
+      dismiss.type = 'button'; dismiss.dataset.reportAction = 'dismiss'; dismiss.dataset.reportId = report.id;
+      const remove = make('button', 'danger-action', tr('Скрыть сообщение', 'Hide message'));
+      remove.type = 'button'; remove.dataset.reportAction = 'remove_message'; remove.dataset.reportId = report.id;
+      actions.append(dismiss, remove); row.append(actions); moderationList.append(row);
+    });
+
+    inviteList.replaceChildren();
+    if (!invites.length) inviteList.append(make('p', 'moderation-empty', tr('Приглашений пока нет', 'No invites yet')));
+    invites.forEach((invite) => {
+      const expired = new Date(invite.expires_at).getTime() <= Date.now();
+      const active = !invite.revoked_at && !expired;
+      const row = make('article', `invite-item${active ? '' : ' is-inactive'}`);
+      const copy = make('div');
+      copy.append(
+        make('strong', '', active ? tr('Активная ссылка', 'Active link') : invite.revoked_at ? tr('Ссылка отозвана', 'Link revoked') : tr('Срок ссылки истёк', 'Link expired')),
+        make('small', '', `${tr('Использований', 'Uses')}: ${Number(invite.use_count || 0)} · ${tr('до', 'until')} ${new Date(invite.expires_at).toLocaleDateString(currentLocale === 'en' ? 'en' : 'ru')}`),
+      );
+      row.append(copy);
+      const actions = make('div', 'invite-actions');
+      if (active) {
+        const copyButton = make('button', '', tr('Копировать', 'Copy'));
+        copyButton.type = 'button'; copyButton.dataset.inviteAction = 'copy'; copyButton.dataset.inviteUrl = `${location.origin}${invite.url}`;
+        const revokeButton = make('button', 'danger-action', tr('Отозвать', 'Revoke'));
+        revokeButton.type = 'button'; revokeButton.dataset.inviteAction = 'revoke'; revokeButton.dataset.inviteToken = invite.token;
+        actions.append(copyButton, revokeButton);
+      }
+      row.append(actions); inviteList.append(row);
+    });
+  };
+
+  const loadGroupModeration = async () => {
+    if (!activeChatId || groupModeration.hidden) return;
+    moderationList.replaceChildren(make('p', 'moderation-empty', tr('Загружаем жалобы…', 'Loading reports…')));
+    inviteList.replaceChildren();
+    try { renderGroupModeration(await requestJson(`/api/chats/${activeChatId}/moderation`)); }
+    catch (error) { moderationList.replaceChildren(make('p', 'form-error', error.message)); }
+  };
+
   const openSummary = async () => {
     if (!activeChatId) return;
     summaryResults.innerHTML = `<p class="summary-muted">${tr('Собираем только факты из сообщений…', 'Collecting facts from the messages only…')}</p>`;
@@ -4854,6 +4943,7 @@
     const canManage = payload.current_role === 'admin';
     memberAddForm.hidden = !canManage;
     app.querySelector('[data-action="create-invite"]').hidden = !canManage;
+    groupModeration.hidden = !canManage;
     payload.members.forEach((member) => {
       const row = make('div', 'member-row');
       row.append(makeAvatar('avatar avatar-blue', member.avatar, member.display_name));
@@ -4871,7 +4961,11 @@
   const openGroup = async () => {
     closeFloatingMenus();
     const error = app.querySelector('[data-group-error]'); error.hidden = true;
-    try { const payload = await requestJson(`/api/chats/${activeChatId}/members`); renderMembers(payload); groupDialog.showModal(); }
+    try {
+      const payload = await requestJson(`/api/chats/${activeChatId}/members`);
+      renderMembers(payload); groupDialog.showModal();
+      if (payload.current_role === 'admin') void loadGroupModeration();
+    }
     catch (requestError) { showToast(requestError.message); }
   };
 
@@ -5314,6 +5408,7 @@
     if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
+    if (action === 'menu-report') openReportMessage();
     if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
       const stored = favoriteMedia.get(String(menuMessage.media.provider_id));
       const item = stored || {
@@ -5338,6 +5433,7 @@
     if (action === 'close-edit-message') editMessageDialog.close();
     if (action === 'close-summary') summaryDialog.close();
     if (action === 'close-group') groupDialog.close();
+    if (action === 'close-report') { reportingMessage = null; reportDialog.close(); }
     if (action === 'close-sessions') sessionsDialog.close();
     if (action === 'close-media-viewer') closeMediaViewer();
     if (action === 'viewer-previous') navigateMediaViewer(-1);
@@ -5347,7 +5443,10 @@
     if (action === 'viewer-toggle-play') toggleViewerVideoPlayback();
     if (action === 'viewer-toggle-mute') { mediaViewerVideo.muted = !mediaViewerVideo.muted; syncViewerVideoControls(); }
     if (action === 'viewer-video-fullscreen') openViewerVideoFullscreen();
-    if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied')))).catch((error) => showToast(error.message));
+    if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => {
+      showToast(tr('Приглашение скопировано', 'Invite link copied'));
+      if (groupDialog.open) void loadGroupModeration();
+    })).catch((error) => showToast(error.message));
     if (action === 'leave-group') {
       if (window.confirm(tr('Выйти из этой группы?', 'Leave this group?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из группы', 'You left the group')); }).catch((error) => showToast(error.message));
     }
@@ -5395,6 +5494,31 @@
       const messageId = Number(reaction.dataset.messageId || menuMessage?.id);
       if (messageId) void toggleReaction(messageId, reaction.dataset.messageReaction);
       closeFloatingMenus(); return;
+    }
+    const reportAction = event.target.closest('[data-report-action]');
+    if (reportAction) {
+      const reportId = Number(reportAction.dataset.reportId);
+      const action = reportAction.dataset.reportAction;
+      if (action === 'remove_message' && !window.confirm(tr('Скрыть сообщение для всех участников группы?', 'Hide the message for everyone in the group?'))) return;
+      reportAction.disabled = true;
+      void requestJson(`/api/reports/${reportId}`, { method: 'PATCH', body: JSON.stringify({ action }) }).then(async () => {
+        await loadGroupModeration();
+        if (action === 'remove_message' && activeChatId) await openChat(activeChatId, true, false);
+        showToast(action === 'remove_message' ? tr('Сообщение скрыто', 'Message hidden') : tr('Жалоба закрыта', 'Report closed'));
+      }).catch((error) => { reportAction.disabled = false; showToast(error.message); });
+      return;
+    }
+    const inviteAction = event.target.closest('[data-invite-action]');
+    if (inviteAction) {
+      if (inviteAction.dataset.inviteAction === 'copy') {
+        void navigator.clipboard.writeText(inviteAction.dataset.inviteUrl).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied'))).catch(() => showToast(tr('Не удалось скопировать ссылку', 'Could not copy the link')));
+      } else if (window.confirm(tr('Отозвать эту ссылку-приглашение?', 'Revoke this invite link?'))) {
+        inviteAction.disabled = true;
+        void requestJson(`/api/chats/${activeChatId}/invites/${inviteAction.dataset.inviteToken}`, { method: 'DELETE' })
+          .then(loadGroupModeration).then(() => showToast(tr('Приглашение отозвано', 'Invite revoked')))
+          .catch((error) => { inviteAction.disabled = false; showToast(error.message); });
+      }
+      return;
     }
     const memberAction = event.target.closest('[data-member-action]');
     if (memberAction) {
@@ -5620,6 +5744,29 @@
       payload: { body }, operation: 'edit',
     });
   });
+
+  reportForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!reportingMessage) return;
+    const submit = reportForm.querySelector('[type="submit"]');
+    submit.disabled = true; reportError.hidden = true;
+    try {
+      await requestJson(`/api/messages/${reportingMessage.id}/reports`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason: reportForm.elements.reason.value,
+          details: reportForm.elements.details.value.trim(),
+        }),
+      });
+      reportingMessage.reported = true;
+      messagesById.set(String(reportingMessage.id), reportingMessage);
+      reportDialog.close(); reportingMessage = null;
+      showToast(tr('Жалоба отправлена', 'Report sent'));
+    } catch (error) { reportError.textContent = error.message; reportError.hidden = false; }
+    finally { submit.disabled = false; }
+  });
+
+  reportDialog.addEventListener('close', () => { reportingMessage = null; reportError.hidden = true; });
 
   memberAddForm.addEventListener('submit', async (event) => {
     event.preventDefault();

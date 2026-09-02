@@ -18,7 +18,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260902m">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260902m">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260902b">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260903a">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -283,7 +283,32 @@
           <button type="button" data-action="create-invite">Скопировать приглашение</button>
           <button type="button" class="danger-action" data-action="leave-group">Выйти из группы</button>
         </div>
+        <section class="group-moderation" hidden data-group-moderation>
+          <header><div><strong>Модерация группы</strong><small>Жалобы участников и активные приглашения</small></div><b hidden data-moderation-count>0</b></header>
+          <div class="moderation-section">
+            <h3>Очередь жалоб</h3>
+            <div class="moderation-list" data-moderation-list aria-live="polite"></div>
+          </div>
+          <div class="moderation-section">
+            <h3>Приглашения</h3>
+            <div class="invite-list" data-invite-list aria-live="polite"></div>
+          </div>
+        </section>
       </section>
+    </dialog>
+
+    <dialog class="report-dialog" data-report-dialog aria-labelledby="report-title">
+      <form class="dialog-shell compact-dialog report-shell" data-report-form>
+        <header class="dialog-header">
+          <div><p class="eyebrow">Безопасность</p><h2 id="report-title">Пожаловаться на сообщение</h2></div>
+          <button type="button" data-action="close-report" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <p class="report-intro">Жалоба попадёт администраторам группы. В личном чате она сохранится для модерации сервиса.</p>
+        <label class="form-field"><span>Причина</span><select name="reason" required><option value="spam">Спам</option><option value="scam">Мошенничество</option><option value="harassment">Оскорбления или травля</option><option value="other">Другое</option></select></label>
+        <label class="form-field"><span>Комментарий <small>необязательно, до 500 символов</small></span><textarea name="details" rows="3" maxlength="500" placeholder="Коротко опишите проблему"></textarea></label>
+        <p class="form-error" hidden data-report-error></p>
+        <div class="report-actions"><button type="button" data-action="close-report">Отмена</button><button class="primary-action" type="submit">Отправить жалобу</button></div>
+      </form>
     </dialog>
 
     <dialog class="sessions-dialog" data-sessions-dialog aria-labelledby="sessions-title">
@@ -514,6 +539,7 @@
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
       <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
+      <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
       <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
     </div>
@@ -521,6 +547,6 @@
     <input type="file" multiple hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260902a"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260903a"></script>
 </body>
 </html>

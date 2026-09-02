@@ -40,7 +40,7 @@ from takt_maintenance import create_sqlite_snapshot
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or str(Path(__file__).stat().st_mtime_ns)
-DATABASE_SCHEMA_VERSION = 19
+DATABASE_SCHEMA_VERSION = 20
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -208,6 +208,24 @@ CREATE TABLE IF NOT EXISTS chat_invites (
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoked_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    use_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS abuse_reports (
+    id INTEGER PRIMARY KEY,
+    reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    subject_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    message_excerpt TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL CHECK (reason IN ('spam', 'scam', 'harassment', 'other')),
+    details TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'actioned')),
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TEXT,
+    resolution TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS app_sessions (
@@ -300,6 +318,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id, id);
 CREATE INDEX IF NOT EXISTS idx_reactions_message ON message_reactions(message_id);
 CREATE INDEX IF NOT EXISTS idx_drafts_user_updated ON drafts(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_invites_chat ON chat_invites(chat_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_abuse_reports_chat_status ON abuse_reports(chat_id, status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_abuse_reports_open_message ON abuse_reports(reporter_id, message_id) WHERE message_id IS NOT NULL AND status = 'open';
 CREATE INDEX IF NOT EXISTS idx_sessions_user_seen ON app_sessions(user_id, last_seen);
 CREATE INDEX IF NOT EXISTS idx_realtime_events_user_cursor ON realtime_events(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at);
@@ -763,6 +783,13 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE attachments ADD COLUMN height INTEGER")
     if "claim_id" not in table_columns(connection, "mls_key_packages"):
         connection.execute("ALTER TABLE mls_key_packages ADD COLUMN claim_id TEXT")
+    for name, definition in (
+        ("revoked_at", "TEXT"),
+        ("revoked_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL"),
+        ("use_count", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in table_columns(connection, "chat_invites"):
+            connection.execute(f"ALTER TABLE chat_invites ADD COLUMN {name} {definition}")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
@@ -844,7 +871,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0019_operational_metrics", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0020_abuse_reports", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1080,6 +1107,17 @@ def csrf_required(view: F) -> F:
 def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
     return connection.execute(
         "SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)
+    ).fetchone() is not None
+
+
+def require_group_admin(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
+    return connection.execute(
+        """
+        SELECT 1 FROM chat_members members JOIN chats ON chats.id = members.chat_id
+        WHERE members.chat_id = ? AND members.user_id = ? AND members.role = 'admin'
+          AND members.trashed_at IS NULL AND members.removed_at IS NULL AND chats.kind = 'group'
+        """,
+        (chat_id, user_id),
     ).fetchone() is not None
 
 
@@ -1504,6 +1542,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             scope, limit, window = "metrics", 30, 60
         elif re.fullmatch(r"/api/chats/\d+/invites", request.path):
             scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
+        elif re.fullmatch(r"/api/messages/\d+/reports", request.path):
+            scope, limit, window = "report", 12, 3600
         return enforce_request_limit(scope, f"user:{user_id}:device:{device}", limit, window)
 
     @app.after_request
@@ -2800,6 +2840,51 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.commit()
         return jsonify({"ok": True, "id": message_id})
 
+    @app.post("/api/messages/<int:message_id>/reports")
+    @login_required
+    @csrf_required
+    def api_report_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        message = connection.execute(
+            """
+            SELECT messages.id, messages.chat_id, messages.sender_id, messages.body,
+                   messages.kind, messages.deleted_at
+            FROM messages JOIN chat_members membership ON membership.chat_id = messages.chat_id
+            WHERE messages.id = ? AND membership.user_id = ?
+              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
+            """,
+            (message_id, user_id),
+        ).fetchone()
+        if not message or message["deleted_at"]:
+            return jsonify({"error": "Сообщение не найдено"}), 404
+        if int(message["sender_id"]) == user_id or message["kind"] == "system":
+            return jsonify({"error": "На это сообщение нельзя пожаловаться"}), 409
+        payload = request.get_json(silent=True) or {}
+        reason = str(payload.get("reason", "")).strip().lower()
+        details = str(payload.get("details", "")).strip()
+        if reason not in {"spam", "scam", "harassment", "other"}:
+            return jsonify({"error": "Выберите причину жалобы"}), 400
+        if len(details) > 500:
+            return jsonify({"error": "Комментарий должен быть не длиннее 500 символов"}), 400
+        existing = connection.execute(
+            "SELECT id FROM abuse_reports WHERE reporter_id = ? AND message_id = ? AND status = 'open'",
+            (user_id, message_id),
+        ).fetchone()
+        if existing:
+            return jsonify({"ok": True, "report_id": int(existing["id"]), "status": "open", "duplicate": True})
+        excerpt = re.sub(r"\s+", " ", str(message["body"] or "")).strip()[:500]
+        cursor = connection.execute(
+            """
+            INSERT INTO abuse_reports
+              (reporter_id, chat_id, message_id, subject_user_id, message_excerpt,
+               reason, details, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
+            """,
+            (user_id, int(message["chat_id"]), message_id, int(message["sender_id"]), excerpt, reason, details, utc_now()),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "report_id": int(cursor.lastrowid), "status": "open", "duplicate": False}), 201
+
     @app.put("/api/messages/<int:message_id>/reactions")
     @login_required
     @csrf_required
@@ -2992,14 +3077,96 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         return jsonify({"ok": True, "left": member_id == user_id})
 
+    @app.get("/api/chats/<int:chat_id>/moderation")
+    @login_required
+    def api_chat_moderation(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_group_admin(connection, chat_id, user_id):
+            return jsonify({"error": "Очередь доступна администраторам группы"}), 403
+        reports = connection.execute(
+            """
+            SELECT report.id, report.message_id, report.message_excerpt, report.reason,
+                   report.details, report.status, report.created_at,
+                   reporter.display_name AS reporter_name, reporter.username AS reporter_username,
+                   subject.display_name AS subject_name, subject.username AS subject_username,
+                   message.deleted_at AS message_deleted_at
+            FROM abuse_reports report
+            JOIN users reporter ON reporter.id = report.reporter_id
+            LEFT JOIN users subject ON subject.id = report.subject_user_id
+            LEFT JOIN messages message ON message.id = report.message_id
+            WHERE report.chat_id = ? AND report.status = 'open'
+            ORDER BY report.created_at, report.id LIMIT 100
+            """,
+            (chat_id,),
+        ).fetchall()
+        invites = connection.execute(
+            """
+            SELECT invite.token, invite.expires_at, invite.created_at, invite.revoked_at,
+                   invite.use_count, creator.display_name AS creator_name
+            FROM chat_invites invite JOIN users creator ON creator.id = invite.created_by
+            WHERE invite.chat_id = ?
+            ORDER BY invite.created_at DESC LIMIT 30
+            """,
+            (chat_id,),
+        ).fetchall()
+        return jsonify({
+            "reports": [dict(item) for item in reports],
+            "invites": [dict(item) | {"url": f"/#invite={item['token']}"} for item in invites],
+        })
+
+    @app.patch("/api/reports/<int:report_id>")
+    @login_required
+    @csrf_required
+    def api_review_report(report_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        report = connection.execute(
+            "SELECT id, chat_id, message_id, status FROM abuse_reports WHERE id = ?", (report_id,)
+        ).fetchone()
+        if not report or not require_group_admin(connection, int(report["chat_id"]), user_id):
+            return jsonify({"error": "Жалоба не найдена"}), 404
+        if report["status"] != "open":
+            return jsonify({"error": "Жалоба уже рассмотрена"}), 409
+        action = str((request.get_json(silent=True) or {}).get("action", "")).strip()
+        if action not in {"dismiss", "remove_message"}:
+            return jsonify({"error": "Неизвестное решение"}), 400
+        reviewed_at = utc_now()
+        status, resolution = "dismissed", "no_violation"
+        if action == "remove_message" and report["message_id"]:
+            message = connection.execute(
+                "SELECT id, chat_id, deleted_at FROM messages WHERE id = ? AND chat_id = ?",
+                (int(report["message_id"]), int(report["chat_id"])),
+            ).fetchone()
+            if message and not message["deleted_at"]:
+                connection.execute(
+                    "UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?",
+                    (reviewed_at, int(message["id"])),
+                )
+                connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (int(message["id"]),))
+                connection.execute(
+                    "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?",
+                    (int(message["id"]),),
+                )
+                emit_chat_event(
+                    connection, int(report["chat_id"]), "chat",
+                    {"action": "message-deleted", "message_id": int(message["id"]), "moderated": True}, user_id,
+                )
+            status, resolution = "actioned", "message_removed"
+        connection.execute(
+            """
+            UPDATE abuse_reports SET status = ?, reviewed_by = ?, reviewed_at = ?, resolution = ?
+            WHERE id = ? AND status = 'open'
+            """,
+            (status, user_id, reviewed_at, resolution, report_id),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "report_id": report_id, "status": status, "resolution": resolution})
+
     @app.post("/api/chats/<int:chat_id>/invites")
     @login_required
     @csrf_required
     def api_create_invite(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)).fetchone()
-        chat = connection.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
-        if not membership or membership["role"] != "admin" or not chat or chat["kind"] != "group":
+        if not require_group_admin(connection, chat_id, user_id):
             return jsonify({"error": "Создать приглашение может администратор группы"}), 403
         token = uuid.uuid4().hex
         expires_at = (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="seconds")
@@ -3007,18 +3174,38 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         return jsonify({"token": token, "url": f"/#invite={token}", "expires_at": expires_at}), 201
 
+    @app.delete("/api/chats/<int:chat_id>/invites/<token>")
+    @login_required
+    @csrf_required
+    def api_revoke_invite(chat_id: int, token: str) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_group_admin(connection, chat_id, user_id):
+            return jsonify({"error": "Отозвать приглашение может администратор группы"}), 403
+        cursor = connection.execute(
+            """
+            UPDATE chat_invites SET revoked_at = COALESCE(revoked_at, ?), revoked_by = COALESCE(revoked_by, ?)
+            WHERE token = ? AND chat_id = ?
+            """,
+            (utc_now(), user_id, token, chat_id),
+        )
+        connection.commit()
+        if not cursor.rowcount:
+            return jsonify({"error": "Приглашение не найдено"}), 404
+        return jsonify({"ok": True, "token": token})
+
     @app.post("/api/invites/<token>/join")
     @login_required
     @csrf_required
     def api_join_invite(token: str) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        invite = connection.execute("SELECT chat_id, expires_at FROM chat_invites WHERE token = ?", (token,)).fetchone()
-        if not invite or invite["expires_at"] < utc_now():
+        invite = connection.execute("SELECT chat_id, expires_at, revoked_at FROM chat_invites WHERE token = ?", (token,)).fetchone()
+        if not invite or invite["revoked_at"] or invite["expires_at"] < utc_now():
             return jsonify({"error": "Приглашение недействительно или устарело"}), 404
         count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (invite["chat_id"],)).fetchone()["total"]
         if count >= 100:
             return jsonify({"error": "В группе уже 100 участников"}), 409
         connection.execute("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)", (int(invite["chat_id"]), user_id, utc_now()))
+        connection.execute("UPDATE chat_invites SET use_count = use_count + 1 WHERE token = ?", (token,))
         connection.commit()
         chat = connection.execute("SELECT * FROM chats WHERE id = ?", (invite["chat_id"],)).fetchone()
         return jsonify({"chat": chat_for_user(connection, chat, user_id)})

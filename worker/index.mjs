@@ -270,6 +270,8 @@ async function enforceMutationRateLimit(db, request, url, user) {
     scope = 'metrics'; limit = 30; windowSeconds = 60;
   } else if (/^\/api\/chats\/\d+\/invites$/.test(url.pathname)) {
     scope = 'invite'; limit = 20; windowSeconds = 3600;
+  } else if (/^\/api\/messages\/\d+\/reports$/.test(url.pathname)) {
+    scope = 'report'; limit = 12; windowSeconds = 3600;
   } else if (url.pathname === '/api/push/test') {
     scope = 'push-test'; limit = 5; windowSeconds = 600;
   }
@@ -710,6 +712,14 @@ async function blockedResponse(db, chatId, userId) {
 
 async function memberRole(db, chatId, userId) {
   return db.prepare('SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId, userId).first();
+}
+
+async function isGroupAdmin(db, chatId, userId) {
+  return Boolean(await db.prepare(`
+    SELECT 1 AS ok FROM chat_members members JOIN chats ON chats.id = members.chat_id
+    WHERE members.chat_id = ? AND members.user_id = ? AND members.role = 'admin'
+      AND members.trashed_at IS NULL AND members.removed_at IS NULL AND chats.kind = 'group'
+  `).bind(chatId, userId).first());
 }
 
 const eventPayload = (value) => JSON.stringify(value || {}).slice(0, 12000);
@@ -1775,6 +1785,36 @@ async function deleteMessage(db, messageId, user) {
   return json({ ok: true, id: messageId });
 }
 
+async function reportMessage(request, db, messageId, user) {
+  const message = await db.prepare(`
+    SELECT messages.id, messages.chat_id, messages.sender_id, messages.body,
+           messages.kind, messages.deleted_at
+    FROM messages JOIN chat_members membership ON membership.chat_id = messages.chat_id
+    WHERE messages.id = ? AND membership.user_id = ?
+      AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
+  `).bind(messageId, user.id).first();
+  if (!message || message.deleted_at) return json({ error: 'Сообщение не найдено' }, 404);
+  if (Number(message.sender_id) === Number(user.id) || message.kind === 'system') {
+    return json({ error: 'На это сообщение нельзя пожаловаться' }, 409);
+  }
+  const payload = await request.json().catch(() => ({}));
+  const reason = String(payload.reason || '').trim().toLowerCase();
+  const details = String(payload.details || '').trim();
+  if (!['spam', 'scam', 'harassment', 'other'].includes(reason)) return json({ error: 'Выберите причину жалобы' }, 400);
+  if (details.length > 500) return json({ error: 'Комментарий должен быть не длиннее 500 символов' }, 400);
+  const existing = await db.prepare("SELECT id FROM abuse_reports WHERE reporter_id = ? AND message_id = ? AND status = 'open'")
+    .bind(user.id, messageId).first();
+  if (existing) return json({ ok: true, report_id: existing.id, status: 'open', duplicate: true });
+  const excerpt = String(message.body || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const result = await db.prepare(`
+    INSERT INTO abuse_reports
+      (reporter_id, chat_id, message_id, subject_user_id, message_excerpt,
+       reason, details, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
+  `).bind(user.id, message.chat_id, messageId, message.sender_id, excerpt, reason, details, new Date().toISOString()).run();
+  return json({ ok: true, report_id: result.meta.last_row_id, status: 'open', duplicate: false }, 201);
+}
+
 async function toggleReaction(request, db, messageId, user) {
   const message = await db.prepare('SELECT chat_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
   if (!message || message.deleted_at || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
@@ -1903,10 +1943,67 @@ async function removeChatMember(db, chatId, memberId, user) {
   return json({ ok: true, left: memberId === user.id });
 }
 
+async function chatModeration(db, chatId, user) {
+  if (!await isGroupAdmin(db, chatId, user.id)) return json({ error: 'Очередь доступна администраторам группы' }, 403);
+  const [reports, invites] = await Promise.all([
+    db.prepare(`
+      SELECT report.id, report.message_id, report.message_excerpt, report.reason,
+             report.details, report.status, report.created_at,
+             reporter.display_name AS reporter_name, reporter.username AS reporter_username,
+             subject.display_name AS subject_name, subject.username AS subject_username,
+             message.deleted_at AS message_deleted_at
+      FROM abuse_reports report
+      JOIN users reporter ON reporter.id = report.reporter_id
+      LEFT JOIN users subject ON subject.id = report.subject_user_id
+      LEFT JOIN messages message ON message.id = report.message_id
+      WHERE report.chat_id = ? AND report.status = 'open'
+      ORDER BY report.created_at, report.id LIMIT 100
+    `).bind(chatId).all(),
+    db.prepare(`
+      SELECT invite.token, invite.expires_at, invite.created_at, invite.revoked_at,
+             invite.use_count, creator.display_name AS creator_name
+      FROM chat_invites invite JOIN users creator ON creator.id = invite.created_by
+      WHERE invite.chat_id = ?
+      ORDER BY invite.created_at DESC LIMIT 30
+    `).bind(chatId).all(),
+  ]);
+  return json({
+    reports: reports.results,
+    invites: invites.results.map((invite) => ({ ...invite, url: `/#invite=${invite.token}` })),
+  });
+}
+
+async function reviewReport(request, db, reportId, user) {
+  const report = await db.prepare('SELECT id, chat_id, message_id, status FROM abuse_reports WHERE id = ?').bind(reportId).first();
+  if (!report || !await isGroupAdmin(db, report.chat_id, user.id)) return json({ error: 'Жалоба не найдена' }, 404);
+  if (report.status !== 'open') return json({ error: 'Жалоба уже рассмотрена' }, 409);
+  const payload = await request.json().catch(() => ({}));
+  const action = String(payload.action || '').trim();
+  if (!['dismiss', 'remove_message'].includes(action)) return json({ error: 'Неизвестное решение' }, 400);
+  const reviewedAt = new Date().toISOString();
+  let status = 'dismissed';
+  let resolution = 'no_violation';
+  if (action === 'remove_message' && report.message_id) {
+    await db.batch([
+      db.prepare("UPDATE messages SET body = '', transcript = '', deleted_at = COALESCE(deleted_at, ?), edited_at = NULL WHERE id = ? AND chat_id = ?")
+        .bind(reviewedAt, report.message_id, report.chat_id),
+      db.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(report.message_id),
+      db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?").bind(report.message_id),
+      db.prepare("UPDATE abuse_reports SET status = 'actioned', reviewed_by = ?, reviewed_at = ?, resolution = 'message_removed' WHERE id = ? AND status = 'open'")
+        .bind(user.id, reviewedAt, reportId),
+    ]);
+    await emitChatEvent(db, report.chat_id, 'chat', { action: 'message-deleted', message_id: report.message_id, moderated: true }, user.id);
+    status = 'actioned';
+    resolution = 'message_removed';
+  } else {
+    await db.prepare("UPDATE abuse_reports SET status = 'dismissed', reviewed_by = ?, reviewed_at = ?, resolution = 'no_violation' WHERE id = ? AND status = 'open'")
+      .bind(user.id, reviewedAt, reportId).run();
+  }
+  return json({ ok: true, report_id: reportId, status, resolution });
+}
+
 async function createInvite(db, chatId, user) {
-  const role = await memberRole(db, chatId, user.id);
-  const chat = await db.prepare('SELECT kind FROM chats WHERE id = ?').bind(chatId).first();
-  if (!role || role.role !== 'admin' || chat?.kind !== 'group') return json({ error: 'Создать приглашение может администратор группы' }, 403);
+  if (!await isGroupAdmin(db, chatId, user.id)) return json({ error: 'Создать приглашение может администратор группы' }, 403);
   const token = crypto.randomUUID().replaceAll('-', '');
   const now = new Date();
   const expires = new Date(now.getTime() + 7 * 86400000).toISOString();
@@ -1915,12 +2012,24 @@ async function createInvite(db, chatId, user) {
   return json({ token, url: `/#invite=${token}`, expires_at: expires }, 201);
 }
 
+async function revokeInvite(db, chatId, token, user) {
+  if (!await isGroupAdmin(db, chatId, user.id)) return json({ error: 'Отозвать приглашение может администратор группы' }, 403);
+  const result = await db.prepare(`
+    UPDATE chat_invites SET revoked_at = COALESCE(revoked_at, ?), revoked_by = COALESCE(revoked_by, ?)
+    WHERE token = ? AND chat_id = ?
+  `).bind(new Date().toISOString(), user.id, token, chatId).run();
+  return result.meta.changes ? json({ ok: true, token }) : json({ error: 'Приглашение не найдено' }, 404);
+}
+
 async function joinInvite(db, token, user) {
-  const invite = await db.prepare('SELECT chat_id, expires_at FROM chat_invites WHERE token = ?').bind(token).first();
-  if (!invite || invite.expires_at < new Date().toISOString()) return json({ error: 'Приглашение недействительно или устарело' }, 404);
+  const invite = await db.prepare('SELECT chat_id, expires_at, revoked_at FROM chat_invites WHERE token = ?').bind(token).first();
+  if (!invite || invite.revoked_at || invite.expires_at < new Date().toISOString()) return json({ error: 'Приглашение недействительно или устарело' }, 404);
   const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?').bind(invite.chat_id).first();
   if (count.total >= 100) return json({ error: 'В группе уже 100 участников' }, 409);
-  await db.prepare("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").bind(invite.chat_id, user.id, new Date().toISOString()).run();
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").bind(invite.chat_id, user.id, new Date().toISOString()),
+    db.prepare('UPDATE chat_invites SET use_count = use_count + 1 WHERE token = ?').bind(token),
+  ]);
   const chat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(invite.chat_id).first();
   return json({ chat: await chatForUser(db, chat, user.id) });
 }
@@ -2330,6 +2439,10 @@ async function handleRequest(request, env, context) {
       if (chatUnreadMatch && request.method === 'POST') return markChatUnread(env.DB, Number(chatUnreadMatch[1]), user);
       const chatDeleteMatch = url.pathname.match(/^\/api\/chats\/(\d+)$/);
       if (chatDeleteMatch && request.method === 'DELETE') return permanentlyDeleteChat(env.DB, Number(chatDeleteMatch[1]), user);
+      const reportReviewMatch = url.pathname.match(/^\/api\/reports\/(\d+)$/);
+      if (reportReviewMatch && request.method === 'PATCH') return reviewReport(request, env.DB, Number(reportReviewMatch[1]), user);
+      const messageReportMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/reports$/);
+      if (messageReportMatch && request.method === 'POST') return reportMessage(request, env.DB, Number(messageReportMatch[1]), user);
       const messageMatch = url.pathname.match(/^\/api\/messages\/(\d+)$/);
       if (messageMatch && request.method === 'PATCH') return updateMessage(request, env.DB, Number(messageMatch[1]), user);
       if (messageMatch && request.method === 'DELETE') return deleteMessage(env.DB, Number(messageMatch[1]), user);
@@ -2355,6 +2468,10 @@ async function handleRequest(request, env, context) {
       const memberMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/members\/(\d+)$/);
       if (memberMatch && request.method === 'PATCH') return updateChatMember(request, env.DB, Number(memberMatch[1]), Number(memberMatch[2]), user);
       if (memberMatch && request.method === 'DELETE') return removeChatMember(env.DB, Number(memberMatch[1]), Number(memberMatch[2]), user);
+      const moderationMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/moderation$/);
+      if (moderationMatch && request.method === 'GET') return chatModeration(env.DB, Number(moderationMatch[1]), user);
+      const inviteRevokeMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/invites\/([a-zA-Z0-9]+)$/);
+      if (inviteRevokeMatch && request.method === 'DELETE') return revokeInvite(env.DB, Number(inviteRevokeMatch[1]), inviteRevokeMatch[2], user);
       const inviteMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/invites$/);
       if (inviteMatch && request.method === 'POST') return createInvite(env.DB, Number(inviteMatch[1]), user);
       const summaryMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/summary$/);

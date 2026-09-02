@@ -1498,6 +1498,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS operational_metrics" in metrics_migration
     assert "idx_operational_metrics_metric_bucket" in metrics_migration
     assert "0019_operational_metrics" in metrics_migration
+    abuse_migration = (ROOT / "drizzle" / "0020_abuse_reports.sql").read_text(encoding="utf-8")
+    assert "ALTER TABLE chat_invites ADD COLUMN revoked_at TEXT" in abuse_migration
+    assert "ALTER TABLE chat_invites ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0" in abuse_migration
+    assert "CREATE TABLE IF NOT EXISTS abuse_reports" in abuse_migration
+    assert "idx_abuse_reports_open_message" in abuse_migration
+    assert "0020_abuse_reports" in abuse_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
@@ -1569,6 +1575,84 @@ def test_group_management_sessions_invites_and_export(tmp_path):
     exported = client.get("/api/export", headers=device_one).get_json()
     assert exported["user"]["username"] == "alexey"
     assert any(chat["id"] == chat_id for chat in exported["chats"])
+
+
+def test_message_reports_group_moderation_and_invite_revocation(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    alice, bob, carol, dave = (app.test_client() for _ in range(4))
+
+    def register(client, display_name, username):
+        response = client.post("/api/auth/register", json={
+            "display_name": display_name, "username": username, "password": "strong-pass",
+        })
+        assert response.status_code == 201
+        return response.get_json()["csrf_token"]
+
+    alice_token = register(alice, "Алиса", "alice_mod")
+    bob_token = register(bob, "Боб", "bob_mod")
+    carol_token = register(carol, "Каролина", "carol_mod")
+    dave_token = register(dave, "Давид", "dave_mod")
+    created = alice.post("/api/chats", headers=auth_headers(alice_token), json={
+        "kind": "group", "title": "Безопасная группа", "usernames": ["bob_mod", "carol_mod"],
+    })
+    assert created.status_code == 201
+    chat_id = created.get_json()["chat"]["id"]
+
+    sent = bob.post(f"/api/chats/{chat_id}/messages", headers=auth_headers(bob_token), json={
+        "body": "  подозрительная   ссылка  ", "client_id": "reported-message-1",
+    })
+    assert sent.status_code == 201
+    message_id = sent.get_json()["message"]["id"]
+    assert bob.post(f"/api/messages/{message_id}/reports", headers=auth_headers(bob_token), json={
+        "reason": "spam",
+    }).status_code == 409
+
+    reported = carol.post(f"/api/messages/{message_id}/reports", headers=auth_headers(carol_token), json={
+        "reason": "scam", "details": "Просит перейти на неизвестный сайт",
+    })
+    assert reported.status_code == 201
+    report_id = reported.get_json()["report_id"]
+    duplicate = carol.post(f"/api/messages/{message_id}/reports", headers=auth_headers(carol_token), json={
+        "reason": "spam",
+    })
+    assert duplicate.status_code == 200
+    assert duplicate.get_json() == {
+        "ok": True, "report_id": report_id, "status": "open", "duplicate": True,
+    }
+    assert bob.get(f"/api/chats/{chat_id}/moderation").status_code == 403
+
+    moderation = alice.get(f"/api/chats/{chat_id}/moderation")
+    assert moderation.status_code == 200
+    report = moderation.get_json()["reports"][0]
+    assert report["id"] == report_id
+    assert report["reason"] == "scam"
+    assert report["message_excerpt"] == "подозрительная ссылка"
+    assert report["reporter_username"] == "carol_mod"
+
+    reviewed = alice.patch(f"/api/reports/{report_id}", headers=auth_headers(alice_token), json={
+        "action": "remove_message",
+    })
+    assert reviewed.status_code == 200
+    assert reviewed.get_json()["resolution"] == "message_removed"
+    assert alice.get(f"/api/chats/{chat_id}/moderation").get_json()["reports"] == []
+    removed = next(item for item in bob.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if item["id"] == message_id)
+    assert removed["deleted"] is True
+    assert removed["body"] == "Сообщение удалено"
+
+    invite = alice.post(f"/api/chats/{chat_id}/invites", headers=auth_headers(alice_token))
+    assert invite.status_code == 201
+    token = invite.get_json()["token"]
+    assert dave.post(f"/api/invites/{token}/join", headers=auth_headers(dave_token)).status_code == 200
+    invite_row = next(item for item in alice.get(f"/api/chats/{chat_id}/moderation").get_json()["invites"] if item["token"] == token)
+    assert invite_row["use_count"] == 1
+    assert invite_row["revoked_at"] is None
+    assert alice.delete(f"/api/chats/{chat_id}/invites/{token}", headers=auth_headers(alice_token)).status_code == 200
+
+    erin = app.test_client()
+    erin_token = register(erin, "Эрина", "erin_mod")
+    assert erin.post(f"/api/invites/{token}/join", headers=auth_headers(erin_token)).status_code == 404
+    revoked = next(item for item in alice.get(f"/api/chats/{chat_id}/moderation").get_json()["invites"] if item["token"] == token)
+    assert revoked["revoked_at"]
 
 
 def test_forward_missed_call_and_mutually_visible_user_block(tmp_path):
