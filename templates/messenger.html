@@ -21,7 +21,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260902m">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260902m">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=20260903c">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=__RELEASE_VERSION__">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -158,6 +158,14 @@
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
+
+        <div class="update-banner update-banner-chat" data-update-banner hidden>
+          <div class="update-banner-copy" role="status" aria-live="polite" aria-atomic="true">
+            <strong>Доступна новая версия</strong>
+            <span>Обновите страницу, чтобы пользоваться улучшениями.</span>
+          </div>
+          <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу">Обновить</button>
+        </div>
 
         <section class="message-area" aria-live="polite" aria-busy="true"></section>
 
@@ -552,6 +560,6 @@
     <input type="file" multiple hidden data-file-input>
     <div class="toast" role="status" aria-live="polite" data-toast></div>
   </div>
-  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=20260903d"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

@@ -142,6 +142,7 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 .update-banner { position: static; flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; margin: .375rem .5rem .5rem; padding: .75rem; border: 1px solid var(--line-strong); border-radius: 14px; color: var(--text); background: var(--soft-blue); }
 .update-banner[hidden] { display: none; }
+.update-banner-chat { display: none; }
 .update-banner-copy { flex: 1 1 10rem; min-width: 0; display: grid; gap: .25rem; overflow-wrap: anywhere; }
 .update-banner-copy strong { font-size: var(--font-supporting); line-height: 1.35; }
 .update-banner-copy span { color: var(--muted); font-size: var(--font-caption); line-height: 1.45; }
@@ -931,6 +932,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color:
   .list-panel { border-right: 0; }
   .chat-panel { position: fixed; inset: 0; z-index: 10; transform: translateX(100%); transition: transform var(--motion-panel) var(--ease-standard); }
   .messenger-app.chat-open .chat-panel { transform: translateX(0); }
+  .update-banner-chat:not([hidden]) { display: flex; }
   .mobile-back { display: grid; place-items: center; width: 36px; height: 36px; margin-right: 8px; border: 0; border-radius: 11px; background: var(--soft); cursor: pointer; }
 }
 

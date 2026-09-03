@@ -206,7 +206,7 @@
   const forwardDialog = app.querySelector('[data-forward-dialog]');
   const forwardPreview = app.querySelector('[data-forward-preview]');
   const forwardList = app.querySelector('[data-forward-list]');
-  const updateBanner = app.querySelector('[data-update-banner]');
+  const updateBanners = app.querySelectorAll('[data-update-banner]');
   const soundsLabel = app.querySelector('[data-sounds-label]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
   const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
@@ -421,6 +421,7 @@
   let fileDragDepth = 0;
   if (compressUploadsInput) compressUploadsInput.checked = compressUploads;
   let versionTimer = 0;
+  let versionCheckBusy = false;
   let latestTabSender = '';
   let rtcPeer = null;
   let callStream = null;
@@ -1450,17 +1451,34 @@
   };
 
   const checkForUpdate = async () => {
+    if (versionCheckBusy) return;
+    versionCheckBusy = true;
     window.clearTimeout(versionTimer);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+      const response = await fetch(`/api/version?t=${Date.now()}`, {
+        cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+      });
+      if (!response.ok) return;
       const data = await response.json();
-      if (data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
-        updateBanner.hidden = false;
+      if (typeof data.release === 'string' && data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
+        updateBanners.forEach((banner) => { banner.hidden = false; });
         app.classList.add('has-update');
       }
     } catch { /* the next check retries */ }
-    versionTimer = window.setTimeout(checkForUpdate, 45000);
+    finally {
+      window.clearTimeout(timeout);
+      versionCheckBusy = false;
+      versionTimer = window.setTimeout(checkForUpdate, 45000);
+    }
   };
+
+  const resumeUpdateChecks = () => { if (!document.hidden) void checkForUpdate(); };
+  document.addEventListener('visibilitychange', resumeUpdateChecks);
+  window.addEventListener('focus', resumeUpdateChecks);
+  window.addEventListener('pageshow', resumeUpdateChecks);
+  window.addEventListener('online', resumeUpdateChecks);
 
   const openOutboxDatabase = () => {
     if (!window.indexedDB) return Promise.resolve(null);

@@ -309,30 +309,112 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
   assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(script, /list\.addEventListener\(['"](?:wheel|touchmove)/);
+  const chatPanel = html.slice(html.indexOf('<main class="chat-panel'));
+  assert.match(chatPanel, /<\/header>[\s\S]*?class="update-banner update-banner-chat"[^>]*data-update-banner hidden[\s\S]*?<section class="message-area"/);
+  assert.match(css, /\.update-banner-chat \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 820px\) \{[^}]*\}[\s\S]*?\.update-banner-chat:not\(\[hidden\]\) \{ display: flex; \}/);
 });
 
-test('version checks reveal the notice only for a different release and retry network errors', async () => {
-  const banner = { hidden: true };
-  const timers = [];
+function updateHarness(clientRelease = 'current') {
+  const banners = [{ hidden: true }, { hidden: true }];
+  const timers = new Map();
+  const listeners = new Map();
+  const requests = [];
+  let timerId = 0;
   let response = { release: 'current' };
+  let ok = true;
+  let fetchOverride;
+  const document = { hidden: false, addEventListener: (event, callback) => listeners.set(event, callback) };
   const context = vm.createContext({
-    updateBanner: banner, clientRelease: 'current', versionTimer: 0,
+    updateBanners: banners, clientRelease, versionTimer: 0, versionCheckBusy: false,
+    AbortController, document,
     app: { classList: { add() {} } },
-    window: { clearTimeout() {}, setTimeout: (callback, delay) => timers.push(delay) },
-    fetch: async () => {
+    window: {
+      clearTimeout: (id) => timers.delete(id),
+      setTimeout: (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; },
+      addEventListener: (event, callback) => listeners.set(event, callback),
+    },
+    fetch: async (url, options) => {
+      requests.push({ url, ...options });
+      if (fetchOverride) return fetchOverride(url, options);
       if (response instanceof Error) throw response;
-      return { json: async () => response };
+      return { ok, json: async () => response };
     },
   });
   vm.runInContext(`${section('  const checkForUpdate =', '  const openOutboxDatabase =')}
     globalThis.check = checkForUpdate;`, context);
-  await context.check();
-  assert.equal(banner.hidden, true);
-  response = new Error('offline');
-  await context.check();
-  assert.equal(banner.hidden, true);
-  response = { release: 'new' };
-  await context.check();
-  assert.equal(banner.hidden, false);
-  assert.deepEqual(timers, [45000, 45000, 45000]);
+  return {
+    check: context.check, banners, timers, requests, document,
+    respond: (data, success = true) => { response = data; ok = success; },
+    useFetch: (implementation) => { fetchOverride = implementation; },
+    emit: (event) => listeners.get(event)(),
+    settle: () => new Promise(setImmediate),
+  };
+}
+
+test('version checks reveal both notices only for a new release and retry network errors', async () => {
+  const h = updateHarness();
+  for (const response of [{ release: 'current' }, new Error('offline'), {}, { release: 123 }]) {
+    h.respond(response);
+    await h.check();
+    assert.ok(h.banners.every((banner) => banner.hidden));
+    assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [45000]);
+  }
+  h.respond({ release: 'new' }, false);
+  await h.check();
+  assert.ok(h.banners.every((banner) => banner.hidden));
+  h.respond({ release: 'new' });
+  await h.check();
+  assert.ok(h.banners.every((banner) => !banner.hidden));
+  h.respond(new Error('offline'));
+  await h.check();
+  assert.ok(h.banners.every((banner) => !banner.hidden), 'The notice persists until a manual refresh');
+  assert.ok(h.requests.every((request) => request.cache === 'no-store' && request.credentials === 'same-origin'));
+});
+
+test('returning to the app or reconnecting checks for updates without parallel requests', async () => {
+  const h = updateHarness();
+  h.document.hidden = true;
+  h.emit('visibilitychange');
+  assert.equal(h.requests.length, 0);
+  h.document.hidden = false;
+  for (const event of ['visibilitychange', 'focus', 'pageshow', 'online']) {
+    const previous = h.requests.length;
+    h.emit(event);
+    h.emit('focus'); // A single foreground transition often fires multiple events.
+    assert.equal(h.requests.length, previous + 1);
+    await h.settle();
+    assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [45000]);
+  }
+  h.respond({ release: 'new' });
+  h.emit('focus');
+  await h.settle();
+  assert.ok(h.banners.every((banner) => !banner.hidden));
+});
+
+test('a stalled version request is aborted and the next scheduled check can show the update', async () => {
+  const h = updateHarness();
+  h.useFetch((url, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('timeout')));
+  }));
+  const pending = h.check();
+  await h.check();
+  assert.equal(h.requests.length, 1);
+  const [id, timeout] = [...h.timers].find(([, timer]) => timer.delay === 10000);
+  h.timers.delete(id);
+  timeout.callback();
+  await pending;
+  assert.equal(h.requests[0].signal.aborted, true);
+  assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [45000]);
+  h.useFetch(null);
+  h.respond({ release: 'new' });
+  await [...h.timers.values()][0].callback();
+  assert.ok(h.banners.every((banner) => !banner.hidden));
+});
+
+test('development placeholders never cause an update loop', async () => {
+  const h = updateHarness('dev');
+  h.respond({ release: 'new' });
+  await h.check();
+  assert.ok(h.banners.every((banner) => banner.hidden));
 });

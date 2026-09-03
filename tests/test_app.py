@@ -51,7 +51,13 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert 'data-new-chat-dialog' in html
     version = client.get('/api/version')
     assert version.status_code == 200
-    assert version.get_json()['release']
+    release = version.get_json()['release']
+    assert release
+    assert version.headers['Cache-Control'] == 'no-store'
+    assert f'data-release="{release}"' in html
+    assert f'/static/css/messenger.css?v={release}' in html
+    assert f'/static/js/messenger.js?v={release}' in html
+    assert '__RELEASE_VERSION__' not in html
 
 
 def test_security_headers_keep_the_app_restricted(tmp_path):

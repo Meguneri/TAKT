@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py ./
 COPY takt_maintenance.py ./
+COPY takt_release.py ./
 COPY scripts/takt-data.py ./scripts/takt-data.py
 COPY static ./static
 COPY templates ./templates

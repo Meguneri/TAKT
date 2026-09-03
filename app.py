@@ -36,10 +36,11 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from takt_maintenance import create_sqlite_snapshot
+from takt_release import compute_release
 
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
-APP_RELEASE = os.environ.get("TAKT_RELEASE") or f"source-{Path(__file__).stat().st_mtime_ns}"
+APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
 DATABASE_SCHEMA_VERSION = 20
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
@@ -1603,7 +1604,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.get("/api/version")
     def api_version() -> Response:
-        return jsonify({"release": APP_RELEASE})
+        response = jsonify({"release": APP_RELEASE})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/service-worker.js")
     def service_worker() -> Response:
