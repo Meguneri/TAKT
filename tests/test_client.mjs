@@ -892,6 +892,17 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.doesNotMatch(css, /chat-open \.list-panel \{[^}]*transition-delay/);
 });
 
+test('message reactions and metadata share one compact footer', () => {
+  const rowSource = section('  const syncMessageRowState =', '  const syncEarlierMessagesControl =');
+  assert.match(rowSource, /footer\.append\(reactions, meta\)/);
+  assert.match(rowSource, /footer\.prepend\(nextReactions\)/);
+  assert.match(rowSource, /bubble\.insertBefore\(meta, bubble\.querySelector\('\.message-quick-actions'\)\)/);
+  assert.match(css, /\.message-footer \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;[^}]*min-height: 34px;[^}]*padding: 3px 7px 5px;/);
+  assert.match(css, /\.message-reactions \{[^}]*padding: 0;/);
+  assert.match(css, /\.message-reaction \{[^}]*min-height: 28px;[^}]*padding: 4px 8px;/);
+  assert.doesNotMatch(css, /\.message-reactions \{[^}]*padding: 4px 8px 8px;/);
+});
+
 test('update notice lives outside the scrolling chat list with an accessible refresh button', () => {
   const listPanel = html.match(/<section class="list-panel"[\s\S]*?<\/section>/)?.[0];
   assert.ok(listPanel);

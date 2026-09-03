@@ -3404,11 +3404,23 @@
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
     const bubble = row.querySelector('.message-bubble');
     const bubbleStack = row.querySelector('.message-bubble-stack');
+    const meta = row.querySelector('.message-meta');
+    const oldFooter = row.querySelector('.message-footer');
     const oldReactions = row.querySelector('.message-reactions');
     const nextReactions = messageReactions(message);
-    if (nextReactions && oldReactions) oldReactions.replaceWith(nextReactions);
-    else if (nextReactions) bubbleStack?.append(nextReactions);
-    else oldReactions?.remove();
+    if (nextReactions) {
+      const footer = oldFooter || make('div', 'message-footer');
+      oldReactions?.remove();
+      footer.prepend(nextReactions);
+      if (meta) footer.append(meta);
+      if (!oldFooter) bubbleStack?.append(footer);
+    } else {
+      oldReactions?.remove();
+      if (meta && bubble && meta.parentElement !== bubble) {
+        bubble.insertBefore(meta, bubble.querySelector('.message-quick-actions'));
+      }
+      oldFooter?.remove();
+    }
     const progress = bubble?.querySelector('.message-upload-progress');
     if (progress) {
       const value = Math.max(0, Math.min(99, Number(message.upload_progress || 0)));
@@ -3573,7 +3585,7 @@
       receipt.title = receiptLabel;
       meta.append(receipt);
     }
-    bubble.append(meta);
+    if (!reactions) bubble.append(meta);
     const bubbleLine = make('div', 'message-bubble-line');
     if (!message.pending && !message.failed && !message.deleted) {
       const actions = make('div', 'message-quick-actions');
@@ -3585,7 +3597,11 @@
       actions.append(menuButton); bubble.append(actions);
     }
     bubbleStack.append(bubble);
-    if (reactions) bubbleStack.append(reactions);
+    if (reactions) {
+      const footer = make('div', 'message-footer');
+      footer.append(reactions, meta);
+      bubbleStack.append(footer);
+    }
     bubbleLine.append(bubbleStack);
     content.append(bubbleLine);
     if (showIdentity) {

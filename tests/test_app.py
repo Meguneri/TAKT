@@ -1234,8 +1234,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "restoreConversationView(chatId)" in script
     assert "image.loading = 'lazy'" in script
     assert "row.classList.toggle('has-reactions'" in script
-    assert "bubbleStack?.append(nextReactions)" in script
-    assert "if (reactions) bubbleStack.append(reactions)" in script
+    assert "footer.prepend(nextReactions)" in script
+    assert "footer.append(reactions, meta)" in script
     assert "conversationRenderStart" in script
     assert "conversationViewportStorageKey" in script
     assert "restoreStoredConversationViewport" in script
@@ -1270,7 +1270,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".message-media" in css
     assert ".provider-media.is-loading" in css
     assert ".message-row.has-reactions .message-bubble" in css
-    assert "border-radius: 0 0 14px 14px" in css
+    assert ".message-footer" in css
     assert ".earlier-messages" in css
     assert "inline-size: 100%" in css
     assert "object-fit: cover" in css
