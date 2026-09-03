@@ -1,0 +1,181 @@
+param(
+    [string]$SigningDirectory = (Join-Path $env:LOCALAPPDATA 'Takt\signing')
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Use-UserEnvironmentVariable([string]$Name) {
+    $value = [Environment]::GetEnvironmentVariable($Name, 'Process')
+    if (-not $value) {
+        $value = [Environment]::GetEnvironmentVariable($Name, 'User')
+        if ($value) { [Environment]::SetEnvironmentVariable($Name, $value, 'Process') }
+    }
+    return $value
+}
+
+function Get-Sha256([string]$Path) {
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash
+}
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$tauriRoot = Join-Path $repoRoot 'src-tauri'
+$androidRoot = Join-Path $tauriRoot 'gen\android'
+$appsDirectory = Join-Path $repoRoot 'artifacts\apps'
+$sdkRoot = Use-UserEnvironmentVariable 'ANDROID_HOME'
+$javaHome = Use-UserEnvironmentVariable 'JAVA_HOME'
+$ndkHome = Use-UserEnvironmentVariable 'NDK_HOME'
+
+if (-not $sdkRoot -or -not (Test-Path -LiteralPath $sdkRoot -PathType Container)) {
+    throw 'ANDROID_HOME does not point to an installed Android SDK.'
+}
+if (-not $javaHome -or -not (Test-Path -LiteralPath (Join-Path $javaHome 'bin\java.exe') -PathType Leaf)) {
+    throw 'JAVA_HOME does not point to a JDK installation.'
+}
+if (-not $ndkHome -or -not (Test-Path -LiteralPath $ndkHome -PathType Container)) {
+    throw 'NDK_HOME does not point to an Android NDK installation.'
+}
+
+$cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+if (-not (Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Cargo is not installed.' }
+$env:Path = "$(Split-Path -Parent $cargo);$(Join-Path $javaHome 'bin');$env:Path"
+
+$keyStorePath = Join-Path $SigningDirectory 'takt-android-release.p12'
+$credentialPath = Join-Path $SigningDirectory 'takt-android-signing.xml'
+$metadataPath = Join-Path $SigningDirectory 'takt-android-signing.json'
+foreach ($required in @($keyStorePath, $credentialPath, $metadataPath)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+        throw "Missing signing material: $required. Run npm run app:android:signing:init once."
+    }
+}
+
+$credential = Import-Clixml -LiteralPath $credentialPath
+$metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json
+$alias = $credential.UserName
+$password = $credential.GetNetworkCredential().Password
+if (-not $alias -or -not $password) { throw 'Could not unlock the local Android signing credential.' }
+$env:TAKT_ANDROID_KEY_PASSWORD = $password
+
+$targets = @(
+    @{ Tauri = 'aarch64'; Rust = 'aarch64-linux-android'; Abi = 'arm64-v8a' },
+    @{ Tauri = 'armv7'; Rust = 'armv7-linux-androideabi'; Abi = 'armeabi-v7a' },
+    @{ Tauri = 'i686'; Rust = 'i686-linux-android'; Abi = 'x86' },
+    @{ Tauri = 'x86_64'; Rust = 'x86_64-linux-android'; Abi = 'x86_64' }
+)
+
+try {
+    foreach ($target in $targets) {
+        Write-Host "Building native library for $($target.Abi)..."
+        $savedErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $nativeOutput = & $cargo tauri android build --apk --target $target.Tauri --ci 2>&1
+            $nativeExit = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $savedErrorActionPreference
+        }
+        $nativeOutput | ForEach-Object { Write-Host $_ }
+        $nativeText = $nativeOutput | Out-String
+        if ($nativeExit -ne 0 -and $nativeText -notmatch 'Creation symbolic link is not allowed') {
+            throw "Tauri compilation for $($target.Tauri) failed with exit code $nativeExit."
+        }
+
+        $nativeLibrary = Join-Path $tauriRoot "target\$($target.Rust)\release\libtakt_lib.so"
+        if (-not (Test-Path -LiteralPath $nativeLibrary -PathType Leaf)) {
+            throw "Tauri did not produce $nativeLibrary."
+        }
+        $jniDirectory = Join-Path $androidRoot "app\src\main\jniLibs\$($target.Abi)"
+        New-Item -ItemType Directory -Path $jniDirectory -Force | Out-Null
+        Copy-Item -LiteralPath $nativeLibrary -Destination (Join-Path $jniDirectory 'libtakt_lib.so') -Force
+    }
+
+    Push-Location $androidRoot
+    try {
+        & '.\gradlew.bat' --no-daemon assembleUniversalRelease bundleUniversalRelease -x rustBuildUniversalRelease
+        if ($LASTEXITCODE -ne 0) { throw "Gradle packaging failed with exit code $LASTEXITCODE." }
+    }
+    finally {
+        Pop-Location
+    }
+
+    $unsignedApk = Join-Path $androidRoot 'app\build\outputs\apk\universal\release\app-universal-release-unsigned.apk'
+    $unsignedAab = Join-Path $androidRoot 'app\build\outputs\bundle\universalRelease\app-universal-release.aab'
+    foreach ($package in @($unsignedApk, $unsignedAab)) {
+        if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Gradle did not produce $package." }
+    }
+
+    $buildTools = Get-ChildItem -LiteralPath (Join-Path $sdkRoot 'build-tools') -Directory |
+        Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+        Sort-Object { [version]$_.Name } -Descending |
+        Select-Object -First 1
+    if (-not $buildTools) { throw 'Android Build Tools are not installed.' }
+
+    New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
+    $version = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
+    $alignedApk = Join-Path $androidRoot 'app\build\outputs\apk\universal\release\app-universal-release-aligned.apk'
+    $signedApk = Join-Path $appsDirectory "Takt-$version-android-universal-release.apk"
+    $signedAab = Join-Path $appsDirectory "Takt-$version-android-universal-release.aab"
+
+    & (Join-Path $buildTools.FullName 'zipalign.exe') -p -f 4 $unsignedApk $alignedApk
+    if ($LASTEXITCODE -ne 0) { throw "zipalign failed with exit code $LASTEXITCODE." }
+    & (Join-Path $buildTools.FullName 'apksigner.bat') sign `
+        --ks $keyStorePath `
+        --ks-key-alias $alias `
+        --ks-pass env:TAKT_ANDROID_KEY_PASSWORD `
+        --key-pass env:TAKT_ANDROID_KEY_PASSWORD `
+        --out $signedApk `
+        $alignedApk
+    if ($LASTEXITCODE -ne 0) { throw "apksigner failed with exit code $LASTEXITCODE." }
+
+    $apkVerification = & (Join-Path $buildTools.FullName 'apksigner.bat') verify --verbose --print-certs $signedApk 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed with exit code $LASTEXITCODE." }
+    $apkVerification | ForEach-Object { Write-Host $_ }
+    $certificateMatch = [regex]::Match(($apkVerification | Out-String), 'certificate SHA-256 digest:\s*([0-9a-f]+)', 'IgnoreCase')
+    if (-not $certificateMatch.Success -or $certificateMatch.Groups[1].Value -ine $metadata.certificateSha256) {
+        throw 'The signed APK certificate does not match the permanent Takt signing identity.'
+    }
+
+    & (Join-Path $javaHome 'bin\jarsigner.exe') `
+        -keystore $keyStorePath `
+        -storepass:env TAKT_ANDROID_KEY_PASSWORD `
+        -keypass:env TAKT_ANDROID_KEY_PASSWORD `
+        -sigalg SHA256withRSA `
+        -digestalg SHA-256 `
+        -signedjar $signedAab `
+        $unsignedAab `
+        $alias
+    if ($LASTEXITCODE -ne 0) { throw "AAB signing failed with exit code $LASTEXITCODE." }
+    & (Join-Path $javaHome 'bin\jarsigner.exe') -verify $signedAab
+    if ($LASTEXITCODE -ne 0) { throw "AAB signature verification failed with exit code $LASTEXITCODE." }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $apkArchive = [IO.Compression.ZipFile]::OpenRead($signedApk)
+    try {
+        $entryNames = [Collections.Generic.HashSet[string]]::new([string[]]$apkArchive.Entries.FullName)
+        foreach ($target in $targets) {
+            $entry = "lib/$($target.Abi)/libtakt_lib.so"
+            if (-not $entryNames.Contains($entry)) { throw "Signed APK is missing $entry." }
+        }
+    }
+    finally {
+        $apkArchive.Dispose()
+    }
+
+    $releaseFiles = @($signedApk, $signedAab)
+    $releaseFiles += Get-ChildItem -LiteralPath $appsDirectory -Filter 'Takt-*-windows-*-setup.exe' -File |
+        Select-Object -ExpandProperty FullName
+    $checksumLines = $releaseFiles | Sort-Object -Unique | ForEach-Object {
+        "$(Get-Sha256 $_)  $([IO.Path]::GetFileName($_))"
+    }
+    [IO.File]::WriteAllLines((Join-Path $appsDirectory 'SHA256SUMS.txt'), $checksumLines, [Text.UTF8Encoding]::new($false))
+
+    Write-Host "APK: $signedApk"
+    Write-Host "APK SHA256: $(Get-Sha256 $signedApk)"
+    Write-Host "AAB: $signedAab"
+    Write-Host "AAB SHA256: $(Get-Sha256 $signedAab)"
+    Write-Host "Certificate SHA-256: $($metadata.certificateSha256)"
+}
+finally {
+    Remove-Item Env:TAKT_ANDROID_KEY_PASSWORD -ErrorAction SilentlyContinue
+    $password = $null
+}

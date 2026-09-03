@@ -6209,6 +6209,32 @@
       if (shouldClose) dialog.close();
     });
   });
+  const handleNativeBack = () => {
+    if (mediaViewer.open) { closeMediaViewer(); return true; }
+    const openDialog = [...app.querySelectorAll('dialog[open]')].at(-1);
+    if (openDialog) {
+      if (openDialog === authDialog) return false;
+      const cancelEvent = new Event('cancel', { cancelable: true });
+      if (openDialog.dispatchEvent(cancelEvent)) openDialog.close();
+      return true;
+    }
+    const floatingSurfaces = [attachmentPopover, mediaPicker, profilePopover, messageMenu, headerMenu, chatCardMenu];
+    const hasFloatingSurface = floatingSurfaces.some((surface) => surface && !surface.hidden)
+      || Boolean(themeControl?.classList.contains('is-open'));
+    if (hasFloatingSurface) {
+      hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover);
+      closeFloatingMenus(); setThemePickerOpen(false, { restoreFocus: true });
+      return true;
+    }
+    if (mobileLayoutPreference.matches && app.classList.contains('chat-open')) {
+      setChatPanelOpen(false, { restoreFocus: true });
+      return true;
+    }
+    return false;
+  };
+  window.addEventListener('takt-native-back', (event) => {
+    if (handleNativeBack()) event.preventDefault();
+  });
   const toggleViewerZoom = () => {
     mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
     const zoomed = mediaViewerStage.classList.toggle('is-zoomed');

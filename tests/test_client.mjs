@@ -859,6 +859,47 @@ test('mobile chat navigation uses one horizontal transition without opening the 
   assert.doesNotMatch(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+translateY/);
 });
 
+test('native Android back closes the top app surface before leaving the root screen', () => {
+  const calls = [];
+  const openDialogs = [];
+  const surface = () => ({ hidden: true });
+  const mediaViewer = { open: false };
+  const authDialog = {};
+  const mobileLayoutPreference = { matches: true };
+  const app = {
+    classList: { contains: (name) => name === 'chat-open' },
+    querySelectorAll: () => openDialogs,
+  };
+  const attachmentPopover = surface(); const mediaPicker = surface(); const profilePopover = surface();
+  const messageMenu = surface(); const headerMenu = surface(); const chatCardMenu = surface();
+  const themeControl = { classList: { contains: () => false } };
+  const listeners = new Map();
+  const context = vm.createContext({
+    app, mediaViewer, authDialog, mobileLayoutPreference,
+    attachmentPopover, mediaPicker, profilePopover, messageMenu, headerMenu, chatCardMenu, themeControl,
+    Event,
+    closeMediaViewer: () => { mediaViewer.open = false; calls.push('media'); },
+    hidePopover: () => {}, closeFloatingMenus: () => calls.push('menus'), setThemePickerOpen: () => {},
+    setChatPanelOpen: (open) => calls.push(`chat:${open}`),
+    window: { addEventListener: (name, callback) => listeners.set(name, callback) },
+  });
+  vm.runInContext(`${section('  const handleNativeBack =', '  const toggleViewerZoom =')}
+    globalThis.handleNativeBack = handleNativeBack;`, context);
+
+  mediaViewer.open = true;
+  assert.equal(context.handleNativeBack(), true);
+  assert.equal(calls.pop(), 'media');
+  openDialogs.push({ dispatchEvent: () => true, close: () => calls.push('dialog') });
+  assert.equal(context.handleNativeBack(), true);
+  assert.equal(calls.pop(), 'dialog');
+  openDialogs.length = 0;
+  assert.equal(context.handleNativeBack(), true);
+  assert.equal(calls.pop(), 'chat:false');
+  const nativeEvent = { preventDefault: () => calls.push('prevented') };
+  listeners.get('takt-native-back')(nativeEvent);
+  assert.equal(calls.at(-1), 'prevented');
+});
+
 test('the installable Android and Windows app keeps private API data out of Cache Storage', () => {
   const manifest = JSON.parse(readFileSync(new URL('../static/manifest.webmanifest', import.meta.url), 'utf8'));
   const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
@@ -866,6 +907,10 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
+  const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
+  const androidManifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const signingSetup = readFileSync(new URL('../scripts/initialize-android-signing.ps1', import.meta.url), 'utf8');
+  const releaseBuild = readFileSync(new URL('../scripts/build-android-release.ps1', import.meta.url), 'utf8');
   assert.equal(manifest.id, '/');
   assert.equal(manifest.display, 'standalone');
   assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable' && icon.sizes === '512x512'));
@@ -880,6 +925,18 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);
   assert.match(nsisHooks, /SetOutPath "\$INSTDIR"/);
+  assert.match(androidManifest, /android:allowBackup="false"/);
+  assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
+  assert.match(script, /window\.addEventListener\('takt-native-back'/);
+  assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: true \}\)/);
+  assert.match(signingSetup, /RandomNumberGenerator\]::Fill/);
+  assert.match(signingSetup, /Export-Clixml/);
+  assert.match(signingSetup, /Refusing to replace the app identity/);
+  assert.doesNotMatch(signingSetup, /storepass\s+pass:/);
+  assert.match(releaseBuild, /assembleUniversalRelease bundleUniversalRelease/);
+  for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) assert.match(releaseBuild, new RegExp(abi));
+  assert.match(releaseBuild, /apksigner\.bat'\) verify --verbose --print-certs/);
+  assert.match(releaseBuild, /jarsigner\.exe'\) -verify/);
 });
 
 test('composer previews cluster without figure margins and albums form a compact mosaic', () => {

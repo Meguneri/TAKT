@@ -5,6 +5,11 @@ __pycache__/
 .venv/
 venv/
 .env
+*.jks
+*.keystore
+*.p12
+*android-signing*.xml
+*android-recovery*.txt
 *.log
 dist/
 artifacts/
