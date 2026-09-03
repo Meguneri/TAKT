@@ -1,3 +1,30 @@
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET' || request.headers.has('range')) return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || (!url.pathname.startsWith('/static/') && !url.pathname.startsWith('/assets/'))) return;
+  const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET', credentials: 'same-origin' });
+  const cachePromise = caches.open('takt-static-v1');
+  const networkPromise = fetch(request);
+  event.waitUntil(Promise.all([cachePromise, networkPromise]).then(([cache, response]) => {
+    if (response.ok && response.type === 'basic') return cache.put(cacheKey, response.clone());
+    return null;
+  }).catch(() => {}));
+  event.respondWith(networkPromise.catch(async (error) => {
+    const cached = await (await cachePromise).match(cacheKey);
+    if (cached) return cached;
+    throw error;
+  }));
+});
+
 self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     let payload = {};

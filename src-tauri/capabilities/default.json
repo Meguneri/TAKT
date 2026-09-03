@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Local launch shell only; the remote Takt page receives no native IPC permissions.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

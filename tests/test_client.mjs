@@ -859,6 +859,23 @@ test('mobile chat navigation uses one horizontal transition without opening the 
   assert.doesNotMatch(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+translateY/);
 });
 
+test('the installable Android and Windows app keeps private API data out of Cache Storage', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../static/manifest.webmanifest', import.meta.url), 'utf8'));
+  const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
+  const shell = readFileSync(new URL('../native-shell/shell.js', import.meta.url), 'utf8');
+  const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.id, '/');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable' && icon.sizes === '512x512'));
+  assert.match(script, /addEventListener\('beforeinstallprompt'/);
+  assert.match(html, /data-action="install-app"/);
+  assert.match(script, /ensureServiceWorker\(\)\.catch/);
+  assert.match(serviceWorker, /url\.pathname\.startsWith\('\/static\/'\)/);
+  assert.doesNotMatch(serviceWorker, /caches\.open[\s\S]+\/api\//);
+  assert.match(shell, /location\.replace\('https:\/\/151\.243\.181\.177\/\?source=native'\)/);
+  assert.equal(capability.remote, undefined);
+});
+
 test('composer previews cluster without figure margins and albums form a compact mosaic', () => {
   assert.match(css, /\.composer-attachments \{[^}]*justify-content: flex-start;[^}]*gap: 6px;/);
   assert.match(css, /\.composer-attachment \{[^}]*margin: 0;/);

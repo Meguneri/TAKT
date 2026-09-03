@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -73,7 +73,7 @@ const gradientColor = (mix) => {
   return lower.color.map((channel, index) => channel + (upper.color[index] - channel) * localMix);
 };
 
-const renderIcon = (size) => {
+const renderIcon = (size, { maskable = false } = {}) => {
   const pixels = Buffer.alloc(size * size * 4);
   const sampleCount = samples * samples;
   for (let py = 0; py < size; py += 1) {
@@ -83,7 +83,7 @@ const renderIcon = (size) => {
         for (let sx = 0; sx < samples; sx += 1) {
           const x = ((px + (sx + .5) / samples) / size) * 40;
           const y = ((py + (sy + .5) / samples) / size) * 40;
-          if (Math.hypot(x - 20, y - 20) > 17) continue;
+          if (!maskable && Math.hypot(x - 20, y - 20) > 17) continue;
           const mix = Math.max(0, Math.min(1, ((x - 7) + (y - 6)) / 55));
           let [localRed, localGreen, localBlue] = gradientColor(mix);
           if (onWaveform(x, y)) localRed = localGreen = localBlue = 255;
@@ -105,8 +105,8 @@ const renderIcon = (size) => {
   return pixels;
 };
 
-const png = (size) => {
-  const pixels = renderIcon(size);
+const png = (size, options) => {
+  const pixels = renderIcon(size, options);
   const raw = Buffer.alloc((size * 4 + 1) * size);
   for (let row = 0; row < size; row += 1) pixels.copy(raw, row * (size * 4 + 1) + 1, row * size * 4, (row + 1) * size * 4);
   const header = Buffer.alloc(13);
@@ -123,4 +123,30 @@ const png = (size) => {
 };
 
 for (const size of [180, 192, 512]) await writeFile(resolve(iconDirectory, `app-icon-${size}.png`), png(size));
-console.log('Generated Takt icons: 180, 192, 512');
+for (const size of [192, 512]) await writeFile(resolve(iconDirectory, `app-icon-maskable-${size}.png`), png(size, { maskable: true }));
+
+const nativeIconDirectory = resolve(root, 'src-tauri', 'icons');
+await mkdir(nativeIconDirectory, { recursive: true });
+const nativeIcons = [32, 128, 256].map((size) => ({ size, data: png(size) }));
+for (const { size, data } of nativeIcons) {
+  const name = size === 256 ? '128x128@2x.png' : `${size}x${size}.png`;
+  await writeFile(resolve(nativeIconDirectory, name), data);
+}
+await writeFile(resolve(nativeIconDirectory, 'icon.png'), png(512));
+
+const icoHeader = Buffer.alloc(6 + nativeIcons.length * 16);
+icoHeader.writeUInt16LE(1, 2);
+icoHeader.writeUInt16LE(nativeIcons.length, 4);
+let icoOffset = icoHeader.length;
+nativeIcons.forEach(({ size, data }, index) => {
+  const entry = 6 + index * 16;
+  icoHeader[entry] = size === 256 ? 0 : size;
+  icoHeader[entry + 1] = size === 256 ? 0 : size;
+  icoHeader.writeUInt16LE(1, entry + 4);
+  icoHeader.writeUInt16LE(32, entry + 6);
+  icoHeader.writeUInt32LE(data.length, entry + 8);
+  icoHeader.writeUInt32LE(icoOffset, entry + 12);
+  icoOffset += data.length;
+});
+await writeFile(resolve(nativeIconDirectory, 'icon.ico'), Buffer.concat([icoHeader, ...nativeIcons.map(({ data }) => data)]));
+console.log('Generated Takt web, maskable, Windows and Tauri icons');

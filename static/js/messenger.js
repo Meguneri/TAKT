@@ -96,7 +96,7 @@
     ['Спокойный мессенджер', 'A calm messenger'], ['Войти в Такт', 'Sign in to Takt'],
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
-    ['Открыть демо без регистрации', 'Open demo without signing up'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
+    ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
     ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
     ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
     ['Выбрать аватар', 'Choose avatar'], ['Открыть фотографию профиля', 'Open profile photo'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
@@ -192,6 +192,7 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const installAppButton = app.querySelector('[data-install-app]');
   const chatCardMenu = app.querySelector('[data-chat-card-menu]');
   const trashDialog = app.querySelector('[data-trash-dialog]');
   const trashList = app.querySelector('[data-trash-list]');
@@ -374,10 +375,37 @@
   let typingTimer = 0;
   let typingExpiryTimer = 0;
   let serviceWorkerRegistration = null;
+  let deferredInstallPrompt = null;
   let backgroundPushEnabled = false;
   let notificationDeviceState = 'loading';
   let notificationPreferences = null;
   let localTypingChatId = null;
+
+  const standaloneDisplay = window.matchMedia('(display-mode: standalone)');
+  const isInstalledApp = () => standaloneDisplay.matches || window.navigator.standalone === true;
+  const syncInstallAppButton = () => {
+    if (installAppButton) installAppButton.hidden = isInstalledApp() || !deferredInstallPrompt;
+  };
+  const installApp = async () => {
+    if (!deferredInstallPrompt) return;
+    const prompt = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    profilePopover.hidden = true;
+    syncInstallAppButton();
+    await prompt.prompt();
+    const choice = await prompt.userChoice;
+    if (choice?.outcome === 'accepted') showToast(tr('Приложение установлено', 'App installed'));
+  };
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    syncInstallAppButton();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    syncInstallAppButton();
+  });
+  standaloneDisplay.addEventListener?.('change', syncInstallAppButton);
   let lastTypingSentAt = 0;
   const remoteTypingByChat = new Map();
   let lastMessageId = 0;
@@ -2010,6 +2038,11 @@
     return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
   };
 
+  const ensureServiceWorker = async () => {
+    if (!('serviceWorker' in navigator)) return null;
+    serviceWorkerRegistration ||= await navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`, { scope: '/' });
+    return serviceWorkerRegistration;
+  };
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const pushKeyMatches = (subscription, publicKey) => {
     const current = subscription?.options?.applicationServerKey;
@@ -2021,7 +2054,7 @@
 
   const currentPushSubscription = async () => {
     if (!pushSupported()) return null;
-    serviceWorkerRegistration ||= await navigator.serviceWorker.getRegistration('/');
+    serviceWorkerRegistration ||= await navigator.serviceWorker.getRegistration('/') || await ensureServiceWorker();
     return serviceWorkerRegistration?.pushManager.getSubscription() || null;
   };
 
@@ -2041,7 +2074,7 @@
       if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
       return false;
     }
-    serviceWorkerRegistration ||= await navigator.serviceWorker.register('/service-worker.js?v=20260902m', { scope: '/' });
+    serviceWorkerRegistration ||= await ensureServiceWorker();
     await navigator.serviceWorker.ready;
     let subscription = await serviceWorkerRegistration.pushManager.getSubscription();
     if (subscription && !pushKeyMatches(subscription, config.public_key)) {
@@ -5455,6 +5488,7 @@
       setThemePickerOpen(!themeControl.classList.contains('is-open'));
     }
     if (action === 'profile') togglePopover(profilePopover);
+    if (action === 'install-app') void installApp();
     if (action === 'profile-settings') openProfileSettings();
     if (action === 'open-own-profile') openProfileSettings();
     if (action === 'trash') openTrash();
@@ -6310,6 +6344,8 @@
   });
 
   setTheme(initialTheme, { animate: false, persist: false });
+  syncInstallAppButton();
+  void ensureServiceWorker().catch(() => {});
   syncSoundControl();
   syncComposerState();
   setAuthMode('login');

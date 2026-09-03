@@ -7,8 +7,16 @@
     "test:client": "node --test tests/test_client.mjs",
     "build": "node scripts/build.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
+    "app:dev": "tauri dev",
+    "app:build:windows": "tauri build --bundles nsis,msi",
+    "app:android:init": "tauri android init",
+    "app:android:dev": "tauri android dev",
+    "app:android:build": "tauri android build",
     "test:worker": "npm run build && node --test tests/test_worker.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
   }
 }
