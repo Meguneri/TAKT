@@ -1232,9 +1232,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "combinedMessages.slice(windowStart)" in script
     assert "video.preload = 'auto'" in script
     assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
-    assert "previewRatio = hasNaturalSize ? width / height : null" in script
-    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" in script
-    assert "if (figure.dataset.mediaSized === 'true') return" not in script
+    assert "mediaPreviewLayoutCache" in script
+    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in script
+    assert "if (figure.dataset.mediaSized === 'true') return" in script
     assert "object-fit: contain;" in css
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)

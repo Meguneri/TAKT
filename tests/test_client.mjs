@@ -93,6 +93,178 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
   };
 }
 
+function mediaHarness() {
+  const learned = new Map();
+  const reports = [];
+  const context = vm.createContext({
+    mediaDimensionCache: learned, mediaPreviewLayoutCache: new Map(), reportedMediaDimensions: new Set(),
+    persistMediaDimensions: async () => {},
+    requestJson: async (url, options) => { reports.push({ url, ...JSON.parse(options.body) }); },
+  });
+  vm.runInContext(`
+    ${section('  const mediaDimensionKey =', '  const persistConversationSnapshot =')}
+    ${section('  const knownMediaDimensions =', '  const checkForUpdate =')}
+    ${section('  const applyAdaptiveMediaSize =', '  const messageAttachment =')}
+    ${section('  const attachmentContentSignature =', '  const isCompactMessage =')}
+    globalThis.api = { prepareAdaptiveMedia, discoverAdaptiveMedia, messageSignature };
+  `, context);
+  const figure = (kind = 'image') => {
+    const properties = {};
+    return {
+      dataset: {}, properties, closest: () => null,
+      classList: { contains: (name) => name === `attachment-${kind}` },
+      style: { setProperty: (name, value) => { properties[name] = value; } },
+    };
+  };
+  return { ...context.api, figure, learned, reports };
+}
+
+test('known image/video sizes are compact, proportional and never upscaled', () => {
+  const h = mediaHarness();
+  for (const [id, width, height, previewWidth] of [
+    [1, 1600, 1600, 320], [2, 1920, 1080, 320], [3, 900, 1600, 202.5], [4, 96, 80, 96],
+  ]) {
+    const message = { attachment: { id, width, height } };
+    const figure = h.figure(id === 3 ? 'video' : 'image');
+    h.prepareAdaptiveMedia(figure, message);
+    assert.equal(Number(figure.dataset.mediaPreviewWidth), previewWidth);
+    assert.equal(Number(figure.dataset.mediaAspectRatio), width / height);
+    assert.ok(previewWidth / Number(figure.dataset.mediaAspectRatio) <= 360);
+    const before = { ...figure.properties };
+    h.discoverAdaptiveMedia(figure, message, width * 2, height * 2);
+    assert.deepEqual(figure.properties, before);
+    assert.equal(h.reports.length, 0, 'Authoritative dimensions must not be overwritten');
+  }
+  const sticker = h.figure();
+  h.prepareAdaptiveMedia(sticker, { media: { url: '/sticker', width: 512, height: 512 } }, { sticker: true });
+  assert.equal(sticker.dataset.mediaPreviewWidth, '220');
+});
+
+test('extreme panoramas, tall strips and invalid metadata cannot escape compact bounds', () => {
+  const h = mediaHarness();
+  for (const [id, width, height] of [[31, 1, 8192], [32, 8192, 1], [33, Infinity, 400], [34, 0, 0]]) {
+    const figure = h.figure();
+    h.prepareAdaptiveMedia(figure, { attachment: { id, width, height } });
+    const boxWidth = Number(figure.dataset.mediaPreviewWidth);
+    const boxHeight = boxWidth / Number(figure.dataset.mediaAspectRatio);
+    assert.ok(boxWidth >= 1 && boxWidth <= 320);
+    assert.ok(boxHeight >= 1 && boxHeight <= 360);
+  }
+});
+
+test('unknown legacy media keep their reserved shape after decode and row replacement', () => {
+  const h = mediaHarness();
+  for (const kind of ['image', 'video']) {
+    const id = kind === 'image' ? 20 : 21;
+    const message = { attachment: { id, url: `/media/${id}` } };
+    const initial = h.figure(kind);
+    h.prepareAdaptiveMedia(initial, message);
+    assert.equal(initial.dataset.mediaSized, 'true');
+    assert.equal(initial.dataset.mediaAspectRatio, String(kind === 'video' ? 16 / 9 : 1));
+    const before = { ...initial.properties };
+    h.discoverAdaptiveMedia(initial, message, 800, 1600);
+    assert.deepEqual(initial.properties, before);
+    const replaced = h.figure(kind);
+    h.prepareAdaptiveMedia(replaced, { attachment: { ...message.attachment, width: 800, height: 1600 } });
+    assert.deepEqual(replaced.properties, before, 'Polling, editing or chat switching must reuse the session layout');
+    assert.equal(h.learned.get(`attachment:${id}`).height, 1600);
+  }
+  assert.equal(h.reports.length, 2);
+});
+
+test('scrolling GIFs between thumbnail and original never resizes or learns thumbnail dimensions', () => {
+  const h = mediaHarness();
+  const message = { media: { provider_id: 'gif-1', url: '/full.gif', preview_url: '/small.webp' } };
+  const figure = h.figure();
+  h.prepareAdaptiveMedia(figure, message);
+  const reserved = { ...figure.properties };
+  h.discoverAdaptiveMedia(figure, message, 100, 50, { preview: true });
+  assert.equal(h.learned.size, 0);
+  for (let iteration = 0; iteration < 20; iteration += 1) {
+    h.discoverAdaptiveMedia(figure, message, 480, 270);
+    h.discoverAdaptiveMedia(figure, message, 100, 50, { preview: true });
+    assert.deepEqual(figure.properties, reserved);
+  }
+  assert.equal(h.learned.get('provider:giphy:gif-1').width, 480);
+  assert.equal(h.learned.get('provider:giphy:gif-1').height, 270);
+});
+
+test('dimension backfills and receipts do not reconstruct media rows, content changes still do', () => {
+  const h = mediaHarness();
+  const first = { id: 5, attachment: { id: 20, url: '/image', width: null, height: null }, attachments: [{ id: 20, url: '/image' }] };
+  const next = { ...first, attachment: { ...first.attachment, width: 800, height: 600 }, attachments: [{ ...first.attachments[0], width: 800, height: 600 }], delivered_at: 'now' };
+  assert.equal(h.messageSignature(first), h.messageSignature(next));
+  assert.notEqual(h.messageSignature(first), h.messageSignature({ ...next, attachment: { ...next.attachment, url: '/changed' } }));
+  const gif = { media: { url: '/gif', provider_id: 'abc', width: 120, height: 90 } };
+  assert.equal(h.messageSignature(gif), h.messageSignature({ media: { ...gif.media, width: 480, height: 360 } }));
+});
+
+test('a reading anchor survives prepending, replaced DOM nodes and an already adjusted scrollTop', () => {
+  let top = 500;
+  let rows = [];
+  const area = {
+    get scrollTop() { return top; }, set scrollTop(value) { top = value; },
+    getBoundingClientRect: () => ({ top: 80, bottom: 680 }),
+    querySelectorAll: () => rows,
+  };
+  const makeRow = (id, position, clientId) => ({
+    dataset: { messageId: id, outboxClientId: clientId },
+    getBoundingClientRect: () => ({ top: 80 + position - top, bottom: 280 + position - top }),
+  });
+  rows = [makeRow('1', 100), makeRow('2', 470, 'client-2'), makeRow('3', 670)];
+  const context = vm.createContext({ messageArea: area });
+  vm.runInContext(`${section('  const captureReadingAnchor =', '  const renderMessages =')}
+    globalThis.api = { captureReadingAnchor, restoreReadingAnchor };`, context);
+  const anchor = context.api.captureReadingAnchor();
+  assert.equal(anchor.id, '2');
+  assert.equal(anchor.offset, -30);
+  rows = [makeRow('0', 0), makeRow('1', 400), makeRow('confirmed-2', 770, 'client-2'), makeRow('3', 970)];
+  top = 700; // E.g. the browser already clamped/adjusted the position.
+  context.api.restoreReadingAnchor(anchor, 500);
+  assert.equal(top, 800);
+  assert.equal(rows[2].getBoundingClientRect().top - 80, -30);
+  rows = [];
+  context.api.restoreReadingAnchor(anchor, 500);
+  assert.equal(top, 500);
+});
+
+test('reading just above the end does not become auto-follow during a refresh', () => {
+  const rendering = section('  const renderMessages =', '  const wait =');
+  assert.match(rendering, /const nearBottom = conversationFollowsEnd;/);
+  assert.doesNotMatch(rendering, /clientHeight < 100|elementsFromPoint/);
+  assert.match(rendering, /else restoreReadingAnchor\(anchor, oldTop\)/);
+  assert.match(rendering, /restoreReadingAnchor\(anchor, previousTop/);
+  assert.match(css, /\.message-area \{[^}]*overflow-anchor: none/);
+});
+
+test('preview loading/error/decoded pixels cannot participate in message layout', () => {
+  assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\) \{\s*position: absolute;\s*inset: 0;\s*width: 100%;\s*height: 100%;/);
+  assert.match(css, /\.message-row\.has-media \.message-media-open \{[^}]*aspect-ratio: var\(--media-aspect-ratio, 1\)/);
+  assert.match(css, /\.media-unavailable \{ position: absolute; inset: 0;/);
+  assert.doesNotMatch(css, /\.provider-media[^}]*min-height: (150|180|92)px/);
+  assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: 1;/);
+});
+
+test('viewer constrains both media dimensions in explicit tracks and zooms into a scrollable box', () => {
+  assert.match(css, /\.media-viewer-stage \{[^}]*grid-template-columns: minmax\(0, 1fr\); grid-template-rows: minmax\(0, 1fr\)/);
+  assert.match(css, /\.media-viewer-stage img, \.media-viewer-stage video \{[^}]*grid-area: 1 \/ 1;[^}]*min-height: 0; width: 100%; height: 100%;[^}]*object-fit: contain/);
+  assert.match(css, /\.media-viewer-stage\.is-video \{ grid-template-rows: minmax\(0, 1fr\) auto;/);
+  assert.match(css, /\.media-viewer-stage\.is-zoomed img \{[^}]*align-self: start; justify-self: start; width: 165%; height: 165%;/);
+  assert.doesNotMatch(css, /\.media-viewer-stage\.is-zoomed img \{[^}]*transform:/);
+  const stage = { scrollTop: 300, scrollLeft: 120, classList: { toggle: () => true } };
+  const attributes = {};
+  const context = vm.createContext({
+    mediaViewerStage: stage,
+    mediaViewerImage: { getAnimations: () => [], setAttribute: (name, value) => { attributes[name] = value; } },
+    tr: (ru) => ru,
+  });
+  vm.runInContext(`${section('  const toggleViewerZoom =', "  mediaViewer.addEventListener('click'")}
+    toggleViewerZoom();`, context);
+  assert.equal(stage.scrollTop, 0);
+  assert.equal(stage.scrollLeft, 0);
+  assert.equal(attributes['aria-pressed'], 'true');
+});
+
 test('reload remains at the exact end after chrome, draft and media layout settle', () => {
   const h = viewportHarness();
   h.scrollConversationToEnd();

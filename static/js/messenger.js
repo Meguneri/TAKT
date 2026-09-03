@@ -345,6 +345,9 @@
   const conversationDirty = new Set();
   const conversationWarmRequests = new Map();
   const mediaDimensionCache = new Map();
+  // A mounted/session-cached preview never changes shape after decoding or a
+  // server refresh. Newly discovered dimensions are used after the next reload.
+  const mediaPreviewLayoutCache = new Map();
   const reportedMediaDimensions = new Set();
   let conversationCacheUserId = null;
   let conversationDatabasePromise = null;
@@ -847,7 +850,7 @@
   };
   const loadFullMediaImage = (image) => {
     const fullUrl = image?.dataset.fullMediaUrl;
-    if (!fullUrl || image.dataset.fullMediaLoading === 'true') return;
+    if (!fullUrl || image.getAttribute('src') === fullUrl || image.dataset.fullMediaLoading === 'true') return;
     image.dataset.fullMediaLoading = 'true';
     const requestToken = `${Date.now()}-${Math.random()}`;
     image.dataset.fullMediaRequest = requestToken;
@@ -1400,6 +1403,7 @@
       conversationRenderStart.clear();
       conversationDirty.clear();
       mediaDimensionCache.clear();
+      mediaPreviewLayoutCache.clear();
       reportedMediaDimensions.clear();
       conversationCacheUserId = normalizedUserId;
     }
@@ -1433,6 +1437,8 @@
   };
 
   const learnMediaDimensions = (message, rawWidth, rawHeight) => {
+    const source = message?.attachment || message?.media;
+    if (Number(source?.width) > 0 && Number(source?.height) > 0) return;
     const width = Math.round(Number(rawWidth));
     const height = Math.round(Number(rawHeight));
     const key = mediaDimensionKey(message);
@@ -2726,38 +2732,56 @@
   };
 
   const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
+    if (figure.dataset.mediaSized === 'true') return;
     const width = Number(rawWidth);
     const height = Number(rawHeight);
-    const hasNaturalSize = width > 0 && height > 0;
-    const maxPreviewWidth = sticker ? 260 : 560;
-    const maxPreviewHeight = sticker ? 280 : 520;
+    const hasNaturalSize = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
+    const maxPreviewWidth = sticker ? 220 : 320;
+    const maxPreviewHeight = sticker ? 240 : 360;
     const previewScale = hasNaturalSize
       ? Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)
       : 1;
-    const previewWidth = hasNaturalSize ? Math.max(1, Math.round(width * previewScale)) : maxPreviewWidth;
-    const previewRatio = hasNaturalSize ? width / height : null;
+    const fallbackRatio = figure.classList.contains('attachment-video') ? 16 / 9 : 1;
+    // Keep fractional pixels: rounding a narrow panorama to 1px must not turn
+    // its reserved height into thousands of pixels through the natural ratio.
+    const previewWidth = hasNaturalSize ? Math.max(1, width * previewScale) : maxPreviewWidth;
+    const previewHeight = hasNaturalSize ? Math.max(1, height * previewScale) : maxPreviewWidth / fallbackRatio;
+    const previewRatio = previewWidth / previewHeight;
     figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
     figure.dataset.mediaPreviewWidth = String(previewWidth);
     const bubbleStack = figure.closest('.message-bubble-stack');
     if (!figure.closest('.message-media-album')) bubbleStack?.style.setProperty('--media-preview-width', `${previewWidth}px`);
-    if (!previewRatio) return;
     figure.style.setProperty('--media-aspect-ratio', String(previewRatio));
-    figure.dataset.mediaNaturalWidth = String(width);
-    figure.dataset.mediaNaturalHeight = String(height);
+    figure.dataset.mediaAspectRatio = String(previewRatio);
+    if (hasNaturalSize) {
+      figure.dataset.mediaNaturalWidth = String(width);
+      figure.dataset.mediaNaturalHeight = String(height);
+    }
     figure.dataset.mediaSized = 'true';
   };
 
   const prepareAdaptiveMedia = (figure, message, options = {}) => {
+    const key = mediaDimensionKey(message);
+    const cached = mediaPreviewLayoutCache.get(key);
+    if (cached) {
+      figure.style.setProperty('--media-preview-width', `${cached.width}px`);
+      figure.style.setProperty('--media-aspect-ratio', String(cached.ratio));
+      figure.dataset.mediaPreviewWidth = String(cached.width);
+      figure.dataset.mediaAspectRatio = String(cached.ratio);
+      figure.dataset.mediaSized = 'true';
+      return;
+    }
     const dimensions = knownMediaDimensions(message);
     applyAdaptiveMediaSize(figure, dimensions?.width, dimensions?.height, options);
-    return Boolean(dimensions);
+    if (key) mediaPreviewLayoutCache.set(key, {
+      width: Number(figure.dataset.mediaPreviewWidth), ratio: Number(figure.dataset.mediaAspectRatio),
+    });
   };
 
   const discoverAdaptiveMedia = (figure, message, rawWidth, rawHeight, options = {}) => {
-    learnMediaDimensions(message, rawWidth, rawHeight);
+    // A low-resolution provider thumbnail is not the size of the original.
+    if (!options.preview) learnMediaDimensions(message, rawWidth, rawHeight);
     figure.dataset.mediaDiscovered = 'true';
-    applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options);
-    stabilizeConversationEnd();
   };
 
   const messageAttachment = (message) => {
@@ -2869,7 +2893,9 @@
       figure.classList.remove('is-loading', 'is-unavailable');
       image.hidden = false;
       figure.querySelector('.media-unavailable')?.remove();
-      discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, { sticker: message.media.kind === 'sticker' });
+      discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, {
+        preview: Boolean(previewUrl && image.getAttribute('src') !== message.media.url),
+      });
     });
     image.addEventListener('error', () => {
       figure.classList.remove('is-loading');
@@ -2972,6 +2998,8 @@
     mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
     mediaViewerStage.classList.toggle('is-video', isVideo);
     mediaViewerStage.classList.remove('is-zoomed');
+    mediaViewerStage.scrollTop = 0; mediaViewerStage.scrollLeft = 0;
+    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
     mediaViewerImage.setAttribute('aria-pressed', 'false');
     mediaViewerImage.setAttribute('aria-label', tr('Увеличить медиа', 'Zoom in'));
     if (isVideo) mediaViewerImage.removeAttribute('src');
@@ -3133,17 +3161,23 @@
     if (animation) animation.finished.then(finish).catch(finish); else finish();
   };
 
+  const attachmentContentSignature = (attachment) => {
+    if (!attachment) return attachment;
+    const { width, height, ...content } = attachment;
+    return content;
+  };
+
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
     edited_at: message.edited_at, deleted_at: message.deleted_at,
     deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed,
-    attachment: message.attachment,
-    attachments: message.attachments,
+    attachment: attachmentContentSignature(message.attachment),
+    attachments: message.attachments?.map(attachmentContentSignature),
     media: message.media ? {
       provider: message.media.provider, provider_id: message.media.provider_id,
       kind: message.media.kind, url: message.media.url, preview_url: message.media.preview_url,
-      title: message.media.title, width: message.media.width, height: message.media.height,
+      title: message.media.title,
     } : null,
     reply: message.reply, forward: message.forward, transcript: message.transcript,
   });
@@ -3328,7 +3362,7 @@
     if (visualMedia?.dataset.mediaPreviewWidth) {
       bubbleStack.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
     }
-    if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '560px');
+    if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '360px');
     const repeatsAttachmentName = Boolean(message.attachments?.length > 1 || (message.attachment && visibleBody && visibleBody === message.attachment.name));
     if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.pending && message.attachment) {
@@ -3423,16 +3457,33 @@
     return control;
   };
 
+  const captureReadingAnchor = () => {
+    const area = messageArea.getBoundingClientRect();
+    for (const row of messageArea.querySelectorAll('.message-row[data-message-id]')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > area.top + 1 && rect.top < area.bottom) {
+        return { id: row.dataset.messageId, clientId: row.dataset.outboxClientId, offset: rect.top - area.top };
+      }
+    }
+    return null;
+  };
+
+  const restoreReadingAnchor = (anchor, fallbackTop) => {
+    const row = anchor && [...messageArea.querySelectorAll('.message-row[data-message-id]')].find((item) =>
+      item.dataset.messageId === anchor.id || (anchor.clientId && item.dataset.outboxClientId === anchor.clientId));
+    // Use the current position, not an old scrollTop: browser clamping or a
+    // concurrent layout adjustment may already have moved the scrollport.
+    messageArea.scrollTop = row
+      ? messageArea.scrollTop + row.getBoundingClientRect().top - messageArea.getBoundingClientRect().top - anchor.offset
+      : fallbackTop;
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     messageArea.removeAttribute('aria-busy');
     payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
-    const nearBottom = conversationFollowsEnd || messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
+    const nearBottom = conversationFollowsEnd;
     const oldTop = messageArea.scrollTop;
-    const areaRect = messageArea.getBoundingClientRect();
-    const areaTop = areaRect.top;
-    const anchor = document.elementsFromPoint(areaRect.left + areaRect.width / 2, Math.min(areaRect.bottom - 2, areaRect.top + 44))
-      .map((element) => element.closest?.('.message-row')).find(Boolean) || null;
-    const anchorOffset = anchor ? anchor.getBoundingClientRect().top - areaTop : 0;
+    const anchor = preserveScroll && !nearBottom ? captureReadingAnchor() : null;
     const sameConversation = !force && renderedChatId === Number(payload.chat.id);
     const chatId = Number(payload.chat.id);
     const settledClientIds = new Set(payload.messages.map((message) => message.client_id).filter(Boolean));
@@ -3518,8 +3569,7 @@
     else if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
     else if (!preserveScroll) scrollConversationToEnd(false);
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
-    else if (anchor?.isConnected) messageArea.scrollTop = oldTop + (anchor.getBoundingClientRect().top - areaTop - anchorOffset);
-    else messageArea.scrollTop = oldTop;
+    else restoreReadingAnchor(anchor, oldTop);
     observeConversationGeometry();
     newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
   };
@@ -3531,11 +3581,12 @@
     if (!payload || !Number.isInteger(currentStart) || currentStart <= 0 || loadingEarlierMessages) return;
     releaseConversationEnd();
     loadingEarlierMessages = true;
+    const anchor = captureReadingAnchor();
     const previousHeight = messageArea.scrollHeight;
     const previousTop = messageArea.scrollTop;
     conversationRenderStart.set(chatId, Math.max(0, currentStart - conversationRenderChunkSize));
     renderMessages(payload, true, false);
-    messageArea.scrollTop = previousTop + Math.max(0, messageArea.scrollHeight - previousHeight);
+    restoreReadingAnchor(anchor, previousTop + Math.max(0, messageArea.scrollHeight - previousHeight));
     window.requestAnimationFrame(() => { loadingEarlierMessages = false; });
   };
 
@@ -5971,7 +6022,9 @@
     });
   });
   const toggleViewerZoom = () => {
+    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
     const zoomed = mediaViewerStage.classList.toggle('is-zoomed');
+    mediaViewerStage.scrollTop = 0; mediaViewerStage.scrollLeft = 0;
     mediaViewerImage.setAttribute('aria-pressed', String(zoomed));
     mediaViewerImage.setAttribute('aria-label', zoomed ? tr('Уменьшить медиа', 'Zoom out') : tr('Увеличить медиа', 'Zoom in'));
   };
