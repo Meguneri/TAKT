@@ -1412,7 +1412,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "content: attr(data-tooltip)" in css
     assert "flex-direction: column" in css
     assert "html[data-theme=\"dark\"] .message-quick-actions" in css
-    assert ".update-indicator { width: 31px; height: 31px" in css
+    assert ".update-banner { position: static; flex: 0 0 auto" in css
+    assert "data-update-banner" in page.get_data(as_text=True)
+    assert "data-update-indicator" not in page.get_data(as_text=True)
     assert "width: 34px; min-width: 34px; height: 34px" in css
     assert 'class="chat-panel has-no-chat" aria-label="Переписка"' in page.get_data(as_text=True)
     assert ".chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }" in css

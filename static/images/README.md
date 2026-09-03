@@ -9,3 +9,24 @@ GigaGalaxy Zoom Milky Way panorama by ESO/S. Brunier.
   at https://www.eso.org/public/copyright/
 
 The required credit is displayed whenever the Cosmos theme is active.
+
+## Social preview
+
+`og.png` is a 1731×909 card generated on 2026-09-03 with one built-in ImageGen
+request. It does not replace the application icon. The image metadata uses the
+verified Sites origin, never an incoming Host or X-Forwarded-Host header.
+
+Final prompt:
+
+```text
+Use case: ads-marketing
+Asset type: branded landscape social link preview card, approximately 1200×630 / 1.91:1 aspect ratio.
+Primary request: a calm, highly polished Russian messenger brand card for «Такт».
+Scene/backdrop: deep navy #0d1525 with restrained soft blue #4f73ed and lilac accents, generous negative space. A subtle abstract dialogue/context motif made from a few soft overlapping conversational contours, understated and secondary to the type.
+Style/medium: refined editorial digital brand graphic; crisp professional typography, calm contemporary Onest-like sans serif, meticulous kerning and clear hierarchy.
+Composition/framing: spacious landscape canvas; large, confident brand title and smaller supporting line, with the motif balancing the typography and never crowding it. Keep all text comfortably inside safe margins.
+Text (verbatim, without quotation marks): title "Такт"; supporting line "Всё важное остаётся"; smaller secondary descriptor "Спокойный мессенджер".
+Text accuracy: use exact Cyrillic characters, including ё in "Всё" and "остаётся"; render each phrase exactly once with no extra text. The title is Т-а-к-т.
+Mood: quiet, warm, composed, quietly premium; readable at thumbnail scale.
+Constraints: no invented logo or standalone brand mark; no other brands; no fake UI, screenshots, app windows, devices, buttons, or message text; no people; no privacy, security, encryption, or E2EE claims; no watermark; no extra text.
+```

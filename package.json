@@ -4,6 +4,7 @@
   "version": "0.8.0",
   "type": "module",
   "scripts": {
+    "test:client": "node --test tests/test_client.mjs",
     "build": "node scripts/build.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
     "test:worker": "npm run build && node --test tests/test_worker.mjs",

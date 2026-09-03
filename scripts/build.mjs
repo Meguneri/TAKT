@@ -16,6 +16,7 @@ const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
 const appIcon192Path = resolve(root, 'static', 'icons', 'app-icon-192.png');
 const appIcon512Path = resolve(root, 'static', 'icons', 'app-icon-512.png');
 const cosmosSkyPath = resolve(root, 'static', 'images', 'cosmos-real-sky.jpg');
+const socialPreviewPath = resolve(root, 'static', 'images', 'og.png');
 const gaiaStarsPath = resolve(root, 'static', 'data', 'gaia-nearby-stars.csv');
 const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
 const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
@@ -72,6 +73,7 @@ await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
 await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
 await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
 await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky.jpg'));
+await cp(socialPreviewPath, resolve(dist, 'assets', 'images', 'og.png'));
 await cp(gaiaStarsPath, resolve(dist, 'assets', 'data', 'gaia-nearby-stars.csv'));
 await cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
 await cp(onestCyrillicPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic.woff2'));
@@ -98,6 +100,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
   .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
+  .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))
   .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))
   .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
   .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))

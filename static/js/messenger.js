@@ -117,6 +117,8 @@
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
+    ['Доступна новая версия', 'A new version is available'], ['Обновить', 'Refresh'],
+    ['Обновите страницу, чтобы пользоваться улучшениями.', 'Refresh the page to get the improvements.'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
@@ -201,7 +203,7 @@
   const forwardDialog = app.querySelector('[data-forward-dialog]');
   const forwardPreview = app.querySelector('[data-forward-preview]');
   const forwardList = app.querySelector('[data-forward-list]');
-  const updateIndicator = app.querySelector('[data-update-indicator]');
+  const updateBanner = app.querySelector('[data-update-banner]');
   const soundsLabel = app.querySelector('[data-sounds-label]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
   const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
@@ -348,6 +350,8 @@
   let conversationEndFrame = 0;
   let conversationViewportFrame = 0;
   let conversationViewportRestoreFrame = 0;
+  let conversationFollowsEnd = true;
+  let conversationTouchY = null;
   let pollBusy = false;
   let pollTimer = 0;
   let realtimeCursor = 0;
@@ -1029,8 +1033,10 @@
     const userId = Number(serverState?.current_user?.id);
     const chatId = Number(activeChatId);
     if (!userId || !chatId || Number(renderedChatId) !== chatId || !messageArea.querySelector('.message-row')) return null;
+    // A cached snapshot may not contain the saved reading anchor yet.
+    if (Number(pendingConversationViewport?.chatId) === chatId) return pendingConversationViewport;
     const distanceToEnd = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
-    const viewport = { userId, chatId, atEnd: distanceToEnd < 100, messageId: '', offset: 0 };
+    const viewport = { userId, chatId, atEnd: conversationFollowsEnd || distanceToEnd < 100, messageId: '', offset: 0 };
     if (!viewport.atEnd) {
       const areaTop = messageArea.getBoundingClientRect().top;
       const row = [...messageArea.querySelectorAll('.message-row[data-message-id]')]
@@ -1051,6 +1057,7 @@
 
   const scrollConversationToEnd = (smooth = false) => {
     const chatId = Number(activeChatId);
+    conversationFollowsEnd = true;
     const useSmoothScroll = smooth && !motionPreference.matches;
     window.cancelAnimationFrame(conversationEndFrame);
     if (useSmoothScroll) {
@@ -1059,7 +1066,7 @@
       return;
     }
     const applyEndPosition = () => {
-      if (Number(activeChatId) !== chatId || Number(renderedChatId) !== chatId) return;
+      if (!conversationFollowsEnd || Number(activeChatId) !== chatId || Number(renderedChatId) !== chatId) return;
       messageArea.scrollTop = messageArea.scrollHeight;
     };
     applyEndPosition();
@@ -1067,6 +1074,29 @@
       applyEndPosition();
       scheduleConversationViewportCapture();
     });
+  };
+
+  const releaseConversationEnd = () => {
+    conversationFollowsEnd = false;
+    pendingConversationViewport = null;
+    window.cancelAnimationFrame(conversationEndFrame);
+    window.cancelAnimationFrame(conversationViewportRestoreFrame);
+  };
+
+  const stabilizeConversationEnd = () => {
+    if (conversationFollowsEnd && !loadingEarlierMessages && Number(activeChatId) === Number(renderedChatId)) {
+      scrollConversationToEnd(false);
+    }
+  };
+
+  // scrollHeight also changes when media/fonts finish loading, not just when
+  // the viewport resizes. Observe the rendered rows as well as the scrollport.
+  const conversationResizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(stabilizeConversationEnd) : null;
+  const observeConversationGeometry = () => {
+    conversationResizeObserver?.disconnect();
+    conversationResizeObserver?.observe(messageArea);
+    for (const row of messageArea.children) conversationResizeObserver?.observe(row);
   };
 
   const restoreStoredConversationViewport = (chatId) => {
@@ -1080,6 +1110,7 @@
     const row = [...messageArea.querySelectorAll('.message-row[data-message-id]')]
       .find((candidate) => candidate.dataset.messageId === viewport.messageId);
     if (!row) return false;
+    conversationFollowsEnd = false;
     const applySavedPosition = () => {
       if (Number(activeChatId) !== Number(chatId) || !row.isConnected) return;
       const areaTop = messageArea.getBoundingClientRect().top;
@@ -1453,7 +1484,7 @@
       const response = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
       const data = await response.json();
       if (data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
-        updateIndicator.hidden = false;
+        updateBanner.hidden = false;
         app.classList.add('has-update');
       }
     } catch { /* the next check retries */ }
@@ -2739,6 +2770,7 @@
     learnMediaDimensions(message, rawWidth, rawHeight);
     figure.dataset.mediaDiscovered = 'true';
     applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options);
+    stabilizeConversationEnd();
   };
 
   const messageAttachment = (message) => {
@@ -3407,7 +3439,7 @@
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     messageArea.removeAttribute('aria-busy');
     payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
-    const nearBottom = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
+    const nearBottom = conversationFollowsEnd || messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 100;
     const oldTop = messageArea.scrollTop;
     const areaRect = messageArea.getBoundingClientRect();
     const areaTop = areaRect.top;
@@ -3508,6 +3540,7 @@
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else if (anchor?.isConnected) messageArea.scrollTop = oldTop + (anchor.getBoundingClientRect().top - areaTop - anchorOffset);
     else messageArea.scrollTop = oldTop;
+    observeConversationGeometry();
     newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
   };
 
@@ -3516,6 +3549,7 @@
     const payload = conversationCache.get(chatId);
     const currentStart = conversationRenderStart.get(chatId);
     if (!payload || !Number.isInteger(currentStart) || currentStart <= 0 || loadingEarlierMessages) return;
+    releaseConversationEnd();
     loadingEarlierMessages = true;
     const previousHeight = messageArea.scrollHeight;
     const previousTop = messageArea.scrollTop;
@@ -3720,7 +3754,7 @@
     const scrollTop = messageArea.scrollTop;
     const fragment = document.createDocumentFragment();
     fragment.append(...messageArea.childNodes);
-    conversationViewCache.set(normalizedChatId, { fragment, scrollTop });
+    conversationViewCache.set(normalizedChatId, { fragment, scrollTop, atEnd: conversationFollowsEnd });
     while (conversationViewCache.size > conversationViewCacheLimit) {
       discardConversationView(conversationViewCache.keys().next().value);
     }
@@ -3735,6 +3769,7 @@
     messageArea.classList.toggle('has-message-content', Boolean(messageArea.querySelector('.message-row')));
     messageArea.querySelectorAll('[data-full-media-url]').forEach((image) => mediaFullObserver?.observe(image));
     messageArea.scrollTop = view.scrollTop;
+    conversationFollowsEnd = view.atEnd;
     renderedChatId = normalizedChatId;
     scheduleConversationViewportCapture();
     return true;
@@ -3870,6 +3905,7 @@
       if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
+      conversationFollowsEnd = true;
       if (!pendingConversationViewport || Number(pendingConversationViewport.chatId) !== chatId) {
         writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
       }
@@ -3877,6 +3913,8 @@
       if (reveal) app.classList.add('chat-open');
       syncActiveConversationCard(chatId);
       const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
+      // Show the header/composer before measuring a cached conversation.
+      chatPanel.classList.remove('has-no-chat');
       if (stateChat) syncOpenChatChrome(stateChat);
       const cached = conversationCache.get(chatId);
       if (cached) {
@@ -5332,6 +5370,7 @@
       const replyId = String(target.closest('[data-reply-id]')?.dataset.replyId || '');
       const source = replyId ? messageArea.querySelector(`[data-message-id="${replyId}"]`) : null;
       if (source) {
+        releaseConversationEnd();
         source.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
         source.classList.remove('is-reply-focus'); void source.offsetWidth; source.classList.add('is-reply-focus');
         window.setTimeout(() => source.classList.remove('is-reply-focus'), 900);
@@ -5482,6 +5521,7 @@
       summaryDialog.close();
       void openChat(chatId).then(() => {
         const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
+        if (row) releaseConversationEnd();
         row?.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
         playMotion(row?.querySelector('.message-bubble'), [
           { transform: 'scale(1)', boxShadow: '0 0 0 rgba(79,115,237,0)' },
@@ -5893,9 +5933,30 @@
   });
   document.addEventListener('dragend', hideAttachmentDropZone);
   window.addEventListener('blur', hideAttachmentDropZone);
+  messageArea.addEventListener('wheel', (event) => {
+    if (event.deltaY < 0) releaseConversationEnd();
+  }, { passive: true });
+  messageArea.addEventListener('touchstart', (event) => {
+    conversationTouchY = event.touches[0]?.clientY ?? null;
+  }, { passive: true });
+  messageArea.addEventListener('touchmove', (event) => {
+    const y = event.touches[0]?.clientY;
+    if (conversationTouchY !== null && y > conversationTouchY) releaseConversationEnd();
+    conversationTouchY = y ?? null;
+  }, { passive: true });
+  messageArea.addEventListener('pointerdown', (event) => {
+    // Native scrollbar gestures target the scrollport, not its message rows.
+    if (event.target === messageArea) releaseConversationEnd();
+  });
+  messageArea.addEventListener('keydown', (event) => {
+    if (event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) releaseConversationEnd();
+  });
+  window.addEventListener('resize', stabilizeConversationEnd, { passive: true });
   messageArea.addEventListener('scroll', () => {
+    if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
     scheduleConversationViewportCapture();
-    if (messageArea.scrollTop > 140 || !messageArea.querySelector('.earlier-messages')) return;
+    if (conversationFollowsEnd || messageArea.scrollTop > 140 || !messageArea.querySelector('.earlier-messages')) return;
     window.cancelAnimationFrame(earlierMessagesFrame);
     earlierMessagesFrame = window.requestAnimationFrame(revealEarlierMessages);
   }, { passive: true });

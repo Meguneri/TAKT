@@ -117,5 +117,6 @@ docker compose -f docker-compose.vps.yml up -d
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 node --check static/js/messenger.js
+npm run test:client
 npm run test:worker
 ```

@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const script = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
+
+// Execute the production functions, not a duplicate of the scrolling algorithm.
+// The geometry model reproduces clamped scrollTop and delayed layout changes
+// without requiring a browser or introducing a frontend test dependency.
+const section = (start, end) => {
+  const from = script.indexOf(start);
+  const to = script.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `Missing client section: ${start}`);
+  return script.slice(from, to);
+};
+
+function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) {
+  const frames = new Map();
+  const listeners = new Map();
+  const saved = new Map();
+  const rows = [];
+  let frameId = 0;
+  let top = 0;
+  let observer;
+  let earlierLoads = 0;
+  const area = {
+    scrollHeight: 2000,
+    clientHeight: 600,
+    get scrollTop() { return top; },
+    set scrollTop(value) { top = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)); },
+    scrollTo(options) { this.lastScroll = options; this.scrollTop = options.top; },
+    getBoundingClientRect: () => ({ top: 80 }),
+    get children() { return rows; },
+    querySelector: (selector) => selector === '.earlier-messages' ? { control: true } : rows[0],
+    querySelectorAll: () => rows,
+    addEventListener: (name, callback) => listeners.set(name, callback),
+  };
+  const row = { dataset: { messageId: '42' }, isConnected: true, layoutTop: 1000 };
+  row.getBoundingClientRect = () => ({ top: 80 + row.layoutTop - top, bottom: 180 + row.layoutTop - top });
+  rows.push(row);
+  const context = vm.createContext({
+    messageArea: area,
+    sessionStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    window: {
+      requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
+      cancelAnimationFrame: (id) => frames.delete(id),
+      addEventListener: (name, callback) => listeners.set(`window:${name}`, callback),
+    },
+    ResizeObserver: resizeObserver ? class {
+      constructor(callback) { this.callback = callback; this.targets = new Set(); observer = this; }
+      observe(target) { this.targets.add(target); }
+      disconnect() { this.targets.clear(); }
+    } : undefined,
+    motionPreference: { matches: reducedMotion },
+    revealEarlierMessages: () => { earlierLoads += 1; },
+  });
+  vm.runInContext(`
+    let activeChatId = 1, renderedChatId = 1;
+    let serverState = { current_user: { id: 7 } };
+    const conversationViewportStorageKey = 'viewport';
+    let pendingConversationViewport = null;
+    let conversationEndFrame = 0, conversationViewportFrame = 0, conversationViewportRestoreFrame = 0;
+    let conversationFollowsEnd = true, conversationTouchY = null;
+    let loadingEarlierMessages = false, earlierMessagesFrame = 0;
+    ${section('  const readConversationViewport =', '  const showPopover =')}
+    ${section("  messageArea.addEventListener('wheel'", "  document.addEventListener('paste'")}
+    globalThis.api = {
+      scrollConversationToEnd, stabilizeConversationEnd, captureConversationViewport,
+      restoreStoredConversationViewport, observeConversationGeometry, readConversationViewport,
+      releaseConversationEnd,
+      setPending: (value) => { pendingConversationViewport = value; },
+      changeChat: () => { activeChatId = 2; renderedChatId = 2; },
+      followsEnd: () => conversationFollowsEnd,
+    };
+  `, context);
+  return {
+    ...context.api, area, row, saved,
+    emit: (name, event = {}) => listeners.get(name)?.(event),
+    resize: () => observer ? observer.callback() : listeners.get('window:resize')(),
+    observed: () => observer?.targets,
+    earlierLoads: () => earlierLoads,
+    flush: () => {
+      for (let count = 0; frames.size && count < 10; count += 1) {
+        const batch = [...frames.values()];
+        frames.clear();
+        batch.forEach((callback) => callback());
+      }
+      assert.equal(frames.size, 0, 'Animation frames must settle');
+    },
+  };
+}
+
+test('reload remains at the exact end after chrome, draft and media layout settle', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd();
+  h.observeConversationGeometry();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1400);
+  assert.ok(h.observed().has(h.area));
+  assert.ok(h.observed().has(h.row));
+  h.area.clientHeight = 440; // Header/composer or multiline draft appears.
+  h.emit('scroll'); // A layout-generated event must not turn end intent off.
+  assert.equal(h.captureConversationViewport().atEnd, true);
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1560);
+  h.area.scrollHeight = 3500; // Image/font finishes after the initial frames.
+  assert.equal(h.captureConversationViewport().atEnd, true);
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 3060);
+  assert.equal(h.earlierLoads(), 0);
+});
+
+test('manual wheel scroll preserves history instead of chasing late media', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd();
+  h.emit('wheel', { deltaY: -400 });
+  h.area.scrollTop = 900;
+  h.emit('scroll');
+  h.area.scrollHeight += 500;
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 900);
+  const saved = h.captureConversationViewport();
+  assert.equal(saved.atEnd, false);
+  assert.equal(saved.messageId, '42');
+  assert.equal(saved.offset, 100);
+});
+
+for (const gesture of ['touch', 'scrollbar', 'keyboard']) {
+  test(`${gesture} can cancel a queued end restoration`, () => {
+    const h = viewportHarness();
+    h.scrollConversationToEnd();
+    if (gesture === 'touch') {
+      h.emit('touchstart', { touches: [{ clientY: 100 }] });
+      h.emit('touchmove', { touches: [{ clientY: 200 }] });
+    } else if (gesture === 'scrollbar') h.emit('pointerdown', { target: h.area });
+    else h.emit('keydown', { target: {}, key: 'PageUp' });
+    h.area.scrollTop = 800;
+    h.emit('scroll');
+    h.resize();
+    h.flush();
+    assert.equal(h.area.scrollTop, 800);
+    assert.equal(h.followsEnd(), false);
+  });
+}
+
+test('returning manually to the bottom resumes following', () => {
+  const h = viewportHarness();
+  h.releaseConversationEnd();
+  h.area.scrollTop = 1400;
+  h.emit('scroll');
+  assert.equal(h.followsEnd(), true);
+  h.area.scrollHeight += 300;
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1700);
+});
+
+test('saved reading anchor wins over initial end restoration', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd();
+  h.setPending({ userId: 7, chatId: 1, atEnd: false, messageId: '42', offset: -24 });
+  assert.equal(h.restoreStoredConversationViewport(1), true);
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1024);
+  assert.equal(h.followsEnd(), false);
+  assert.equal(h.captureConversationViewport().offset, -24);
+});
+
+test('a missing cached anchor is not overwritten before the fresh response', () => {
+  const h = viewportHarness();
+  h.setPending({ userId: 7, chatId: 1, atEnd: false, messageId: '99', offset: 12 });
+  assert.equal(h.restoreStoredConversationViewport(1), false);
+  assert.equal(h.captureConversationViewport().messageId, '99');
+  assert.equal(h.saved.size, 0);
+  h.row.dataset.messageId = '99';
+  assert.equal(h.restoreStoredConversationViewport(1), true);
+  h.flush();
+  assert.equal(h.area.scrollTop, 988);
+});
+
+test('a frame from another chat cannot move the current conversation', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd();
+  h.changeChat();
+  h.area.scrollTop = 300;
+  h.flush();
+  assert.equal(h.area.scrollTop, 300);
+});
+
+test('reduced motion and browsers without ResizeObserver retain a working fallback', () => {
+  const h = viewportHarness({ reducedMotion: true, resizeObserver: false });
+  h.scrollConversationToEnd(true);
+  h.flush();
+  assert.equal(h.area.lastScroll, undefined);
+  h.area.clientHeight = 500;
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1500);
+});
+
+test('session snapshots are isolated by user and invalid storage is ignored', () => {
+  const h = viewportHarness();
+  h.captureConversationViewport();
+  assert.equal(h.readConversationViewport(8), null);
+  assert.equal(h.readConversationViewport(7).chatId, 1);
+  h.saved.set('viewport', '{broken');
+  assert.equal(h.readConversationViewport(7), null);
+});
+
+test('chat chrome is visible before cached messages are measured', () => {
+  const openChat = section('  const openChat =', '  const syncCurrentUserUI =');
+  const showChrome = openChat.indexOf("chatPanel.classList.remove('has-no-chat')");
+  assert.ok(showChrome >= 0 && showChrome < openChat.indexOf('restoreConversationView(chatId)'));
+  assert.ok(showChrome < openChat.indexOf('renderMessages(visiblePayload'));
+});
+
+test('update notice lives outside the scrolling chat list with an accessible refresh button', () => {
+  const listPanel = html.match(/<section class="list-panel"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(listPanel);
+  assert.match(listPanel, /data-inbox-list[^>]*><\/div>[\s\S]*data-update-banner hidden/);
+  assert.match(listPanel, /role="status" aria-live="polite" aria-atomic="true"/);
+  assert.match(listPanel, /<button[^>]+data-action="reload-app"[^>]*>Обновить<\/button>/);
+  assert.doesNotMatch(html, /data-update-indicator/);
+  assert.match(css, /\.update-banner \{ position: static; flex: 0 0 auto;[^}]*flex-wrap: wrap/);
+  assert.match(css, /\.update-banner\[hidden\] \{ display: none/);
+  assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
+  assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.doesNotMatch(script, /list\.addEventListener\(['"](?:wheel|touchmove)/);
+});
+
+test('version checks reveal the notice only for a different release and retry network errors', async () => {
+  const banner = { hidden: true };
+  const timers = [];
+  let response = { release: 'current' };
+  const context = vm.createContext({
+    updateBanner: banner, clientRelease: 'current', versionTimer: 0,
+    app: { classList: { add() {} } },
+    window: { clearTimeout() {}, setTimeout: (callback, delay) => timers.push(delay) },
+    fetch: async () => {
+      if (response instanceof Error) throw response;
+      return { json: async () => response };
+    },
+  });
+  vm.runInContext(`${section('  const checkForUpdate =', '  const openOutboxDatabase =')}
+    globalThis.check = checkForUpdate;`, context);
+  await context.check();
+  assert.equal(banner.hidden, true);
+  response = new Error('offline');
+  await context.check();
+  assert.equal(banner.hidden, true);
+  response = { release: 'new' };
+  await context.check();
+  assert.equal(banner.hidden, false);
+  assert.deepEqual(timers, [45000, 45000, 45000]);
+});

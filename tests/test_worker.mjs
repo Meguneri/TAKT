@@ -201,8 +201,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-peer-profile-dialog/);
   assert.match(html, /data-peer-block-action/);
   assert.match(html, /data-forward-dialog/);
-  assert.doesNotMatch(html, /data-update-banner/);
-  assert.match(html, /data-update-indicator/);
+  assert.match(html, /data-update-banner/);
+  assert.doesNotMatch(html, /data-update-indicator/);
   assert.match(html, /id="icon-check"/);
   assert.match(html, /data-action="trash-chat"/);
   assert.match(messengerSource, /dataset\.action = 'restore-chat'/);
@@ -273,7 +273,7 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /app\.classList\.add\('has-update'\)/);
   assert.match(messengerCss, /\.messenger-app\.has-update \.app-shell/);
   assert.match(messengerCss, /@keyframes update-ready-frame/);
-  assert.doesNotMatch(messengerCss, /\.update-banner/);
+  assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
   assert.match(messengerSource, /\[\[220, 0, \.18, \.018\], \[440, 0, \.16, \.022\], \[554\.37, \.018, \.15, \.016\], \[659\.25, \.036, \.14, \.013\]\]/);
   assert.match(messengerSource, /kind === 'sent' \? 'sawtooth' : 'sine'/);
@@ -363,6 +363,16 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky.jpg?v=20260830m'), {});
   const gaiaCatalogResponse = await worker.fetch(new Request('https://takt.test/assets/data/gaia-nearby-stars.csv?v=20260830m'), {});
   const page = await pageResponse.text();
+  const previewUrl = page.match(/property="og:image" content="([^"]+)"/)?.[1];
+  assert.equal(previewUrl, 'https://takt-messenger.meguneri.chatgpt.site/assets/images/og.png');
+  assert.match(page, /name="twitter:image" content="https:\/\/takt-messenger\.meguneri\.chatgpt\.site\/assets\/images\/og.png"/);
+  const previewResponse = await worker.fetch(new Request(previewUrl), {});
+  assert.equal(previewResponse.status, 200);
+  assert.equal(previewResponse.headers.get('content-type'), 'image/png');
+  const preview = Buffer.from(await previewResponse.arrayBuffer());
+  assert.equal(preview.subarray(1, 4).toString(), 'PNG');
+  assert.equal(preview.readUInt32BE(16), 1731);
+  assert.equal(preview.readUInt32BE(20), 909);
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
