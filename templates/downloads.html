@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="color-scheme" content="dark">
+  <title>Скачать Такт</title>
+  <link rel="icon" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/downloads.css') }}?v=__RELEASE_VERSION__">
+  <script defer src="{{ url_for('static', filename='js/downloads.js') }}?v=__RELEASE_VERSION__"></script>
+</head>
+<body>
+  <main class="download-shell" data-download-shell>
+    <header>
+      <img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m" width="56" height="56" alt="">
+      <span><strong>Такт</strong><small>Закрытая раздача приложений</small></span>
+    </header>
+    <section class="download-card">
+      <p class="eyebrow">ПРИВАТНАЯ СБОРКА</p>
+      <h1>Скачать приложение</h1>
+      <p class="intro">Выберите версию для своего устройства. Ссылка служит ключом доступа — не пересылайте её посторонним.</p>
+      <div class="download-status" data-download-status role="status" aria-live="polite">Проверяем ссылку…</div>
+      <div class="download-list" data-download-list hidden></div>
+    </section>
+    <footer>Интерфейс обновляется автоматически. Новый установщик понадобится только для изменений нативной части.</footer>
+  </main>
+</body>
+</html>

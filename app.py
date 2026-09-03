@@ -40,6 +40,7 @@ from takt_release import compute_release
 
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
+PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
 DATABASE_SCHEMA_VERSION = 20
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
@@ -49,6 +50,9 @@ PROFILE_AVATAR_TYPES = {
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
     "image/webp": (".webp", b"RIFF"),
 }
+PRIVATE_DOWNLOAD_PATTERN = re.compile(
+    r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe)$"
+)
 
 
 SCHEMA = """
@@ -1487,6 +1491,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         DATABASE=os.getenv("TAKT_DATABASE", str(Path(app.instance_path) / "takt.sqlite3")),
         UPLOAD_FOLDER=os.getenv("TAKT_UPLOAD_FOLDER", str(Path(app.instance_path) / "uploads")),
         BACKUP_FOLDER=os.getenv("TAKT_BACKUP_FOLDER", str(Path(app.instance_path) / "backups")),
+        PRIVATE_DOWNLOAD_FOLDER=os.getenv("TAKT_PRIVATE_DOWNLOAD_FOLDER", str(Path(app.instance_path) / "downloads")),
+        PRIVATE_DOWNLOAD_TOKEN_HASH=os.getenv("TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH", "").strip().lower(),
         GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
@@ -1519,6 +1525,45 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             get_db(), scope, subject, max(1, int(limit)), max(1, int(window_seconds))
         )
         return None if allowed else rate_limit_response(limit, remaining, retry_after)
+
+    def private_downloads_enabled() -> bool:
+        token_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
+        return bool(re.fullmatch(r"[0-9a-f]{64}", token_hash))
+
+    def private_downloads_authorized() -> bool:
+        access = session.get("private_download_access")
+        if not isinstance(access, dict):
+            return False
+        expected_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
+        granted_hash = str(access.get("token_hash", ""))
+        expires_at = float(access.get("expires_at", 0) or 0)
+        return bool(
+            private_downloads_enabled()
+            and hmac.compare_digest(expected_hash, granted_hash)
+            and expires_at > time.time()
+        )
+
+    def private_download_items() -> list[dict[str, object]]:
+        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"]))
+        if not folder.is_dir():
+            return []
+        items: list[dict[str, object]] = []
+        for path in sorted(folder.iterdir(), key=lambda item: item.name):
+            match = PRIVATE_DOWNLOAD_PATTERN.fullmatch(path.name)
+            if not path.is_file() or not match:
+                continue
+            platform = str(match.group("platform"))
+            with path.open("rb") as package_stream:
+                digest = hashlib.file_digest(package_stream, "sha256").hexdigest().upper()
+            items.append({
+                "name": path.name,
+                "version": match.group("version"),
+                "platform": "android" if platform.startswith("android") else "windows",
+                "label": "Android · APK" if platform.startswith("android") else "Windows · установщик",
+                "size": path.stat().st_size,
+                "sha256": digest,
+            })
+        return items
 
     @app.before_request
     def assign_request_id() -> None:
@@ -1608,6 +1653,64 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.get("/downloads")
+    def private_download_page() -> Response:
+        if not private_downloads_enabled():
+            return make_response("Not found", 404)
+        response = make_response(render_template("downloads.html").replace("__RELEASE_VERSION__", APP_RELEASE))
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
+            "form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'"
+        )
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        return response
+
+    @app.post("/api/downloads/session")
+    def authorize_private_downloads() -> Response | tuple[Response, int]:
+        if not private_downloads_enabled():
+            return jsonify({"error": "Ссылка недоступна"}), 404
+        limited = enforce_request_limit("download-auth", f"ip:{request.remote_addr or 'unknown'}", 12, 600)
+        if limited:
+            return limited
+        payload = request.get_json(silent=True) or {}
+        token = str(payload.get("token", ""))
+        if not (24 <= len(token) <= 256):
+            return jsonify({"error": "Ссылка недействительна"}), 403
+        received_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        expected_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
+        if not hmac.compare_digest(expected_hash, received_hash):
+            return jsonify({"error": "Ссылка недействительна"}), 403
+        session["private_download_access"] = {
+            "token_hash": expected_hash,
+            "expires_at": int(time.time()) + PRIVATE_DOWNLOAD_SESSION_SECONDS,
+        }
+        return make_response("", 204)
+
+    @app.get("/api/downloads")
+    def list_private_downloads() -> Response | tuple[Response, int]:
+        if not private_downloads_authorized():
+            return jsonify({"error": "Откройте персональную ссылку заново"}), 401
+        response = jsonify({"downloads": private_download_items()})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/downloads/files/<path:filename>")
+    def download_private_package(filename: str) -> Response | tuple[Response, int]:
+        if not private_downloads_authorized():
+            return jsonify({"error": "Откройте персональную ссылку заново"}), 401
+        if not PRIVATE_DOWNLOAD_PATTERN.fullmatch(filename):
+            return jsonify({"error": "Файл не найден"}), 404
+        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"])).resolve()
+        path = (folder / filename).resolve()
+        if path.parent != folder or not path.is_file():
+            return jsonify({"error": "Файл не найден"}), 404
+        response = make_response(send_file(path, as_attachment=True, download_name=path.name, conditional=True))
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         return response
 
     @app.get("/api/version")

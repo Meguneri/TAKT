@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import sqlite3
 import time
@@ -79,6 +80,51 @@ def test_versioned_static_assets_use_long_lived_cache_without_caching_the_servic
     assert versioned.headers["Cache-Control"] == "public, max-age=31536000, immutable"
     assert unversioned.headers["Cache-Control"] == "public, max-age=86400"
     assert service_worker.headers["Cache-Control"] == "no-cache"
+
+
+def test_private_download_link_keeps_its_bearer_out_of_server_urls(tmp_path):
+    download_folder = tmp_path / "downloads"
+    download_folder.mkdir()
+    apk = download_folder / "Takt-0.8.0-android-universal-release.apk"
+    exe = download_folder / "Takt-0.8.0-windows-x64-setup.exe"
+    apk.write_bytes(b"signed-apk")
+    exe.write_bytes(b"windows-setup")
+    (download_folder / "private-source.zip").write_bytes(b"must-not-be-listed")
+    token = "private-download-token-with-enough-entropy"
+    app = make_test_app(
+        tmp_path,
+        PRIVATE_DOWNLOAD_FOLDER=str(download_folder),
+        PRIVATE_DOWNLOAD_TOKEN_HASH=hashlib.sha256(token.encode()).hexdigest(),
+    )
+    client = app.test_client()
+
+    page = client.get("/downloads")
+    assert page.status_code == 200
+    assert page.headers["Cache-Control"] == "no-store"
+    assert page.headers["X-Robots-Tag"] == "noindex, nofollow, noarchive"
+    assert "script-src 'self'" in page.headers["Content-Security-Policy"]
+    assert token not in page.get_data(as_text=True)
+    assert client.get("/api/downloads").status_code == 401
+    assert client.post("/api/downloads/session", json={"token": "wrong-token-that-is-long-enough"}).status_code == 403
+
+    granted = client.post("/api/downloads/session", json={"token": token})
+    assert granted.status_code == 204
+    downloads = client.get("/api/downloads")
+    assert downloads.status_code == 200
+    items = downloads.get_json()["downloads"]
+    assert [item["platform"] for item in items] == ["android", "windows"]
+    assert all(len(item["sha256"]) == 64 for item in items)
+    assert "private-source.zip" not in downloads.get_data(as_text=True)
+
+    package = client.get(f"/downloads/files/{apk.name}")
+    assert package.status_code == 200
+    assert package.data == b"signed-apk"
+    assert package.headers["Cache-Control"] == "private, no-store, max-age=0"
+    assert "attachment" in package.headers["Content-Disposition"]
+    assert client.get("/downloads/files/private-source.zip").status_code == 404
+
+    disabled = make_test_app(tmp_path, "disabled-downloads.sqlite3").test_client()
+    assert disabled.get("/downloads").status_code == 404
 
 
 def test_api_errors_are_traceable_without_logging_private_content(tmp_path, caplog):

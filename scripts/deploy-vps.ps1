@@ -4,6 +4,8 @@ param(
 
     [string]$Commit = 'HEAD',
 
+    [string]$KeyPath = (Join-Path $env:USERPROFILE '.ssh\takt_vps_codex_ed25519'),
+
     [string]$StatusPath = (Join-Path $env:TEMP 'takt-deploy-last.log')
 )
 
@@ -14,7 +16,7 @@ $agentPath = Join-Path $gitSshRoot 'ssh-agent.exe'
 $addPath = Join-Path $gitSshRoot 'ssh-add.exe'
 $sshPath = Join-Path $gitSshRoot 'ssh.exe'
 $scpPath = Join-Path $gitSshRoot 'scp.exe'
-$keyPath = Join-Path $env:USERPROFILE '.ssh\id_ed25519_codex_takt'
+$keyPath = $KeyPath
 $agentStatePath = Join-Path $env:TEMP 'takt-ssh-agent.json'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
@@ -107,13 +109,13 @@ else
   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" |
     while IFS= read -r item; do
       case "$item" in
-        TAKT_SECRET_KEY=*|GIPHY_API_KEY=*|TAKT_ALERT_WEBHOOK_URL=*|TAKT_ALERT_WEBHOOK_TOKEN=*)
+        TAKT_SECRET_KEY=*|GIPHY_API_KEY=*|TAKT_ALERT_WEBHOOK_URL=*|TAKT_ALERT_WEBHOOK_TOKEN=*|TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH=*)
           printf '%s\n' "$item"
           ;;
       esac
     done > "$release/.env"
   grep -q '^TAKT_SECRET_KEY=.' "$release/.env"
-  for optional_name in GIPHY_API_KEY TAKT_ALERT_WEBHOOK_URL TAKT_ALERT_WEBHOOK_TOKEN; do
+  for optional_name in GIPHY_API_KEY TAKT_ALERT_WEBHOOK_URL TAKT_ALERT_WEBHOOK_TOKEN TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH; do
     grep -q "^${optional_name}=" "$release/.env" || printf '%s=\n' "$optional_name" >> "$release/.env"
   done
   env_strategy=running-container
@@ -141,6 +143,9 @@ if [ "$health" != healthy ]; then
   docker compose -p "$project" -f docker-compose.vps.yml up -d --build
   exit 1
 fi
+
+deployment_root="$(dirname -- "$release_parent")"
+ln -sfn "$release" "$deployment_root/current"
 
 printf 'TAKT_DEPLOY_OK health=%s commit=%.12s release=%s\n' \
   "$health" "$expected_commit" "$release"

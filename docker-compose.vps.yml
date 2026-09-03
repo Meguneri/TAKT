@@ -13,6 +13,8 @@ services:
       TAKT_DATABASE: /data/takt.sqlite3
       TAKT_UPLOAD_FOLDER: /data/uploads
       TAKT_BACKUP_FOLDER: /data/backups
+      TAKT_PRIVATE_DOWNLOAD_FOLDER: /data/downloads
+      TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH: "${TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH:-}"
       TAKT_HOST: 0.0.0.0
       TAKT_DEMO_MODE: "0"
       TAKT_COOKIE_SECURE: "1"

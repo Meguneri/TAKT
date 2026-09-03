@@ -61,7 +61,9 @@ if ($resumePartial) {
 }
 else {
     $randomBytes = New-Object byte[] 36
-    [Security.Cryptography.RandomNumberGenerator]::Fill($randomBytes)
+    $randomGenerator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $randomGenerator.GetBytes($randomBytes) }
+    finally { $randomGenerator.Dispose() }
     $password = [Convert]::ToBase64String($randomBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 if (-not $alias -or -not $password) { throw 'Could not create or recover the Android signing credential.' }

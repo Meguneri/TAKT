@@ -19,7 +19,7 @@ COPY scripts/takt-data.py ./scripts/takt-data.py
 COPY static ./static
 COPY templates ./templates
 
-RUN mkdir -p /data/uploads \
+RUN mkdir -p /data/uploads /data/downloads \
     && chown -R takt:takt /app /data
 
 USER takt

@@ -6,6 +6,8 @@ import vm from 'node:vm';
 const script = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
+const downloadsScript = readFileSync(new URL('../static/js/downloads.js', import.meta.url), 'utf8');
+const downloadsHtml = readFileSync(new URL('../templates/downloads.html', import.meta.url), 'utf8');
 
 // Execute the production functions, not a duplicate of the scrolling algorithm.
 // The geometry model reproduces clamped scrollTop and delayed layout changes
@@ -911,6 +913,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const androidManifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
   const signingSetup = readFileSync(new URL('../scripts/initialize-android-signing.ps1', import.meta.url), 'utf8');
   const releaseBuild = readFileSync(new URL('../scripts/build-android-release.ps1', import.meta.url), 'utf8');
+  const privateDownloadsInit = readFileSync(new URL('../scripts/initialize-private-downloads.ps1', import.meta.url), 'utf8');
   assert.equal(manifest.id, '/');
   assert.equal(manifest.display, 'standalone');
   assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable' && icon.sizes === '512x512'));
@@ -929,7 +932,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
   assert.match(script, /window\.addEventListener\('takt-native-back'/);
   assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: true \}\)/);
-  assert.match(signingSetup, /RandomNumberGenerator\]::Fill/);
+  assert.match(signingSetup, /RandomNumberGenerator\]::Create/);
   assert.match(signingSetup, /Export-Clixml/);
   assert.match(signingSetup, /Refusing to replace the app identity/);
   assert.doesNotMatch(signingSetup, /storepass\s+pass:/);
@@ -937,6 +940,21 @@ test('the installable Android and Windows app keeps private API data out of Cach
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) assert.match(releaseBuild, new RegExp(abi));
   assert.match(releaseBuild, /apksigner\.bat'\) verify --verbose --print-certs/);
   assert.match(releaseBuild, /jarsigner\.exe'\) -verify/);
+  assert.match(privateDownloadsInit, /RandomNumberGenerator\]::Create/);
+  assert.match(privateDownloadsInit, /SHA256\]::Create/);
+  assert.match(privateDownloadsInit, /ComputeHash/);
+  assert.match(privateDownloadsInit, /private-download-link\.txt/);
+  assert.doesNotMatch(privateDownloadsInit, /Write-Host \"Private link: \$privateLink/);
+});
+
+test('private app downloads exchange a URL fragment for a no-store session', () => {
+  assert.match(downloadsHtml, /name="robots" content="noindex,nofollow,noarchive"/);
+  assert.match(downloadsHtml, /data-download-list hidden/);
+  assert.match(downloadsScript, /location\.hash\.slice\(1\)/);
+  assert.match(downloadsScript, /history\.replaceState\(null, '', location\.pathname\)/);
+  assert.match(downloadsScript, /fetch\('\/api\/downloads\/session'/);
+  assert.match(downloadsScript, /credentials: 'same-origin', cache: 'no-store'/);
+  assert.doesNotMatch(downloadsScript, /innerHTML/);
 });
 
 test('composer previews cluster without figure margins and albums form a compact mosaic', () => {

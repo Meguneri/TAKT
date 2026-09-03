@@ -1,0 +1,27 @@
+@font-face { font-family: "Onest"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/static/fonts/onest/onest-cyrillic.woff2") format("woff2"); }
+:root { color-scheme: dark; font-family: "Onest", "Segoe UI", sans-serif; background: #080611; color: #f4efff; }
+* { box-sizing: border-box; }
+body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 22% 12%, rgba(106, 61, 180, .28), transparent 34%), radial-gradient(circle at 82% 78%, rgba(44, 87, 170, .2), transparent 35%), #080611; }
+.download-shell { width: min(620px, 100%); display: grid; gap: 16px; }
+.download-shell > header { display: flex; align-items: center; gap: 12px; padding-inline: 4px; }
+.download-shell > header img { border-radius: 18px; box-shadow: 0 12px 30px rgba(0, 0, 0, .3); }
+.download-shell > header span { display: grid; gap: 1px; }
+.download-shell > header strong { font-size: 22px; }
+.download-shell > header small, footer { color: #9f96b7; }
+.download-card { padding: clamp(22px, 5vw, 38px); border: 1px solid rgba(190, 155, 242, .22); border-radius: 26px; background: rgba(25, 19, 43, .9); box-shadow: 0 28px 90px rgba(0, 0, 0, .36); }
+.eyebrow { margin: 0 0 10px; color: #ae8ce6; font-size: 12px; font-weight: 800; letter-spacing: .12em; }
+h1 { margin: 0; font-size: clamp(28px, 7vw, 42px); line-height: 1.05; }
+.intro { margin: 14px 0 24px; color: #bdb5ce; line-height: 1.55; }
+.download-status { padding: 16px; border-radius: 16px; color: #bdb5ce; background: rgba(255, 255, 255, .045); }
+.download-status.is-error { color: #ffc4cc; background: rgba(178, 51, 75, .13); }
+.download-list { display: grid; gap: 10px; }
+.download-item { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 72px; padding: 11px 13px; border: 1px solid rgba(190, 155, 242, .16); border-radius: 18px; color: inherit; background: rgba(255, 255, 255, .045); text-decoration: none; transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease; }
+.download-item:hover { transform: translateY(-1px); border-color: rgba(190, 155, 242, .38); background: rgba(255, 255, 255, .075); }
+.download-icon { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 14px; color: #eadfff; background: linear-gradient(145deg, #7950bc, #443480); font-size: 21px; font-weight: 800; }
+.download-copy { min-width: 0; display: grid; gap: 3px; }
+.download-copy strong { font-size: 15px; }
+.download-copy small { overflow: hidden; color: #9f96b7; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.download-arrow { color: #b698e5; font-size: 21px; }
+footer { padding-inline: 6px; font-size: 12px; line-height: 1.45; text-align: center; }
+@media (max-width: 520px) { body { padding: 14px; } .download-card { border-radius: 22px; } .download-item { grid-template-columns: 42px minmax(0, 1fr) auto; } .download-icon { width: 42px; height: 42px; } }
+@media (prefers-reduced-motion: reduce) { .download-item { transition: none; } }

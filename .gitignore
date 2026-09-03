@@ -10,6 +10,9 @@ venv/
 *.p12
 *android-signing*.xml
 *android-recovery*.txt
+private-download-link.txt
+private-download-token-hash.env
+private-download-metadata.json
 *.log
 dist/
 artifacts/
