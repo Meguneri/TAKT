@@ -132,12 +132,11 @@
           <div>✓</div><strong>Новых входящих нет</strong><span>Можно спокойно вернуться к своим делам</span>
         </div>
 
-        <div class="update-banner" data-update-banner hidden>
-          <div class="update-banner-copy" role="status" aria-live="polite" aria-atomic="true">
-            <strong>Доступна новая версия</strong>
-            <span>Обновите страницу, чтобы пользоваться улучшениями.</span>
-          </div>
-          <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу">Обновить</button>
+        <div class="update-banner" data-update-banner hidden role="status" aria-live="polite" aria-atomic="true">
+          <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу">
+            <svg class="ui-icon update-refresh-icon" aria-hidden="true"><use href="#icon-check"/></svg>
+            <span>Обновить</span>
+          </button>
         </div>
       </section>
 
@@ -159,12 +158,11 @@
           </div>
         </header>
 
-        <div class="update-banner update-banner-chat" data-update-banner hidden>
-          <div class="update-banner-copy" role="status" aria-live="polite" aria-atomic="true">
-            <strong>Доступна новая версия</strong>
-            <span>Обновите страницу, чтобы пользоваться улучшениями.</span>
-          </div>
-          <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу">Обновить</button>
+        <div class="update-banner update-banner-chat" data-update-banner hidden role="status" aria-live="polite" aria-atomic="true">
+          <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу">
+            <svg class="ui-icon update-refresh-icon" aria-hidden="true"><use href="#icon-check"/></svg>
+            <span>Обновить</span>
+          </button>
         </div>
 
         <section class="message-area" aria-live="polite" aria-busy="true"></section>

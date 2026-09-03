@@ -302,9 +302,9 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.ok(listPanel);
   assert.match(listPanel, /data-inbox-list[^>]*><\/div>[\s\S]*data-update-banner hidden/);
   assert.match(listPanel, /role="status" aria-live="polite" aria-atomic="true"/);
-  assert.match(listPanel, /<button[^>]+data-action="reload-app"[^>]*>Обновить<\/button>/);
+  assert.match(listPanel, /<button[^>]+data-action="reload-app"[^>]*>[\s\S]*?<span>Обновить<\/span>\s*<\/button>/);
   assert.doesNotMatch(html, /data-update-indicator/);
-  assert.match(css, /\.update-banner \{ position: static; flex: 0 0 auto;[^}]*flex-wrap: wrap/);
+  assert.match(css, /\.update-banner \{ position: static; flex: 0 0 auto;[^}]*padding: 0/);
   assert.match(css, /\.update-banner\[hidden\] \{ display: none/);
   assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
   assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
@@ -313,6 +313,23 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.match(chatPanel, /<\/header>[\s\S]*?class="update-banner update-banner-chat"[^>]*data-update-banner hidden[\s\S]*?<section class="message-area"/);
   assert.match(css, /\.update-banner-chat \{ display: none; \}/);
   assert.match(css, /@media \(max-width: 820px\) \{[^}]*\}[\s\S]*?\.update-banner-chat:not\(\[hidden\]\) \{ display: flex; \}/);
+});
+
+test('the update is a compact green check-and-label row without an app-wide glow', () => {
+  const banners = [...html.matchAll(/<div class="update-banner[^\"]*"[^>]*>[\s\S]*?<\/div>/g)].map(([markup]) => markup);
+  assert.equal(banners.length, 2);
+  for (const banner of banners) {
+    assert.match(banner, /aria-label="Доступно обновление — обновить страницу"/);
+    assert.match(banner, /<svg[^>]*aria-hidden="true"[^>]*><use href="#icon-check"\/>/);
+    assert.equal(banner.replace(/<[^>]+>/g, '').trim(), 'Обновить');
+    assert.doesNotMatch(banner, /<strong>|update-banner-copy/);
+  }
+  assert.match(css, /--update-accent: #18733d/);
+  assert.match(css, /html\[data-theme="dark"\] \.update-banner \{ --update-accent: #80dfa3/);
+  assert.match(css, /\.update-banner button::before \{[^}]*inset: 6px 0/);
+  assert.match(css, /\.update-banner button:focus-visible \{ outline: 2px solid var\(--update-accent\)/);
+  assert.doesNotMatch(css, /has-update|update-ready-frame|update-banner-copy/);
+  assert.doesNotMatch(script, /classList\.add\('has-update'\)/);
 });
 
 function updateHarness(clientRelease = 'current') {

@@ -270,9 +270,9 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /openPeerProfile/);
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
-  assert.match(messengerSource, /app\.classList\.add\('has-update'\)/);
-  assert.match(messengerCss, /\.messenger-app\.has-update \.app-shell/);
-  assert.match(messengerCss, /@keyframes update-ready-frame/);
+  assert.match(messengerSource, /updateBanners\.forEach\(\(banner\) => \{ banner\.hidden = false;/);
+  assert.doesNotMatch(messengerSource, /app\.classList\.add\('has-update'\)/);
+  assert.doesNotMatch(messengerCss, /has-update|update-ready-frame/);
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
   assert.match(messengerSource, /\[\[220, 0, \.18, \.018\], \[440, 0, \.16, \.022\], \[554\.37, \.018, \.15, \.016\], \[659\.25, \.036, \.14, \.013\]\]/);

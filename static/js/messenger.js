@@ -120,8 +120,7 @@
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
-    ['Доступна новая версия', 'A new version is available'], ['Обновить', 'Refresh'],
-    ['Обновите страницу, чтобы пользоваться улучшениями.', 'Refresh the page to get the improvements.'],
+    ['Обновить', 'Refresh'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
@@ -1464,7 +1463,6 @@
       const data = await response.json();
       if (typeof data.release === 'string' && data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
         updateBanners.forEach((banner) => { banner.hidden = false; });
-        app.classList.add('has-update');
       }
     } catch { /* the next check retries */ }
     finally {
