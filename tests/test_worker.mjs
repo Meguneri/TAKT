@@ -170,7 +170,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(response.headers.get('content-security-policy'), /api\.giphy\.com/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.match(response.headers.get('permissions-policy'), /camera=\(self\)/);
-  assert.match(html, /Такт — всё важное остаётся/);
+  assert.match(html, /<title>Такт<\/title>/);
   assert.doesNotMatch(html, /\{\{\s*url_for/);
   assert.match(html, /data-later-minutes="30"/);
   assert.match(html, /data-view="chats"/);

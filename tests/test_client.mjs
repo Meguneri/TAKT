@@ -62,7 +62,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     let serverState = { current_user: { id: 7 } };
     const conversationViewportStorageKey = 'viewport';
     let pendingConversationViewport = null;
-    let conversationEndFrame = 0, conversationViewportFrame = 0, conversationViewportRestoreFrame = 0;
+    let conversationEndFrame = 0, conversationViewportFrame = 0;
     let conversationFollowsEnd = true, conversationTouchY = null;
     let loadingEarlierMessages = false, earlierMessagesFrame = 0;
     ${section('  const readConversationViewport =', '  const showPopover =')}
@@ -126,9 +126,10 @@ test('manual wheel scroll preserves history instead of chasing late media', () =
   h.flush();
   assert.equal(h.area.scrollTop, 900);
   const saved = h.captureConversationViewport();
-  assert.equal(saved.atEnd, false);
-  assert.equal(saved.messageId, '42');
-  assert.equal(saved.offset, 100);
+  assert.equal(h.followsEnd(), false); // Reading is preserved until a reload.
+  assert.equal(saved.atEnd, true); // Session storage only remembers the chat.
+  assert.equal(saved.messageId, '');
+  assert.equal(saved.offset, 0);
 });
 
 for (const gesture of ['touch', 'scrollbar', 'keyboard']) {
@@ -161,28 +162,103 @@ test('returning manually to the bottom resumes following', () => {
   assert.equal(h.area.scrollTop, 1700);
 });
 
-test('saved reading anchor wins over initial end restoration', () => {
+test('a legacy reading anchor never overrides the end on reload', () => {
   const h = viewportHarness();
   h.scrollConversationToEnd();
   h.setPending({ userId: 7, chatId: 1, atEnd: false, messageId: '42', offset: -24 });
   assert.equal(h.restoreStoredConversationViewport(1), true);
   h.resize();
   h.flush();
-  assert.equal(h.area.scrollTop, 1024);
-  assert.equal(h.followsEnd(), false);
-  assert.equal(h.captureConversationViewport().offset, -24);
+  assert.equal(h.area.scrollTop, 1400);
+  assert.equal(h.followsEnd(), true);
+  assert.equal(h.captureConversationViewport().offset, 0);
 });
 
-test('a missing cached anchor is not overwritten before the fresh response', () => {
+test('a deleted or uncached legacy anchor does not delay scrolling to the end', () => {
   const h = viewportHarness();
   h.setPending({ userId: 7, chatId: 1, atEnd: false, messageId: '99', offset: 12 });
-  assert.equal(h.restoreStoredConversationViewport(1), false);
-  assert.equal(h.captureConversationViewport().messageId, '99');
-  assert.equal(h.saved.size, 0);
-  h.row.dataset.messageId = '99';
   assert.equal(h.restoreStoredConversationViewport(1), true);
   h.flush();
-  assert.equal(h.area.scrollTop, 988);
+  assert.equal(h.area.scrollTop, 1400);
+  assert.equal(h.captureConversationViewport().messageId, '');
+  // The fresh response and late attachments increase the scrollable height.
+  h.area.scrollHeight = 4500;
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 3900);
+});
+
+test('reading before pagehide then reloading restores the chat, never its old position', () => {
+  const h = viewportHarness();
+  h.releaseConversationEnd();
+  h.area.scrollTop = 200;
+  h.captureConversationViewport();
+  const saved = h.readConversationViewport(7);
+  assert.equal(saved.chatId, 1);
+  assert.equal(saved.atEnd, true);
+  assert.equal(saved.messageId, '');
+  h.setPending(saved);
+  h.restoreStoredConversationViewport(1);
+  h.flush();
+  assert.equal(h.area.scrollTop, 1400);
+  assert.equal(h.earlierLoads(), 0);
+});
+
+test('old persisted offsets are discarded when reading storage after an upgrade', () => {
+  const h = viewportHarness();
+  h.saved.set('viewport', JSON.stringify({ version: 1, userId: 7, chatId: 1, atEnd: false, messageId: '42', offset: -24 }));
+  const saved = h.readConversationViewport(7);
+  assert.equal(saved.atEnd, true);
+  assert.equal(saved.messageId, '');
+  assert.equal(saved.offset, 0);
+  h.setPending(saved);
+  h.restoreStoredConversationViewport(1);
+  h.flush();
+  assert.equal(h.area.scrollTop, 1400);
+  assert.doesNotMatch(section('  const renderMessages =', '  const revealEarlierMessages ='), /storedAnchorIndex|pendingConversationViewport\.messageId/);
+});
+
+test('native restoration is disabled at startup and pageshow rechecks the end', () => {
+  const window = { history: { scrollRestoration: 'auto' } };
+  const startup = section('  const app =', '  const themeSequence =');
+  vm.runInNewContext(`(() => { ${startup} })();`, { window, document: { querySelector: () => ({}) } });
+  assert.equal(window.history.scrollRestoration, 'manual');
+  const h = viewportHarness();
+  h.scrollConversationToEnd();
+  h.flush();
+  h.area.scrollTop = 300;
+  h.emit('window:pageshow');
+  h.flush();
+  assert.equal(h.area.scrollTop, 1400);
+  h.releaseConversationEnd();
+  h.area.scrollTop = 300;
+  h.emit('window:pageshow');
+  h.flush();
+  assert.equal(h.area.scrollTop, 300); // Explicit scrolling still takes precedence.
+});
+
+test('the tab stays named Takt after locale changes and unread notifications clear', () => {
+  assert.match(html, /<title>Такт<\/title>/);
+  assert.match(html, /property="og:title" content="Такт"/);
+  assert.match(html, /name="twitter:title" content="Такт"/);
+  const document = { title: '' };
+  let english = false;
+  const serverState = { chats: [{ unread_count: 0 }] };
+  const context = vm.createContext({ document, serverState, tr: (ru, en) => english ? en : ru });
+  vm.runInContext(`let latestTabSender = '';
+    ${section('  const syncTabNotification =', '  const prepareDeviceKey =')}
+    globalThis.sync = syncTabNotification;`, context);
+  context.sync();
+  assert.equal(document.title, 'Такт');
+  english = true;
+  context.sync();
+  assert.equal(document.title, 'Такт');
+  serverState.chats[0].unread_count = 2;
+  context.sync();
+  assert.equal(document.title, '(2) new message — Такт');
+  serverState.chats[0].unread_count = 0;
+  context.sync();
+  assert.equal(document.title, 'Такт');
 });
 
 test('a frame from another chat cannot move the current conversation', () => {

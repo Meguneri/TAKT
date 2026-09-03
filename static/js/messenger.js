@@ -2,6 +2,10 @@
   const app = document.querySelector('#messenger-app');
   if (!app) return;
 
+  // Only the selected chat survives a reload. Browser-restored scroll offsets
+  // must not compete with our initial positioning at its newest message.
+  if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+
   const themeSequence = ['dark', 'cosmos', 'light'];
   const themeMetaColors = { dark: '#0d1525', cosmos: '#10051f', light: '#f4f6fb' };
   const themeIcons = { dark: 'moon', cosmos: 'stars', light: 'sun' };
@@ -42,7 +46,6 @@
   })();
   const tr = (ru, en) => currentLocale === 'en' ? en : ru;
   const uiTranslations = new Map([
-    ['Такт — всё важное остаётся', 'Takt — everything important stays'],
     ['Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.', 'Takt is a calm messenger where important things stay and noise does not.'],
     ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
     ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
@@ -349,7 +352,6 @@
   let pendingConversationViewport = null;
   let conversationEndFrame = 0;
   let conversationViewportFrame = 0;
-  let conversationViewportRestoreFrame = 0;
   let conversationFollowsEnd = true;
   let conversationTouchY = null;
   let pollBusy = false;
@@ -1017,9 +1019,10 @@
         version: 1,
         userId: Number(saved.userId),
         chatId: Number(saved.chatId),
-        atEnd: Boolean(saved.atEnd),
-        messageId: saved.messageId == null ? '' : String(saved.messageId),
-        offset: Number.isFinite(Number(saved.offset)) ? Number(saved.offset) : 0,
+        // Ignore reading anchors written by older releases as well.
+        atEnd: true,
+        messageId: '',
+        offset: 0,
       };
     } catch { return null; }
   };
@@ -1033,19 +1036,9 @@
     const userId = Number(serverState?.current_user?.id);
     const chatId = Number(activeChatId);
     if (!userId || !chatId || Number(renderedChatId) !== chatId || !messageArea.querySelector('.message-row')) return null;
-    // A cached snapshot may not contain the saved reading anchor yet.
-    if (Number(pendingConversationViewport?.chatId) === chatId) return pendingConversationViewport;
-    const distanceToEnd = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
-    const viewport = { userId, chatId, atEnd: conversationFollowsEnd || distanceToEnd < 100, messageId: '', offset: 0 };
-    if (!viewport.atEnd) {
-      const areaTop = messageArea.getBoundingClientRect().top;
-      const row = [...messageArea.querySelectorAll('.message-row[data-message-id]')]
-        .find((candidate) => candidate.getBoundingClientRect().bottom > areaTop + 1);
-      if (row) {
-        viewport.messageId = row.dataset.messageId || '';
-        viewport.offset = Math.round((row.getBoundingClientRect().top - areaTop) * 100) / 100;
-      }
-    }
+    // In-session chat switching keeps its own DOM/scroll cache. A full reload
+    // always opens this chat at the end, even if the user was reading history.
+    const viewport = { userId, chatId, atEnd: true, messageId: '', offset: 0 };
     writeConversationViewport(viewport);
     return viewport;
   };
@@ -1080,7 +1073,6 @@
     conversationFollowsEnd = false;
     pendingConversationViewport = null;
     window.cancelAnimationFrame(conversationEndFrame);
-    window.cancelAnimationFrame(conversationViewportRestoreFrame);
   };
 
   const stabilizeConversationEnd = () => {
@@ -1102,29 +1094,8 @@
   const restoreStoredConversationViewport = (chatId) => {
     const viewport = pendingConversationViewport;
     if (!viewport || Number(viewport.chatId) !== Number(chatId)) return false;
-    if (viewport.atEnd) {
-      pendingConversationViewport = null;
-      scrollConversationToEnd(false);
-      return true;
-    }
-    const row = [...messageArea.querySelectorAll('.message-row[data-message-id]')]
-      .find((candidate) => candidate.dataset.messageId === viewport.messageId);
-    if (!row) return false;
-    conversationFollowsEnd = false;
-    const applySavedPosition = () => {
-      if (Number(activeChatId) !== Number(chatId) || !row.isConnected) return;
-      const areaTop = messageArea.getBoundingClientRect().top;
-      const delta = row.getBoundingClientRect().top - areaTop - viewport.offset;
-      messageArea.scrollTop = Math.max(0, messageArea.scrollTop + delta);
-    };
-    window.cancelAnimationFrame(conversationEndFrame);
-    window.cancelAnimationFrame(conversationViewportRestoreFrame);
-    applySavedPosition();
-    conversationViewportRestoreFrame = window.requestAnimationFrame(() => {
-      applySavedPosition();
-      scheduleConversationViewportCapture();
-    });
     pendingConversationViewport = null;
+    scrollConversationToEnd(false);
     return true;
   };
 
@@ -1189,7 +1160,7 @@
 
   const syncTabNotification = () => {
     const unread = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
-    const base = tr('Такт — всё важное остаётся', 'Takt — everything important stays');
+    const base = 'Такт';
     document.title = unread
       ? `(${unread > 99 ? '99+' : unread}) ${latestTabSender ? `${latestTabSender} · ` : ''}${tr('новое сообщение', 'new message')} — Такт`
       : base;
@@ -3454,16 +3425,9 @@
     const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])]
       .sort(compareMessagesChronologically);
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
-    const storedAnchorIndex = pendingConversationViewport
-      && Number(pendingConversationViewport.chatId) === chatId
-      && !pendingConversationViewport.atEnd
-      ? combinedMessages.findIndex((message) => String(message.id) === pendingConversationViewport.messageId)
-      : -1;
     let windowStart = conversationRenderStart.get(chatId);
     if (!sameConversation || !Number.isInteger(windowStart)) {
-      windowStart = storedAnchorIndex >= 0
-        ? Math.max(0, storedAnchorIndex - 2)
-        : Math.max(0, combinedMessages.length - conversationRenderChunkSize);
+      windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
     } else {
       windowStart = Math.max(0, Math.min(windowStart, combinedMessages.length));
       if (!preserveScroll && nearBottom && combinedMessages.length - windowStart > conversationRenderChunkSize + 6) {
@@ -3534,7 +3498,7 @@
     renderedChatId = Number(payload.chat.id);
     lastMessageId = payload.messages.at(-1)?.id || 0;
     const restoredStoredViewport = restoreStoredConversationViewport(chatId);
-    if (restoredStoredViewport) { /* session restore has already applied the exact anchor */ }
+    if (restoredStoredViewport) { /* reload has already positioned the chat at its end */ }
     else if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
     else if (!preserveScroll) scrollConversationToEnd(false);
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
@@ -5953,6 +5917,7 @@
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) releaseConversationEnd();
   });
   window.addEventListener('resize', stabilizeConversationEnd, { passive: true });
+  window.addEventListener('pageshow', stabilizeConversationEnd);
   messageArea.addEventListener('scroll', () => {
     if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
     scheduleConversationViewportCapture();

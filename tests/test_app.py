@@ -46,7 +46,7 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert response.status_code == 200
         html = response.get_data(as_text=True)
         assert 'id="messenger-app"' in html
-        assert "Такт — всё важное остаётся" in html
+        assert "<title>Такт</title>" in html
         assert 'data-auth-dialog' in html
         assert 'data-new-chat-dialog' in html
     version = client.get('/api/version')
