@@ -615,7 +615,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\) \{\s*position: absolute;/);
   assert.match(css, /\.message-reactions \{[^}]+align-self: stretch/);
   assert.match(css, /\.message-reactions \{[^}]+border-radius: 0 0 14px 14px/);
+  assert.match(css, /\.message-reactions \{[^}]+border: 0;[^}]+background: transparent;[^}]+box-shadow: none/);
   assert.match(css, /\.message-reaction \{[^}]+min-height: 32px/);
+  assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--muted\) 18%, transparent\)/);
+  assert.match(css, /\.message-row\.has-reactions \.message-bubble-stack \{[^}]+border: 1px solid var\(--line\)[^}]+background: white/);
+  assert.match(css, /data-theme-variant="cosmos"[^}]+\.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]+border-color: rgba\(197,155,255,\.26\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
   assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions/);
