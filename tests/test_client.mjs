@@ -854,6 +854,8 @@ test('mobile chat navigation uses one horizontal transition without opening the 
   assert.match(css, /\.messenger-app\.chat-open \.chat-panel \{ transform: translate3d\(0, 0, 0\); \}/);
   assert.match(css, /\.messenger-app\.chat-open \.list-panel \{[^}]+opacity: 0;[^}]+translate3d\(-4%, 0, 0\)[^}]+visibility 0s var\(--motion-panel\)/);
   assert.match(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+opacity: 0;[^}]+translate3d\(-4%, 0, 0\)/);
+  assert.match(css, /\.messenger-app\.chat-open \.list-panel :is\(\.inbox-card, \.view-card\)\.is-active \{[^}]+border-color: transparent;[^}]+background: transparent;[^}]+transition: none/);
+  assert.match(css, /\.messenger-app\.chat-open \.list-panel :is\(\.inbox-card, \.view-card\)\.is-active::before \{ opacity: 0; transition: none; \}/);
   assert.doesNotMatch(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+translateY/);
 });
 

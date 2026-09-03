@@ -948,6 +948,8 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color:
   .chat-panel { position: fixed; inset: 0; z-index: 10; transform: translate3d(100%, 0, 0); backface-visibility: hidden; will-change: transform; box-shadow: -16px 0 34px rgba(5,12,27,.16); transition: transform var(--motion-panel) var(--ease-out); }
   .messenger-app.chat-open .chat-panel { transform: translate3d(0, 0, 0); }
   .messenger-app.chat-open .list-panel { visibility: hidden; opacity: 0; pointer-events: none; transform: translate3d(-4%, 0, 0); transition: transform var(--motion-panel) var(--ease-out), opacity var(--motion-short) ease, visibility 0s var(--motion-panel); }
+  .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active { border-color: transparent; background: transparent; box-shadow: none; transition: none; }
+  .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active::before { opacity: 0; transition: none; }
   .update-banner-chat:not([hidden]) { display: flex; }
   .mobile-back { display: grid; place-items: center; width: 36px; height: 36px; margin-right: 8px; border: 0; border-radius: 11px; background: var(--soft); cursor: pointer; }
 }
