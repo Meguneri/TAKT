@@ -1110,12 +1110,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-choice="cosmos"' in page.data
     assert b'data-cosmos-parallax' in page.data
     assert b'data-cosmos-panorama' in page.data
-    assert b'images/cosmos-real-sky-preview.jpg' in page.data
     assert b'images/cosmos-real-sky-fast.jpg' in page.data
-    assert b'data-cosmos-panorama-preview src=' in page.data
     assert b'data-cosmos-src=' in page.data
     assert b'fetchpriority="high"' in page.data
-    assert b'fetchpriority="auto"' in page.data
+    assert b'rel="preload" as="image"' in page.data
+    assert b'cosmos-real-sky-preview.jpg' not in page.data
     assert b'data-cosmos-starfield' in page.data
     assert b'data-cosmos-catalog-url' in page.data
     assert 'ESO/S. Brunier' in page.get_data(as_text=True)

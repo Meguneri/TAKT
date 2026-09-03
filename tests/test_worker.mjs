@@ -190,8 +190,9 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-picker/);
   assert.match(html, /data-media-tab="favorite"/);
   assert.match(html, /data-media-viewer/);
-  assert.match(html, /data-cosmos-src="\/assets\/images\/cosmos-real-sky-preview\.jpg\?v=20260903q"/);
-  assert.match(html, /data-cosmos-src="\/assets\/images\/cosmos-real-sky-fast\.jpg\?v=20260903q"/);
+  assert.match(html, /rel="preload" as="image" href="\/assets\/images\/cosmos-real-sky-fast\.jpg\?v=20260903r" fetchpriority="high"/);
+  assert.match(html, /data-cosmos-src="\/assets\/images\/cosmos-real-sky-fast\.jpg\?v=20260903r"/);
+  assert.doesNotMatch(html, /cosmos-real-sky-preview\.jpg/);
   assert.match(html, /data-notifications-dialog/);
   assert.match(html, /data-notification-settings-form/);
   assert.match(html, /data-profile-form/);
@@ -362,8 +363,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260902m'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260902m'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260902m'), {});
-  const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky-fast.jpg?v=20260903q'), {});
-  const cosmosSkyPreviewResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky-preview.jpg?v=20260903q'), {});
+  const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky-fast.jpg?v=20260903r'), {});
   const gaiaCatalogResponse = await worker.fetch(new Request('https://takt.test/assets/data/gaia-nearby-stars.csv?v=20260830m'), {});
   const page = await pageResponse.text();
   const previewUrl = page.match(/property="og:image" content="([^"]+)"/)?.[1];
@@ -418,7 +418,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /cosmos-stars-v3\.png|cosmos-sky-v2\.png/);
   assert.match(css, /data-theme-variant="cosmos"\] \.app-shell \{[^}]*backdrop-filter: none;/);
   assert.match(css, /background: rgba\(9, 7, 20, \.18\)/);
-  assert.match(css, /filter: blur\(\.55px\) brightness\(\.78\) contrast\(\.92\)/);
+  assert.match(css, /filter: brightness\(\.78\) contrast\(\.92\)/);
+  assert.doesNotMatch(css, /\.cosmos-panorama[^}]+blur\(/);
   assert.match(css, /\.cosmos-starfield[^}]+opacity: \.42/);
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
@@ -495,9 +496,6 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(cosmosSkyResponse.status, 200);
   assert.equal(cosmosSkyResponse.headers.get('content-type'), 'image/jpeg');
   assert.ok((await cosmosSkyResponse.arrayBuffer()).byteLength < 600_000);
-  assert.equal(cosmosSkyPreviewResponse.status, 200);
-  assert.equal(cosmosSkyPreviewResponse.headers.get('content-type'), 'image/jpeg');
-  assert.ok((await cosmosSkyPreviewResponse.arrayBuffer()).byteLength < 15_000);
   assert.equal(gaiaCatalogResponse.status, 200);
   assert.equal(gaiaCatalogResponse.headers.get('content-type'), 'text/csv; charset=utf-8');
   assert.match(await gaiaCatalogResponse.text(), /^ra,dec,parallax,phot_g_mean_mag,bp_rp/m);

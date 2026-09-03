@@ -396,9 +396,8 @@ function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos'
     return { style: {}, classList: { contains: (name) => classes.has(name), add: (name) => classes.add(name) } };
   };
   const panorama = panoramaLayer();
-  const panoramaPreview = panoramaLayer();
   const context = vm.createContext({ document, window, navigator, performance: { now: () => 0 },
-    cosmosStarfield: canvas, cosmosContext: drawing(), cosmosPanorama: panorama, cosmosPanoramaPreview: panoramaPreview, cosmosParallax: {},
+    cosmosStarfield: canvas, cosmosContext: drawing(), cosmosPanorama: panorama, cosmosParallax: {},
     mediaViewer: viewer, motionPreference: motion,
   });
   vm.runInContext(`${section('  let cosmosParallaxFrame =', '  const activeAnimations =')}
@@ -409,7 +408,7 @@ function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos'
       setFocused: (value) => { cosmosWindowFocused = value; },
       setCatalog: (value) => { cosmosCatalog = value; cosmosSceneDirty = true; },
     };`, context);
-  return { ...context.api, counters, frames, timers, canvas, panorama, panoramaPreview, document, window, navigator, motion, viewer,
+  return { ...context.api, counters, frames, timers, canvas, panorama, document, window, navigator, motion, viewer,
     tick: (timestamp) => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach((cb) => cb(timestamp)); },
     idle: () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach((cb) => cb()); },
   };
@@ -456,7 +455,7 @@ test('Cosmos stays bounded for a full real-star catalogue and rebuilds only when
   assert.ok(h.counters.arcs - before < 90);
 });
 
-test('non-Cosmos themes do not allocate starfield textures or load the full panorama', () => {
+test('non-Cosmos themes do not allocate starfield textures or start an animation loop', () => {
   const h = cosmosHarness({ theme: undefined });
   h.document.documentElement.dataset.themeVariant = '';
   h.resizeCosmosStarfield(); h.syncCosmosAnimation(); h.scheduleCosmosParallax(1, 1);
@@ -464,42 +463,39 @@ test('non-Cosmos themes do not allocate starfield textures or load the full pano
   assert.equal(h.frames.size, 0);
   assert.equal(h.counters.clears, 0);
   const panoramas = [...html.matchAll(/<img class="cosmos-panorama[^"]*"[^>]+>/g)].map(([markup]) => markup);
-  assert.equal(panoramas.length, 2);
+  assert.equal(panoramas.length, 1);
   assert.match(panoramas[0], /\ssrc=/);
-  assert.doesNotMatch(panoramas[1], /\ssrc=/);
-  for (const panorama of panoramas) assert.match(panorama, /data-cosmos-src=/);
-  assert.match(panoramas[0], /cosmos-real-sky-preview\.jpg/);
-  assert.match(panoramas[1], /cosmos-real-sky-fast\.jpg/);
+  assert.match(panoramas[0], /data-cosmos-src=/);
+  assert.match(panoramas[0], /cosmos-real-sky-fast\.jpg/);
+  assert.match(panoramas[0], /fetchpriority="high"/);
+  assert.doesNotMatch(html, /cosmos-real-sky-preview\.jpg/);
+  assert.match(html, /<link rel="preload" as="image"[^>]+cosmos-real-sky-fast\.jpg/);
 });
 
-test('Cosmos reveals a tiny preview before decoding and swapping in the full panorama', async () => {
+test('Cosmos keeps one eager full-quality panorama without swapping image sources', async () => {
   const mockImage = (source) => {
-    const listeners = new Map(); const classes = new Set();
+    const listeners = new Map(); const classes = new Set(); let assignments = 0;
     return {
-      dataset: { cosmosSrc: source }, complete: false, naturalWidth: 0, fetchPriority: 'auto', attributes: new Map(),
+      dataset: { cosmosSrc: source }, complete: false, naturalWidth: 0, fetchPriority: 'high', attributes: new Map([['src', source]]),
       getAttribute(name) { return this.attributes.get(name) || ''; },
-      set src(value) { this.attributes.set('src', value); this.complete = false; this.naturalWidth = 0; }, get src() { return this.attributes.get('src') || ''; },
+      set src(value) { assignments += 1; this.attributes.set('src', value); this.complete = false; this.naturalWidth = 0; }, get src() { return this.attributes.get('src') || ''; },
       addEventListener(name, callback) { listeners.set(name, callback); },
       classList: { add: (name) => classes.add(name), contains: (name) => classes.has(name) },
       decode: async () => {},
+      assignments: () => assignments,
       finish(name, width = 0) { this.complete = true; this.naturalWidth = width; listeners.get(name)?.(); },
     };
   };
-  const preview = mockImage('/preview.jpg');
   const full = mockImage('/full.jpg');
-  const context = vm.createContext({ Promise, cosmosPanoramaPreview: preview, cosmosPanorama: full });
+  const context = vm.createContext({ Promise, cosmosPanorama: full });
   vm.runInContext(`${section('  let cosmosPanoramaPromise =', '  const mobileLayoutPreference =')}
     globalThis.load = loadCosmosPanorama;`, context);
   const loading = context.load();
-  assert.equal(preview.src, '/preview.jpg');
-  assert.equal(full.src, '');
-  preview.finish('load', 640);
-  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(full.src, '/full.jpg');
+  assert.equal(full.assignments(), 0);
   full.finish('load', 2560);
   assert.equal(await loading, true);
   assert.equal(full.classList.contains('is-ready'), true);
-  assert.equal(preview.classList.contains('is-superseded'), true);
 });
 
 test('Cosmos retries the full panorama after a temporary image error', async () => {
@@ -516,9 +512,8 @@ test('Cosmos retries the full panorama after a temporary image error', async () 
       finish(name, width = 0) { this.complete = true; this.naturalWidth = width; listeners.get(name)?.(); },
     };
   };
-  const preview = mockImage('/preview.jpg', true);
   const full = mockImage('/full.jpg');
-  const context = vm.createContext({ Promise, cosmosPanoramaPreview: preview, cosmosPanorama: full });
+  const context = vm.createContext({ Promise, cosmosPanorama: full });
   vm.runInContext(`${section('  let cosmosPanoramaPromise =', '  const mobileLayoutPreference =')}
     globalThis.load = loadCosmosPanorama;`, context);
   const failed = context.load();

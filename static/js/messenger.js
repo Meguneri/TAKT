@@ -210,7 +210,6 @@
   const updateBanners = app.querySelectorAll('[data-update-banner]');
   const soundsLabel = app.querySelector('[data-sounds-label]');
   const cosmosParallax = document.querySelector('[data-cosmos-parallax]');
-  const cosmosPanoramaPreview = document.querySelector('[data-cosmos-panorama-preview]');
   const cosmosPanorama = document.querySelector('[data-cosmos-panorama]');
   const cosmosStarfield = document.querySelector('[data-cosmos-starfield]');
   const cosmosContext = cosmosStarfield?.getContext('2d', { alpha: true });
@@ -480,18 +479,12 @@
     if (!cosmosPanorama) return Promise.resolve(false);
     if (cosmosPanoramaPromise) return cosmosPanoramaPromise;
     const attempt = (async () => {
-      if (cosmosPanoramaPreview && (!cosmosPanoramaPreview.getAttribute('src') || (cosmosPanoramaPreview.complete && !cosmosPanoramaPreview.naturalWidth))) {
-        cosmosPanoramaPreview.fetchPriority = 'high';
-        cosmosPanoramaPreview.src = cosmosPanoramaPreview.dataset.cosmosSrc;
-      }
-      await waitForCosmosImage(cosmosPanoramaPreview);
       cosmosPanorama.fetchPriority = 'high';
       if (!cosmosPanorama.getAttribute('src') || (cosmosPanorama.complete && !cosmosPanorama.naturalWidth)) cosmosPanorama.src = cosmosPanorama.dataset.cosmosSrc;
       const loaded = await waitForCosmosImage(cosmosPanorama);
       if (!loaded) return false;
       try { await cosmosPanorama.decode?.(); } catch { /* load already confirmed usable pixels */ }
       cosmosPanorama.classList.add('is-ready');
-      cosmosPanoramaPreview?.classList.add('is-superseded');
       return true;
     })();
     cosmosPanoramaPromise = attempt;
@@ -843,10 +836,7 @@
   const renderCosmosPanorama = ({ passiveX, passiveY }) => {
     const x = -(passiveX * 13 + cosmosPointerX * 7);
     const y = -(passiveY * 9 + cosmosPointerY * 5);
-    for (const panorama of [cosmosPanoramaPreview, cosmosPanorama]) {
-      if (!panorama || panorama.classList.contains('is-superseded')) continue;
-      panorama.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(1.08)`;
-    }
+    if (cosmosPanorama) cosmosPanorama.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(1.08)`;
   };
 
   const drawCosmosStarfield = (timestamp = performance.now(), motion = cosmosMotionAt(timestamp)) => {
