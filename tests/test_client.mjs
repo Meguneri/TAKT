@@ -242,7 +242,10 @@ test('preview loading/error/decoded pixels cannot participate in message layout'
   assert.match(css, /\.message-row\.has-media \.message-media-open \{[^}]*aspect-ratio: var\(--media-aspect-ratio, 1\)/);
   assert.match(css, /\.media-unavailable \{ position: absolute; inset: 0;/);
   assert.doesNotMatch(css, /\.provider-media[^}]*min-height: (150|180|92)px/);
-  assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: clamp\(\.75, var\(--media-aspect-ratio, 1\), 1\.5\);/);
+  assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: var\(--album-tile-ratio\); \}/);
+  assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open > :where\(img, video\) \{ object-fit: cover; \}/);
+  assert.match(css, /\.message-media-album\.media-count-3 \{ --album-tile-ratio: \.76; grid-template-columns: repeat\(3,/);
+  assert.doesNotMatch(css, /\.message-media-album > :last-child:nth-child\(odd\)/);
 });
 
 test('viewer constrains both media dimensions in explicit tracks and zooms into a scrollable box', () => {
@@ -775,8 +778,21 @@ test('session snapshots are isolated by user and invalid storage is ignored', ()
 test('chat chrome is visible before cached messages are measured', () => {
   const openChat = section('  const openChat =', '  const syncCurrentUserUI =');
   const showChrome = openChat.indexOf("chatPanel.classList.remove('has-no-chat')");
+  const revealPanel = openChat.indexOf('setChatPanelOpen(true)');
   assert.ok(showChrome >= 0 && showChrome < openChat.indexOf('restoreConversationView(chatId)'));
   assert.ok(showChrome < openChat.indexOf('renderMessages(visiblePayload'));
+  assert.ok(revealPanel > openChat.indexOf('renderMessages(visiblePayload'));
+  assert.ok(revealPanel > openChat.indexOf('renderConversationPlaceholder(chatId)'));
+});
+
+test('composer previews cluster without figure margins and albums form a compact mosaic', () => {
+  assert.match(css, /\.composer-attachments \{[^}]*justify-content: flex-start;[^}]*gap: 6px;/);
+  assert.match(css, /\.composer-attachment \{[^}]*margin: 0;/);
+  assert.match(css, /\.message-media-album \{[^}]*gap: 2px;/);
+  assert.match(css, /\.message-bubble\.has-media-album \{ padding: 3px 3px 5px; \}/);
+  assert.match(script, /media-count-\$\{Math\.min\(8, message\.attachments\.length\)\}/);
+  assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
+  assert.doesNotMatch(css, /chat-open \.list-panel \{[^}]*transition-delay/);
 });
 
 test('update notice lives outside the scrolling chat list with an accessible refresh button', () => {

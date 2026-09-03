@@ -2959,7 +2959,7 @@
 
   const messageAttachmentAlbum = (message) => {
     if (!Array.isArray(message.attachments) || message.attachments.length < 2) return null;
-    const album = make('div', `message-media-album media-count-${Math.min(4, message.attachments.length)}`);
+    const album = make('div', `message-media-album media-count-${Math.min(8, message.attachments.length)}`);
     album.setAttribute('aria-label', currentLocale === 'en'
       ? `${message.attachments.length} media attachments`
       : `Медиагруппа: ${message.attachments.length}`);
@@ -3461,7 +3461,10 @@
       bubble.append(quote);
     }
     const attachment = messageAttachmentAlbum(message) || messageAttachment(message);
-    if (attachment) bubble.append(attachment);
+    if (attachment) {
+      bubble.append(attachment);
+      if (attachment.matches?.('.message-media-album')) bubble.classList.add('has-media-album');
+    }
     const media = providerMedia(message);
     if (media) bubble.append(media);
     const visualMedia = media || (attachment?.matches?.('.message-media, .message-media-album') ? attachment : null);
@@ -4047,7 +4050,6 @@
         writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
       }
       messageArea.setAttribute('aria-busy', 'true');
-      if (reveal) setChatPanelOpen(true);
       syncActiveConversationCard(chatId);
       const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
       // Show the header/composer before measuring a cached conversation.
@@ -4061,7 +4063,10 @@
         displayedCachedConversation = true;
       } else renderConversationPlaceholder(chatId);
       applyDraft(chatId);
-      if (reveal) focusComposer({ force: true });
+      if (reveal) {
+        setChatPanelOpen(true);
+        focusComposer({ force: true });
+      }
     } else if (reveal) setChatPanelOpen(true);
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
