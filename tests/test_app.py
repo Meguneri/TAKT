@@ -1347,7 +1347,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }' in css
     assert "backdrop-filter: saturate(112%)" not in css
     assert "background: rgba(9, 7, 20, .18)" in css
-    assert "filter: blur(.55px) brightness(.78) contrast(.92)" in css
+    assert "filter: brightness(.78) contrast(.92)" in css
+    assert ".cosmos-panorama" in css and ".cosmos-panorama-preview" not in css
     assert ".cosmos-starfield" in css and "opacity: .42" in css
     assert "--message-author: #e2d8f3" in css
     assert '.message-author strong { font: inherit; }' in css

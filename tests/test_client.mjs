@@ -846,6 +846,15 @@ test('chat chrome is visible before cached messages are measured', () => {
   assert.ok(showChrome < openChat.indexOf('renderMessages(visiblePayload'));
   assert.ok(revealPanel > openChat.indexOf('renderMessages(visiblePayload'));
   assert.ok(revealPanel > openChat.indexOf('renderConversationPlaceholder(chatId)'));
+  assert.ok(openChat.indexOf('if (!mobileLayoutPreference.matches) focusComposer') > revealPanel);
+});
+
+test('mobile chat navigation uses one horizontal transition without opening the keyboard', () => {
+  assert.match(css, /\.chat-panel \{[^}]+translate3d\(100%, 0, 0\)[^}]+var\(--ease-out\)/);
+  assert.match(css, /\.messenger-app\.chat-open \.chat-panel \{ transform: translate3d\(0, 0, 0\); \}/);
+  assert.match(css, /\.messenger-app\.chat-open \.list-panel \{[^}]+opacity: 0;[^}]+translate3d\(-4%, 0, 0\)[^}]+visibility 0s var\(--motion-panel\)/);
+  assert.match(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+opacity: 0;[^}]+translate3d\(-4%, 0, 0\)/);
+  assert.doesNotMatch(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+translateY/);
 });
 
 test('composer previews cluster without figure margins and albums form a compact mosaic', () => {

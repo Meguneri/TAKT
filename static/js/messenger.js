@@ -4090,7 +4090,7 @@
       applyDraft(chatId);
       if (reveal) {
         setChatPanelOpen(true);
-        focusComposer({ force: true });
+        if (!mobileLayoutPreference.matches) focusComposer({ force: true });
       }
     } else if (reveal) setChatPanelOpen(true);
     try {
