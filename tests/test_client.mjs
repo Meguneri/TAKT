@@ -119,17 +119,17 @@ function mediaHarness() {
   return { ...context.api, figure, learned, reports };
 }
 
-test('known image/video sizes are compact, proportional and never upscaled', () => {
+test('known image/video previews are readable, proportional and never upscaled', () => {
   const h = mediaHarness();
   for (const [id, width, height, previewWidth] of [
-    [1, 1600, 1600, 320], [2, 1920, 1080, 320], [3, 900, 1600, 202.5], [4, 96, 80, 96],
+    [1, 1600, 1600, 420], [2, 1920, 1080, 420], [3, 900, 1600, 292.5], [4, 96, 80, 96],
   ]) {
     const message = { attachment: { id, width, height } };
     const figure = h.figure(id === 3 ? 'video' : 'image');
     h.prepareAdaptiveMedia(figure, message);
     assert.equal(Number(figure.dataset.mediaPreviewWidth), previewWidth);
     assert.equal(Number(figure.dataset.mediaAspectRatio), width / height);
-    assert.ok(previewWidth / Number(figure.dataset.mediaAspectRatio) <= 360);
+    assert.ok(previewWidth / Number(figure.dataset.mediaAspectRatio) <= 520);
     const before = { ...figure.properties };
     h.discoverAdaptiveMedia(figure, message, width * 2, height * 2);
     assert.deepEqual(figure.properties, before);
@@ -137,7 +137,7 @@ test('known image/video sizes are compact, proportional and never upscaled', () 
   }
   const sticker = h.figure();
   h.prepareAdaptiveMedia(sticker, { media: { url: '/sticker', width: 512, height: 512 } }, { sticker: true });
-  assert.equal(sticker.dataset.mediaPreviewWidth, '220');
+  assert.equal(sticker.dataset.mediaPreviewWidth, '240');
 });
 
 test('extreme panoramas, tall strips and invalid metadata cannot escape compact bounds', () => {
@@ -147,8 +147,8 @@ test('extreme panoramas, tall strips and invalid metadata cannot escape compact 
     h.prepareAdaptiveMedia(figure, { attachment: { id, width, height } });
     const boxWidth = Number(figure.dataset.mediaPreviewWidth);
     const boxHeight = boxWidth / Number(figure.dataset.mediaAspectRatio);
-    assert.ok(boxWidth >= 1 && boxWidth <= 320);
-    assert.ok(boxHeight >= 1 && boxHeight <= 360);
+    assert.ok(boxWidth >= 1 && boxWidth <= 420);
+    assert.ok(boxHeight >= 1 && boxHeight <= 520);
   }
 });
 
@@ -242,7 +242,7 @@ test('preview loading/error/decoded pixels cannot participate in message layout'
   assert.match(css, /\.message-row\.has-media \.message-media-open \{[^}]*aspect-ratio: var\(--media-aspect-ratio, 1\)/);
   assert.match(css, /\.media-unavailable \{ position: absolute; inset: 0;/);
   assert.doesNotMatch(css, /\.provider-media[^}]*min-height: (150|180|92)px/);
-  assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: 1;/);
+  assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: clamp\(\.75, var\(--media-aspect-ratio, 1\), 1\.5\);/);
 });
 
 test('viewer constrains both media dimensions in explicit tracks and zooms into a scrollable box', () => {
@@ -263,6 +263,255 @@ test('viewer constrains both media dimensions in explicit tracks and zooms into 
   assert.equal(stage.scrollTop, 0);
   assert.equal(stage.scrollLeft, 0);
   assert.equal(attributes['aria-pressed'], 'true');
+});
+
+function viewerHarness() {
+  const listeners = new Map();
+  const counts = { closed: 0, zoomed: 0, played: 0, navigated: 0 };
+  const classes = new Set();
+  const node = (name) => ({
+    name, closest: () => null, addEventListener: (event, callback) => listeners.set(`${name}:${event}`, callback),
+  });
+  const viewer = node('viewer'); viewer.open = true;
+  const image = { ...node('image'), naturalWidth: 600, naturalHeight: 1200,
+    getBoundingClientRect: () => ({ left: 100, top: 80, width: 1000, height: 600 }) };
+  const video = { ...node('video'), videoWidth: 1920, videoHeight: 1080, duration: 100,
+    getBoundingClientRect: () => ({ left: 100, top: 80, width: 600, height: 600 }) };
+  const stage = { ...node('stage'), classList: { contains: (value) => classes.has(value) },
+    contains: (target) => [image, video, stage].includes(target) };
+  const context = vm.createContext({
+    mediaViewer: viewer, mediaViewerImage: image, mediaViewerVideo: video, mediaViewerStage: stage,
+    mediaViewerVideoProgress: node('progress'),
+    closeMediaViewer: () => { counts.closed += 1; }, toggleViewerZoom: () => { counts.zoomed += 1; },
+    toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
+    openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
+    window: { setTimeout: () => 1 },
+  });
+  vm.runInContext(`let viewerSuppressClick = false, viewerPointerStart = null;
+    ${section('  // object-fit: contain leaves', "  window.addEventListener('pointermove', updateCosmosParallax")}
+    globalThis.hit = viewerPointHitsMedia;`, context);
+  const emit = (name, target, x, y, extra = {}) => listeners.get(`viewer:${name}`)?.({
+    target, clientX: x, clientY: y, detail: 1, pointerId: 1, button: 0, isPrimary: true, ...extra,
+  });
+  return { image, video, stage, counts, classes, emit, hit: context.hit };
+}
+
+test('portrait image letterboxing closes the viewer, actual pixels still zoom', () => {
+  const h = viewerHarness();
+  h.emit('click', h.image, 200, 300); // Inside <img>, outside its 300px-wide painted content.
+  assert.equal(h.counts.closed, 1);
+  h.emit('click', h.image, 600, 300);
+  assert.equal(h.counts.zoomed, 1);
+  h.emit('click', h.stage, 110, 100);
+  assert.equal(h.counts.closed, 2);
+});
+
+test('landscape video letterboxing closes without starting playback', () => {
+  const h = viewerHarness();
+  h.emit('click', h.video, 400, 100);
+  assert.equal(h.counts.closed, 1);
+  assert.equal(h.counts.played, 0);
+  h.emit('click', h.video, 400, 380);
+  assert.equal(h.counts.played, 1);
+});
+
+test('viewer hit testing handles mobile layouts, unloaded media and keyboard activation', () => {
+  const h = viewerHarness();
+  h.image.getBoundingClientRect = () => ({ left: 52, top: 66, width: 286, height: 650 });
+  assert.equal(h.hit({ detail: 1, clientX: 195, clientY: 70 }, h.image), false);
+  assert.equal(h.hit({ detail: 1, clientX: 195, clientY: 390 }, h.image), true);
+  assert.equal(h.hit({ detail: 0, clientX: 0, clientY: 0 }, h.image), true);
+  h.image.naturalWidth = 0;
+  assert.equal(h.hit({ detail: 1, clientX: 195, clientY: 390 }, h.image), false);
+});
+
+test('viewer buttons and video sliders do not dismiss or start swipe gestures', () => {
+  const h = viewerHarness();
+  const control = { closest: () => ({ control: true }) };
+  h.emit('pointerdown', control, 200, 300);
+  h.emit('pointerup', control, 500, 300);
+  h.emit('click', control, 500, 300);
+  assert.deepEqual(h.counts, { closed: 0, zoomed: 0, played: 0, navigated: 0 });
+  h.emit('pointerdown', control, 200, 300);
+  h.emit('pointerup', h.stage, 500, 300);
+  h.emit('click', h.stage, 500, 300);
+  assert.equal(h.counts.closed, 0, 'A drag from a control onto the backdrop is not a dismissal');
+});
+
+test('panning zoomed media, even back to the starting point, suppresses the following click', () => {
+  const h = viewerHarness();
+  h.classes.add('is-zoomed');
+  h.emit('pointerdown', h.image, 600, 300);
+  h.emit('pointermove', h.image, 700, 310);
+  h.emit('pointerup', h.image, 600, 300);
+  h.emit('click', h.image, 600, 300);
+  assert.deepEqual(h.counts, { closed: 0, zoomed: 0, played: 0, navigated: 0 });
+  h.emit('pointerdown', h.image, 600, 300);
+  h.emit('pointerup', h.image, 600, 300);
+  h.emit('click', h.image, 600, 300);
+  assert.equal(h.counts.zoomed, 1);
+});
+
+test('swipe navigation and cancelled pointers cannot accidentally dismiss or zoom media', () => {
+  const h = viewerHarness();
+  h.emit('pointerdown', h.image, 600, 300);
+  h.emit('pointerup', h.image, 400, 300);
+  h.emit('click', h.image, 400, 300);
+  assert.equal(h.counts.navigated, 1);
+  assert.equal(h.counts.closed, 0);
+  h.emit('pointerdown', h.image, 600, 300);
+  h.emit('pointercancel', h.image, 600, 300);
+  h.emit('click', h.image, 600, 300);
+  assert.equal(h.counts.zoomed, 0);
+});
+
+function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos' } = {}) {
+  const counters = { arcs: 0, gradients: 0, bitmaps: 0, canvases: 0, clears: 0 };
+  const frames = new Map(); const timers = new Map();
+  let sequence = 0;
+  const drawing = () => ({
+    save() {}, restore() {}, setTransform() {}, beginPath() {}, fill() {}, fillRect() {},
+    moveTo() {}, lineTo() {}, stroke() {},
+    clearRect() { counters.clears += 1; },
+    arc() { counters.arcs += 1; },
+    drawImage() { counters.bitmaps += 1; },
+    createRadialGradient() { counters.gradients += 1; return { addColorStop() {} }; },
+  });
+  const document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { themeVariant: theme } },
+    createElement: () => { counters.canvases += 1; return { width: 0, height: 0, getContext: drawing }; } };
+  const canvas = { width: 0, height: 0, dataset: {} };
+  const motion = { matches: false }; const viewer = { open: false };
+  const navigator = { connection: { saveData: false } };
+  const window = { innerWidth: width, innerHeight: height, devicePixelRatio: ratio,
+    requestAnimationFrame: (callback) => { frames.set(++sequence, callback); return sequence; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+    setTimeout: (callback) => { timers.set(++sequence, callback); return sequence; },
+    clearTimeout: (id) => timers.delete(id),
+  };
+  const context = vm.createContext({ document, window, navigator, performance: { now: () => 0 },
+    cosmosStarfield: canvas, cosmosContext: drawing(), cosmosPanorama: { style: {} }, cosmosParallax: {},
+    mediaViewer: viewer, motionPreference: motion,
+  });
+  vm.runInContext(`${section('  let cosmosParallaxFrame =', '  const activeAnimations =')}
+    ${section('  const makeCosmosRandom =', '  const loadFullMediaImage =')}
+    globalThis.api = { resizeCosmosStarfield, drawCosmosStarfield, syncCosmosAnimation,
+      resetCosmosParallax, pauseCosmosForInteraction, scheduleCosmosParallax,
+      stars: () => cosmosStars.length, layer: () => cosmosStaticLayer,
+      setFocused: (value) => { cosmosWindowFocused = value; },
+      setCatalog: (value) => { cosmosCatalog = value; cosmosSceneDirty = true; },
+    };`, context);
+  return { ...context.api, counters, frames, timers, canvas, document, window, navigator, motion, viewer,
+    tick: (timestamp) => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach((cb) => cb(timestamp)); },
+    idle: () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach((cb) => cb()); },
+  };
+}
+
+test('Cosmos caches the faint starfield and all halos instead of reallocating each frame', () => {
+  const h = cosmosHarness();
+  h.resizeCosmosStarfield();
+  h.drawCosmosStarfield(1000); // Warm caches.
+  const before = { ...h.counters };
+  for (let frame = 0; frame < 60; frame += 1) h.drawCosmosStarfield(1000 + frame * 34);
+  assert.equal(h.stars(), 72);
+  assert.ok(h.counters.arcs - before.arcs < 90 * 60, 'Bound animated paths, independent of catalogue size');
+  assert.equal(h.counters.gradients, before.gradients, 'No per-frame gradient allocations');
+  assert.equal(h.counters.canvases, before.canvases, 'No per-frame bitmap allocations');
+  assert.ok(h.counters.bitmaps >= before.bitmaps + 60);
+});
+
+test('Cosmos budgets scale to mobile and 4K/Retina without exceeding two megapixels per layer', () => {
+  for (const [width, height, ratio, stars] of [[390, 844, 3, 36], [3840, 2160, 2, 72]]) {
+    const h = cosmosHarness({ width, height, ratio });
+    h.resizeCosmosStarfield();
+    assert.equal(h.stars(), stars);
+    assert.ok(h.canvas.width * h.canvas.height <= 2005000);
+    assert.ok(h.layer().width * h.layer().height <= 2005000);
+    const before = { ...h.counters };
+    h.resizeCosmosStarfield();
+    assert.deepEqual(h.counters, before, 'Unchanged dimensions must reuse the scene');
+  }
+});
+
+test('Cosmos stays bounded for a full real-star catalogue and rebuilds only when dirty', () => {
+  const h = cosmosHarness();
+  h.resizeCosmosStarfield();
+  const oldLayer = h.layer();
+  h.setCatalog(Array.from({ length: 2400 }, (_, index) => ({
+    ra: index % 360, dec: (index % 180) - 90, parallax: 20, magnitude: 4 + (index % 4), colorIndex: .8,
+  })));
+  h.resizeCosmosStarfield();
+  assert.notEqual(h.layer(), oldLayer);
+  assert.equal(h.stars(), 72);
+  const before = h.counters.arcs;
+  h.drawCosmosStarfield(1000);
+  assert.ok(h.counters.arcs - before < 90);
+});
+
+test('non-Cosmos themes do not allocate starfield textures or start an animation loop', () => {
+  const h = cosmosHarness({ theme: undefined });
+  h.document.documentElement.dataset.themeVariant = '';
+  h.resizeCosmosStarfield(); h.syncCosmosAnimation(); h.scheduleCosmosParallax(1, 1);
+  assert.equal(h.counters.canvases, 0);
+  assert.equal(h.frames.size, 0);
+  assert.equal(h.counters.clears, 0);
+  const panorama = html.match(/<img class="cosmos-panorama"[^>]+>/)?.[0];
+  assert.ok(panorama);
+  assert.doesNotMatch(panorama, /\ssrc=/);
+  assert.match(panorama, /data-cosmos-src=/);
+});
+
+test('Cosmos stops painting when hidden, unfocused, covered, reduced-motion or data-saving', () => {
+  const reasons = [
+    (h) => { h.document.hidden = true; }, (h) => h.setFocused(false),
+    (h) => { h.viewer.open = true; }, (h) => { h.motion.matches = true; },
+    (h) => { h.navigator.connection.saveData = true; },
+    (h) => { h.document.documentElement.dataset.themeVariant = ''; },
+  ];
+  for (const pause of reasons) {
+    const h = cosmosHarness();
+    h.syncCosmosAnimation();
+    assert.equal(h.frames.size, 1);
+    const before = { ...h.counters };
+    pause(h); h.syncCosmosAnimation(); h.scheduleCosmosParallax(1, 1); h.tick(500);
+    assert.equal(h.frames.size, 0);
+    assert.deepEqual(h.counters, before);
+  }
+});
+
+test('Cosmos gives scrolling and input priority, then resumes one animation loop', () => {
+  const h = cosmosHarness();
+  h.syncCosmosAnimation();
+  h.pauseCosmosForInteraction(); h.pauseCosmosForInteraction();
+  assert.equal(h.frames.size, 0);
+  assert.equal(h.timers.size, 1);
+  h.idle(); h.syncCosmosAnimation();
+  assert.equal(h.frames.size, 1);
+  h.tick(500);
+  assert.equal(h.frames.size, 1);
+});
+
+test('Cosmos defers resizing behind media and restores the scene on close, including reduced motion', () => {
+  const h = cosmosHarness();
+  h.syncCosmosAnimation();
+  h.viewer.open = true;
+  h.window.innerWidth = 390;
+  const before = { ...h.counters };
+  h.resizeCosmosStarfield(); h.syncCosmosAnimation();
+  assert.deepEqual(h.counters, before);
+  h.viewer.open = false;
+  h.motion.matches = true;
+  h.syncCosmosAnimation();
+  assert.equal(h.stars(), 36);
+  assert.equal(h.frames.size, 0);
+  assert.ok(h.counters.clears > before.clears);
+});
+
+test('media previews defer offscreen images and avoid preloading full video files', () => {
+  const attachments = section('  const messageAttachment =', '  const mediaItemsInConversation =');
+  assert.doesNotMatch(attachments, /loading = 'eager'|preload = 'auto'/);
+  assert.match(attachments, /image.loading = 'lazy'/);
+  assert.match(attachments, /video.preload = 'metadata'/);
+  assert.match(css, /data-theme-variant="cosmos"\] \.app-shell \{[^}]*backdrop-filter: none;/);
 });
 
 test('reload remains at the exact end after chrome, draft and media layout settle', () => {

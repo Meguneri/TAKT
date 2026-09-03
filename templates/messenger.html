@@ -25,7 +25,7 @@
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
-    <img class="cosmos-panorama" data-cosmos-panorama src="{{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20260830p" alt="" decoding="async" fetchpriority="high">
+    <img class="cosmos-panorama" data-cosmos-panorama data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20260830p" alt="" decoding="async" fetchpriority="low">
     <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830p"></canvas>
   </div>
   <a class="cosmos-credit" href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noreferrer">Небо: ESO/S. Brunier · звёзды: ESA/Gaia/DPAC</a>

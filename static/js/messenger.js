@@ -458,6 +458,11 @@
   let cosmosLuminaries = [];
   let cosmosCatalog = [];
   let cosmosCatalogLoadStarted = false;
+  let cosmosSceneDirty = true;
+  let cosmosStaticLayer = null;
+  let cosmosInteractionTimer = 0;
+  let cosmosWindowFocused = document.hasFocus();
+  const cosmosHaloCache = new Map();
   const activeAnimations = new WeakMap();
 
   const makeCosmosRandom = (initialSeed) => {
@@ -590,6 +595,7 @@
         };
       });
       buildCosmosLuminaries(random);
+      cacheCosmosStars();
       return;
     }
     const count = Math.max(380, Math.min(1800, Math.round(cosmosWidth * cosmosHeight / 1500)));
@@ -641,6 +647,54 @@
       };
     });
     buildCosmosLuminaries(random);
+    cacheCosmosStars();
+  };
+
+  const cacheCosmosStars = () => {
+    // The dense, faint sky is a single reusable bitmap. Only a bounded set of
+    // bright stars twinkles; the entire catalogue need not run trigonometry,
+    // allocate gradients and submit paths on every animation frame.
+    const animatedCount = cosmosWidth <= 820 ? 36 : 72;
+    const ordered = [...cosmosStars].sort((a, b) => b.radius - a.radius);
+    const layer = document.createElement('canvas');
+    layer.width = Math.ceil((cosmosWidth + 128) * cosmosPixelRatio);
+    layer.height = Math.ceil((cosmosHeight + 128) * cosmosPixelRatio);
+    const context = layer.getContext('2d');
+    if (context) {
+      context.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
+      for (const star of ordered.slice(animatedCount)) {
+        context.fillStyle = `rgba(${star.color}, ${star.alpha})`;
+        context.beginPath();
+        context.arc(star.x * cosmosWidth + 64, star.y * cosmosHeight + 64, star.radius * (.7 + star.depth * .46), 0, Math.PI * 2);
+        context.fill();
+      }
+      cosmosStaticLayer = layer;
+    } else cosmosStaticLayer = null;
+    cosmosStars = ordered.slice(0, animatedCount);
+    cosmosSceneDirty = false;
+  };
+
+  const drawCosmosHalo = (x, y, radius, color, alpha, luminary = false) => {
+    const key = `${color}:${luminary}`;
+    let halo = cosmosHaloCache.get(key);
+    if (!halo) {
+      halo = document.createElement('canvas');
+      halo.width = 128; halo.height = 128;
+      const context = halo.getContext('2d');
+      if (!context) return;
+      const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gradient.addColorStop(0, `rgba(${color}, 1)`);
+      if (luminary) {
+        gradient.addColorStop(.16, `rgba(${color}, .55)`);
+        gradient.addColorStop(.52, `rgba(${color}, .12)`);
+      } else gradient.addColorStop(.34, `rgba(${color}, .34)`);
+      gradient.addColorStop(1, `rgba(${color}, 0)`);
+      context.fillStyle = gradient; context.fillRect(0, 0, 128, 128);
+      cosmosHaloCache.set(key, halo);
+    }
+    cosmosContext.globalAlpha = alpha;
+    cosmosContext.drawImage(halo, x - radius, y - radius, radius * 2, radius * 2);
+    cosmosContext.globalAlpha = 1;
   };
 
   const drawCosmosLuminaries = (elapsed, passiveX, passiveY) => {
@@ -665,13 +719,7 @@
       const radius = luminary.radius * (.78 + luminary.depth * .34) * (1 + flare * .18);
       const haloRadius = luminary.halo * (.82 + luminary.depth * .3) * (1 + flare * .34);
       const haloAlpha = luminary.alpha * (.13 + life * .13);
-      const halo = cosmosContext.createRadialGradient(x, y, radius * .2, x, y, haloRadius);
-      halo.addColorStop(0, `rgba(${luminary.color}, ${haloAlpha})`);
-      halo.addColorStop(.16, `rgba(${luminary.color}, ${haloAlpha * .55})`);
-      halo.addColorStop(.52, `rgba(${luminary.color}, ${haloAlpha * .12})`);
-      halo.addColorStop(1, `rgba(${luminary.color}, 0)`);
-      cosmosContext.fillStyle = halo;
-      cosmosContext.fillRect(x - haloRadius, y - haloRadius, haloRadius * 2, haloRadius * 2);
+      drawCosmosHalo(x, y, haloRadius, luminary.color, haloAlpha, true);
       cosmosContext.fillStyle = `rgba(${luminary.color}, ${Math.min(1, luminary.alpha * life)})`;
       cosmosContext.beginPath();
       cosmosContext.arc(x, y, radius, 0, Math.PI * 2);
@@ -715,8 +763,8 @@
       }).filter((star) => Object.values(star).every(Number.isFinite) && star.parallax > 0);
       if (!parsed.length) return;
       cosmosCatalog = parsed;
-      buildCosmosStars();
-      drawCosmosStarfield();
+      cosmosSceneDirty = true;
+      if (document.documentElement.dataset.themeVariant === 'cosmos' && !document.hidden) resizeCosmosStarfield();
     } catch {
       cosmosCatalogLoadStarted = false;
     }
@@ -724,16 +772,19 @@
 
   const drawCosmosStarfield = (timestamp = performance.now()) => {
     if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
-    const elapsed = Math.max(0, timestamp - cosmosAnimationStartedAt) / 1000;
+    const elapsed = motionPreference.matches ? 0 : Math.max(0, timestamp - cosmosAnimationStartedAt) / 1000;
     const passiveX = Math.sin(elapsed * .074) * .72 + Math.sin(elapsed * .029 + 1.7) * .34;
     const passiveY = Math.sin(elapsed * .057 + .8) * .56 + Math.sin(elapsed * .021) * .24;
     if (cosmosPanorama) {
-      cosmosParallax?.style.setProperty('--cosmos-photo-x', `${-(passiveX * 13 + cosmosPointerX * 7).toFixed(2)}px`);
-      cosmosParallax?.style.setProperty('--cosmos-photo-y', `${-(passiveY * 9 + cosmosPointerY * 5).toFixed(2)}px`);
-      cosmosParallax?.style.setProperty('--cosmos-photo-scale', (1.08 + Math.sin(elapsed * .019) * .004).toFixed(4));
+      const x = -(passiveX * 13 + cosmosPointerX * 7);
+      const y = -(passiveY * 9 + cosmosPointerY * 5);
+      cosmosPanorama.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(1.08)`;
     }
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
+    if (cosmosStaticLayer) cosmosContext.drawImage(cosmosStaticLayer,
+      -64 - passiveX * 12 - cosmosPointerX * 14, -64 - passiveY * 9 - cosmosPointerY * 10,
+      cosmosStaticLayer.width / cosmosPixelRatio, cosmosStaticLayer.height / cosmosPixelRatio);
     for (const star of cosmosStars) {
       const driftX = (passiveX * 31 + cosmosPointerX * 34) * star.depth;
       const driftY = (passiveY * 23 + cosmosPointerY * 25) * star.depth;
@@ -752,12 +803,7 @@
       if (star.spikes || flare > .12) {
         const haloRadius = radius * (star.spikes ? 5.4 : 3.8 + flare * 1.8);
         const haloAlpha = star.spikes ? alpha * .16 : alpha * flare * .12;
-        const halo = cosmosContext.createRadialGradient(x, y, 0, x, y, haloRadius);
-        halo.addColorStop(0, `rgba(${star.color}, ${haloAlpha})`);
-        halo.addColorStop(.34, `rgba(${star.color}, ${haloAlpha * .34})`);
-        halo.addColorStop(1, `rgba(${star.color}, 0)`);
-        cosmosContext.fillStyle = halo;
-        cosmosContext.fillRect(x - haloRadius, y - haloRadius, haloRadius * 2, haloRadius * 2);
+        drawCosmosHalo(x, y, haloRadius, star.color, haloAlpha);
       }
       cosmosContext.fillStyle = `rgba(${star.color}, ${alpha})`;
       cosmosContext.beginPath();
@@ -778,36 +824,38 @@
   };
 
   const resizeCosmosStarfield = () => {
-    if (!cosmosStarfield || !cosmosContext) return;
-    cosmosWidth = Math.max(1, window.innerWidth);
-    cosmosHeight = Math.max(1, window.innerHeight);
-    cosmosPixelRatio = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    if (!cosmosStarfield || !cosmosContext || document.hidden || mediaViewer.open || cosmosInteractionTimer || document.documentElement.dataset.themeVariant !== 'cosmos') return;
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    // Bound both backing stores, including on high-DPI and 4K displays.
+    const pixelRatio = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt(2000000 / ((width + 128) * (height + 128))));
+    if (!cosmosSceneDirty && width === cosmosWidth && height === cosmosHeight && pixelRatio === cosmosPixelRatio) return;
+    cosmosWidth = width; cosmosHeight = height; cosmosPixelRatio = pixelRatio;
     cosmosStarfield.width = Math.round(cosmosWidth * cosmosPixelRatio);
     cosmosStarfield.height = Math.round(cosmosHeight * cosmosPixelRatio);
     buildCosmosStars();
     drawCosmosStarfield();
   };
 
+  const shouldAnimateCosmos = () => document.documentElement.dataset.themeVariant === 'cosmos'
+    && !motionPreference.matches && !navigator.connection?.saveData && !document.hidden
+    && cosmosWindowFocused && !mediaViewer.open && !cosmosInteractionTimer;
+
   const renderCosmosParallax = (timestamp) => {
     cosmosParallaxFrame = 0;
-    const passiveMotion = document.documentElement.dataset.themeVariant === 'cosmos' && !motionPreference.matches && !document.hidden;
-    if (!passiveMotion || !cosmosLastDrawTime || timestamp - cosmosLastDrawTime >= 32) {
-      const easing = motionPreference.matches ? 1 : .14;
+    if (!shouldAnimateCosmos()) return;
+    if (!cosmosLastDrawTime || timestamp - cosmosLastDrawTime >= 32) {
+      const easing = .14;
       cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
       cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
       cosmosLastDrawTime = timestamp;
       drawCosmosStarfield(timestamp);
     }
-    const pointerMoving = Math.abs(cosmosTargetX - cosmosPointerX) > .002 || Math.abs(cosmosTargetY - cosmosPointerY) > .002;
-    if (passiveMotion || pointerMoving) {
-      cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
-    } else {
-      cosmosPointerX = cosmosTargetX;
-      cosmosPointerY = cosmosTargetY;
-    }
+    cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
   };
 
   const scheduleCosmosParallax = (x, y) => {
+    if (!shouldAnimateCosmos()) return;
     cosmosTargetX = Math.max(-1, Math.min(1, x));
     cosmosTargetY = Math.max(-1, Math.min(1, y));
     if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
@@ -816,24 +864,34 @@
   const resetCosmosParallax = () => {
     cosmosTargetX = 0;
     cosmosTargetY = 0;
-    if (document.documentElement.dataset.themeVariant === 'cosmos' && !motionPreference.matches && !document.hidden) {
+    if (shouldAnimateCosmos()) {
       if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
       return;
     }
     cosmosPointerX = 0;
     cosmosPointerY = 0;
-    drawCosmosStarfield();
+    syncCosmosAnimation();
   };
 
   const syncCosmosAnimation = () => {
-    const shouldAnimate = document.documentElement.dataset.themeVariant === 'cosmos' && !motionPreference.matches && !document.hidden;
-    if (shouldAnimate) {
+    // Keep a single static scene sized correctly even with reduced motion.
+    resizeCosmosStarfield();
+    if (shouldAnimateCosmos()) {
       if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
       return;
     }
     if (cosmosParallaxFrame) window.cancelAnimationFrame(cosmosParallaxFrame);
     cosmosParallaxFrame = 0;
-    drawCosmosStarfield();
+  };
+
+  const pauseCosmosForInteraction = () => {
+    if (document.documentElement.dataset.themeVariant !== 'cosmos') return;
+    window.clearTimeout(cosmosInteractionTimer);
+    cosmosInteractionTimer = window.setTimeout(() => {
+      cosmosInteractionTimer = 0;
+      syncCosmosAnimation();
+    }, 180);
+    syncCosmosAnimation();
   };
 
   const scheduleCosmosResize = () => {
@@ -845,7 +903,7 @@
   };
 
   const updateCosmosParallax = (event) => {
-    if (!cosmosParallax || motionPreference.matches || event.pointerType === 'touch' || document.documentElement.dataset.themeVariant !== 'cosmos') return;
+    if (!cosmosParallax || !shouldAnimateCosmos() || event.pointerType === 'touch') return;
     scheduleCosmosParallax((event.clientX / Math.max(1, window.innerWidth) - .5) * 2, (event.clientY / Math.max(1, window.innerHeight) - .5) * 2);
   };
   const loadFullMediaImage = (image) => {
@@ -2736,8 +2794,8 @@
     const width = Number(rawWidth);
     const height = Number(rawHeight);
     const hasNaturalSize = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
-    const maxPreviewWidth = sticker ? 220 : 320;
-    const maxPreviewHeight = sticker ? 240 : 360;
+    const maxPreviewWidth = sticker ? 240 : 420;
+    const maxPreviewHeight = sticker ? 280 : 520;
     const previewScale = hasNaturalSize
       ? Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)
       : 1;
@@ -2805,8 +2863,8 @@
       open.dataset.mediaDownload = message.attachment.name || 'takt-media';
       open.setAttribute('aria-label', tr('Открыть изображение', 'Open image'));
       const image = document.createElement('img');
+      image.loading = 'lazy'; image.decoding = 'async';
       image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
-      image.loading = 'eager'; image.decoding = 'async';
       image.addEventListener('load', () => {
         figure.classList.remove('is-loading', 'is-unavailable');
         discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight);
@@ -2828,7 +2886,7 @@
       open.dataset.mediaDownload = message.attachment.name || 'takt-video';
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
       const video = document.createElement('video');
-      video.src = message.attachment.url; video.preload = 'auto'; video.muted = true; video.playsInline = true;
+      video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
       video.addEventListener('loadedmetadata', () => {
         discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight);
         if (Number.isFinite(video.duration) && video.duration > 0) {
@@ -2888,7 +2946,7 @@
     const previewUrl = message.media.preview_url || '';
     const initialUrl = previewUrl || message.media.url;
     image.alt = message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF';
-    image.loading = 'eager'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
+    image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
     image.addEventListener('load', () => {
       figure.classList.remove('is-loading', 'is-unavailable');
       image.hidden = false;
@@ -3112,8 +3170,10 @@
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
     viewerSource = trigger;
+    viewerPointerStart = null; viewerSuppressClick = false;
     document.body.classList.add('media-viewer-open');
     mediaViewer.showModal();
+    syncCosmosAnimation();
     renderMediaViewer(0, true);
   };
 
@@ -3125,8 +3185,10 @@
     viewerItems = [{ trigger, url, previewUrl: url, kind: 'image', title, providerId: '', width: null, height: null, download }];
     viewerIndex = 0;
     viewerSource = trigger;
+    viewerPointerStart = null; viewerSuppressClick = false;
     document.body.classList.add('media-viewer-open');
     mediaViewer.showModal();
+    syncCosmosAnimation();
     renderMediaViewer(0, true);
   };
 
@@ -3152,6 +3214,8 @@
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerStage.classList.remove('is-loading', 'is-zoomed', 'is-video', 'has-error');
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
+      viewerPointerStart = null; viewerSuppressClick = false;
+      syncCosmosAnimation();
     };
     const shell = mediaViewer.querySelector('.media-viewer-shell');
     const animation = playMotion(shell, [
@@ -3362,7 +3426,7 @@
     if (visualMedia?.dataset.mediaPreviewWidth) {
       bubbleStack.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
     }
-    if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '360px');
+    if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '440px');
     const repeatsAttachmentName = Boolean(message.attachments?.length > 1 || (message.attachment && visibleBody && visibleBody === message.attachment.name));
     if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.pending && message.attachment) {
@@ -5247,8 +5311,10 @@
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
       applyThemeAttributes(nextTheme);
-      if (nextTheme === 'cosmos') { void loadCosmosCatalog(); resizeCosmosStarfield(); syncCosmosAnimation(); }
-      else resetCosmosParallax();
+      if (nextTheme === 'cosmos') {
+        if (cosmosPanorama && !cosmosPanorama.getAttribute('src')) cosmosPanorama.src = cosmosPanorama.dataset.cosmosSrc;
+        void loadCosmosCatalog(); syncCosmosAnimation();
+      } else resetCosmosParallax();
       if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
       syncThemeControls();
     };
@@ -6028,17 +6094,31 @@
     mediaViewerImage.setAttribute('aria-pressed', String(zoomed));
     mediaViewerImage.setAttribute('aria-label', zoomed ? tr('Уменьшить медиа', 'Zoom out') : tr('Увеличить медиа', 'Zoom in'));
   };
+  // object-fit: contain leaves clickable letterboxing INSIDE the media element.
+  // Hit-test the painted pixels, not just event.target or the element's box.
+  const viewerPointHitsMedia = (event, media) => {
+    if (event.detail === 0) return true; // Keyboard activation has no pointer position.
+    const width = media.naturalWidth || media.videoWidth;
+    const height = media.naturalHeight || media.videoHeight;
+    const rect = media.getBoundingClientRect();
+    if (!width || !height || !rect.width || !rect.height) return false;
+    const scale = Math.min(rect.width / width, rect.height / height);
+    const left = rect.left + (rect.width - width * scale) / 2;
+    const top = rect.top + (rect.height - height * scale) / 2;
+    return event.clientX >= left && event.clientX <= left + width * scale
+      && event.clientY >= top && event.clientY <= top + height * scale;
+  };
+  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls');
   mediaViewer.addEventListener('click', (event) => {
     if (viewerSuppressClick) { viewerSuppressClick = false; return; }
-    if (event.target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls')) return;
-    if (event.target === mediaViewerImage) { toggleViewerZoom(); return; }
-    if (event.target === mediaViewerVideo) return;
+    if (viewerControlTarget(event.target)) return;
+    if (event.target === mediaViewerImage && viewerPointHitsMedia(event, mediaViewerImage)) { toggleViewerZoom(); return; }
+    if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) { toggleViewerVideoPlayback(); return; }
     closeMediaViewer();
   });
-  mediaViewerVideo.addEventListener('dblclick', () => {
-    openViewerVideoFullscreen();
+  mediaViewerVideo.addEventListener('dblclick', (event) => {
+    if (mediaViewer.open && viewerPointHitsMedia(event, mediaViewerVideo)) openViewerVideoFullscreen();
   });
-  mediaViewerVideo.addEventListener('click', toggleViewerVideoPlayback);
   ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
     mediaViewerVideo.addEventListener(eventName, syncViewerVideoControls);
   });
@@ -6051,27 +6131,44 @@
     if (!['Enter', ' '].includes(event.key)) return;
     event.preventDefault(); toggleViewerZoom();
   });
-  mediaViewerStage.addEventListener('pointerdown', (event) => {
-    viewerPointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+  mediaViewer.addEventListener('pointerdown', (event) => {
+    viewerSuppressClick = false;
+    viewerPointerStart = null;
+    if (event.isPrimary === false || event.button !== 0 || viewerControlTarget(event.target)) {
+      viewerSuppressClick = true;
+      return;
+    }
+    viewerPointerStart = {
+      x: event.clientX, y: event.clientY, id: event.pointerId, moved: false,
+      inStage: mediaViewerStage.contains(event.target),
+    };
   });
-  mediaViewerStage.addEventListener('pointerup', (event) => {
+  mediaViewer.addEventListener('pointermove', (event) => {
+    if (!viewerPointerStart || viewerPointerStart.id !== event.pointerId) return;
+    if (Math.hypot(event.clientX - viewerPointerStart.x, event.clientY - viewerPointerStart.y) > 8) viewerPointerStart.moved = true;
+  }, { passive: true });
+  mediaViewer.addEventListener('pointerup', (event) => {
     if (!viewerPointerStart || viewerPointerStart.id !== event.pointerId) return;
     const dx = event.clientX - viewerPointerStart.x; const dy = event.clientY - viewerPointerStart.y;
+    const moved = viewerPointerStart.moved || Math.hypot(dx, dy) > 8;
+    const inStage = viewerPointerStart.inStage;
     viewerPointerStart = null;
-    if (mediaViewerStage.classList.contains('is-zoomed')) return;
+    if (moved) viewerSuppressClick = true;
+    if (!inStage || mediaViewerStage.classList.contains('is-zoomed') || viewerControlTarget(event.target)) return;
     if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-      viewerSuppressClick = true; window.setTimeout(() => { viewerSuppressClick = false; }, 400);
       navigateMediaViewer(dx < 0 ? 1 : -1);
     } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.4) {
-      viewerSuppressClick = true; window.setTimeout(() => { viewerSuppressClick = false; }, 400);
       closeMediaViewer();
     }
   });
-  mediaViewerStage.addEventListener('pointercancel', () => { viewerPointerStart = null; });
+  mediaViewer.addEventListener('pointercancel', () => { viewerPointerStart = null; viewerSuppressClick = true; });
   window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
-  window.addEventListener('blur', resetCosmosParallax);
+  window.addEventListener('blur', () => { cosmosWindowFocused = false; resetCosmosParallax(); });
+  window.addEventListener('focus', () => { cosmosWindowFocused = true; syncCosmosAnimation(); });
+  app.addEventListener('scroll', pauseCosmosForInteraction, { capture: true, passive: true });
+  app.addEventListener('input', pauseCosmosForInteraction, { passive: true });
   document.addEventListener('visibilitychange', syncCosmosAnimation);
   motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); syncCosmosAnimation(); });
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));

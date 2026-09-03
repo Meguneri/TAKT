@@ -1099,7 +1099,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-cosmos-parallax' in page.data
     assert b'data-cosmos-panorama' in page.data
     assert b'images/cosmos-real-sky.jpg' in page.data
-    assert b'fetchpriority="high"' in page.data
+    assert b'data-cosmos-src=' in page.data
+    assert b'fetchpriority="low"' in page.data
     assert b'data-cosmos-starfield' in page.data
     assert b'data-cosmos-catalog-url' in page.data
     assert 'ESO/S. Brunier' in page.get_data(as_text=True)
@@ -1181,7 +1182,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "takt.emoji.recent" in script
     assert "type: 'media'" in script
     assert "preview_url: item.previewUrl" in script
-    assert "image.loading = 'eager'" in script
+    assert "image.loading = 'lazy'" in script
     assert "optimisticMessagesByChat" in script
     assert "syncMessageRowState" in script
     assert "downloadViewerMedia" in script
@@ -1217,7 +1218,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "conversationViewCache" in script
     assert "cacheConversationView(renderedChatId)" in script
     assert "restoreConversationView(chatId)" in script
-    assert "image.loading = 'eager'" in script
+    assert "image.loading = 'lazy'" in script
     assert "row.classList.toggle('has-reactions'" in script
     assert "bubbleStack?.append(nextReactions)" in script
     assert "if (reactions) bubbleStack.append(reactions)" in script
@@ -1230,7 +1231,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncEarlierMessagesControl" in script
     assert "revealEarlierMessages" in script
     assert "combinedMessages.slice(windowStart)" in script
-    assert "video.preload = 'auto'" in script
+    assert "video.preload = 'metadata'" in script
     assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
     assert "mediaPreviewLayoutCache" in script
     assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in script
@@ -1300,7 +1301,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "timestamp - cosmosLastDrawTime >= 32" in script
     assert "document.addEventListener('visibilitychange', syncCosmosAnimation)" in script
     assert "getContext('2d', { alpha: true })" in script
-    assert "Math.min(2, Math.max(1, window.devicePixelRatio || 1))" in script
+    assert "Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt(2000000" in script
     assert "window.addEventListener('pointermove', updateCosmosParallax" in script
     assert "action === 'theme-menu'" not in script
     assert "dataset.themeVariant === 'cosmos'" in script
@@ -1330,7 +1331,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".cosmos-credit" in css
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .messenger-app { padding-bottom: max(16px, 1.4vh, env(safe-area-inset-bottom)); }' in css
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }' in css
-    assert "backdrop-filter: saturate(112%)" in css
+    assert "backdrop-filter: saturate(112%)" not in css
     assert "background: rgba(9, 7, 20, .18)" in css
     assert "filter: blur(.55px) brightness(.78) contrast(.92)" in css
     assert ".cosmos-starfield" in css and "opacity: .42" in css

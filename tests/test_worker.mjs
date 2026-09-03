@@ -189,7 +189,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-picker/);
   assert.match(html, /data-media-tab="favorite"/);
   assert.match(html, /data-media-viewer/);
-  assert.match(html, /src="\/assets\/images\/cosmos-real-sky\.jpg\?v=20260830p"/);
+  assert.match(html, /data-cosmos-src="\/assets\/images\/cosmos-real-sky\.jpg\?v=20260830p"/);
   assert.match(html, /data-notifications-dialog/);
   assert.match(html, /data-notification-settings-form/);
   assert.match(html, /data-profile-form/);
@@ -261,7 +261,7 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /conversationViewCache/);
   assert.match(messengerSource, /cacheConversationView\(renderedChatId\)/);
   assert.match(messengerSource, /restoreConversationView\(chatId\)/);
-  assert.match(messengerSource, /image\.loading = 'eager'/);
+  assert.match(messengerSource, /image\.loading = 'lazy'/);
   assert.match(messengerSource, /dataset\.tooltip = menuLabel/);
   assert.doesNotMatch(messengerSource, /dataset\.action = 'quick-reply'/);
   assert.doesNotMatch(messengerSource, /dataset\.action = 'quick-forward'/);
@@ -410,7 +410,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /object-fit: cover/);
   assert.match(css, /\.cosmos-credit/);
   assert.doesNotMatch(css, /cosmos-stars-v3\.png|cosmos-sky-v2\.png/);
-  assert.match(css, /backdrop-filter: saturate\(112%\)/);
+  assert.match(css, /data-theme-variant="cosmos"\] \.app-shell \{[^}]*backdrop-filter: none;/);
   assert.match(css, /background: rgba\(9, 7, 20, \.18\)/);
   assert.match(css, /filter: blur\(\.55px\) brightness\(\.78\) contrast\(\.92\)/);
   assert.match(css, /\.cosmos-starfield[^}]+opacity: \.42/);
@@ -477,7 +477,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /timestamp - cosmosLastDrawTime >= 32/);
   assert.match(script, /document\.addEventListener\('visibilitychange', syncCosmosAnimation\)/);
   assert.match(script, /getContext\('2d', \{ alpha: true \}\)/);
-  assert.match(script, /Math\.min\(2, Math\.max\(1, window\.devicePixelRatio \|\| 1\)\)/);
+  assert.match(script, /Math\.min\(1\.5, Math\.max\(1, window\.devicePixelRatio \|\| 1\), Math\.sqrt\(2000000/);
   assert.match(script, /window\.addEventListener\('pointermove', updateCosmosParallax/);
   assert.doesNotMatch(script, /action === 'theme-menu'/);
   assert.match(script, /dataset\.themeVariant === 'cosmos'/);
@@ -552,7 +552,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /menuMessage\.media/);
   assert.match(script, /type: 'media'/);
   assert.match(script, /preview_url: item\.previewUrl/);
-  assert.match(script, /image\.loading = 'eager'/);
+  assert.match(script, /image\.loading = 'lazy'/);
   assert.match(script, /optimisticMessagesByChat/);
   assert.match(script, /syncMessageRowState/);
   assert.match(script, /downloadViewerMedia/);
@@ -589,7 +589,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /syncEarlierMessagesControl/);
   assert.match(script, /revealEarlierMessages/);
   assert.match(script, /combinedMessages\.slice\(windowStart\)/);
-  assert.match(script, /video\.preload = 'auto'/);
+  assert.match(script, /video\.preload = 'metadata'/);
   assert.match(script, /Math\.min\(1, maxPreviewWidth \/ width, maxPreviewHeight \/ height\)/);
   assert.match(script, /mediaPreviewLayoutCache/);
   assert.match(script, /if \(figure\.dataset\.mediaSized === 'true'\) return/);
@@ -599,7 +599,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /form\.append\('width'/);
   assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
   assert.match(css, /\.message-area\.has-message-content::before/);
-  assert.match(css, /var\(--media-preview-width, 320px\)/);
+  assert.match(css, /var\(--media-preview-width, 420px\)/);
   assert.match(css, /\.message-row\.has-media \.message-bubble-line \{ width: 100%/);
   assert.match(css, /\.earlier-messages/);
   assert.match(css, /inline-size: 100%/);
