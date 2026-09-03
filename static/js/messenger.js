@@ -168,6 +168,8 @@
   const attention = app.querySelector('[data-attention-summary]');
   const filterRow = app.querySelector('[data-filter-row]');
   const caughtUp = app.querySelector('[data-caught-up]');
+  const navRail = app.querySelector('.nav-rail');
+  const listPanel = app.querySelector('.list-panel');
   const chatPanel = app.querySelector('.chat-panel');
   const messageArea = app.querySelector('.message-area');
   const messageInput = app.querySelector('[data-message-input]');
@@ -464,6 +466,33 @@
   let cosmosWindowFocused = document.hasFocus();
   const cosmosHaloCache = new Map();
   const activeAnimations = new WeakMap();
+
+  const mobileLayoutPreference = window.matchMedia('(max-width: 820px)');
+  const syncMobilePanelAccessibility = () => {
+    const mobile = mobileLayoutPreference.matches;
+    const chatOpen = mobile && app.classList.contains('chat-open');
+    const setInactive = (panel, inactive) => {
+      if (!panel) return;
+      panel.inert = Boolean(inactive);
+      if (inactive) panel.setAttribute('inert', '');
+      else panel.removeAttribute('inert');
+      if (mobile) panel.setAttribute('aria-hidden', String(Boolean(inactive)));
+      else panel.removeAttribute('aria-hidden');
+    };
+    setInactive(navRail, chatOpen);
+    setInactive(listPanel, chatOpen);
+    setInactive(chatPanel, mobile && !chatOpen);
+  };
+
+  const setChatPanelOpen = (open, { restoreFocus = false } = {}) => {
+    app.classList.toggle('chat-open', Boolean(open));
+    syncMobilePanelAccessibility();
+    if (!open && restoreFocus) {
+      window.requestAnimationFrame(() => {
+        list.querySelector(`[data-chat-id="${Number(activeChatId)}"]`)?.focus({ preventScroll: true });
+      });
+    }
+  };
 
   const makeCosmosRandom = (initialSeed) => {
     let seed = initialSeed >>> 0;
@@ -770,16 +799,24 @@
     }
   };
 
-  const drawCosmosStarfield = (timestamp = performance.now()) => {
-    if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
+  const cosmosMotionAt = (timestamp = performance.now()) => {
     const elapsed = motionPreference.matches ? 0 : Math.max(0, timestamp - cosmosAnimationStartedAt) / 1000;
     const passiveX = Math.sin(elapsed * .074) * .72 + Math.sin(elapsed * .029 + 1.7) * .34;
     const passiveY = Math.sin(elapsed * .057 + .8) * .56 + Math.sin(elapsed * .021) * .24;
+    return { elapsed, passiveX, passiveY };
+  };
+
+  const renderCosmosPanorama = ({ passiveX, passiveY }) => {
     if (cosmosPanorama) {
       const x = -(passiveX * 13 + cosmosPointerX * 7);
       const y = -(passiveY * 9 + cosmosPointerY * 5);
       cosmosPanorama.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(1.08)`;
     }
+  };
+
+  const drawCosmosStarfield = (timestamp = performance.now(), motion = cosmosMotionAt(timestamp)) => {
+    if (!cosmosContext || !cosmosWidth || !cosmosHeight) return;
+    const { elapsed, passiveX, passiveY } = motion;
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
     if (cosmosStaticLayer) cosmosContext.drawImage(cosmosStaticLayer,
@@ -834,7 +871,9 @@
     cosmosStarfield.width = Math.round(cosmosWidth * cosmosPixelRatio);
     cosmosStarfield.height = Math.round(cosmosHeight * cosmosPixelRatio);
     buildCosmosStars();
-    drawCosmosStarfield();
+    const motion = cosmosMotionAt();
+    renderCosmosPanorama(motion);
+    drawCosmosStarfield(performance.now(), motion);
   };
 
   const shouldAnimateCosmos = () => document.documentElement.dataset.themeVariant === 'cosmos'
@@ -844,12 +883,15 @@
   const renderCosmosParallax = (timestamp) => {
     cosmosParallaxFrame = 0;
     if (!shouldAnimateCosmos()) return;
+    const easing = .14;
+    cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
+    cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
+    const motion = cosmosMotionAt(timestamp);
+    // Keep the cheap compositor transform responsive at the display refresh rate.
+    renderCosmosPanorama(motion);
     if (!cosmosLastDrawTime || timestamp - cosmosLastDrawTime >= 32) {
-      const easing = .14;
-      cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
-      cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
       cosmosLastDrawTime = timestamp;
-      drawCosmosStarfield(timestamp);
+      drawCosmosStarfield(timestamp, motion);
     }
     cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
   };
@@ -3982,7 +4024,7 @@
     chatPanel.classList.add('has-no-chat');
     chatPanel.classList.remove('is-loading');
     chatPanel.setAttribute('aria-label', tr('Переписка', 'Conversation'));
-    app.classList.remove('chat-open');
+    setChatPanelOpen(false);
     app.querySelector('[data-group-action]').hidden = true;
     messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
   };
@@ -4005,7 +4047,7 @@
         writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
       }
       messageArea.setAttribute('aria-busy', 'true');
-      if (reveal) app.classList.add('chat-open');
+      if (reveal) setChatPanelOpen(true);
       syncActiveConversationCard(chatId);
       const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
       // Show the header/composer before measuring a cached conversation.
@@ -4020,7 +4062,7 @@
       } else renderConversationPlaceholder(chatId);
       applyDraft(chatId);
       if (reveal) focusComposer({ force: true });
-    } else if (reveal) app.classList.add('chat-open');
+    } else if (reveal) setChatPanelOpen(true);
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
       if (requestToken !== chatRequestToken) return;
@@ -5370,7 +5412,7 @@
   const handleAction = (action, target) => {
     if (!action) return;
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
-    if (action === 'mobile-back') app.classList.remove('chat-open');
+    if (action === 'mobile-back') setChatPanelOpen(false, { restoreFocus: true });
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
@@ -6171,6 +6213,8 @@
   app.addEventListener('input', pauseCosmosForInteraction, { passive: true });
   document.addEventListener('visibilitychange', syncCosmosAnimation);
   motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); syncCosmosAnimation(); });
+  mobileLayoutPreference.addEventListener?.('change', syncMobilePanelAccessibility);
+  syncMobilePanelAccessibility();
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
   themeControl?.addEventListener('mouseleave', () => {
     if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);

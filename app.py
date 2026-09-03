@@ -1559,6 +1559,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 response.set_data(app.json.dumps(payload) + "\n")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable"
+                if request.args.get("v")
+                else "public, max-age=86400"
+            )
+        if app.config["PRODUCTION_MODE"]:
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
     @app.errorhandler(HTTPException)

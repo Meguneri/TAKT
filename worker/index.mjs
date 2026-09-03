@@ -2325,14 +2325,17 @@ async function search(db, query, user) {
 
 async function handleRequest(request, env, context) {
   const url = new URL(request.url);
+    const assetCache = url.searchParams.has('v')
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=3600';
     if (url.pathname === '/assets/messenger.css') return new Response(stylesheet, { headers: {
       'content-type': 'text/css; charset=utf-8',
-      'cache-control': 'public, max-age=3600',
+      'cache-control': assetCache,
       'x-content-type-options': 'nosniff',
     } });
     if (url.pathname === '/assets/messenger.js') return new Response(clientScript, { headers: {
       'content-type': 'application/javascript; charset=utf-8',
-      'cache-control': 'public, max-age=3600',
+      'cache-control': assetCache,
       'x-content-type-options': 'nosniff',
     } });
     if (url.pathname === '/service-worker.js') return new Response(serviceWorker, { headers: {

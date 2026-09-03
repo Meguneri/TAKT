@@ -170,6 +170,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(response.headers.get('content-security-policy'), /api\.giphy\.com/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.match(response.headers.get('permissions-policy'), /camera=\(self\)/);
+  assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');
   assert.match(html, /<title>Такт<\/title>/);
   assert.doesNotMatch(html, /\{\{\s*url_for/);
   assert.match(html, /data-later-minutes="30"/);
@@ -284,8 +285,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /\.message-media-album/);
   assert.match(messengerCss, /--scrollbar-thumb-hover/);
   assert.match(messengerCss, /\*::-webkit-scrollbar-thumb:hover/);
-  assert.match(messengerCss, /--font-ui: clamp\(\.875rem/);
-  assert.match(messengerCss, /--font-micro: clamp\(\.6875rem/);
+  assert.match(messengerCss, /--font-ui: clamp\(\.9375rem/);
+  assert.match(messengerCss, /--font-micro: clamp\(\.75rem/);
   assert.match(messengerCss, /text-size-adjust: 100%/);
   assert.match(messengerCss, /button, textarea, input, select \{ font: inherit; \}/);
   assert.match(messengerCss, /\.chat-card-menu button \{ min-height: 40px; font-size: var\(--font-supporting\)/);
@@ -353,8 +354,8 @@ test('published Worker rejects an abusive mutation burst with retry headers', as
 
 test('built Sites worker serves its static assets without an asset binding', async () => {
   const pageResponse = await worker.fetch(new Request('https://takt.test/'), {});
-  const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css'), {});
-  const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js'), {});
+  const cssResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.css?v=release-test'), {});
+  const scriptResponse = await worker.fetch(new Request('https://takt.test/assets/messenger.js?v=release-test'), {});
   const serviceWorkerResponse = await worker.fetch(new Request('https://takt.test/service-worker.js'), {});
   const fontResponse = await worker.fetch(new Request('https://takt.test/assets/fonts/onest/onest-cyrillic.woff2'), {});
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260902m'), {});
@@ -376,6 +377,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
 
   assert.equal(cssResponse.status, 200);
   assert.equal(cssResponse.headers.get('content-type'), 'text/css; charset=utf-8');
+  assert.equal(cssResponse.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(scriptResponse.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(serviceWorkerResponse.headers.get('cache-control'), 'no-cache');
   const css = await cssResponse.text();
   assert.match(css, /\.messenger-app/);
   assert.match(css, /\.messenger-app\.is-booting \.app-boot-screen/);

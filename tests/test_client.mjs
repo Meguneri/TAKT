@@ -388,8 +388,9 @@ function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos'
     setTimeout: (callback) => { timers.set(++sequence, callback); return sequence; },
     clearTimeout: (id) => timers.delete(id),
   };
+  const panorama = { style: {} };
   const context = vm.createContext({ document, window, navigator, performance: { now: () => 0 },
-    cosmosStarfield: canvas, cosmosContext: drawing(), cosmosPanorama: { style: {} }, cosmosParallax: {},
+    cosmosStarfield: canvas, cosmosContext: drawing(), cosmosPanorama: panorama, cosmosParallax: {},
     mediaViewer: viewer, motionPreference: motion,
   });
   vm.runInContext(`${section('  let cosmosParallaxFrame =', '  const activeAnimations =')}
@@ -400,7 +401,7 @@ function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos'
       setFocused: (value) => { cosmosWindowFocused = value; },
       setCatalog: (value) => { cosmosCatalog = value; cosmosSceneDirty = true; },
     };`, context);
-  return { ...context.api, counters, frames, timers, canvas, document, window, navigator, motion, viewer,
+  return { ...context.api, counters, frames, timers, canvas, panorama, document, window, navigator, motion, viewer,
     tick: (timestamp) => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach((cb) => cb(timestamp)); },
     idle: () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach((cb) => cb()); },
   };
@@ -490,6 +491,62 @@ test('Cosmos gives scrolling and input priority, then resumes one animation loop
   assert.equal(h.frames.size, 1);
 });
 
+test('Cosmos moves the cheap panorama every display frame while throttling canvas paints', () => {
+  const h = cosmosHarness();
+  h.syncCosmosAnimation();
+  h.scheduleCosmosParallax(1, 1);
+  h.tick(1000);
+  const firstTransform = h.panorama.style.transform;
+  const paints = h.counters.clears;
+  h.tick(1016);
+  assert.notEqual(h.panorama.style.transform, firstTransform);
+  assert.equal(h.counters.clears, paints);
+  assert.equal(h.frames.size, 1);
+});
+
+test('mobile navigation exposes only the visible panel and restores chat-card focus', () => {
+  const attributes = (panel) => ({
+    inert: false,
+    values: new Map(),
+    setAttribute(name, value) { this.values.set(name, value); },
+    removeAttribute(name) { this.values.delete(name); },
+  });
+  const navRail = attributes();
+  const listPanel = attributes();
+  const chatPanel = attributes();
+  const preference = { matches: true };
+  const classes = new Set();
+  let focusCount = 0;
+  const app = { classList: {
+    contains: (name) => classes.has(name),
+    toggle: (name, force) => { if (force) classes.add(name); else classes.delete(name); },
+  } };
+  const list = { querySelector: () => ({ focus: () => { focusCount += 1; } }) };
+  const window = { matchMedia: () => preference, requestAnimationFrame: (callback) => callback() };
+  const context = vm.createContext({ app, navRail, listPanel, chatPanel, list, window });
+  vm.runInContext(`let activeChatId = 42;
+    ${section('  const mobileLayoutPreference =', '  const makeCosmosRandom =')}
+    globalThis.api = { syncMobilePanelAccessibility, setChatPanelOpen };`, context);
+
+  context.api.syncMobilePanelAccessibility();
+  assert.equal(chatPanel.inert, true);
+  assert.equal(chatPanel.values.get('aria-hidden'), 'true');
+  context.api.setChatPanelOpen(true);
+  assert.equal(navRail.inert, true);
+  assert.equal(navRail.values.has('inert'), true);
+  assert.equal(listPanel.inert, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(chatPanel.values.get('aria-hidden'), 'false');
+  context.api.setChatPanelOpen(false, { restoreFocus: true });
+  assert.equal(focusCount, 1);
+  preference.matches = false;
+  context.api.syncMobilePanelAccessibility();
+  assert.equal(navRail.inert, false);
+  assert.equal(navRail.values.has('inert'), false);
+  assert.equal(listPanel.values.has('aria-hidden'), false);
+  assert.equal(chatPanel.values.has('aria-hidden'), false);
+});
+
 test('Cosmos defers resizing behind media and restores the scene on close, including reduced motion', () => {
   const h = cosmosHarness();
   h.syncCosmosAnimation();
@@ -512,6 +569,10 @@ test('media previews defer offscreen images and avoid preloading full video file
   assert.match(attachments, /image.loading = 'lazy'/);
   assert.match(attachments, /video.preload = 'metadata'/);
   assert.match(css, /data-theme-variant="cosmos"\] \.app-shell \{[^}]*backdrop-filter: none;/);
+  assert.match(css, /@media \(max-width: 520px\) \{[\s\S]*?\.message-area \{ overflow-x: hidden; \}/);
+  assert.match(css, /\.message-quick-actions \{ contain: layout paint; \}/);
+  assert.match(css, /\.message-quick-actions button::after \{ display: none; \}/);
+  assert.match(css, /\.messenger-app\.chat-open \.list-panel \{ visibility: hidden;/);
 });
 
 test('reload remains at the exact end after chrome, draft and media layout settle', () => {

@@ -67,6 +67,18 @@ def test_security_headers_keep_the_app_restricted(tmp_path):
     assert "camera=(self)" in response.headers["Permissions-Policy"]
     assert "script-src 'self'" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+    production = make_test_app(tmp_path, "takt-production.sqlite3", PRODUCTION_MODE=True).test_client().get("/")
+    assert production.headers["Strict-Transport-Security"] == "max-age=31536000"
+
+
+def test_versioned_static_assets_use_long_lived_cache_without_caching_the_service_worker(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    versioned = client.get("/static/js/messenger.js?v=release-test")
+    unversioned = client.get("/static/fonts/onest/onest-latin.woff2")
+    service_worker = client.get("/service-worker.js")
+    assert versioned.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    assert unversioned.headers["Cache-Control"] == "public, max-age=86400"
+    assert service_worker.headers["Cache-Control"] == "no-cache"
 
 
 def test_api_errors_are_traceable_without_logging_private_content(tmp_path, caplog):
@@ -1403,8 +1415,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css
     assert "*::-webkit-scrollbar-thumb:hover" in css
-    assert "--font-ui: clamp(.875rem" in css
-    assert "--font-micro: clamp(.6875rem" in css
+    assert "--font-ui: clamp(.9375rem" in css
+    assert "--font-micro: clamp(.75rem" in css
     assert "text-size-adjust: 100%" in css
     assert "button, textarea, input, select { font: inherit; }" in css
     assert ".chat-card-menu button { min-height: 40px; font-size: var(--font-supporting)" in css
