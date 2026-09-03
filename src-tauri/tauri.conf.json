@@ -41,6 +41,11 @@
       "minSdkVersion": 24
     },
     "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Russian", "English"],
+        "installerHooks": "windows/nsis-hooks.nsh"
+      },
       "wix": {
         "language": "ru-RU"
       }

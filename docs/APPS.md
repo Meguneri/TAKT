@@ -37,7 +37,7 @@ npm run app:android:build
 
 Основной Windows-пакет — NSIS `.exe`; он появляется в `src-tauri/target/release/bundle/nsis/`. MSI можно собирать отдельно на машине с доступной службой Windows Installer и WiX ICE validation. Android APK появляется в `src-tauri/gen/android/app/build/outputs/apk/`.
 
-Windows-команда сама находит установленный MSVC x64 toolchain через Visual Studio Installer и копирует готовый установщик в `dist/apps/`; запускать её из Developer Command Prompt не требуется.
+Windows-команда сама находит установленный MSVC x64 toolchain через Visual Studio Installer и копирует готовый установщик в `dist/apps/`; запускать её из Developer Command Prompt не требуется. NSIS работает в per-user режиме и перед копированием принудительно возвращает каталог `%LOCALAPPDATA%\Такт`, поэтому оставшаяся запись старой установки не может направить обновление в защищённый `Program Files`. Запущенный экземпляр Takt обнаруживается и закрывается штатной проверкой Tauri.
 
 На Windows Tauri создаёт служебные symbolic links при Android-сборке. Для штатной команды должен быть включён Windows Developer Mode либо выдано право `SeCreateSymbolicLinkPrivilege`. Это относится только к машине разработчика и не требуется пользователю приложения. Проверочный ARM64 APK также можно упаковать из уже скомпилированной `.so`, скопировав её в `app/src/main/jniLibs/arm64-v8a/` и исключив повторную Gradle-задачу `rustBuildArm64Release`.
 

@@ -864,6 +864,8 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
   const shell = readFileSync(new URL('../native-shell/shell.js', import.meta.url), 'utf8');
   const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
+  const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+  const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
   assert.equal(manifest.id, '/');
   assert.equal(manifest.display, 'standalone');
   assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable' && icon.sizes === '512x512'));
@@ -874,6 +876,10 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.doesNotMatch(serviceWorker, /caches\.open[\s\S]+\/api\//);
   assert.match(shell, /location\.replace\('https:\/\/151\.243\.181\.177\/\?source=native'\)/);
   assert.equal(capability.remote, undefined);
+  assert.equal(tauriConfig.bundle.windows.nsis.installMode, 'currentUser');
+  assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
+  assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);
+  assert.match(nsisHooks, /SetOutPath "\$INSTDIR"/);
 });
 
 test('composer previews cluster without figure margins and albums form a compact mosaic', () => {
