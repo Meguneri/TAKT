@@ -2,6 +2,12 @@
 
 Один клиент используется в браузере, устанавливаемом PWA и нативной оболочке Tauri. Такой подход сохраняет одинаковые чаты, темы, медиа, звонки и исправления на обеих платформах.
 
+## Как доставляются обновления
+
+Нативная оболочка после локального фирменного экрана открывает production-клиент Takt по HTTPS. Поэтому обычные обновления интерфейса, тем, сообщений и веб-логики публикуются на сервере один раз и появляются на Android и Windows без пересборки, скачивания нового установщика и переустановки приложения.
+
+Новый бинарный пакет нужен только при изменении самой нативной оболочки: системных разрешений, push-транспорта, deep links или интеграции с ОС. Такие редкие версии должны доставляться через подписанный Windows updater и Google Play либо подписанный APK-канал. Это тот же принцип, который внешне выглядит для пользователя как обновление Telegram, хотя его нативные версии также пересобираются и подписываются.
+
 ## Устанавливаемая версия без сборки
 
 Опубликованный Takt можно установить прямо сейчас:
@@ -15,10 +21,9 @@
 
 Исходники общей оболочки находятся в `src-tauri/`, а локальный экран запуска — в `native-shell/`. После него приложение переходит только на production-адрес `https://151.243.181.177/`. У удалённой страницы нет разрешения вызывать Tauri IPC.
 
-Для сборки нужны Node.js, Rust и системные зависимости Tauri. Windows также требует Microsoft C++ Build Tools и WebView2. Android требует Android Studio, JDK 17, Android SDK/NDK и добавленные Rust targets.
+Для сборки нужны Node.js, Rust, Cargo Tauri CLI и системные зависимости Tauri. Windows также требует Microsoft C++ Build Tools и WebView2. Android требует JDK 17, Android SDK/NDK и добавленные Rust targets; полная Android Studio для командной сборки не обязательна.
 
 ```powershell
-npm install
 npm run build:icons
 npm run app:build:windows
 ```
@@ -30,6 +35,18 @@ npm run app:android:init
 npm run app:android:build
 ```
 
-Результаты Windows появляются в `src-tauri/target/release/bundle/`, Android — в созданном Tauri каталоге `src-tauri/gen/android/app/build/outputs/`.
+Основной Windows-пакет — NSIS `.exe`; он появляется в `src-tauri/target/release/bundle/nsis/`. MSI можно собирать отдельно на машине с доступной службой Windows Installer и WiX ICE validation. Android APK появляется в `src-tauri/gen/android/app/build/outputs/apk/`.
 
-Ключи подписи, пароли и store credentials не добавляются в Git. Перед публичным выпуском нужны отдельные signing keys, Android application id `chat.meguneri.takt`, Windows identity/publisher и проверка обновлений. Push в Android WebView необходимо подключить через нативный транспорт (FCM); браузерную Web Push-подписку нельзя считать его заменой.
+Windows-команда сама находит установленный MSVC x64 toolchain через Visual Studio Installer и копирует готовый установщик в `dist/apps/`; запускать её из Developer Command Prompt не требуется.
+
+На Windows Tauri создаёт служебные symbolic links при Android-сборке. Для штатной команды должен быть включён Windows Developer Mode либо выдано право `SeCreateSymbolicLinkPrivilege`. Это относится только к машине разработчика и не требуется пользователю приложения. Проверочный ARM64 APK также можно упаковать из уже скомпилированной `.so`, скопировав её в `app/src/main/jniLibs/arm64-v8a/` и исключив повторную Gradle-задачу `rustBuildArm64Release`.
+
+В репозитории этот безопасный fallback автоматизирован и создаёт оптимизированный APK с тестовой Android-подписью в `dist/apps/`:
+
+```powershell
+npm run app:android:build:test:windows
+```
+
+Тестовая подпись подходит только для локальной установки. Публичные сборки должны использовать постоянный закрытый ключ издателя.
+
+Android-манифест содержит минимальные разрешения для сети, камеры, микрофона, аудиовызова и уведомлений; камера и микрофон не объявлены обязательным оборудованием. Ключи подписи, пароли и store credentials не добавляются в Git. Перед публичным выпуском нужны отдельные signing keys, Windows identity/publisher и проверка обоих каналов обновлений. Push в Android WebView необходимо подключить через нативный транспорт (FCM); браузерную Web Push-подписку нельзя считать его заменой.

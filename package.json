@@ -7,16 +7,15 @@
     "test:client": "node --test tests/test_client.mjs",
     "build": "node scripts/build.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
-    "app:dev": "tauri dev",
-    "app:build:windows": "tauri build --bundles nsis,msi",
-    "app:android:init": "tauri android init",
-    "app:android:dev": "tauri android dev",
-    "app:android:build": "tauri android build",
+    "app:dev": "cargo tauri dev",
+    "app:build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "app:android:init": "cargo tauri android init",
+    "app:android:dev": "cargo tauri android dev",
+    "app:android:build": "cargo tauri android build --apk",
+    "app:android:build:debug": "cargo tauri android build --debug --apk",
+    "app:android:build:test:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-arm64.ps1 -Configuration Release -TestSign",
     "test:worker": "npm run build && node --test tests/test_worker.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "^2"
   }
 }
