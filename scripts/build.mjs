@@ -15,7 +15,8 @@ const manifestPath = resolve(root, 'static', 'manifest.webmanifest');
 const appIcon180Path = resolve(root, 'static', 'icons', 'app-icon-180.png');
 const appIcon192Path = resolve(root, 'static', 'icons', 'app-icon-192.png');
 const appIcon512Path = resolve(root, 'static', 'icons', 'app-icon-512.png');
-const cosmosSkyPath = resolve(root, 'static', 'images', 'cosmos-real-sky.jpg');
+const cosmosSkyPath = resolve(root, 'static', 'images', 'cosmos-real-sky-fast.jpg');
+const cosmosSkyPreviewPath = resolve(root, 'static', 'images', 'cosmos-real-sky-preview.jpg');
 const socialPreviewPath = resolve(root, 'static', 'images', 'og.png');
 const gaiaStarsPath = resolve(root, 'static', 'data', 'gaia-nearby-stars.csv');
 const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
@@ -41,10 +42,11 @@ html = html
   .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1')
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1')
-  .replace(/\{\{ url_for\('static', filename='images\/cosmos-real-sky\.jpg'\) \}\}\?v=([^\"']+)/g, '/assets/images/cosmos-real-sky.jpg?v=$1')
+  .replace(/\{\{ url_for\('static', filename='images\/cosmos-real-sky-fast\.jpg'\) \}\}\?v=([^\"']+)/g, '/assets/images/cosmos-real-sky-fast.jpg?v=$1')
+  .replace(/\{\{ url_for\('static', filename='images\/cosmos-real-sky-preview\.jpg'\) \}\}\?v=([^\"']+)/g, '/assets/images/cosmos-real-sky-preview.jpg?v=$1')
   .replace(/\{\{ url_for\('static', filename='data\/gaia-nearby-stars\.csv'\) \}\}\?v=([^\"']+)/g, '/assets/data/gaia-nearby-stars.csv?v=$1');
 
-const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, cosmosSky, gaiaStars, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
+const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, cosmosSky, cosmosSkyPreview, gaiaStars, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
   readFile(stylesheetPath, 'utf8'),
   readFile(clientScriptPath, 'utf8'),
   readFile(serviceWorkerPath, 'utf8'),
@@ -54,6 +56,7 @@ const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180
   readFile(appIcon192Path),
   readFile(appIcon512Path),
   readFile(cosmosSkyPath),
+  readFile(cosmosSkyPreviewPath),
   readFile(gaiaStarsPath, 'utf8'),
   readFile(onestCyrillicExtPath),
   readFile(onestCyrillicPath),
@@ -72,7 +75,8 @@ await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
 await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
 await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
 await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
-await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky.jpg'));
+await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
+await cp(cosmosSkyPreviewPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-preview.jpg'));
 await cp(socialPreviewPath, resolve(dist, 'assets', 'images', 'og.png'));
 await cp(gaiaStarsPath, resolve(dist, 'assets', 'data', 'gaia-nearby-stars.csv'));
 await cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
@@ -101,6 +105,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
   .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
+  .replace('__COSMOS_SKY_PREVIEW_JSON__', JSON.stringify(cosmosSkyPreview.toString('base64')))
   .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))
   .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))
   .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))

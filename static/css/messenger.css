@@ -109,8 +109,12 @@ button { color: inherit; -webkit-tap-highlight-color: transparent; touch-action:
 button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 237, .25); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
-.cosmos-parallax { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; background: #020105; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
+.cosmos-parallax { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; background: #020105; transition: opacity var(--motion-fast) ease, visibility 0s var(--motion-fast); }
 .cosmos-panorama { position: absolute; inset: -8%; z-index: 0; display: block; width: 116%; height: 116%; max-width: none; object-fit: cover; object-position: 50% 51%; opacity: .88; filter: blur(.55px) brightness(.78) contrast(.92) saturate(.74) hue-rotate(7deg); transform: translate3d(var(--cosmos-photo-x, 0), var(--cosmos-photo-y, 0), 0) scale(var(--cosmos-photo-scale, 1.08)); transform-origin: center; will-change: transform; }
+.cosmos-panorama-preview { filter: blur(1.2px) brightness(.78) contrast(.92) saturate(.74) hue-rotate(7deg); transition: opacity var(--motion-fast) linear; }
+.cosmos-panorama-preview.is-superseded { opacity: 0; }
+.cosmos-panorama-full { opacity: 0; transition: opacity var(--motion-fast) linear; }
+.cosmos-panorama-full.is-ready { opacity: .88; }
 .cosmos-parallax::after { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(ellipse at 50% 52%, rgba(116, 80, 166, .055), transparent 40%), linear-gradient(180deg, rgba(5, 2, 13, .16), rgba(6, 2, 16, .3)); }
 .cosmos-starfield { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; opacity: .42; }
 .cosmos-credit { position: fixed; right: max(9px, env(safe-area-inset-right)); bottom: max(2px, env(safe-area-inset-bottom)); z-index: 4; max-width: calc(100vw - 18px); overflow: hidden; padding: 1px 4px; border-radius: 4px; color: rgba(235, 230, 247, .76); opacity: 0; visibility: hidden; background: rgba(5, 2, 13, .42); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; letter-spacing: .01em; line-height: 1.15; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
