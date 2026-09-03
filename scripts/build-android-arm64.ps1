@@ -106,7 +106,7 @@ if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) {
     throw "Gradle did not produce the expected APK: $apk"
 }
 
-$appsDirectory = Join-Path $repoRoot "dist\apps"
+$appsDirectory = Join-Path $repoRoot "artifacts\apps"
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $version = (Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw | ConvertFrom-Json).version
 

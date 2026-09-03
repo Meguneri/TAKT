@@ -55,7 +55,7 @@ if (-not $installer) {
 }
 
 $version = (Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw | ConvertFrom-Json).version
-$appsDirectory = Join-Path $repoRoot "dist\apps"
+$appsDirectory = Join-Path $repoRoot "artifacts\apps"
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $output = Join-Path $appsDirectory "Takt-$version-windows-x64-setup.exe"
 Copy-Item -LiteralPath $installer.FullName -Destination $output -Force
