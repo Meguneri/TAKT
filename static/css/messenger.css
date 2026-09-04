@@ -605,6 +605,9 @@ body.media-viewer-open { overscroll-behavior: none; }
 .reaction-picker button:hover { background: var(--soft); }
 
 .compact-dialog { width: min(460px, calc(100vw - 28px)); }
+.native-update-shell [role="status"] { margin: 18px 0; color: var(--muted); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.native-update-shell progress { display: block; width: 100%; height: 10px; margin: 16px 0; accent-color: var(--blue); }
+.native-update-shell .primary-action { font-size: 16px; min-height: 44px; }
 .notifications-shell { width: min(520px, calc(100vw - 28px)); }
 .notification-status { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 11px; margin-top: 20px; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: var(--soft); }
 .notification-status-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; color: var(--blue-dark); background: var(--soft-blue); }

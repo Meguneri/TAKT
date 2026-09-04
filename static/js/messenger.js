@@ -126,6 +126,7 @@
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
     ['Обновить', 'Refresh'],
+    ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
@@ -227,6 +228,12 @@
   const themeChoices = [...app.querySelectorAll('[data-theme-choice]')];
   const mobileThemeChoices = [...app.querySelectorAll('[data-mobile-theme-choice]')];
   const launcherIconSettings = app.querySelector('[data-launcher-icon-settings]');
+  const nativeUpdateSettings = app.querySelector('[data-native-update-settings]');
+  const nativeUpdateVersion = app.querySelector('[data-native-update-version]');
+  const nativeUpdateDialog = app.querySelector('[data-native-update-dialog]');
+  const nativeUpdateStatus = app.querySelector('[data-native-update-status]');
+  const nativeUpdateProgress = app.querySelector('[data-native-update-progress]');
+  const nativeUpdateApply = app.querySelector('[data-native-update-apply]');
   const launcherIconChoices = [...app.querySelectorAll('[data-launcher-icon-choice]')];
   const profileDialog = app.querySelector('[data-profile-dialog]');
   const profileForm = app.querySelector('[data-profile-form]');
@@ -446,6 +453,75 @@
       launcherIconChoices.forEach((choice) => { choice.disabled = false; });
     }
   };
+  const nativeUpdateBridge = () => window.TaktAppUpdates;
+  const nativeUpdateState = () => {
+    try { return JSON.parse(nativeUpdateBridge()?.getState() || 'null'); } catch { return null; }
+  };
+  const nativeUpdatePresentation = (state) => {
+    const installed = state.installed_version || '';
+    const version = state.version || '';
+    const busy = ['checking', 'downloading', 'verifying', 'installing'].includes(state.status);
+    let label = tr('Проверить обновления', 'Check for updates');
+    let message = tr(`Установлена версия ${installed}.`, `Version ${installed} is installed.`);
+    let action = 'check';
+    if (state.status === 'current') message = tr(`У вас актуальная версия ${installed}.`, `You have the latest version, ${installed}.`);
+    if (state.status === 'checking') message = tr('Проверяем обновления…', 'Checking for updates…');
+    if (state.status === 'available') {
+      message = tr(`Доступна версия ${version}. Можно обновить приложение, сохранив данные.`, `Version ${version} is available. Your data will be kept.`);
+      label = tr('Обновить приложение', 'Update app'); action = 'download';
+    }
+    if (state.status === 'downloading') message = tr(`Загружаем обновление: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`, `Downloading update: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`);
+    if (state.status === 'verifying') message = tr('Проверяем загруженное обновление…', 'Verifying the downloaded update…');
+    if (state.status === 'ready') { message = tr(`Версия ${version} готова к установке.`, `Version ${version} is ready to install.`); label = tr('Установить обновление', 'Install update'); action = 'install'; }
+    if (state.status === 'permission') { message = tr('Разрешите «Такту» устанавливать обновления в настройках Android, затем вернитесь в приложение.', 'Allow Takt to install updates in Android settings, then return to the app.'); label = tr('Разрешить установку', 'Allow installation'); action = 'install'; }
+    if (state.status === 'installing') message = tr('Подтвердите обновление в системном окне Android.', 'Confirm the update in the Android system dialog.');
+    if (state.status === 'error') {
+      const messages = {
+        auth: tr('Войдите в аккаунт, чтобы скачать обновление.', 'Sign in to download the update.'),
+        storage: tr('Недостаточно свободного места. Освободите место и повторите попытку.', 'Not enough free space. Free up storage and try again.'),
+        invalid: tr('Не удалось проверить обновление. Попробуйте скачать его ещё раз.', 'The update could not be verified. Try downloading it again.'),
+        installer: tr('Не удалось открыть установку. Попробуйте ещё раз.', 'Could not open the installer. Try again.'),
+      };
+      message = messages[state.error] || tr('Не удалось загрузить обновление. Проверьте соединение и повторите попытку.', 'Could not load the update. Check your connection and try again.');
+      label = tr('Повторить', 'Retry');
+      if (state.error === 'installer' && version) action = 'install';
+      else if (version && ['storage', 'invalid'].includes(state.error)) action = 'download';
+    }
+    return { message, label, action, busy, offered: Boolean(version) && !['idle', 'current'].includes(state.status) };
+  };
+  const syncNativeUpdateUI = () => {
+    const state = nativeUpdateState();
+    nativeUpdateSettings.hidden = !state;
+    if (!state) return;
+    const view = nativeUpdatePresentation(state);
+    nativeUpdateVersion.textContent = state.version || state.installed_version || '';
+    nativeUpdateStatus.textContent = view.message;
+    nativeUpdateApply.textContent = view.label;
+    nativeUpdateApply.disabled = view.busy;
+    nativeUpdateApply.dataset.updateAction = view.action;
+    nativeUpdateProgress.hidden = !['downloading', 'verifying'].includes(state.status);
+    if (state.status === 'downloading') nativeUpdateProgress.value = Math.max(0, Math.min(100, Number(state.progress) || 0));
+    else nativeUpdateProgress.removeAttribute('value');
+    for (const banner of updateBanners) {
+      banner.hidden = !webUpdateAvailable && !view.offered;
+      const button = banner.querySelector('button');
+      button.dataset.action = view.offered ? 'native-update' : 'reload-app';
+      button.setAttribute('aria-label', view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
+      button.querySelector('span').textContent = view.offered ? tr('Обновить', 'Update') : tr('Обновить', 'Refresh');
+    }
+  };
+  const checkNativeAppUpdate = (force = false) => {
+    if (!serverState?.current_user || document.hidden) return;
+    try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retried on the next foreground event */ }
+  };
+  const openNativeUpdate = () => {
+    if (!nativeUpdateState()) return;
+    profilePopover.hidden = true;
+    dismissMobileKeyboard();
+    syncNativeUpdateUI();
+    if (!nativeUpdateDialog.open) nativeUpdateDialog.showModal();
+    if (['idle', 'current', 'error'].includes(nativeUpdateState()?.status)) checkNativeAppUpdate(true);
+  };
   let lastTypingSentAt = 0;
   const remoteTypingByChat = new Map();
   let lastMessageId = 0;
@@ -495,6 +571,7 @@
   if (compressUploadsInput) compressUploadsInput.checked = compressUploads;
   let versionTimer = 0;
   let versionCheckBusy = false;
+  let webUpdateAvailable = false;
   let latestTabSender = '';
   let rtcPeer = null;
   let callStream = null;
@@ -1775,7 +1852,9 @@
       if (!response.ok) return;
       const data = await response.json();
       if (typeof data.release === 'string' && data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
+        webUpdateAvailable = true;
         updateBanners.forEach((banner) => { banner.hidden = false; });
+        if (typeof syncNativeUpdateUI === 'function') syncNativeUpdateUI();
       }
     } catch { /* the next check retries */ }
     finally {
@@ -5061,6 +5140,7 @@
     lastKnownInboxIds = currentIds;
     if (renderCurrent && listChanged) switchView(currentView);
     syncCurrentUserUI(serverState.current_user);
+    checkNativeAppUpdate();
     const sessionCount = profilePopover.querySelector('[data-action="sessions"] b');
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
     if (activeChatId && !serverState.chats.some((chat) => Number(chat.id) === Number(activeChatId))) activeChatId = null;
@@ -6150,6 +6230,7 @@
     try { localStorage.setItem('takt.locale', currentLocale); } catch {}
     applyStaticLocale();
     syncThemeControls();
+    syncNativeUpdateUI();
     syncSoundControl();
     syncTabNotification();
     setAuthMode(authMode);
@@ -6211,6 +6292,19 @@
       if (soundsEnabled) playSound('incoming');
     }
     if (action === 'reload-app') window.location.reload();
+    if (action === 'native-update') openNativeUpdate();
+    if (action === 'close-native-update') nativeUpdateDialog.close();
+    if (action === 'apply-native-update') {
+      const state = nativeUpdateState();
+      if (state) {
+        const view = nativeUpdatePresentation(state);
+        if (!view.busy) {
+          if (view.action === 'download') nativeUpdateBridge().downloadUpdate();
+          else if (view.action === 'install') nativeUpdateBridge().installUpdate();
+          else checkNativeAppUpdate(true);
+        }
+      }
+    }
     if (action === 'open-peer-profile') {
       const messageId = target.dataset.profileMessageId;
       openPeerProfile(messageId ? messagesById.get(String(messageId)) : null);
@@ -7138,6 +7232,10 @@
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   window.addEventListener('resize', syncNativeSafeArea, { passive: true });
   window.addEventListener('takt-native-insets', syncNativeSafeArea);
+  window.addEventListener('takt-native-update', syncNativeUpdateUI);
+  window.addEventListener('focus', () => checkNativeAppUpdate());
+  window.addEventListener('online', () => checkNativeAppUpdate());
+  document.addEventListener('visibilitychange', () => checkNativeAppUpdate());
   window.addEventListener('takt-native-insets', scheduleMobileViewport);
   window.addEventListener('resize', scheduleMobileViewport, { passive: true });
   window.addEventListener('orientationchange', scheduleMobileViewport, { passive: true });
@@ -7255,6 +7353,7 @@
   setTheme(initialTheme, { animate: false, persist: false });
   syncNativeSafeArea();
   syncLauncherIconSettings();
+  syncNativeUpdateUI();
   syncInstallAppButton();
   void ensureServiceWorker().catch(() => {});
   syncSoundControl();

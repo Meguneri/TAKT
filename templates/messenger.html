@@ -503,11 +503,21 @@
       </form>
     </dialog>
 
+    <dialog data-native-update-dialog aria-labelledby="native-update-title">
+      <section class="dialog-shell compact-dialog native-update-shell">
+        <header class="dialog-header"><h2 id="native-update-title">Обновление приложения</h2><button type="button" data-action="close-native-update" aria-label="Закрыть">×</button></header>
+        <p data-native-update-status role="status" aria-live="polite"></p>
+        <progress data-native-update-progress max="100" hidden aria-label="Загрузка обновления"></progress>
+        <button class="primary-action" type="button" data-action="apply-native-update" data-native-update-apply>Проверить обновления</button>
+      </section>
+    </dialog>
+
     <div class="profile-popover" hidden data-profile-popover>
       <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div></header>
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
+      <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Обновление приложения <b data-native-update-version></b></button>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>

@@ -15,6 +15,7 @@ class MainActivity : TauriActivity() {
   private val nativeInsetsBridge = NativeInsetsBridge()
   private val appStateBridge = AppStateBridge()
   private val nativePushBridge = NativePushBridge(this)
+  private val appUpdateBridge = AppUpdateBridge(this)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -59,6 +60,7 @@ class MainActivity : TauriActivity() {
     TaktFirebaseMessagingService.appForeground = true
     appStateBridge.update(true)
     dispatchAppState(true)
+    appUpdateBridge.onResume()
   }
 
   override fun onPause() {
@@ -66,6 +68,11 @@ class MainActivity : TauriActivity() {
     appStateBridge.update(false)
     dispatchAppState(false)
     super.onPause()
+  }
+
+  override fun onDestroy() {
+    appUpdateBridge.close()
+    super.onDestroy()
   }
 
   override fun onNewIntent(intent: android.content.Intent) {
@@ -110,6 +117,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(DownloadBridge(this), "TaktDownloads")
     nativePushBridge.attach(webView)
     webView.addJavascriptInterface(nativePushBridge, "TaktFirebasePush")
+    appUpdateBridge.attach(webView)
+    webView.addJavascriptInterface(appUpdateBridge, "TaktAppUpdates")
     super.onWebViewCreate(webView)
     ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
   }

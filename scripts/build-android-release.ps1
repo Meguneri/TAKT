@@ -110,7 +110,7 @@ try {
 
     Push-Location $androidRoot
     try {
-        & '.\gradlew.bat' --no-daemon assembleUniversalRelease bundleUniversalRelease -x rustBuildUniversalRelease
+        & '.\gradlew.bat' --no-daemon testUniversalReleaseUnitTest assembleUniversalRelease bundleUniversalRelease -x rustBuildUniversalRelease
         if ($LASTEXITCODE -ne 0) { throw "Gradle packaging failed with exit code $LASTEXITCODE." }
     }
     finally {

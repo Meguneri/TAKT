@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from functools import wraps
+from functools import lru_cache, wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 from urllib.error import HTTPError, URLError
@@ -2048,6 +2048,61 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if path.parent != folder or not path.is_file():
             return jsonify({"error": "Файл не найден"}), 404
         response = make_response(send_file(path, as_attachment=True, download_name=path.name, conditional=True))
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        return response
+
+    @lru_cache(maxsize=8)
+    def update_package_digest(path: str, size: int, mtime_ns: int, ctime_ns: int) -> str:
+        with open(path, "rb") as package:
+            return hashlib.file_digest(package, "sha256").hexdigest()
+
+    def android_update_path(filename: str) -> Path | None:
+        if not re.fullmatch(r"Takt-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}-android-universal-release\.apk", filename):
+            return None
+        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"])).resolve()
+        path = folder / filename
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != folder:
+            return None
+        return path
+
+    @app.get("/api/app-updates/android")
+    @login_required
+    def android_app_update() -> Response:
+        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"]))
+        candidates = []
+        for entry in folder.iterdir() if folder.is_dir() else []:
+            path = android_update_path(entry.name)
+            if path is None:
+                continue
+            version = entry.name.split("-", 2)[1]
+            parts = tuple(int(part) for part in version.split("."))
+            stat = path.stat()
+            if not 0 < stat.st_size <= 150 * 1024 * 1024:
+                continue
+            candidates.append((parts, version, path, stat))
+        update = None
+        if candidates:
+            parts, version, path, stat = max(candidates, key=lambda item: item[0])
+            update = {
+                "version": version,
+                "version_code": parts[0] * 1_000_000 + parts[1] * 1_000 + parts[2],
+                "size": stat.st_size,
+                "sha256": update_package_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns),
+                "url": f"/api/app-updates/android/{path.name}",
+            }
+        response = jsonify({"update": update})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.get("/api/app-updates/android/<path:filename>")
+    @login_required
+    def download_android_update(filename: str) -> Response | tuple[Response, int]:
+        path = android_update_path(filename)
+        if path is None:
+            return jsonify({"error": "Обновление не найдено"}), 404
+        response = make_response(send_file(path, mimetype="application/vnd.android.package-archive",
+                                           as_attachment=True, download_name=path.name, conditional=True))
         response.headers["Cache-Control"] = "private, no-store, max-age=0"
         response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         return response

@@ -1621,6 +1621,41 @@ test('the update is a compact green check-and-label row without an app-wide glow
   assert.doesNotMatch(script, /classList\.add\('has-update'\)/);
 });
 
+test('native update actions follow download, verification, permission and install states', () => {
+  const context = vm.createContext({ tr: (ru, en) => en });
+  vm.runInContext(`${section('  const nativeUpdatePresentation =', '  const syncNativeUpdateUI =')}
+    globalThis.present = nativeUpdatePresentation;`, context);
+  const state = { installed_version: '0.8.4', version: '0.8.5' };
+  const available = context.present({ ...state, status: 'available' });
+  assert.equal(available.action, 'download');
+  assert.equal(available.busy, false);
+  for (const status of ['checking', 'downloading', 'verifying', 'installing']) {
+    assert.equal(context.present({ ...state, status }).busy, true);
+  }
+  for (const status of ['ready', 'permission']) {
+    assert.equal(context.present({ ...state, status }).action, 'install');
+  }
+  assert.equal(context.present({ ...state, status: 'current' }).offered, false);
+  assert.equal(context.present({ ...state, status: 'error', error: 'invalid' }).action, 'download');
+  assert.equal(context.present({ ...state, status: 'error', error: 'auth' }).action, 'check');
+  assert.match(context.present({ ...state, status: 'downloading', progress: 1000 }).message, /100%/);
+});
+
+test('native updater uses a narrow provider and verifies APKs before installation', () => {
+  const root = '../src-tauri/gen/android/app/src/main/';
+  const bridge = readFileSync(new URL(root + 'java/chat/meguneri/takt/AppUpdateBridge.kt', import.meta.url), 'utf8');
+  const paths = readFileSync(new URL(root + 'res/xml/update_file_paths.xml', import.meta.url), 'utf8');
+  assert.match(paths, /path="app-updates\/"/);
+  assert.doesNotMatch(paths, /path="\."|external-path|root-path/);
+  assert.match(bridge, /instanceFollowRedirects = false/);
+  assert.match(bridge, /verify\(partial, update\)/);
+  assert.match(bridge, /verify\(apk, update\)/);
+  assert.match(bridge, /AppUpdatePolicy\.canInstall/);
+  assert.match(bridge, /Intent\.FLAG_GRANT_READ_URI_PERMISSION/);
+  assert.match(bridge, /ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
+  assert.match(script, /window\.addEventListener\('takt-native-update', syncNativeUpdateUI\)/);
+});
+
 function updateHarness(clientRelease = 'current') {
   const banners = [{ hidden: true }, { hidden: true }];
   const timers = new Map();
@@ -1632,7 +1667,7 @@ function updateHarness(clientRelease = 'current') {
   let fetchOverride;
   const document = { hidden: false, addEventListener: (event, callback) => listeners.set(event, callback) };
   const context = vm.createContext({
-    updateBanners: banners, clientRelease, versionTimer: 0, versionCheckBusy: false,
+    updateBanners: banners, clientRelease, versionTimer: 0, versionCheckBusy: false, webUpdateAvailable: false,
     AbortController, document,
     app: { classList: { add() {} } },
     window: {

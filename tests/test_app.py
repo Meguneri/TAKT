@@ -177,6 +177,64 @@ def test_private_download_link_keeps_its_bearer_out_of_server_urls(tmp_path):
     assert disabled.get("/downloads").status_code == 404
 
 
+def test_android_updates_require_login_and_keep_private_download_access_separate(tmp_path):
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    filename = "Takt-0.8.5-android-universal-release.apk"
+    (folder / filename).write_bytes(b"signed-apk")
+    client = make_test_app(tmp_path, PRIVATE_DOWNLOAD_FOLDER=str(folder)).test_client()
+    endpoint = "/api/app-updates/android"
+    assert client.get(endpoint).status_code == 401
+    assert client.get(f"{endpoint}/{filename}").status_code == 401
+    demo_login(client)
+    response = client.get(endpoint)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "private, no-store"
+    update = response.get_json()["update"]
+    assert update == {"version": "0.8.5", "version_code": 8005, "size": 10,
+                      "sha256": hashlib.sha256(b"signed-apk").hexdigest(), "url": f"{endpoint}/{filename}"}
+    download = client.get(update["url"])
+    assert download.data == b"signed-apk"
+    assert download.mimetype == "application/vnd.android.package-archive"
+    assert "no-store" in download.headers["Cache-Control"]
+    assert client.get(f"/downloads/files/{filename}").status_code == 401
+    ranged = client.get(update["url"], headers={"Range": "bytes=0-5"})
+    assert ranged.status_code == 206 and ranged.data == b"signed"
+
+
+def test_android_update_selection_is_numeric_and_excludes_unpublished_files(tmp_path):
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    for version in ["0.9.0", "0.10.0", "0.8.9"]:
+        (folder / f"Takt-{version}-android-universal-release.apk").write_bytes(version.encode())
+    for name in [".update.part", "Takt-9.0.0-windows-x64-setup.exe", "Takt-0.11.0-android-universal-release.aab", "secret.txt"]:
+        (folder / name).write_bytes(b"not-an-android-update")
+    (folder / "Takt-0.12.0-android-universal-release.apk").write_bytes(b"")
+    client = make_test_app(tmp_path, PRIVATE_DOWNLOAD_FOLDER=str(folder)).test_client()
+    demo_login(client)
+    update = client.get("/api/app-updates/android").get_json()["update"]
+    assert update["version"] == "0.10.0" and update["version_code"] == 10000
+    for filename in ["secret.txt", "Takt-9.0.0-windows-x64-setup.exe", "../secret.txt", "%2e%2e/secret.txt"]:
+        assert client.get(f"/api/app-updates/android/{filename}").status_code == 404
+
+
+def test_android_update_metadata_handles_empty_catalog_and_refreshes_hash(tmp_path):
+    folder = tmp_path / "downloads"
+    client = make_test_app(tmp_path, PRIVATE_DOWNLOAD_FOLDER=str(folder)).test_client()
+    demo_login(client)
+    assert client.get("/api/app-updates/android").get_json() == {"update": None}
+    folder.mkdir()
+    apk = folder / "Takt-0.8.5-android-universal-release.apk"
+    apk.write_bytes(b"first")
+    first = client.get("/api/app-updates/android").get_json()["update"]
+    apk.write_bytes(b"replacement")
+    second = client.get("/api/app-updates/android").get_json()["update"]
+    assert first["sha256"] != second["sha256"]
+    assert second["sha256"] == hashlib.sha256(b"replacement").hexdigest()
+    apk.unlink()
+    assert client.get(second["url"]).status_code == 404
+
+
 def test_api_errors_are_traceable_without_logging_private_content(tmp_path, caplog):
     app = make_test_app(tmp_path)
 
