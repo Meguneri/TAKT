@@ -1583,7 +1583,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "compareMessagesChronologically" in script
     assert "previewableAttachmentKind" in script
     assert "applyAdaptiveMediaSize" in script
-    assert "indexedDB.open('takt-conversations', 1)" in script
+    assert "openClientDatabase('takt-conversations'" in script
     assert "hydrateConversationCache" in script
     assert "messages?peek=1" in script
     assert "renderConversationPlaceholder" in script
