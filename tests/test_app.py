@@ -1565,7 +1565,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "attachment-video" in script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
-    assert "indexedDB.open('takt-outbox', 1)" in script
+    assert "openClientDatabase('takt-outbox'" in script
     assert "new BroadcastChannel('takt-outbox-v1')" in script
     assert "navigator.locks.request('takt-outbox-flush'" in script
     assert "window.addEventListener('online'" in script
