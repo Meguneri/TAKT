@@ -887,9 +887,10 @@ test('desktop app badges follow unread messages and clear after reading', async 
   assert.match(script, /action === 'mark-chat-unread'[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
 });
 
-test('incoming notifications use a louder, clear two-note chime', () => {
+test('incoming notifications use a soft low-pass two-note chime', () => {
   const oscillators = [];
   const gains = [];
+  const filters = [];
   class AudioContext {
     constructor() { this.currentTime = 10; this.state = 'running'; this.destination = {}; }
     createOscillator() {
@@ -914,7 +915,19 @@ test('incoming notifications use a louder, clear two-note chime', () => {
       gains.push(ramps);
       return gain;
     }
-    createBiquadFilter() { throw new Error('Incoming chime must not use the sent-message filter'); }
+    createBiquadFilter() {
+      const changes = [];
+      const filter = {
+        type: '', Q: { value: 0 },
+        frequency: {
+          setValueAtTime: (value, at) => changes.push({ type: 'set', value, at }),
+          exponentialRampToValueAtTime: (value, at) => changes.push({ type: 'ramp', value, at }),
+        },
+        connect: (target) => target,
+      };
+      filters.push({ filter, changes });
+      return filter;
+    }
     resume() {}
   }
   const context = vm.createContext({
@@ -927,10 +940,13 @@ test('incoming notifications use a louder, clear two-note chime', () => {
     unlockSounds();
     playSound('incoming');
   `, context);
-  assert.deepEqual(oscillators.map((item) => item.frequency.value), [659.25, 880]);
-  assert.deepEqual(oscillators.map((item) => item.type), ['triangle', 'triangle']);
-  assert.deepEqual(gains.map((ramps) => Math.max(...ramps.map((item) => item.value))), [.34, .42]);
-  assert.ok(oscillators[1].stoppedAt - oscillators[0].startedAt >= .4);
+  assert.deepEqual(oscillators.map((item) => item.frequency.value), [523.25, 659.25]);
+  assert.deepEqual(oscillators.map((item) => item.type), ['sine', 'sine']);
+  assert.deepEqual(gains.map((ramps) => Math.max(...ramps.map((item) => item.value))), [.105, .075]);
+  assert.equal(filters[0].filter.type, 'lowpass');
+  assert.equal(filters[0].filter.Q.value, .55);
+  assert.deepEqual(filters[0].changes.map((item) => item.value), [1850, 1050]);
+  assert.ok(oscillators[1].stoppedAt - oscillators[0].startedAt >= .49);
 });
 
 test('chat and inbox refreshes reuse decoded avatar elements', () => {
@@ -1008,16 +1024,22 @@ test('chat chrome is visible before cached messages are measured', () => {
   assert.ok(revealPanel > openChat.indexOf('renderMessages(visiblePayload'));
   assert.ok(revealPanel > openChat.indexOf('renderConversationPlaceholder(chatId)'));
   assert.ok(openChat.indexOf('if (!mobileLayoutPreference.matches) focusComposer') > revealPanel);
-  assert.match(openChat, /messages\$\{markRead \? '' : '\?peek=1'\}/);
+  assert.match(openChat, /messages\$\{markRead \? '\?read=1' : '\?peek=1'\}/);
   assert.match(openChat, /if \(markRead\) manuallyUnreadChats\.delete\(chatId\)/);
 });
 
 test('background tabs neither stay online nor mark a preloaded mobile chat as read', () => {
-  assert.match(script, /const presenceWindowActive = \(\) => !document\.hidden && document\.hasFocus\(\)/);
+  assert.match(script, /const presenceSurfaceActive = \(\) => !document\.hidden && document\.hasFocus\(\) && nativeAppIsForeground\(\)/);
+  assert.match(script, /const presenceRecentlyActive = \(now = Date\.now\(\)\) => now - lastPresenceActivityAt < presenceIdleMs/);
+  assert.match(script, /const presenceWindowActive = \(\) => presenceSurfaceActive\(\) && presenceRecentlyActive\(\)/);
   assert.match(script, /body: JSON\.stringify\(\{ active, presence_id: presenceId \}\)/);
+  assert.match(script, /\['pointerdown', 'keydown', 'wheel'\]/);
+  assert.match(script, /takt-native-app-state/);
+  assert.match(script, /wasIdle && event\?\.target\?\.closest\?\.\('\.chat-panel'\)/);
   assert.match(script, /window\.addEventListener\('blur', \(\) => suspendPresence\(\)\)/);
   assert.match(script, /suspendPresence\(true\)/);
   assert.match(script, /const activeChatIsVisible = conversationCanMarkRead\(activeChatId\)/);
+  assert.match(script, /markRead \? '\?read=1' : '\?peek=1'/);
 });
 
 test('mobile chat navigation uses one horizontal transition without opening the keyboard', () => {
@@ -1082,6 +1104,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
   const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
+  const androidAppStateBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/AppStateBridge.kt', import.meta.url), 'utf8');
   const androidInsetsBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativeInsetsBridge.kt', import.meta.url), 'utf8');
   const androidIconBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/LauncherIconBridge.kt', import.meta.url), 'utf8');
   const androidDownloadBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/DownloadBridge.kt', import.meta.url), 'utf8');
@@ -1145,6 +1168,11 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.doesNotMatch(androidActivity, /setPadding\(/);
   assert.match(androidActivity, /nativeInsetsBridge\.update\(safeArea, resources\.displayMetrics\.density\)/);
   assert.match(androidActivity, /addJavascriptInterface\(nativeInsetsBridge, "TaktNativeInsets"\)/);
+  assert.match(androidActivity, /addJavascriptInterface\(appStateBridge, "TaktNativeAppState"\)/);
+  assert.match(androidActivity, /override fun onResume\(\)/);
+  assert.match(androidActivity, /override fun onPause\(\)/);
+  assert.match(androidActivity, /takt-native-app-state/);
+  assert.match(androidAppStateBridge, /@JavascriptInterface\s+fun isForeground\(\): Boolean/);
   assert.match(androidActivity, /addJavascriptInterface\(LauncherIconBridge\(this\), "TaktLauncherIcons"\)/);
   assert.match(androidActivity, /addJavascriptInterface\(DownloadBridge\(this\), "TaktDownloads"\)/);
   assert.match(androidInsetsBridge, /@JavascriptInterface fun isReady\(\): Boolean/);
@@ -1290,6 +1318,15 @@ test('message reactions and metadata share one compact footer', () => {
   assert.match(css, /\.message-reactions \{[^}]*padding: 0;/);
   assert.match(css, /\.message-reaction \{[^}]*min-height: 28px;[^}]*padding: 4px 8px;/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]*padding: 4px 8px 8px;/);
+});
+
+test('message actions appear after an optimistic send settles and menus stay inside the viewport', () => {
+  const rowSource = section('  const syncMessageQuickActions =', '  const syncEarlierMessagesControl =');
+  assert.match(rowSource, /const available = !message\.pending && !message\.failed && !message\.deleted/);
+  assert.match(rowSource, /syncMessageQuickActions\(bubble, message\)/);
+  assert.match(rowSource, /bubble\.append\(actions\)/);
+  assert.match(script, /const height = Math\.min\(menuRect\.height \|\| 280, window\.innerHeight - 16\)/);
+  assert.match(css, /\.header-menu, \.message-menu \{[^}]*max-height: calc\(100dvh - 16px\);[^}]*overflow-y: auto/);
 });
 
 test('update notice lives outside the scrolling chat list with an accessible refresh button', () => {

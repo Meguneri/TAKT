@@ -379,6 +379,10 @@
   let operationalMetricFlushing = false;
   let presenceTimer = 0;
   let presenceInactiveTimer = 0;
+  let presenceHeartbeatBusy = false;
+  let nativeAppForeground = true;
+  let lastPresenceActivityAt = Date.now();
+  const presenceIdleMs = 60_000;
   let typingTimer = 0;
   let typingExpiryTimer = 0;
   let serviceWorkerRegistration = null;
@@ -581,8 +585,17 @@
   };
 
   const mobileLayoutPreference = window.matchMedia('(max-width: 820px)');
+  const nativeAppIsForeground = () => {
+    try {
+      if (window.TaktNativeAppState?.isForeground) return Boolean(window.TaktNativeAppState.isForeground());
+    } catch { /* the web fallback below remains authoritative */ }
+    return nativeAppForeground;
+  };
+  const presenceSurfaceActive = () => !document.hidden && document.hasFocus() && nativeAppIsForeground();
+  const presenceRecentlyActive = (now = Date.now()) => now - lastPresenceActivityAt < presenceIdleMs;
+  const presenceWindowActive = () => presenceSurfaceActive() && presenceRecentlyActive();
   const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
-    chatId && Number(chatId) === Number(activeChatId) && !document.hidden && document.hasFocus()
+    chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive()
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
   );
@@ -1472,18 +1485,18 @@
     if (audioMaster?.context === audioContext) return audioMaster.node;
     const compressor = audioContext.createDynamicsCompressor?.();
     if (!compressor) return audioContext.destination;
-    compressor.threshold.value = -18;
-    compressor.knee.value = 12;
-    compressor.ratio.value = 4;
-    compressor.attack.value = .004;
-    compressor.release.value = .18;
+    compressor.threshold.value = -24;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 2.5;
+    compressor.attack.value = .012;
+    compressor.release.value = .28;
     compressor.connect(audioContext.destination);
     audioMaster = { context: audioContext, node: compressor };
     return compressor;
   };
 
   const playSound = (kind) => {
-    if (!soundsEnabled || !audioUnlocked || (document.hidden && kind === 'sent')) return;
+    if (!soundsEnabled || !audioUnlocked || (document.hidden && kind !== 'call')) return;
     unlockSounds();
     if (!audioContext) return;
     const now = audioContext.currentTime;
@@ -1492,24 +1505,24 @@
     const notes = kind === 'call'
       ? [[440, 0, .17, .28], [587.33, .19, .24, .32]]
       : kind === 'sent'
-        ? [[220, 0, .18, .018], [440, 0, .16, .022], [554.37, .018, .15, .016], [659.25, .036, .14, .013]]
-        : [[659.25, 0, .16, .34], [880, .14, .26, .42]];
-    const sentFilter = kind === 'sent' ? audioContext.createBiquadFilter() : null;
-    if (sentFilter) {
-      sentFilter.type = 'lowpass';
-      sentFilter.Q.value = .72;
-      sentFilter.frequency.setValueAtTime(1500, now);
-      sentFilter.frequency.exponentialRampToValueAtTime(720, now + .2);
-      sentFilter.connect(output);
+        ? [[392, 0, .14, .026], [523.25, .035, .17, .018]]
+        : [[523.25, 0, .32, .105], [659.25, .085, .38, .075]];
+    const toneFilter = kind === 'call' ? null : audioContext.createBiquadFilter?.();
+    if (toneFilter) {
+      toneFilter.type = 'lowpass';
+      toneFilter.Q.value = .55;
+      toneFilter.frequency.setValueAtTime(kind === 'sent' ? 1250 : 1850, now);
+      toneFilter.frequency.exponentialRampToValueAtTime(kind === 'sent' ? 760 : 1050, now + .42);
+      toneFilter.connect(output);
     }
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
-      oscillator.type = kind === 'sent' ? 'sawtooth' : kind === 'incoming' ? 'triangle' : 'sine'; oscillator.frequency.value = frequency;
+      oscillator.type = kind === 'sent' ? 'triangle' : 'sine'; oscillator.frequency.value = frequency;
       gain.gain.setValueAtTime(.0001, now + delay);
-      gain.gain.exponentialRampToValueAtTime(volume, now + delay + (kind === 'incoming' ? .012 : .018));
+      gain.gain.exponentialRampToValueAtTime(volume, now + delay + (kind === 'incoming' ? .045 : .024));
       gain.gain.exponentialRampToValueAtTime(.0001, now + delay + duration);
-      oscillator.connect(gain).connect(sentFilter || output);
+      oscillator.connect(gain).connect(toneFilter || output);
       oscillator.start(now + delay); oscillator.stop(now + delay + duration + .03);
     }
   };
@@ -3545,6 +3558,24 @@
     return reactions;
   };
 
+  const syncMessageQuickActions = (bubble, message) => {
+    if (!bubble) return;
+    const current = [...bubble.children].find((child) => child.classList.contains('message-quick-actions')) || null;
+    const available = !message.pending && !message.failed && !message.deleted;
+    if (!available) { current?.remove(); return; }
+    if (current) return;
+    const actions = make('div', 'message-quick-actions');
+    const menuButton = make('button', 'message-menu-trigger');
+    const menuLabel = tr('Ещё действия', 'More actions');
+    menuButton.innerHTML = iconMarkup('more');
+    menuButton.type = 'button';
+    menuButton.dataset.action = 'message-menu';
+    menuButton.dataset.tooltip = menuLabel;
+    menuButton.setAttribute('aria-label', menuLabel);
+    actions.append(menuButton);
+    bubble.append(actions);
+  };
+
   const syncMessageRowState = (row, message, chatKind = 'direct') => {
     if (!row) return;
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
@@ -3563,6 +3594,7 @@
     const oldFooter = row.querySelector('.message-footer');
     const oldReactions = row.querySelector('.message-reactions');
     const nextReactions = messageReactions(message);
+    syncMessageQuickActions(bubble, message);
     if (nextReactions) {
       const footer = oldFooter || make('div', 'message-footer');
       oldReactions?.remove();
@@ -3749,15 +3781,7 @@
     }
     if (!reactions) bubble.append(meta);
     const bubbleLine = make('div', 'message-bubble-line');
-    if (!message.pending && !message.failed && !message.deleted) {
-      const actions = make('div', 'message-quick-actions');
-      const menuButton = make('button', 'message-menu-trigger');
-      menuButton.innerHTML = iconMarkup('more');
-      const menuLabel = tr('Ещё действия', 'More actions');
-      menuButton.type = 'button'; menuButton.dataset.action = 'message-menu'; menuButton.dataset.tooltip = menuLabel;
-      menuButton.setAttribute('aria-label', menuLabel);
-      actions.append(menuButton); bubble.append(actions);
-    }
+    syncMessageQuickActions(bubble, message);
     bubbleStack.append(bubble);
     if (reactions) {
       const footer = make('div', 'message-footer');
@@ -3986,22 +4010,44 @@
       return created;
     } catch { return crypto.randomUUID(); }
   })();
-  const presenceWindowActive = () => !document.hidden && document.hasFocus();
   const publishPresence = (active, keepalive = false) => requestJson('/api/presence', {
     method: 'POST', body: JSON.stringify({ active, presence_id: presenceId }), keepalive,
   });
   const heartbeatPresence = async () => {
     window.clearTimeout(presenceTimer);
+    presenceTimer = 0;
     window.clearTimeout(presenceInactiveTimer);
-    if (!serverState || !presenceWindowActive()) return;
+    presenceInactiveTimer = 0;
+    if (!serverState || presenceHeartbeatBusy) return;
+    if (!presenceWindowActive()) { suspendPresence(true); return; }
+    presenceHeartbeatBusy = true;
     try {
       await publishPresence(true);
     } catch { /* the realtime reconnect loop also detects connectivity */ }
-    if (presenceWindowActive()) presenceTimer = window.setTimeout(heartbeatPresence, 22000);
+    finally {
+      presenceHeartbeatBusy = false;
+      const activeFor = Date.now() - lastPresenceActivityAt;
+      const idleRemaining = presenceIdleMs - activeFor;
+      if (presenceSurfaceActive() && idleRemaining > 0) {
+        presenceTimer = window.setTimeout(heartbeatPresence, Math.min(22000, idleRemaining + 25));
+      }
+    }
+  };
+  const notePresenceActivity = (event = null) => {
+    if (!presenceSurfaceActive()) return;
+    const wasIdle = !presenceRecentlyActive();
+    lastPresenceActivityAt = Date.now();
+    if (serverState && (wasIdle || (!presenceTimer && !presenceHeartbeatBusy))) void heartbeatPresence();
+    if (wasIdle && event?.target?.closest?.('.chat-panel') && conversationCanMarkRead(activeChatId)
+      && !manuallyUnreadChats.has(Number(activeChatId))) {
+      void openChat(activeChatId, true, true).catch(() => {});
+    }
   };
   const suspendPresence = (immediate = false) => {
     window.clearTimeout(presenceTimer);
+    presenceTimer = 0;
     window.clearTimeout(presenceInactiveTimer);
+    presenceInactiveTimer = 0;
     if (!serverState) return;
     const publishInactive = () => { if (immediate || !presenceWindowActive()) void publishPresence(false, immediate).catch(() => {}); };
     if (immediate) publishInactive();
@@ -4335,7 +4381,7 @@
     try {
       const markRead = conversationCanMarkRead(chatId);
       if (markRead) manuallyUnreadChats.delete(chatId);
-      const payload = await requestJson(`/api/chats/${chatId}/messages${markRead ? '' : '?peek=1'}`);
+      const payload = await requestJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
@@ -5211,10 +5257,15 @@
 
   const positionPopover = (popover, anchor) => {
     const rect = anchor.getBoundingClientRect();
-    const width = 210;
+    showPopover(popover);
+    const menuRect = popover.getBoundingClientRect();
+    const width = menuRect.width || 210;
+    const height = Math.min(menuRect.height || 280, window.innerHeight - 16);
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
-    const top = Math.max(8, Math.min(window.innerHeight - 280, rect.bottom + 6));
-    popover.style.left = `${left}px`; popover.style.top = `${top}px`; showPopover(popover);
+    const below = rect.bottom + 6;
+    const above = rect.top - height - 6;
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, above);
+    popover.style.left = `${left}px`; popover.style.top = `${top}px`;
   };
 
   const positionChatCardMenu = (x, y) => {
@@ -5270,10 +5321,15 @@
       messageMenu.style.removeProperty('top');
       showPopover(messageMenu);
     } else if (coordinates) {
-      const width = 210;
+      showPopover(messageMenu);
+      const menuRect = messageMenu.getBoundingClientRect();
+      const width = menuRect.width || 210;
+      const height = Math.min(menuRect.height || 280, window.innerHeight - 16);
       const left = Math.max(8, Math.min(window.innerWidth - width - 8, coordinates.x));
-      const top = Math.max(8, Math.min(window.innerHeight - 280, coordinates.y));
-      messageMenu.style.left = `${left}px`; messageMenu.style.top = `${top}px`; showPopover(messageMenu);
+      const top = coordinates.y + height <= window.innerHeight - 8
+        ? coordinates.y
+        : Math.max(8, coordinates.y - height);
+      messageMenu.style.left = `${left}px`; messageMenu.style.top = `${top}px`;
     } else positionPopover(messageMenu, target);
   };
 
@@ -6751,7 +6807,8 @@
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   document.addEventListener('visibilitychange', () => {
-    if (presenceWindowActive()) {
+    if (presenceSurfaceActive()) {
+      notePresenceActivity();
       void poll();
       void heartbeatPresence();
       if (!realtimeRunning) startRealtime();
@@ -6762,10 +6819,27 @@
   });
   window.addEventListener('focus', () => {
     if (!serverState) return;
+    notePresenceActivity();
     void heartbeatPresence();
     if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
   });
   window.addEventListener('blur', () => suspendPresence());
+  for (const eventName of ['pointerdown', 'keydown', 'wheel']) {
+    document.addEventListener(eventName, notePresenceActivity, { capture: true, passive: true });
+  }
+  window.addEventListener('takt-native-app-state', (event) => {
+    nativeAppForeground = event.detail?.active !== false;
+    if (!nativeAppForeground) {
+      stopTyping();
+      suspendPresence(true);
+      return;
+    }
+    notePresenceActivity();
+    void poll();
+    void heartbeatPresence();
+    if (!realtimeRunning) startRealtime();
+    if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
+  });
   window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => app.classList.add('is-offline'));
   outboxChannel?.addEventListener('message', (event) => {

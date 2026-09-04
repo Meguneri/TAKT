@@ -2538,7 +2538,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        if request.args.get("peek") != "1":
+        if request.args.get("read") == "1":
             read_at = utc_now()
             previous_read = connection.execute(
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)

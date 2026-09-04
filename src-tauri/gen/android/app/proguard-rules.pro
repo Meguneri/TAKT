@@ -10,6 +10,9 @@
 -keepclassmembers class chat.meguneri.takt.NativeInsetsBridge {
    @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class chat.meguneri.takt.AppStateBridge {
+   @android.webkit.JavascriptInterface <methods>;
+}
 -keepclassmembers class chat.meguneri.takt.LauncherIconBridge {
    @android.webkit.JavascriptInterface <methods>;
 }

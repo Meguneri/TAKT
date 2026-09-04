@@ -413,6 +413,9 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     assert next(chat for chat in peek_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
     assert any(item["chat_id"] == chat_id for item in peek_state["inbox"])
     anton.get(f"/api/chats/{chat_id}/messages")
+    passive_state = anton.get("/api/state").get_json()
+    assert next(chat for chat in passive_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
+    anton.get(f"/api/chats/{chat_id}/messages?read=1")
     read_state = anton.get("/api/state").get_json()
     assert next(chat for chat in read_state["chats"] if chat["id"] == chat_id)["unread_count"] == 0
     assert not any(item["chat_id"] == chat_id for item in read_state["inbox"])
@@ -464,7 +467,7 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     assert any(event["kind"] == "read" and event["payload"].get("delivered_at") and event["payload"]["message_id"] == message_id for event in alexey_events["events"])
     alexey_cursor = alexey_events["cursor"]
 
-    anton.get(f"/api/chats/{chat_id}/messages")
+    anton.get(f"/api/chats/{chat_id}/messages?read=1")
     read_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()["events"]
     assert any(
         event["kind"] == "read" and event["payload"]["last_read_message_id"] >= message_id
@@ -707,7 +710,7 @@ def test_group_important_filter_and_message_replies(tmp_path):
     anton_state = anton.get("/api/state").get_json()
     assert next(chat for chat in anton_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
     assert not any(item["chat_id"] == chat_id for item in anton_state["inbox"])
-    anton.get(f"/api/chats/{chat_id}/messages")
+    anton.get(f"/api/chats/{chat_id}/messages?read=1")
 
     anton.post(
         f"/api/chats/{chat_id}/messages", headers=auth_headers(anton_token),
@@ -806,7 +809,7 @@ def test_inbox_status_is_private_to_current_user(tmp_path):
     assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "active"]) == 1
     assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "later"]) == 1
 
-    client.get("/api/chats/1/messages")
+    client.get("/api/chats/1/messages?read=1")
     after_read = client.get("/api/state").get_json()["inbox"]
     assert not any(item["chat_id"] == 1 and item["status"] == "active" for item in after_read)
     assert any(item["id"] == 1 and item["status"] == "later" for item in after_read)
@@ -1517,10 +1520,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
-    assert "[[220, 0, .18, .018], [440, 0, .16, .022], [554.37, .018, .15, .016], [659.25, .036, .14, .013]]" in script
-    assert "[[659.25, 0, .16, .34], [880, .14, .26, .42]]" in script
-    assert "kind === 'sent' ? 'sawtooth' : kind === 'incoming' ? 'triangle' : 'sine'" in script
-    assert "audioContext.createBiquadFilter()" in script
+    assert "[[392, 0, .14, .026], [523.25, .035, .17, .018]]" in script
+    assert "[[523.25, 0, .32, .105], [659.25, .085, .38, .075]]" in script
+    assert "kind === 'sent' ? 'triangle' : 'sine'" in script
+    assert "toneFilter.type = 'lowpass'" in script
+    assert "markRead ? '?read=1' : '?peek=1'" in script
+    assert 'request.args.get("read") == "1"' in (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "audioContext.createBiquadFilter?.()" in script
     assert "uploadAttachmentAlbum" in script
     assert "messageAttachmentAlbum" in script
     assert "form.append('message_client_id', item.clientId)" in script
@@ -1539,7 +1545,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".profile-popover > button { min-height: 44px; }" in css
     assert "focusComposer" in script
     assert "message-bubble-line" in script
-    assert "actions.append(menuButton); bubble.append(actions)" in script
+    assert "actions.append(menuButton)" in script
+    assert "bubble.append(actions)" in script
+    assert "syncMessageQuickActions(bubble, message)" in script
     assert ".message-row.outgoing .message-quick-actions" not in css
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script

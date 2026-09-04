@@ -1049,9 +1049,9 @@ async function state(db, user) {
   });
 }
 
-async function messages(db, chatId, user, peek = false) {
+async function messages(db, chatId, user, markRead = false) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  if (!peek) {
+  if (markRead) {
     const readAt = new Date().toISOString();
     const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
       .bind(user.id, chatId).first();
@@ -2498,7 +2498,7 @@ async function handleRequest(request, env, context) {
       const postponeMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/later$/);
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
-      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('peek') === '1');
+      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1');
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
       const typingMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/typing$/);
       if (typingMatch && request.method === 'POST') return updateTyping(request, env.DB, Number(typingMatch[1]), user);

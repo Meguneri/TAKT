@@ -278,10 +278,10 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.doesNotMatch(messengerCss, /has-update|update-ready-frame/);
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
-  assert.match(messengerSource, /\[\[220, 0, \.18, \.018\], \[440, 0, \.16, \.022\], \[554\.37, \.018, \.15, \.016\], \[659\.25, \.036, \.14, \.013\]\]/);
-  assert.match(messengerSource, /\[\[659\.25, 0, \.16, \.34\], \[880, \.14, \.26, \.42\]\]/);
-  assert.match(messengerSource, /kind === 'sent' \? 'sawtooth' : kind === 'incoming' \? 'triangle' : 'sine'/);
-  assert.match(messengerSource, /audioContext\.createBiquadFilter\(\)/);
+  assert.match(messengerSource, /\[\[392, 0, \.14, \.026\], \[523\.25, \.035, \.17, \.018\]\]/);
+  assert.match(messengerSource, /\[\[523\.25, 0, \.32, \.105\], \[659\.25, \.085, \.38, \.075\]\]/);
+  assert.match(messengerSource, /kind === 'sent' \? 'triangle' : 'sine'/);
+  assert.match(messengerSource, /toneFilter\.type = 'lowpass'/);
   assert.match(messengerSource, /uploadAttachmentAlbum/);
   assert.match(messengerSource, /messageAttachmentAlbum/);
   assert.match(messengerSource, /form\.append\('message_client_id', item\.clientId\)/);
@@ -304,6 +304,7 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(workerSource, /user_presence_sessions/);
   assert.match(workerSource, /payload\.active !== false/);
   assert.match(workerSource, /updatePresence\(request, env\.DB, user\)/);
+  assert.match(workerSource, /url\.searchParams\.get\('read'\) === '1'/);
   assert.match(messengerSource, /focusComposer/);
   assert.match(messengerSource, /messageInput\.setRangeText\(event\.key/);
 });

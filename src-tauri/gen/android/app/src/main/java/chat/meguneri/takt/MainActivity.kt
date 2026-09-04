@@ -13,6 +13,7 @@ class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
   private var backRequestPending = false
   private val nativeInsetsBridge = NativeInsetsBridge()
+  private val appStateBridge = AppStateBridge()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -50,6 +51,25 @@ class MainActivity : TauriActivity() {
     })
   }
 
+  override fun onResume() {
+    super.onResume()
+    appStateBridge.update(true)
+    dispatchAppState(true)
+  }
+
+  override fun onPause() {
+    appStateBridge.update(false)
+    dispatchAppState(false)
+    super.onPause()
+  }
+
+  private fun dispatchAppState(active: Boolean) {
+    appWebView?.evaluateJavascript(
+      "window.dispatchEvent(new CustomEvent('takt-native-app-state', { detail: { active: $active } }))",
+      null,
+    )
+  }
+
   private fun installSystemBarInsets() {
     val root = findViewById<View>(android.R.id.content)
     val handledTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -74,6 +94,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     appWebView = webView
     webView.addJavascriptInterface(nativeInsetsBridge, "TaktNativeInsets")
+    webView.addJavascriptInterface(appStateBridge, "TaktNativeAppState")
     webView.addJavascriptInterface(LauncherIconBridge(this), "TaktLauncherIcons")
     webView.addJavascriptInterface(DownloadBridge(this), "TaktDownloads")
     super.onWebViewCreate(webView)
