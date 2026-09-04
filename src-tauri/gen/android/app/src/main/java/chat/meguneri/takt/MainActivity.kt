@@ -75,6 +75,7 @@ class MainActivity : TauriActivity() {
     appWebView = webView
     webView.addJavascriptInterface(nativeInsetsBridge, "TaktNativeInsets")
     webView.addJavascriptInterface(LauncherIconBridge(this), "TaktLauncherIcons")
+    webView.addJavascriptInterface(DownloadBridge(this), "TaktDownloads")
     super.onWebViewCreate(webView)
     ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
   }

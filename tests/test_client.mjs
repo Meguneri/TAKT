@@ -250,23 +250,40 @@ test('preview loading/error/decoded pixels cannot participate in message layout'
   assert.doesNotMatch(css, /\.message-media-album > :last-child:nth-child\(odd\)/);
 });
 
-test('viewer constrains both media dimensions in explicit tracks and zooms into a scrollable box', () => {
+test('viewer constrains media and uses a bounded transform for gesture zoom', () => {
   assert.match(css, /\.media-viewer-stage \{[^}]*grid-template-columns: minmax\(0, 1fr\); grid-template-rows: minmax\(0, 1fr\)/);
-  assert.match(css, /\.media-viewer-stage img, \.media-viewer-stage video \{[^}]*grid-area: 1 \/ 1;[^}]*min-height: 0; width: 100%; height: 100%;[^}]*object-fit: contain/);
+  assert.match(css, /\.media-viewer-stage img, \.media-viewer-stage video \{[^}]*grid-area: 1 \/ 1;[^}]*min-height: 0; width: 100%; height: 100%;[^}]*object-fit: contain;[^}]*--viewer-x[^}]*--viewer-scale/);
   assert.match(css, /\.media-viewer-stage\.is-video \{ grid-template-rows: minmax\(0, 1fr\) auto;/);
-  assert.match(css, /\.media-viewer-stage\.is-zoomed img \{[^}]*align-self: start; justify-self: start; width: 165%; height: 165%;/);
-  assert.doesNotMatch(css, /\.media-viewer-stage\.is-zoomed img \{[^}]*transform:/);
-  const stage = { scrollTop: 300, scrollLeft: 120, classList: { toggle: () => true } };
+  assert.match(css, /\.media-viewer-stage\.is-zoomed \{ overflow: hidden; touch-action: none; \}/);
+  assert.match(css, /\.media-viewer-stage\.is-interacting > :is\(img, video\) \{[^}]*transition: none !important/);
+  const classes = new Set();
+  const stage = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }),
+    classList: {
+      toggle: (name, force) => { if (force) classes.add(name); else classes.delete(name); return force; },
+      remove: (name) => classes.delete(name),
+    },
+  };
   const attributes = {};
+  const styles = {};
+  const image = {
+    getAnimations: () => [], hidden: false,
+    style: { setProperty: (name, value) => { styles[name] = value; } },
+    setAttribute: (name, value) => { attributes[name] = value; },
+  };
   const context = vm.createContext({
     mediaViewerStage: stage,
-    mediaViewerImage: { getAnimations: () => [], setAttribute: (name, value) => { attributes[name] = value; } },
+    mediaViewerImage: image,
+    mediaViewerVideo: { hidden: true, getAnimations: () => [], style: { setProperty: () => {} } },
     tr: (ru) => ru,
   });
-  vm.runInContext(`${section('  const toggleViewerZoom =', "  mediaViewer.addEventListener('click'")}
+  vm.runInContext(`let viewerScale = 1, viewerTranslateX = 0, viewerTranslateY = 0;
+    let viewerGesture = null, viewerLastTap = null, viewerPointerStart = null, viewerSuppressClick = false;
+    const viewerPointers = new Map();
+    ${section('  const viewerMediaElement =', '  // object-fit: contain leaves')}
     toggleViewerZoom();`, context);
-  assert.equal(stage.scrollTop, 0);
-  assert.equal(stage.scrollLeft, 0);
+  assert.equal(styles['--viewer-scale'], '2');
+  assert.equal(classes.has('is-zoomed'), true);
   assert.equal(attributes['aria-pressed'], 'true');
 });
 
@@ -276,29 +293,43 @@ function viewerHarness() {
   const classes = new Set();
   const node = (name) => ({
     name, closest: () => null, addEventListener: (event, callback) => listeners.set(`${name}:${event}`, callback),
+    setPointerCapture: () => {}, releasePointerCapture: () => {},
   });
   const viewer = node('viewer'); viewer.open = true;
   const image = { ...node('image'), naturalWidth: 600, naturalHeight: 1200,
+    hidden: false, getAnimations: () => [], setAttribute: (name, value) => {
+      if (name === 'aria-pressed' && value === 'true') counts.zoomed += 1;
+    }, style: { setProperty: () => {} },
     getBoundingClientRect: () => ({ left: 100, top: 80, width: 1000, height: 600 }) };
   const video = { ...node('video'), videoWidth: 1920, videoHeight: 1080, duration: 100,
+    hidden: true, getAnimations: () => [], style: { setProperty: () => {} },
     getBoundingClientRect: () => ({ left: 100, top: 80, width: 600, height: 600 }) };
-  const stage = { ...node('stage'), classList: { contains: (value) => classes.has(value) },
+  const stage = { ...node('stage'), classList: {
+    contains: (value) => classes.has(value),
+    add: (value) => classes.add(value), remove: (value) => classes.delete(value),
+    toggle: (value, force) => { if (force) classes.add(value); else classes.delete(value); return force; },
+  }, getBoundingClientRect: () => ({ left: 100, top: 80, width: 1000, height: 600 }),
     contains: (target) => [image, video, stage].includes(target) };
   const context = vm.createContext({
     mediaViewer: viewer, mediaViewerImage: image, mediaViewerVideo: video, mediaViewerStage: stage,
     mediaViewerVideoProgress: node('progress'),
-    closeMediaViewer: () => { counts.closed += 1; }, toggleViewerZoom: () => { counts.zoomed += 1; },
+    closeMediaViewer: () => { counts.closed += 1; },
     toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
     openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
-    window: { setTimeout: () => 1 },
+    window: { setTimeout: () => 1 }, tr: (ru) => ru, performance: { now: () => 1000 },
   });
   vm.runInContext(`let viewerSuppressClick = false, viewerPointerStart = null;
-    ${section('  // object-fit: contain leaves', "  window.addEventListener('pointermove', updateCosmosParallax")}
-    globalThis.hit = viewerPointHitsMedia;`, context);
+    let viewerScale = 1, viewerTranslateX = 0, viewerTranslateY = 0;
+    let viewerGesture = null, viewerLastTap = null, viewerPointerType = '';
+    const viewerPointers = new Map();
+    ${section('  const viewerMediaElement =', "  window.addEventListener('pointermove', updateCosmosParallax")}
+    globalThis.hit = viewerPointHitsMedia;
+    globalThis.setZoom = () => applyViewerTransform(2, 0, 0);`, context);
   const emit = (name, target, x, y, extra = {}) => listeners.get(`viewer:${name}`)?.({
-    target, clientX: x, clientY: y, detail: 1, pointerId: 1, button: 0, isPrimary: true, ...extra,
+    target, clientX: x, clientY: y, detail: 1, pointerId: 1, pointerType: 'mouse', button: 0, isPrimary: true,
+    preventDefault: () => {}, ...extra,
   });
-  return { image, video, stage, counts, classes, emit, hit: context.hit };
+  return { image, video, stage, counts, classes, emit, hit: context.hit, setZoom: context.setZoom };
 }
 
 test('portrait image letterboxing closes the viewer, actual pixels still zoom', () => {
@@ -345,16 +376,18 @@ test('viewer buttons and video sliders do not dismiss or start swipe gestures', 
 
 test('panning zoomed media, even back to the starting point, suppresses the following click', () => {
   const h = viewerHarness();
-  h.classes.add('is-zoomed');
+  h.setZoom();
+  h.counts.zoomed = 0;
   h.emit('pointerdown', h.image, 600, 300);
   h.emit('pointermove', h.image, 700, 310);
   h.emit('pointerup', h.image, 600, 300);
   h.emit('click', h.image, 600, 300);
-  assert.deepEqual(h.counts, { closed: 0, zoomed: 0, played: 0, navigated: 0 });
+  assert.equal(h.classes.has('is-zoomed'), true);
+  assert.deepEqual({ closed: h.counts.closed, played: h.counts.played, navigated: h.counts.navigated }, { closed: 0, played: 0, navigated: 0 });
   h.emit('pointerdown', h.image, 600, 300);
   h.emit('pointerup', h.image, 600, 300);
   h.emit('click', h.image, 600, 300);
-  assert.equal(h.counts.zoomed, 1);
+  assert.equal(h.classes.has('is-zoomed'), false);
 });
 
 test('swipe navigation and cancelled pointers cannot accidentally dismiss or zoom media', () => {
@@ -368,6 +401,17 @@ test('swipe navigation and cancelled pointers cannot accidentally dismiss or zoo
   h.emit('pointercancel', h.image, 600, 300);
   h.emit('click', h.image, 600, 300);
   assert.equal(h.counts.zoomed, 0);
+});
+
+test('two touch pointers pinch media without triggering navigation or dismissal', () => {
+  const h = viewerHarness();
+  h.emit('pointerdown', h.image, 500, 300, { pointerId: 1, pointerType: 'touch' });
+  h.emit('pointerdown', h.image, 600, 300, { pointerId: 2, pointerType: 'touch', isPrimary: false });
+  h.emit('pointermove', h.image, 700, 300, { pointerId: 2, pointerType: 'touch', isPrimary: false });
+  assert.equal(h.classes.has('is-zoomed'), true);
+  h.emit('pointerup', h.image, 700, 300, { pointerId: 2, pointerType: 'touch', isPrimary: false });
+  h.emit('pointerup', h.image, 500, 300, { pointerId: 1, pointerType: 'touch' });
+  assert.deepEqual({ closed: h.counts.closed, played: h.counts.played, navigated: h.counts.navigated }, { closed: 0, played: 0, navigated: 0 });
 });
 
 function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos' } = {}) {
@@ -878,7 +922,7 @@ test('incoming notifications use a louder, clear two-note chime', () => {
     document: { hidden: false },
   });
   vm.runInContext(`
-    let soundsEnabled = true, audioUnlocked = false, audioContext = null;
+    let soundsEnabled = true, audioUnlocked = false, audioContext = null, audioMaster = null;
     ${section('  const unlockSounds =', '  const clearReply =')}
     unlockSounds();
     playSound('incoming');
@@ -1030,7 +1074,9 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
   const androidInsetsBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativeInsetsBridge.kt', import.meta.url), 'utf8');
   const androidIconBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/LauncherIconBridge.kt', import.meta.url), 'utf8');
+  const androidDownloadBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/DownloadBridge.kt', import.meta.url), 'utf8');
   const androidManifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const androidTheme = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/values/themes.xml', import.meta.url), 'utf8');
   const androidAdaptiveIcon = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', import.meta.url), 'utf8');
   const androidIconBackground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml', import.meta.url), 'utf8');
   const androidIconForeground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml', import.meta.url), 'utf8');
@@ -1090,8 +1136,14 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(androidActivity, /nativeInsetsBridge\.update\(safeArea, resources\.displayMetrics\.density\)/);
   assert.match(androidActivity, /addJavascriptInterface\(nativeInsetsBridge, "TaktNativeInsets"\)/);
   assert.match(androidActivity, /addJavascriptInterface\(LauncherIconBridge\(this\), "TaktLauncherIcons"\)/);
+  assert.match(androidActivity, /addJavascriptInterface\(DownloadBridge\(this\), "TaktDownloads"\)/);
   assert.match(androidInsetsBridge, /@JavascriptInterface fun isReady\(\): Boolean/);
   assert.match(androidIconBridge, /PackageManager\.DONT_KILL_APP/);
+  assert.match(androidDownloadBridge, /DownloadManager\.Request\(uri\)/);
+  assert.match(androidDownloadBridge, /CookieManager\.getInstance\(\)\.getCookie\(url\)/);
+  assert.match(androidDownloadBridge, /Environment\.DIRECTORY_DOWNLOADS/);
+  assert.match(androidTheme, /android:statusBarColor">#FF111B2C/);
+  assert.match(androidTheme, /android:navigationBarColor">#FF111B2C/);
   assert.match(androidIconBridge, /setAliasState\(packageManager, aliases\.getValue\(selected\), PackageManager\.COMPONENT_ENABLED_STATE_ENABLED\)/);
   assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.systemBars\(\), Insets\.NONE\)/);
   assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.displayCutout\(\), Insets\.NONE\)/);
@@ -1121,6 +1173,7 @@ test('mobile app surfaces stay outside status bars and display cutouts', () => {
   assert.match(html, /<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>/);
   assert.match(css, /--takt-native-safe-top: max\(env\(safe-area-inset-top, 0px\), 28px\)/);
   assert.match(css, /--takt-native-safe-bottom: max\(env\(safe-area-inset-bottom, 0px\), 24px\)/);
+  assert.match(css, /html\[data-app-shell="native"\],\s*html\[data-app-shell="native"\] body \{ background: var\(--native-chrome-bg\); \}/);
   assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{\s*padding: var\(--takt-native-safe-top\) var\(--takt-native-safe-right\) var\(--takt-native-safe-bottom\) var\(--takt-native-safe-left\);/);
   assert.match(css, /html\[data-app-shell="native"\] \.app-shell \{ height: 100%; \}/);
   assert.match(css, /html\[data-app-shell="native"\] \.list-panel \{ padding-bottom: 78px; \}/);
@@ -1129,6 +1182,20 @@ test('mobile app surfaces stay outside status bars and display cutouts', () => {
   assert.match(css, /html\[data-app-shell="native"\] \.composer \{ padding-bottom: 8px; \}/);
   assert.match(script, /const syncNativeSafeArea = \(\) =>/);
   assert.match(script, /window\.addEventListener\('takt-native-insets', syncNativeSafeArea\)/);
+});
+
+test('mobile media tools never summon the keyboard without tapping a text field', () => {
+  assert.match(script, /const dismissMobileKeyboard = \(\) => \{/);
+  assert.match(section('  const openMediaPicker =', '  const sendGiphyMedia ='), /dismissMobileKeyboard\(\);[\s\S]*if \(!mobileLayoutPreference\.matches\) window\.setTimeout\(\(\) => mediaSearch\.focus\(\), 40\)/);
+  assert.match(section('  const stageComposerFiles =', '  const pasteClipboardFiles ='), /if \(mobileLayoutPreference\.matches\) dismissMobileKeyboard\(\);\s*else focusComposer/);
+  assert.match(script, /if \(!mobileLayoutPreference\.matches\) messageInput\.focus\(\)/);
+});
+
+test('media downloads use Android DownloadManager and force attachment responses', () => {
+  assert.match(section('  const downloadViewerMedia =', '  const openMediaViewer ='), /window\.TaktDownloads\?\.download\?\./);
+  assert.match(section('  const downloadViewerMedia =', '  const openMediaViewer ='), /navigator\.canShare\(\{ files: \[file\] \}\)/);
+  assert.match(section('  const downloadViewerMedia =', '  const openMediaViewer ='), /URL\.revokeObjectURL\(objectUrl\), 60000/);
+  assert.match(script, /url\.searchParams\.set\('download', '1'\)/);
 });
 
 test('phone chats use a compact header and right-aligned own messages', () => {

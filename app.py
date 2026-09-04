@@ -2837,7 +2837,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
-        display_inline = row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
+        force_download = request.args.get("download") == "1"
+        display_inline = not force_download and (
+            row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
+        )
         response = make_response(send_file(
             path,
             mimetype=row["content_type"],

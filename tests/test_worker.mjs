@@ -651,6 +651,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(workerSource, /content-range/);
   assert.match(workerSource, /application\/octet-stream/);
   assert.match(workerSource, /inlineTypes\.has/);
+  assert.match(workerSource, /searchParams\.get\('download'\) === '1'/);
   assert.match(workerSource, /RETURNING reference, key_package, expires_at/);
   assert.equal(serviceWorkerResponse.status, 200);
   assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');

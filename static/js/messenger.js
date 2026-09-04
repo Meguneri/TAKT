@@ -475,6 +475,7 @@
   let groupPayload = null;
   let currentCall = null;
   let audioContext = null;
+  let audioMaster = null;
   let audioUnlocked = false;
   let soundsEnabled = (() => {
     try { return localStorage.getItem('takt.sounds') !== 'off'; }
@@ -503,6 +504,13 @@
   let viewerSource = null;
   let viewerPointerStart = null;
   let viewerSuppressClick = false;
+  let viewerScale = 1;
+  let viewerTranslateX = 0;
+  let viewerTranslateY = 0;
+  let viewerGesture = null;
+  let viewerLastTap = null;
+  let viewerPointerType = '';
+  const viewerPointers = new Map();
   let viewerRenderToken = 0;
   const messagesById = new Map();
   const manuallyUnreadChats = new Set();
@@ -1388,6 +1396,13 @@
     }
   };
 
+  const dismissMobileKeyboard = () => {
+    if (!mobileLayoutPreference.matches) return;
+    const active = document.activeElement;
+    if (active?.matches?.('input, textarea, select, [contenteditable="true"]')) active.blur();
+    messageInput.blur();
+  };
+
   const syncTabNotification = () => {
     const unread = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
     const base = 'Такт';
@@ -1446,11 +1461,28 @@
     } catch { audioContext = null; }
   };
 
+  const soundOutput = () => {
+    if (!audioContext) return null;
+    if (audioMaster?.context === audioContext) return audioMaster.node;
+    const compressor = audioContext.createDynamicsCompressor?.();
+    if (!compressor) return audioContext.destination;
+    compressor.threshold.value = -18;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 4;
+    compressor.attack.value = .004;
+    compressor.release.value = .18;
+    compressor.connect(audioContext.destination);
+    audioMaster = { context: audioContext, node: compressor };
+    return compressor;
+  };
+
   const playSound = (kind) => {
     if (!soundsEnabled || !audioUnlocked || (document.hidden && kind === 'sent')) return;
     unlockSounds();
     if (!audioContext) return;
     const now = audioContext.currentTime;
+    const output = soundOutput();
+    if (!output) return;
     const notes = kind === 'call'
       ? [[440, 0, .17, .28], [587.33, .19, .24, .32]]
       : kind === 'sent'
@@ -1462,7 +1494,7 @@
       sentFilter.Q.value = .72;
       sentFilter.frequency.setValueAtTime(1500, now);
       sentFilter.frequency.exponentialRampToValueAtTime(720, now + .2);
-      sentFilter.connect(audioContext.destination);
+      sentFilter.connect(output);
     }
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
@@ -1471,7 +1503,7 @@
       gain.gain.setValueAtTime(.0001, now + delay);
       gain.gain.exponentialRampToValueAtTime(volume, now + delay + (kind === 'incoming' ? .012 : .018));
       gain.gain.exponentialRampToValueAtTime(.0001, now + delay + duration);
-      oscillator.connect(gain).connect(sentFilter || audioContext.destination);
+      oscillator.connect(gain).connect(sentFilter || output);
       oscillator.start(now + delay); oscillator.stop(now + delay + duration + .03);
     }
   };
@@ -2418,7 +2450,7 @@
     messageInput.setRangeText(emoji, start, end, 'end');
     rememberEmoji(emoji);
     renderEmojiCategories();
-    messageInput.focus();
+    if (!mobileLayoutPreference.matches) messageInput.focus();
     messageInput.dispatchEvent(new Event('input'));
   };
 
@@ -2630,10 +2662,11 @@
 
   const openMediaPicker = (tab = 'emoji') => {
     mediaTab = ['emoji', 'gif', 'sticker', 'favorite'].includes(tab) ? tab : 'emoji';
+    dismissMobileKeyboard();
     hidePopover(attachmentPopover);
     showPopover(mediaPicker);
     renderMediaPicker();
-    window.setTimeout(() => mediaSearch.focus(), 40);
+    if (!mobileLayoutPreference.matches) window.setTimeout(() => mediaSearch.focus(), 40);
   };
 
   const sendGiphyMedia = async (item) => {
@@ -2656,7 +2689,7 @@
       createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
     });
     if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
-    messageInput.focus();
+    if (!mobileLayoutPreference.matches) messageInput.focus();
   };
 
   const formatReminder = (value) => {
@@ -3025,6 +3058,12 @@
     figure.dataset.mediaDiscovered = 'true';
   };
 
+  const attachmentDownloadUrl = (value) => {
+    const url = new URL(value, location.href);
+    if (url.origin === location.origin) url.searchParams.set('download', '1');
+    return url.href;
+  };
+
   const messageAttachment = (message) => {
     if (!message.attachment) return null;
     if (message.attachment.kind === 'voice') {
@@ -3090,7 +3129,8 @@
       return figure;
     }
     const link = make('a', 'file-card');
-    link.href = message.attachment.url;
+    link.href = attachmentDownloadUrl(message.attachment.url);
+    link.download = message.attachment.name || '';
     link.innerHTML = `<span>${iconMarkup('file')}</span>`;
     const copy = make('div');
     copy.append(make('strong', '', message.attachment.name), make('small', '', formatSize(message.attachment.size)));
@@ -3238,11 +3278,7 @@
     mediaViewerStage.setAttribute('aria-busy', 'true');
     mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
     mediaViewerStage.classList.toggle('is-video', isVideo);
-    mediaViewerStage.classList.remove('is-zoomed');
-    mediaViewerStage.scrollTop = 0; mediaViewerStage.scrollLeft = 0;
-    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
-    mediaViewerImage.setAttribute('aria-pressed', 'false');
-    mediaViewerImage.setAttribute('aria-label', tr('Увеличить медиа', 'Zoom in'));
+    resetViewerTransform();
     if (isVideo) mediaViewerImage.removeAttribute('src');
     mediaViewerImage.hidden = isVideo;
     mediaViewerVideo.hidden = !isVideo;
@@ -3252,11 +3288,13 @@
     mediaViewerTitle.textContent = item.title || tr('Медиа', 'Media');
     mediaViewerMeta.textContent = item.kind === 'sticker' ? tr('Стикер', 'Sticker') : item.kind === 'gif' ? 'GIF' : isVideo ? tr('Видео', 'Video') : tr('Изображение', 'Image');
     mediaViewerCounter.textContent = `${viewerIndex + 1} / ${viewerItems.length}`;
-    mediaViewerHint.textContent = isVideo
-      ? tr('Двойное нажатие — полноэкранный режим', 'Double click for fullscreen')
-      : item.providerId
-        ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
-        : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
+    mediaViewerHint.textContent = mobileLayoutPreference.matches
+      ? tr('Сведите или разведите пальцы, чтобы изменить масштаб', 'Pinch to zoom')
+      : isVideo
+        ? tr('Двойное нажатие — полноэкранный режим', 'Double click for fullscreen')
+        : item.providerId
+          ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
+          : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
     mediaViewerOpen.href = item.url;
     mediaViewerDownload.disabled = false;
     mediaViewerFavorite.hidden = !item.providerId;
@@ -3327,23 +3365,48 @@
     if (!item?.url || mediaViewerDownload.disabled) return;
     mediaViewerDownload.disabled = true;
     try {
-      const response = await fetch(item.url);
-      if (!response.ok) throw new Error('download');
-      const blob = await response.blob();
-      const extension = ({
+      const sourceUrl = new URL(item.url, location.href);
+      const extensionByMime = {
         'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png',
         'video/mp4': 'mp4', 'video/webm': 'webm',
-      })[blob.type] || (item.kind === 'gif' ? 'gif' : 'jpg');
-      const baseName = String(item.download || item.title || `takt-${item.kind}`)
-        .replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
+      };
+      const guessedExtension = item.kind === 'video' ? 'mp4' : item.kind === 'gif' ? 'gif' : 'jpg';
+      const guessedMime = item.kind === 'video' ? 'video/mp4' : item.kind === 'gif' ? 'image/gif' : 'image/jpeg';
+      const rawName = String(item.download || item.title || `takt-${item.kind}`);
+      const safeBaseName = rawName.replace(/\.[a-z0-9]{2,5}$/i, '')
+        .replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
+      const existingExtension = rawName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
+      const nativeFileName = `${safeBaseName}.${existingExtension || guessedExtension}`;
+      const nativeUrl = new URL(sourceUrl);
+      if (nativeUrl.origin === location.origin) nativeUrl.searchParams.set('download', '1');
+      if (window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, guessedMime)) {
+        showToast(tr('Скачивание началось', 'Download started'));
+        return;
+      }
+      const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) throw new Error('download');
+      const blob = await response.blob();
+      const extension = extensionByMime[blob.type] || existingExtension || guessedExtension;
+      const fileName = `${safeBaseName}.${extension}`;
+      if (typeof File === 'function' && navigator.share && navigator.canShare) {
+        const file = new File([blob], fileName, { type: blob.type || guessedMime });
+        if (navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({ files: [file], title: fileName });
+            return;
+          } catch (error) {
+            if (error?.name === 'AbortError') return;
+          }
+        }
+      }
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = objectUrl; link.download = `${baseName}.${extension}`;
+      link.href = objectUrl; link.download = fileName;
       document.body.append(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch {
       const link = document.createElement('a');
-      link.href = item.url; link.target = '_blank'; link.rel = 'noopener'; link.click();
+      link.href = attachmentDownloadUrl(item.url); link.target = '_blank'; link.rel = 'noopener'; link.click();
       showToast(tr('Браузер открыл оригинал: источник запретил прямое скачивание', 'The original was opened because the source blocked direct download'));
     } finally { mediaViewerDownload.disabled = false; }
   };
@@ -3395,7 +3458,8 @@
       mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
       mediaViewerVideoControls.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
-      mediaViewerStage.classList.remove('is-loading', 'is-zoomed', 'is-video', 'has-error');
+      resetViewerTransform();
+      mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error');
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
       viewerPointerStart = null; viewerSuppressClick = false;
       syncCosmosAnimation();
@@ -4893,7 +4957,8 @@
     });
     composerAttachmentDrafts.set(chatId, [...current, ...additions]);
     renderComposerAttachments(chatId);
-    focusComposer({ force: true, immediate: true });
+    if (mobileLayoutPreference.matches) dismissMobileKeyboard();
+    else focusComposer({ force: true, immediate: true });
     if (files.length > accepted.length) showToast(tr('К сообщению можно прикрепить до 8 файлов', 'You can attach up to 8 files to a message'));
     return true;
   };
@@ -5700,7 +5765,7 @@
           showToast(error.message);
         });
     }
-    if (action === 'attach') { hidePopover(mediaPicker); togglePopover(attachmentPopover); }
+    if (action === 'attach') { dismissMobileKeyboard(); hidePopover(mediaPicker); togglePopover(attachmentPopover); }
     if (action === 'emoji') mediaPicker.hidden || mediaPicker.dataset.closing === 'true' ? openMediaPicker('emoji') : hidePopover(mediaPicker);
     if (action === 'media-picker') openMediaPicker('gif');
     if (action === 'send') void sendMessage();
@@ -5922,6 +5987,7 @@
       attachmentPopover.hidden = true;
       if (attachment.dataset.attachment === 'voice') void startRecording();
       else {
+        dismissMobileKeyboard();
         fileInput.accept = attachment.dataset.attachment === 'photo' ? 'image/*,video/*' : '';
         fileInput.click();
       }
@@ -6336,12 +6402,52 @@
   window.addEventListener('takt-native-back', (event) => {
     if (handleNativeBack()) event.preventDefault();
   });
-  const toggleViewerZoom = () => {
-    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
-    const zoomed = mediaViewerStage.classList.toggle('is-zoomed');
-    mediaViewerStage.scrollTop = 0; mediaViewerStage.scrollLeft = 0;
+  const viewerMediaElement = () => mediaViewerVideo.hidden ? mediaViewerImage : mediaViewerVideo;
+  const clampViewerScale = (value) => Math.max(1, Math.min(4, Number(value) || 1));
+  const clampViewerTranslation = (scale, x, y) => {
+    const rect = mediaViewerStage.getBoundingClientRect?.() || { width: 0, height: 0 };
+    const maxX = Math.max(0, Number(rect.width || 0) * (scale - 1) / 2);
+    const maxY = Math.max(0, Number(rect.height || 0) * (scale - 1) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, Number(x) || 0)),
+      y: Math.max(-maxY, Math.min(maxY, Number(y) || 0)),
+    };
+  };
+  const applyViewerTransform = (scale, x = viewerTranslateX, y = viewerTranslateY) => {
+    viewerScale = clampViewerScale(scale);
+    const translation = clampViewerTranslation(viewerScale, x, y);
+    viewerTranslateX = viewerScale === 1 ? 0 : translation.x;
+    viewerTranslateY = viewerScale === 1 ? 0 : translation.y;
+    [mediaViewerImage, mediaViewerVideo].forEach((media) => {
+      media.style?.setProperty('--viewer-scale', String(viewerScale));
+      media.style?.setProperty('--viewer-x', `${viewerTranslateX}px`);
+      media.style?.setProperty('--viewer-y', `${viewerTranslateY}px`);
+    });
+    const zoomed = viewerScale > 1.001;
+    mediaViewerStage.classList.toggle('is-zoomed', zoomed);
     mediaViewerImage.setAttribute('aria-pressed', String(zoomed));
     mediaViewerImage.setAttribute('aria-label', zoomed ? tr('Уменьшить медиа', 'Zoom out') : tr('Увеличить медиа', 'Zoom in'));
+  };
+  const resetViewerTransform = () => {
+    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
+    mediaViewerVideo.getAnimations?.().forEach((animation) => animation.cancel());
+    viewerPointers.clear();
+    viewerGesture = null;
+    viewerLastTap = null;
+    viewerPointerStart = null;
+    viewerSuppressClick = false;
+    mediaViewerStage.classList.remove('is-interacting');
+    applyViewerTransform(1, 0, 0);
+  };
+  const toggleViewerZoom = (event = null) => {
+    if (viewerScale > 1.001) {
+      applyViewerTransform(1, 0, 0);
+      return;
+    }
+    const rect = mediaViewerStage.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
+    const pointX = Number.isFinite(event?.clientX) ? event.clientX : rect.left + rect.width / 2;
+    const pointY = Number.isFinite(event?.clientY) ? event.clientY : rect.top + rect.height / 2;
+    applyViewerTransform(2, (rect.left + rect.width / 2 - pointX), (rect.top + rect.height / 2 - pointY));
   };
   // object-fit: contain leaves clickable letterboxing INSIDE the media element.
   // Hit-test the painted pixels, not just event.target or the element's box.
@@ -6361,11 +6467,15 @@
   mediaViewer.addEventListener('click', (event) => {
     if (viewerSuppressClick) { viewerSuppressClick = false; return; }
     if (viewerControlTarget(event.target)) return;
-    if (event.target === mediaViewerImage && viewerPointHitsMedia(event, mediaViewerImage)) { toggleViewerZoom(); return; }
+    if (event.target === mediaViewerImage && viewerPointHitsMedia(event, mediaViewerImage)) {
+      if (viewerPointerType !== 'touch') toggleViewerZoom(event);
+      return;
+    }
     if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) { toggleViewerVideoPlayback(); return; }
     closeMediaViewer();
   });
   mediaViewerVideo.addEventListener('dblclick', (event) => {
+    if (viewerPointerType === 'touch') { event.preventDefault(); return; }
     if (mediaViewer.open && viewerPointHitsMedia(event, mediaViewerVideo)) openViewerVideoFullscreen();
   });
   ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
@@ -6382,35 +6492,118 @@
   });
   mediaViewer.addEventListener('pointerdown', (event) => {
     viewerSuppressClick = false;
-    viewerPointerStart = null;
-    if (event.isPrimary === false || event.button !== 0 || viewerControlTarget(event.target)) {
+    viewerPointerType = event.pointerType || 'mouse';
+    if (event.button !== 0 || viewerControlTarget(event.target)) {
       viewerSuppressClick = true;
       return;
     }
-    viewerPointerStart = {
+    const inStage = mediaViewerStage.contains(event.target);
+    const activeViewerMedia = viewerMediaElement();
+    const pointer = {
       x: event.clientX, y: event.clientY, id: event.pointerId, moved: false,
-      inStage: mediaViewerStage.contains(event.target),
+      startX: event.clientX, startY: event.clientY, inStage,
+      mediaHit: event.target === activeViewerMedia && viewerPointHitsMedia(event, activeViewerMedia),
+      startScale: viewerScale, startTranslateX: viewerTranslateX, startTranslateY: viewerTranslateY,
     };
+    viewerPointers.set(event.pointerId, pointer);
+    if (event.isPrimary !== false) viewerPointerStart = pointer;
+    mediaViewer.setPointerCapture?.(event.pointerId);
+    if (viewerPointers.size >= 2) {
+      const [first, second] = [...viewerPointers.values()].slice(0, 2);
+      const middle = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+      const rect = mediaViewerStage.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
+      viewerGesture = {
+        pinching: true,
+        distance: Math.max(1, Math.hypot(second.x - first.x, second.y - first.y)),
+        scale: viewerScale, x: viewerTranslateX, y: viewerTranslateY, middle,
+        center: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+      };
+      viewerSuppressClick = true;
+      mediaViewerStage.classList.add('is-interacting');
+    }
   });
   mediaViewer.addEventListener('pointermove', (event) => {
-    if (!viewerPointerStart || viewerPointerStart.id !== event.pointerId) return;
-    if (Math.hypot(event.clientX - viewerPointerStart.x, event.clientY - viewerPointerStart.y) > 8) viewerPointerStart.moved = true;
-  }, { passive: true });
+    const pointer = viewerPointers.get(event.pointerId);
+    if (!pointer) return;
+    pointer.x = event.clientX; pointer.y = event.clientY;
+    if (Math.hypot(pointer.x - pointer.startX, pointer.y - pointer.startY) > 8) pointer.moved = true;
+    if (viewerGesture?.pinching && viewerPointers.size >= 2) {
+      const [first, second] = [...viewerPointers.values()].slice(0, 2);
+      const distance = Math.max(1, Math.hypot(second.x - first.x, second.y - first.y));
+      const middle = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+      const scale = clampViewerScale(viewerGesture.scale * distance / viewerGesture.distance);
+      const contentX = (viewerGesture.middle.x - viewerGesture.center.x - viewerGesture.x) / viewerGesture.scale;
+      const contentY = (viewerGesture.middle.y - viewerGesture.center.y - viewerGesture.y) / viewerGesture.scale;
+      applyViewerTransform(
+        scale,
+        middle.x - viewerGesture.center.x - contentX * scale,
+        middle.y - viewerGesture.center.y - contentY * scale,
+      );
+      viewerSuppressClick = true;
+      event.preventDefault();
+      return;
+    }
+    if (viewerScale > 1.001 && viewerPointers.size === 1 && pointer.inStage) {
+      applyViewerTransform(
+        pointer.startScale,
+        pointer.startTranslateX + pointer.x - pointer.startX,
+        pointer.startTranslateY + pointer.y - pointer.startY,
+      );
+      if (pointer.moved) {
+        viewerSuppressClick = true;
+        mediaViewerStage.classList.add('is-interacting');
+        event.preventDefault();
+      }
+    }
+  }, { passive: false });
   mediaViewer.addEventListener('pointerup', (event) => {
-    if (!viewerPointerStart || viewerPointerStart.id !== event.pointerId) return;
-    const dx = event.clientX - viewerPointerStart.x; const dy = event.clientY - viewerPointerStart.y;
-    const moved = viewerPointerStart.moved || Math.hypot(dx, dy) > 8;
-    const inStage = viewerPointerStart.inStage;
-    viewerPointerStart = null;
+    const pointer = viewerPointers.get(event.pointerId);
+    if (!pointer) return;
+    const dx = event.clientX - pointer.startX; const dy = event.clientY - pointer.startY;
+    const moved = pointer.moved || Math.hypot(dx, dy) > 8;
+    const inStage = pointer.inStage;
+    const wasPinching = Boolean(viewerGesture?.pinching);
+    viewerPointers.delete(event.pointerId);
+    mediaViewer.releasePointerCapture?.(event.pointerId);
+    if (viewerPointerStart?.id === event.pointerId) viewerPointerStart = null;
+    if (!viewerPointers.size) mediaViewerStage.classList.remove('is-interacting');
+    if (wasPinching) {
+      viewerSuppressClick = true;
+      if (viewerPointers.size === 1) {
+        const remaining = [...viewerPointers.values()][0];
+        remaining.startX = remaining.x; remaining.startY = remaining.y;
+        remaining.startScale = viewerScale;
+        remaining.startTranslateX = viewerTranslateX; remaining.startTranslateY = viewerTranslateY;
+      } else viewerGesture = null;
+      return;
+    }
+    const touchTap = viewerPointerType === 'touch' && !moved && inStage && pointer.mediaHit;
+    if (touchTap) {
+      const now = performance.now();
+      if (viewerLastTap && now - viewerLastTap.time < 320
+        && Math.hypot(event.clientX - viewerLastTap.x, event.clientY - viewerLastTap.y) < 28) {
+        toggleViewerZoom(event);
+        viewerLastTap = null;
+        viewerSuppressClick = true;
+        return;
+      }
+      viewerLastTap = { time: now, x: event.clientX, y: event.clientY };
+    }
     if (moved) viewerSuppressClick = true;
-    if (!inStage || mediaViewerStage.classList.contains('is-zoomed') || viewerControlTarget(event.target)) return;
+    if (!inStage || viewerScale > 1.001 || viewerControlTarget(event.target)) return;
     if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) {
       navigateMediaViewer(dx < 0 ? 1 : -1);
     } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.4) {
       closeMediaViewer();
     }
   });
-  mediaViewer.addEventListener('pointercancel', () => { viewerPointerStart = null; viewerSuppressClick = true; });
+  mediaViewer.addEventListener('pointercancel', (event) => {
+    viewerPointers.delete(event.pointerId);
+    viewerPointerStart = null;
+    viewerGesture = null;
+    viewerSuppressClick = true;
+    mediaViewerStage.classList.remove('is-interacting');
+  });
   window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   window.addEventListener('resize', syncNativeSafeArea, { passive: true });

@@ -959,6 +959,9 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert (image["width"], image["height"]) == (320, 180)
     cached_image = client.get(image["url"])
     assert cached_image.headers["Content-Disposition"].startswith("inline")
+    forced_image_download = client.get(f"{image['url']}?download=1")
+    assert forced_image_download.data == b"gif89a"
+    assert forced_image_download.headers["Content-Disposition"].startswith("attachment")
     assert cached_image.headers["Cache-Control"] == "private, max-age=3600, stale-while-revalidate=60"
     assert cached_image.headers["Vary"] == "Cookie"
 
@@ -969,6 +972,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         content_type="multipart/form-data",
     ).get_json()["message"]["attachment"]
     assert client.get(video["url"]).headers["Content-Disposition"].startswith("inline")
+    assert client.get(f"{video['url']}?download=1").headers["Content-Disposition"].startswith("attachment")
     learned = client.patch(
         f"/api/attachments/{video['id']}/dimensions",
         headers=auth_headers(token),

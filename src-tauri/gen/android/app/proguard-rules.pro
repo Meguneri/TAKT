@@ -5,12 +5,15 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# These deliberately narrow bridges expose safe-area measurements and launcher
-# icon selection to the production WebView. Keep their annotated entry points.
+# These deliberately narrow bridges expose safe-area measurements, launcher
+# icon selection and authenticated downloads to the production WebView.
 -keepclassmembers class chat.meguneri.takt.NativeInsetsBridge {
    @android.webkit.JavascriptInterface <methods>;
 }
 -keepclassmembers class chat.meguneri.takt.LauncherIconBridge {
+   @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class chat.meguneri.takt.DownloadBridge {
    @android.webkit.JavascriptInterface <methods>;
 }
 

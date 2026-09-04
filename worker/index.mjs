@@ -1692,7 +1692,8 @@ async function getAttachment(request, env, attachmentId, user) {
     'image/gif', 'image/jpeg', 'image/png', 'image/webp',
     'video/mp4', 'video/webm',
   ]);
-  const inline = row.kind === 'voice' || inlineTypes.has(String(row.content_type).toLowerCase());
+  const forceDownload = new URL(request.url).searchParams.get('download') === '1';
+  const inline = !forceDownload && (row.kind === 'voice' || inlineTypes.has(String(row.content_type).toLowerCase()));
   const headers = new Headers({
     'content-type': row.content_type,
     'cache-control': 'private, max-age=3600, stale-while-revalidate=60',
