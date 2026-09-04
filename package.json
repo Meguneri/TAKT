@@ -1,7 +1,7 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.1",
+  "version": "0.8.2",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_client.mjs",
@@ -15,6 +15,7 @@
     "app:android:build:debug": "cargo tauri android build --debug --apk",
     "app:android:build:test:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-arm64.ps1 -Configuration Release -TestSign",
     "app:android:signing:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-android-signing.ps1",
+    "app:firebase:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-firebase.ps1",
     "app:android:build:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-release.ps1",
     "app:downloads:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-private-downloads.ps1",
     "push:keys:init": "node scripts/generate-vapid-env.mjs",

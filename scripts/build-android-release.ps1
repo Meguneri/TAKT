@@ -70,6 +70,17 @@ $targets = @(
     @{ Tauri = 'x86_64'; Rust = 'x86_64-linux-android'; Abi = 'x86_64' }
 )
 
+$firebaseConfigSource = Join-Path $env:LOCALAPPDATA 'Takt\firebase\google-services.json'
+$firebaseConfigTarget = Join-Path $androidRoot 'app\google-services.json'
+$stagedFirebaseConfig = $false
+if (-not (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $firebaseConfigSource -PathType Leaf)) {
+        throw "Missing Firebase Android config: $firebaseConfigSource. Run scripts/initialize-firebase.ps1 first."
+    }
+    Copy-Item -LiteralPath $firebaseConfigSource -Destination $firebaseConfigTarget -Force
+    $stagedFirebaseConfig = $true
+}
+
 try {
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."
@@ -184,6 +195,9 @@ try {
     Write-Host "Certificate SHA-256: $($metadata.certificateSha256)"
 }
 finally {
+    if ($stagedFirebaseConfig -and (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
+        Remove-Item -LiteralPath $firebaseConfigTarget -Force
+    }
     Remove-Item Env:TAKT_ANDROID_KEY_PASSWORD -ErrorAction SilentlyContinue
     $password = $null
 }

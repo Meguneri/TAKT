@@ -2176,6 +2176,55 @@
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const nativeNotificationInvoke = () => window.__TAURI__?.core?.invoke;
   const nativeNotificationsSupported = () => typeof nativeNotificationInvoke() === 'function';
+  const nativeFcmBridge = () => window.TaktFirebasePush;
+  const nativeFcmSupported = () => {
+    try { return nativeFcmBridge()?.isConfigured?.() === true; } catch { return false; }
+  };
+  const storedNativeFcmToken = () => {
+    try { return localStorage.getItem('takt.native-fcm-token') || ''; } catch { return ''; }
+  };
+  const setStoredNativeFcmToken = (token = '') => {
+    try {
+      if (token) localStorage.setItem('takt.native-fcm-token', token);
+      else localStorage.removeItem('takt.native-fcm-token');
+    } catch {}
+  };
+  const requestNativeFcmToken = () => new Promise((resolve, reject) => {
+    const bridge = nativeFcmBridge();
+    if (!nativeFcmSupported() || typeof bridge?.requestToken !== 'function') {
+      reject(new Error(tr('FCM недоступен в этой сборке', 'FCM is unavailable in this build')));
+      return;
+    }
+    let timeout = 0;
+    const finish = (event) => {
+      window.clearTimeout(timeout);
+      window.removeEventListener('takt-fcm-token', finish);
+      const token = String(event?.detail?.token || '').trim();
+      if (token) resolve(token);
+      else reject(new Error(String(event?.detail?.error || tr('Не удалось получить FCM-токен', 'Could not obtain an FCM token'))));
+    };
+    window.addEventListener('takt-fcm-token', finish);
+    timeout = window.setTimeout(() => finish({ detail: { error: tr('Firebase не ответил вовремя', 'Firebase did not respond in time') } }), 12000);
+    try {
+      if (bridge.requestToken() !== true) finish({ detail: { error: tr('FCM недоступен в этой сборке', 'FCM is unavailable in this build') } });
+    } catch (error) {
+      finish({ detail: { error: error.message } });
+    }
+  });
+  const syncNativeFcmSubscription = async (config = null) => {
+    const pushConfig = config || await requestJson('/api/push/config');
+    if (!pushConfig.native_android_enabled) {
+      throw new Error(tr('FCM ещё не подключён на сервере', 'FCM is not configured on the server yet'));
+    }
+    const token = await requestNativeFcmToken();
+    const registration = await requestJson('/api/push/native', {
+      method: 'PUT', body: JSON.stringify({ platform: 'android', token }),
+    });
+    const remembered = nativeFcmBridge()?.rememberRegistration?.(deviceId, token, registration.registration_key);
+    if (remembered !== true) throw new Error(tr('Не удалось сохранить FCM-регистрацию', 'Could not save the FCM registration'));
+    setStoredNativeFcmToken(token);
+    return true;
+  };
   const nativeNotificationsOptedOut = () => {
     try { return localStorage.getItem('takt.native-notifications') === 'off'; } catch { return false; }
   };
@@ -2227,7 +2276,10 @@
         return false;
       }
       setNativeNotificationsOptedOut(false);
-      notificationDeviceChannel = 'native';
+      if (nativeFcmSupported()) {
+        await syncNativeFcmSubscription();
+        notificationDeviceChannel = 'fcm';
+      } else notificationDeviceChannel = 'native';
       backgroundPushEnabled = true;
       return true;
     }
@@ -2272,6 +2324,11 @@
 
   const disablePushSubscription = async () => {
     if (nativeNotificationsSupported()) {
+      if (nativeFcmSupported()) {
+        await requestJson('/api/push/native', { method: 'DELETE', body: JSON.stringify({}) });
+        nativeFcmBridge()?.clearRegistration?.();
+        setStoredNativeFcmToken('');
+      }
       setNativeNotificationsOptedOut(true);
       backgroundPushEnabled = false;
       return;
@@ -2308,6 +2365,8 @@
       loading: [tr('Проверяем это устройство…', 'Checking this device…'), tr('Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.')],
       enabled: [tr('Включены на этом устройстве', 'Enabled on this device'), notificationDeviceChannel === 'native'
         ? tr('Приложение покажет системное уведомление, когда оно свёрнуто.', 'The app will show a system notification while it is minimized.')
+        : notificationDeviceChannel === 'fcm'
+          ? tr('FCM доставит сообщение, даже когда Android выгрузил приложение.', 'FCM can deliver messages after Android removes the app from memory.')
         : tr('Сообщения придут, даже когда вкладка Такта закрыта.', 'Messages can arrive even when the Takt tab is closed.')],
       disabled: [tr('Выключены в Такте', 'Disabled in Takt'), tr('Браузер готов — включение займёт одно нажатие.', 'The browser is ready — enabling takes one click.')],
       denied: [tr('Заблокированы браузером', 'Blocked by the browser'), tr('Разрешите уведомления для этого сайта в настройках браузера.', 'Allow notifications for this site in your browser settings.')],
@@ -2339,10 +2398,17 @@
 
   const refreshNotificationDeviceState = async (config = null) => {
     if (nativeNotificationsSupported()) {
-      notificationDeviceChannel = 'native';
+      const pushConfig = config || await requestJson('/api/push/config');
+      notificationDeviceChannel = nativeFcmSupported() ? 'fcm' : 'native';
+      if (nativeFcmSupported() && !pushConfig.native_android_enabled) {
+        backgroundPushEnabled = false;
+        renderNotificationDeviceState('unavailable');
+        return;
+      }
       const permission = await nativeNotificationPermission(false);
       if (permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
-      const enabled = permission === 'granted' && !nativeNotificationsOptedOut();
+      const registered = !nativeFcmSupported() || Boolean(storedNativeFcmToken());
+      const enabled = permission === 'granted' && !nativeNotificationsOptedOut() && registered;
       backgroundPushEnabled = enabled;
       renderNotificationDeviceState(enabled ? 'enabled' : 'disabled');
       return;
@@ -4294,7 +4360,7 @@
     const stateRefresh = refreshState ? loadState(true) : null;
     if (conversationRefresh) await conversationRefresh;
     if (incomingMessage) playSound('incoming');
-    if (incomingNotification && nativeNotificationsSupported() && !presenceSurfaceActive()) {
+    if (incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()) {
       void showNativeNotification(incomingNotification.sender, incomingNotification.body).catch(() => {});
     }
     if (stateRefresh) await stateRefresh;
@@ -6136,8 +6202,10 @@
     }
     if (action === 'notification-test') {
       notificationTest.disabled = true;
-      const operation = nativeNotificationsSupported()
-        ? showNativeNotification(tr('Такт', 'Takt'), tr('Тестовое уведомление работает', 'Test notification works'))
+      const operation = nativeFcmSupported()
+        ? requestJson('/api/push/native/test', { method: 'POST', body: JSON.stringify({}) })
+        : nativeNotificationsSupported()
+          ? showNativeNotification(tr('Такт', 'Takt'), tr('Тестовое уведомление работает', 'Test notification works'))
         : currentPushSubscription().then((subscription) => requestJson('/api/push/test', {
           method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
         }));
@@ -6147,6 +6215,10 @@
     if (action === 'logout') {
       if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
       else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
+        if (nativeFcmSupported()) {
+          nativeFcmBridge()?.clearRegistration?.();
+          setStoredNativeFcmToken('');
+        }
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
@@ -7119,6 +7191,12 @@
     if (!realtimeRunning) startRealtime();
     if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
   });
+  window.addEventListener('takt-open-chat', (event) => {
+    if (!serverState) return;
+    const pendingChatId = Number(nativeFcmBridge()?.consumePendingChatId?.() || 0);
+    const chatId = Number(event.detail?.chatId || pendingChatId);
+    if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
+  });
   window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => app.classList.add('is-offline'));
   outboxChannel?.addEventListener('message', (event) => {
@@ -7143,6 +7221,9 @@
   syncComposerState();
   setAuthMode('login');
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
+    if (serverState && nativeFcmSupported() && !nativeNotificationsOptedOut()) {
+      void syncPushSubscription(false).catch(() => {});
+    }
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
       try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await navigateToChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
@@ -7152,6 +7233,10 @@
     if (linkedChat && serverState?.chats.some((chat) => Number(chat.id) === linkedChat)) {
       history.replaceState(null, '', '/');
       await navigateToChat(linkedChat);
+    }
+    const nativeLinkedChat = Number(nativeFcmBridge()?.consumePendingChatId?.() || 0);
+    if (nativeLinkedChat && serverState?.chats.some((chat) => Number(chat.id) === nativeLinkedChat)) {
+      await navigateToChat(nativeLinkedChat);
     }
   }).catch(() => showAuth());
   void checkForUpdate();

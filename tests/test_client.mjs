@@ -1045,7 +1045,7 @@ test('background tabs neither stay online nor mark a preloaded mobile chat as re
   assert.match(script, /markRead \? '\?read=1' : '\?peek=1'/);
 });
 
-test('packaged apps use native notification permission and delivery while minimized', () => {
+test('packaged apps use native notification permission and FCM delivery outside the process', () => {
   const notificationSource = section('  const pushSupported =', '  const formatTime =');
   const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
   assert.match(notificationSource, /request_native_notification_permission/);
@@ -1053,10 +1053,18 @@ test('packaged apps use native notification permission and delivery while minimi
   assert.match(notificationSource, /show_native_notification/);
   assert.match(notificationSource, /takt\.native-notification-prompted/);
   assert.match(notificationSource, /notificationDeviceChannel === 'native'/);
+  assert.match(notificationSource, /TaktFirebasePush/);
+  assert.match(notificationSource, /native_android_enabled/);
+  assert.match(notificationSource, /requestNativeFcmToken/);
+  assert.match(notificationSource, /\/api\/push\/native/);
+  assert.match(notificationSource, /rememberRegistration/);
+  assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /incomingNotification = event\.payload/);
-  assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !presenceSurfaceActive\(\)/);
+  assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !nativeFcmSupported\(\) && !presenceSurfaceActive\(\)/);
   assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body\)/);
   assert.match(script, /syncPushSubscription\(nativeNotificationsSupported\(\) && nativeNotificationPromptNeeded\(\)\)/);
+  assert.match(script, /consumePendingChatId/);
+  assert.match(script, /takt-open-chat/);
 });
 
 test('delivery and read receipts update immediately without confusing the reader with the sender', () => {

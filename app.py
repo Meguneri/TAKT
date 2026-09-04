@@ -44,6 +44,15 @@ try:
 except ImportError:  # Local source checks can run before optional production dependencies are installed.
     webpush_send = None
 
+try:
+    import firebase_admin
+    from firebase_admin import credentials as firebase_credentials
+    from firebase_admin import messaging as firebase_messaging
+except ImportError:  # Android FCM remains disabled until the production dependency is installed.
+    firebase_admin = None
+    firebase_credentials = None
+    firebase_messaging = None
+
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024
@@ -51,7 +60,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = VIDEO_MAX_BYTES + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 22
+DATABASE_SCHEMA_VERSION = 23
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -195,6 +204,17 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     auth TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_used_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS native_push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('android')),
+    token TEXT NOT NULL UNIQUE,
+    refresh_secret_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,
+    UNIQUE(device_id, platform)
 );
 CREATE TABLE IF NOT EXISTS notification_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -349,6 +369,7 @@ CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(create
 CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at);
 CREATE INDEX IF NOT EXISTS idx_presence_sessions_expiry ON user_presence_sessions(active_until, user_id);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at);
+CREATE INDEX IF NOT EXISTS idx_native_push_subscriptions_user ON native_push_subscriptions(user_id, last_used_at);
 CREATE INDEX IF NOT EXISTS idx_e2ee_devices_user_status ON e2ee_devices(user_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_mls_key_packages_available ON mls_key_packages(device_id, claimed_at, expires_at);
 CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notification_settings(chat_id, user_id);
@@ -921,7 +942,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0022_delivery_events", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0023_native_fcm_push", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1507,6 +1528,68 @@ def push_configured(config: dict[str, Any]) -> bool:
     )
 
 
+_firebase_apps: dict[str, Any] = {}
+_firebase_apps_lock = threading.Lock()
+
+
+def firebase_service_account(config: dict[str, Any]) -> dict[str, Any] | None:
+    encoded = str(config.get("FCM_SERVICE_ACCOUNT_B64") or "").strip()
+    if not encoded:
+        return None
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+        account = json.loads(decoded.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(account, dict):
+        return None
+    required = ("project_id", "client_email", "private_key")
+    return account if all(str(account.get(field) or "").strip() for field in required) else None
+
+
+def fcm_configured(config: dict[str, Any]) -> bool:
+    return bool(firebase_admin and firebase_credentials and firebase_messaging and firebase_service_account(config))
+
+
+def firebase_app_for_config(config: dict[str, Any]) -> Any:
+    if not fcm_configured(config):
+        raise RuntimeError("Firebase Cloud Messaging is not configured")
+    account = firebase_service_account(config)
+    assert account is not None
+    fingerprint = hashlib.sha256(str(config["FCM_SERVICE_ACCOUNT_B64"]).encode()).hexdigest()[:20]
+    with _firebase_apps_lock:
+        cached = _firebase_apps.get(fingerprint)
+        if cached is not None:
+            return cached
+        application = firebase_admin.initialize_app(
+            firebase_credentials.Certificate(account),
+            {"projectId": str(account["project_id"])},
+            name=f"takt-fcm-{fingerprint}",
+        )
+        _firebase_apps[fingerprint] = application
+        return application
+
+
+def valid_fcm_token(value: str) -> bool:
+    return bool(32 <= len(value) <= 4096 and re.fullmatch(r"[A-Za-z0-9_.:\-=]+", value))
+
+
+def send_fcm_push(config: dict[str, Any], token: str, payload: dict[str, Any]) -> None:
+    if not valid_fcm_token(token):
+        raise ValueError("Invalid FCM token")
+    data = {str(key): str(value) for key, value in payload.items() if value is not None}
+    message = firebase_messaging.Message(
+        token=token,
+        data=data,
+        android=firebase_messaging.AndroidConfig(
+            priority="high",
+            ttl=timedelta(hours=24),
+            collapse_key=f"chat-{data.get('chat_id', 'general')}",
+        ),
+    )
+    firebase_messaging.send(message, app=firebase_app_for_config(config))
+
+
 def send_web_push(config: dict[str, Any], subscription: sqlite3.Row | dict[str, Any], payload: dict[str, Any]) -> None:
     if not push_configured(config):
         raise RuntimeError("Web Push is not configured")
@@ -1532,7 +1615,7 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
         message = connection.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()
         chat = connection.execute("SELECT title, kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
         sender = connection.execute("SELECT display_name FROM users WHERE id = ?", (sender_id,)).fetchone()
-        subscriptions = connection.execute(
+        web_subscriptions = connection.execute(
             """
             SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, users.username,
                    COALESCE(preference.mode, 'all') AS notification_mode,
@@ -1551,13 +1634,36 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
             """,
             (chat_id, chat_id, sender_id),
         ).fetchall()
+        native_subscriptions = connection.execute(
+            """
+            SELECT ps.id, ps.user_id, ps.token, users.username,
+                   COALESCE(preference.mode, 'all') AS notification_mode,
+                   COALESCE(settings.quiet_enabled, 0) AS quiet_enabled,
+                   COALESCE(settings.quiet_start, '22:00') AS quiet_start,
+                   COALESCE(settings.quiet_end, '08:00') AS quiet_end,
+                   COALESCE(settings.timezone, 'UTC') AS timezone
+            FROM native_push_subscriptions ps
+            JOIN chat_members membership ON membership.user_id = ps.user_id AND membership.chat_id = ?
+              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
+            JOIN users ON users.id = ps.user_id
+            LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
+            LEFT JOIN chat_notification_settings preference
+              ON preference.user_id = ps.user_id AND preference.chat_id = ?
+            WHERE ps.user_id != ? AND ps.platform = 'android'
+            """,
+            (chat_id, chat_id, sender_id),
+        ).fetchall()
         raw_body = str(message["body"] if message else "")
         media = provider_media_from_body(raw_body)
         body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240] or "Новое сообщение")
         sender_name = str(sender["display_name"] if sender else "Такт")
         title = f"{sender_name} · {chat['title']}" if chat and chat["kind"] == "group" else sender_name
         unread_counts: dict[int, int] = {}
-        for subscription in subscriptions:
+        payload = {
+            "title": title, "body": body, "chat_id": chat_id, "message_id": message_id,
+            "url": f"/#chat={chat_id}",
+        }
+        for subscription in web_subscriptions:
             if subscription["notification_mode"] == "muted" or quiet_hours_active(subscription):
                 continue
             if subscription["notification_mode"] == "mentions" and not mentions_username(raw_body, str(subscription["username"])):
@@ -1565,10 +1671,7 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
             user_id = int(subscription["user_id"])
             unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
             try:
-                send_web_push(config, subscription, {
-                    "title": title, "body": body, "chat_id": chat_id, "message_id": message_id,
-                    "url": f"/#chat={chat_id}", "badge_count": unread_counts[user_id],
-                })
+                send_web_push(config, subscription, payload | {"badge_count": unread_counts[user_id]})
                 connection.execute("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?", (utc_now(), int(subscription["id"])))
             except Exception as error:
                 response = getattr(error, "response", None)
@@ -1577,19 +1680,39 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
                 record_operational_metric(connection, "push_failure", dimension, 1)
                 if dimension == "expired":
                     connection.execute("DELETE FROM push_subscriptions WHERE id = ?", (int(subscription["id"]),))
+        if fcm_configured(config):
+            for subscription in native_subscriptions:
+                if subscription["notification_mode"] == "muted" or quiet_hours_active(subscription):
+                    continue
+                if subscription["notification_mode"] == "mentions" and not mentions_username(raw_body, str(subscription["username"])):
+                    continue
+                user_id = int(subscription["user_id"])
+                unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
+                try:
+                    send_fcm_push(config, str(subscription["token"]), payload | {"badge_count": unread_counts[user_id]})
+                    connection.execute(
+                        "UPDATE native_push_subscriptions SET last_used_at = ? WHERE id = ?",
+                        (utc_now(), int(subscription["id"])),
+                    )
+                except Exception as error:
+                    expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
+                    record_operational_metric(connection, "push_failure", "expired" if expired else "rejected", 1)
+                    if expired:
+                        connection.execute("DELETE FROM native_push_subscriptions WHERE id = ?", (int(subscription["id"]),))
         connection.commit()
     finally:
         connection.close()
 
 
 def schedule_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> bool:
-    if not push_configured(config):
+    if not push_configured(config) and not fcm_configured(config):
         return False
     snapshot = {
         "DATABASE": str(config["DATABASE"]),
         "VAPID_PUBLIC_KEY": str(config["VAPID_PUBLIC_KEY"]),
         "VAPID_PRIVATE_KEY": str(config["VAPID_PRIVATE_KEY"]),
         "VAPID_SUBJECT": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com"),
+        "FCM_SERVICE_ACCOUNT_B64": str(config.get("FCM_SERVICE_ACCOUNT_B64") or ""),
     }
     threading.Thread(
         target=deliver_push_for_message,
@@ -1707,6 +1830,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         VAPID_PUBLIC_KEY=os.getenv("TAKT_VAPID_PUBLIC_KEY", "").strip(),
         VAPID_PRIVATE_KEY=os.getenv("TAKT_VAPID_PRIVATE_KEY", "").strip(),
         VAPID_SUBJECT=os.getenv("TAKT_VAPID_SUBJECT", "mailto:notifications@aestryon.com").strip(),
+        FCM_SERVICE_ACCOUNT_B64=os.getenv("TAKT_FCM_SERVICE_ACCOUNT_B64", "").strip(),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=UPLOAD_REQUEST_MAX_BYTES,
@@ -2098,9 +2222,111 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         enabled = push_configured(current_app.config)
         return jsonify({
             "enabled": enabled,
+            "native_android_enabled": fcm_configured(current_app.config),
             "public_key": str(current_app.config.get("VAPID_PUBLIC_KEY") or "") if enabled else "",
             "reason": "" if enabled else "Web Push is not configured on this server",
         })
+
+    @app.put("/api/push/native")
+    @login_required
+    @csrf_required
+    def api_save_native_push_subscription() -> Response | tuple[Response, int]:
+        if not fcm_configured(current_app.config):
+            return jsonify({"error": "FCM ещё не подключён на сервере"}), 503
+        payload = request.get_json(silent=True) or {}
+        token = str(payload.get("token") or "").strip()
+        platform = str(payload.get("platform") or "android").strip().lower()
+        device_id = request_device_id()
+        if platform != "android" or not valid_fcm_token(token) or not device_id:
+            return jsonify({"error": "Некорректная нативная push-подписка"}), 400
+        refresh_secret = secrets.token_urlsafe(32)
+        refresh_secret_hash = hashlib.sha256(refresh_secret.encode()).hexdigest()
+        now, user_id = utc_now(), int(current_user_id())
+        connection = get_db()
+        connection.execute(
+            "DELETE FROM native_push_subscriptions WHERE token = ? AND (device_id != ? OR platform != 'android')",
+            (token, device_id),
+        )
+        connection.execute(
+            """
+            INSERT INTO native_push_subscriptions
+              (user_id, device_id, platform, token, refresh_secret_hash, created_at, last_used_at)
+            VALUES (?, ?, 'android', ?, ?, ?, ?)
+            ON CONFLICT(device_id, platform) DO UPDATE SET
+              user_id = excluded.user_id, token = excluded.token, refresh_secret_hash = excluded.refresh_secret_hash,
+              last_used_at = excluded.last_used_at
+            """,
+            (user_id, device_id, token, refresh_secret_hash, now, now),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "enabled": True, "registration_key": refresh_secret})
+
+    @app.post("/api/push/native/refresh")
+    def api_refresh_native_push_subscription() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True) or {}
+        token = str(payload.get("token") or "").strip()
+        device_id = str(payload.get("device_id") or "").strip()
+        refresh_secret = str(payload.get("registration_key") or "").strip()
+        if not valid_fcm_token(token) or not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id) or len(refresh_secret) > 160:
+            return jsonify({"error": "Некорректное обновление push-токена"}), 400
+        connection = get_db()
+        subscription = connection.execute(
+            "SELECT id, refresh_secret_hash FROM native_push_subscriptions WHERE device_id = ? AND platform = 'android'",
+            (device_id,),
+        ).fetchone()
+        candidate = hashlib.sha256(refresh_secret.encode()).hexdigest()
+        if not subscription or not hmac.compare_digest(str(subscription["refresh_secret_hash"]), candidate):
+            return jsonify({"error": "Push-устройство не найдено", "code": "PUSH_DEVICE_NOT_FOUND"}), 404
+        connection.execute("DELETE FROM native_push_subscriptions WHERE token = ? AND id != ?", (token, int(subscription["id"])))
+        connection.execute(
+            "UPDATE native_push_subscriptions SET token = ?, last_used_at = ? WHERE id = ?",
+            (token, utc_now(), int(subscription["id"])),
+        )
+        connection.commit()
+        return jsonify({"ok": True})
+
+    @app.delete("/api/push/native")
+    @login_required
+    @csrf_required
+    def api_delete_native_push_subscription() -> Response:
+        device_id = request_device_id()
+        connection = get_db()
+        connection.execute(
+            "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
+            (int(current_user_id()), device_id),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "enabled": False})
+
+    @app.post("/api/push/native/test")
+    @login_required
+    @csrf_required
+    def api_test_native_push_subscription() -> Response | tuple[Response, int]:
+        if not fcm_configured(current_app.config):
+            return jsonify({"error": "FCM ещё не подключён на сервере"}), 503
+        connection = get_db()
+        subscription = connection.execute(
+            "SELECT id, token FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
+            (int(current_user_id()), request_device_id()),
+        ).fetchone()
+        if not subscription:
+            return jsonify({"error": "FCM-подписка этого устройства не найдена"}), 404
+        try:
+            send_fcm_push(current_app.config, str(subscription["token"]), {
+                "title": "Такт", "body": "Тестовое фоновое уведомление работает",
+                "url": "/", "badge_count": 1, "force_show": "true",
+            })
+        except Exception as error:
+            if error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}:
+                connection.execute("DELETE FROM native_push_subscriptions WHERE id = ?", (int(subscription["id"]),))
+                connection.commit()
+            return jsonify({"error": "Firebase отклонил тестовое уведомление"}), 502
+        connection.execute(
+            "UPDATE native_push_subscriptions SET last_used_at = ? WHERE id = ?",
+            (utc_now(), int(subscription["id"])),
+        )
+        connection.commit()
+        return jsonify({"ok": True})
 
     @app.get("/api/notifications/settings")
     @login_required
@@ -2396,6 +2622,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     @csrf_required
     def api_logout() -> Response:
+        connection = get_db()
+        connection.execute(
+            "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
+            (int(current_user_id()), request_device_id()),
+        )
+        connection.commit()
         session.clear()
         return jsonify({"ok": True})
 
@@ -3919,6 +4151,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             (now, session_id, int(current_user_id())),
         )
         connection.execute("DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL", (session_id,))
+        connection.execute(
+            "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
+            (int(current_user_id()), session_id),
+        )
         connection.commit()
         return jsonify({"ok": True}) if cursor.rowcount else (jsonify({"error": "Сеанс не найден"}), 404)
 

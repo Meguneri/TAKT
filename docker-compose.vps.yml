@@ -24,6 +24,7 @@ services:
       TAKT_VAPID_PUBLIC_KEY: "${TAKT_VAPID_PUBLIC_KEY:-}"
       TAKT_VAPID_PRIVATE_KEY: "${TAKT_VAPID_PRIVATE_KEY:-}"
       TAKT_VAPID_SUBJECT: "${TAKT_VAPID_SUBJECT:-mailto:notifications@aestryon.com}"
+      TAKT_FCM_SERVICE_ACCOUNT_B64: "${TAKT_FCM_SERVICE_ACCOUNT_B64:-}"
     volumes:
       - takt-data:/data
     networks:

@@ -8,6 +8,9 @@ venv/
 *.jks
 *.keystore
 *.p12
+google-services.json
+*firebase-service-account*.json
+*firebase-service-account*.env
 *android-signing*.xml
 *android-recovery*.txt
 private-download-link.txt

@@ -277,7 +277,10 @@ def test_flask_web_push_can_save_delete_and_test_a_subscription(tmp_path, monkey
 
     config = client.get("/api/push/config")
     assert config.status_code == 200
-    assert config.get_json() == {"enabled": True, "public_key": "B" * 87, "reason": ""}
+    assert config.get_json() == {
+        "enabled": True, "native_android_enabled": False,
+        "public_key": "B" * 87, "reason": "",
+    }
 
     invalid = client.put(
         "/api/push/subscription", headers=auth_headers(token),
@@ -305,6 +308,97 @@ def test_flask_web_push_can_save_delete_and_test_a_subscription(tmp_path, monkey
     deleted = client.delete("/api/push/subscription", headers=auth_headers(token), json={"endpoint": endpoint})
     assert deleted.status_code == 200
     assert client.post("/api/push/test", headers=auth_headers(token), json={"endpoint": endpoint}).status_code == 404
+
+
+def test_native_fcm_registration_rotation_test_and_removal(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(app_module, "fcm_configured", lambda _config: True)
+    monkeypatch.setattr(app_module, "send_fcm_push", lambda _config, token, payload: sent.append((token, payload)))
+    application = make_test_app(tmp_path)
+    client = application.test_client()
+    csrf = demo_login(client)
+    device_id = "androiddevice0123456789abcdef"
+    headers = auth_headers(csrf) | {"X-Takt-Device-Id": device_id}
+    first_token = "fcm:first-token_" + "A" * 64
+    second_token = "fcm:rotated-token_" + "B" * 64
+
+    assert client.get("/api/push/config").get_json()["native_android_enabled"] is True
+    assert client.put("/api/push/native", headers=headers, json={"token": "short", "platform": "android"}).status_code == 400
+    saved = client.put("/api/push/native", headers=headers, json={"token": first_token, "platform": "android"})
+    assert saved.status_code == 200
+    registration_key = saved.get_json()["registration_key"]
+    assert len(registration_key) >= 32
+
+    with application.app_context():
+        row = app_module.get_db().execute(
+            "SELECT device_id, token, refresh_secret_hash FROM native_push_subscriptions WHERE device_id = ?",
+            (device_id,),
+        ).fetchone()
+        assert row["token"] == first_token
+        assert row["refresh_secret_hash"] == hashlib.sha256(registration_key.encode()).hexdigest()
+        assert row["refresh_secret_hash"] != registration_key
+
+    rejected = client.post("/api/push/native/refresh", json={
+        "device_id": device_id, "token": second_token, "registration_key": "wrong-key",
+    })
+    assert rejected.status_code == 404
+    refreshed = client.post("/api/push/native/refresh", json={
+        "device_id": device_id, "token": second_token, "registration_key": registration_key,
+    })
+    assert refreshed.status_code == 200
+
+    tested = client.post("/api/push/native/test", headers=headers, json={})
+    assert tested.status_code == 200
+    assert sent == [(second_token, {
+        "title": "Такт", "body": "Тестовое фоновое уведомление работает",
+        "url": "/", "badge_count": 1, "force_show": "true",
+    })]
+    assert client.delete("/api/push/native", headers=headers, json={}).status_code == 200
+    assert client.post("/api/push/native/test", headers=headers, json={}).status_code == 404
+
+    saved_again = client.put("/api/push/native", headers=headers, json={"token": first_token, "platform": "android"})
+    assert saved_again.status_code == 200
+    assert client.post("/api/auth/logout", headers=headers, json={}).status_code == 200
+    with application.app_context():
+        assert app_module.get_db().execute(
+            "SELECT 1 FROM native_push_subscriptions WHERE device_id = ?", (device_id,),
+        ).fetchone() is None
+
+
+def test_native_fcm_uses_high_priority_data_delivery_with_offline_ttl(monkeypatch):
+    sent = []
+
+    class FakeAndroidConfig:
+        def __init__(self, **values):
+            self.__dict__.update(values)
+
+    class FakeMessage:
+        def __init__(self, **values):
+            self.__dict__.update(values)
+
+    class FakeMessaging:
+        AndroidConfig = FakeAndroidConfig
+        Message = FakeMessage
+
+        @staticmethod
+        def send(message, app):
+            sent.append((message, app))
+
+    firebase_app = object()
+    monkeypatch.setattr(app_module, "firebase_messaging", FakeMessaging)
+    monkeypatch.setattr(app_module, "firebase_app_for_config", lambda _config: firebase_app)
+    app_module.send_fcm_push(
+        {"FCM_SERVICE_ACCOUNT_B64": "configured"},
+        "fcm:test-token_" + "A" * 64,
+        {"chat_id": 7, "message_id": 12, "badge_count": 3},
+    )
+
+    message, application = sent[0]
+    assert application is firebase_app
+    assert message.data == {"chat_id": "7", "message_id": "12", "badge_count": "3"}
+    assert message.android.priority == "high"
+    assert message.android.ttl == timedelta(hours=24)
+    assert message.android.collapse_key == "chat-7"
 
 
 def test_registration_login_and_user_search(tmp_path):
@@ -1754,6 +1848,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "'delivery'" in delivery_migration
     assert "ALTER TABLE realtime_events RENAME TO realtime_events_v21" in delivery_migration
     assert "0022_delivery_events" in delivery_migration
+    native_push_migration = (ROOT / "drizzle" / "0023_native_fcm_push.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS native_push_subscriptions" in native_push_migration
+    assert "refresh_secret_hash" in native_push_migration
+    assert "0023_native_fcm_push" in native_push_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
@@ -1820,7 +1918,21 @@ def test_group_management_sessions_invites_and_export(tmp_path):
     sessions = client.get("/api/sessions", headers=device_one).get_json()["sessions"]
     assert len(sessions) == 2
     second = next(item for item in sessions if item["id"] == "device-session-number-two")
+    with app.app_context():
+        app_module.get_db().execute(
+            """
+            INSERT INTO native_push_subscriptions
+              (user_id, device_id, platform, token, refresh_secret_hash, created_at, last_used_at)
+            VALUES (1, ?, 'android', ?, 'hash', datetime('now'), datetime('now'))
+            """,
+            (second["id"], "fcm:session-test-" + "A" * 64),
+        )
+        app_module.get_db().commit()
     assert client.delete(f"/api/sessions/{second['id']}", headers=device_one).status_code == 200
+    with app.app_context():
+        assert app_module.get_db().execute(
+            "SELECT 1 FROM native_push_subscriptions WHERE device_id = ?", (second["id"],),
+        ).fetchone() is None
 
     exported = client.get("/api/export", headers=device_one).get_json()
     assert exported["user"]["username"] == "alexey"

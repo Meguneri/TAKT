@@ -1,0 +1,134 @@
+package chat.meguneri.takt
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import org.json.JSONObject
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.thread
+
+class TaktFirebaseMessagingService : FirebaseMessagingService() {
+  override fun onNewToken(token: String) {
+    super.onNewToken(token)
+    preferences(this).edit().putString(KEY_FCM_TOKEN, token).apply()
+    refreshServerToken(token)
+  }
+
+  override fun onMessageReceived(message: RemoteMessage) {
+    super.onMessageReceived(message)
+    val data = message.data
+    val forceShow = data["force_show"] == "true"
+    if (appForeground && !forceShow) return
+    showNotification(data)
+  }
+
+  override fun onDeletedMessages() {
+    preferences(this).edit().putBoolean(KEY_FULL_SYNC_REQUIRED, true).apply()
+  }
+
+  private fun refreshServerToken(token: String) {
+    val preferences = preferences(this)
+    val deviceId = preferences.getString(KEY_DEVICE_ID, null) ?: return
+    val registrationKey = preferences.getString(KEY_REGISTRATION_KEY, null) ?: return
+    thread(name = "takt-fcm-token-refresh", isDaemon = true) {
+      try {
+        val connection = URL("$PRODUCTION_ORIGIN/api/push/native/refresh").openConnection() as HttpsURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        val body = JSONObject()
+          .put("device_id", deviceId)
+          .put("token", token)
+          .put("registration_key", registrationKey)
+          .toString()
+          .toByteArray(Charsets.UTF_8)
+        connection.outputStream.use { it.write(body) }
+        val status = connection.responseCode
+        connection.disconnect()
+        if (status == 404) {
+          preferences.edit().remove(KEY_DEVICE_ID).remove(KEY_REGISTRATION_KEY).apply()
+        }
+      } catch (_: Exception) {
+        // The fresh token remains stored and is registered after the next authenticated launch.
+      }
+    }
+  }
+
+  private fun showNotification(data: Map<String, String>) {
+    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+      return
+    }
+    createNotificationChannel(this)
+    val chatId = data["chat_id"].orEmpty().takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }
+    val messageId = data["message_id"].orEmpty().toLongOrNull()
+    val intent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+      if (chatId != null) putExtra(NativePushBridge.EXTRA_CHAT_ID, chatId)
+    }
+    val requestCode = (chatId?.toLongOrNull() ?: messageId ?: System.currentTimeMillis()).hashCode()
+    val pendingIntent = PendingIntent.getActivity(
+      this,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val title = data["title"].orEmpty().ifBlank { "Такт" }.take(120)
+    val body = data["body"].orEmpty().ifBlank { "Новое сообщение" }.take(500)
+    val badgeCount = data["badge_count"]?.toIntOrNull()?.coerceIn(0, 999) ?: 0
+    val notification = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
+      .setSmallIcon(R.drawable.ic_takt_notification)
+      .setColor(ContextCompat.getColor(this, R.color.takt_notification))
+      .setContentTitle(title)
+      .setContentText(body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setAutoCancel(true)
+      .setOnlyAlertOnce(false)
+      .setContentIntent(pendingIntent)
+      .setNumber(badgeCount)
+      .build()
+    NotificationManagerCompat.from(this).notify(messageId?.hashCode() ?: requestCode, notification)
+  }
+
+  companion object {
+    const val KEY_FCM_TOKEN = "fcm_token"
+    const val KEY_DEVICE_ID = "device_id"
+    const val KEY_REGISTRATION_KEY = "registration_key"
+    const val KEY_FULL_SYNC_REQUIRED = "full_sync_required"
+    private const val PREFERENCES = "takt_native_push"
+    private const val CHANNEL_MESSAGES = "takt_messages"
+    private const val PRODUCTION_ORIGIN = "https://151.243.181.177"
+    @Volatile var appForeground = false
+
+    fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    fun createNotificationChannel(context: Context) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+      val manager = context.getSystemService(NotificationManager::class.java)
+      val channel = NotificationChannel(
+        CHANNEL_MESSAGES,
+        "Сообщения",
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = "Новые сообщения в Такте"
+        enableVibration(true)
+        setShowBadge(true)
+      }
+      manager.createNotificationChannel(channel)
+    }
+  }
+}

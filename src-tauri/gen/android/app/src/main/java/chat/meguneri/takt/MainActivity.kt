@@ -14,10 +14,13 @@ class MainActivity : TauriActivity() {
   private var backRequestPending = false
   private val nativeInsetsBridge = NativeInsetsBridge()
   private val appStateBridge = AppStateBridge()
+  private val nativePushBridge = NativePushBridge(this)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    TaktFirebaseMessagingService.createNotificationChannel(this)
+    nativePushBridge.captureIntent(intent)
     installSystemBarInsets()
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
@@ -53,14 +56,22 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    TaktFirebaseMessagingService.appForeground = true
     appStateBridge.update(true)
     dispatchAppState(true)
   }
 
   override fun onPause() {
+    TaktFirebaseMessagingService.appForeground = false
     appStateBridge.update(false)
     dispatchAppState(false)
     super.onPause()
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    nativePushBridge.captureIntent(intent)
   }
 
   private fun dispatchAppState(active: Boolean) {
@@ -97,6 +108,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(appStateBridge, "TaktNativeAppState")
     webView.addJavascriptInterface(LauncherIconBridge(this), "TaktLauncherIcons")
     webView.addJavascriptInterface(DownloadBridge(this), "TaktDownloads")
+    nativePushBridge.attach(webView)
+    webView.addJavascriptInterface(nativePushBridge, "TaktFirebasePush")
     super.onWebViewCreate(webView)
     ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
   }

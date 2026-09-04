@@ -2465,7 +2465,11 @@ async function handleRequest(request, env, context) {
       }
       if (request.method === 'GET' && url.pathname === '/api/media/favorites') return mediaFavorites(env.DB, url, user);
       if (request.method === 'GET' && url.pathname === '/api/push/config') {
-        return json({ enabled: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY), public_key: String(env.VAPID_PUBLIC_KEY || '') });
+        return json({
+          enabled: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
+          native_android_enabled: false,
+          public_key: String(env.VAPID_PUBLIC_KEY || ''),
+        });
       }
       if (request.method === 'GET' && url.pathname === '/api/notifications/settings') return notificationSettings(env.DB, url, user);
       if (request.method === 'PATCH' && url.pathname === '/api/notifications/settings') return updateNotificationSettings(request, env.DB, user);

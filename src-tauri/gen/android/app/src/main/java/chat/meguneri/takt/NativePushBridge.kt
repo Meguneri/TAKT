@@ -1,0 +1,97 @@
+package chat.meguneri.takt
+
+import android.content.Context
+import android.content.Intent
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONObject
+
+class NativePushBridge(private val context: Context) {
+  private var webView: WebView? = null
+
+  fun attach(webView: WebView) {
+    this.webView = webView
+  }
+
+  @JavascriptInterface
+  fun isConfigured(): Boolean = BuildConfig.TAKT_FCM_CONFIGURED && FirebaseApp.getApps(context).isNotEmpty()
+
+  @JavascriptInterface
+  fun requestToken(): Boolean {
+    if (!isConfigured()) {
+      dispatchToken(null, "Firebase не настроен в этой сборке")
+      return false
+    }
+    FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+      if (!task.isSuccessful || task.result.isNullOrBlank()) {
+        dispatchToken(null, "Не удалось получить FCM-токен")
+        return@addOnCompleteListener
+      }
+      TaktFirebaseMessagingService.preferences(context).edit()
+        .putString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, task.result)
+        .apply()
+      dispatchToken(task.result, null)
+    }
+    return true
+  }
+
+  @JavascriptInterface
+  fun rememberRegistration(deviceId: String, token: String, registrationKey: String): Boolean {
+    if (!deviceId.matches(Regex("[A-Za-z0-9_-]{16,80}")) || token.length !in 32..4096 || registrationKey.length !in 32..160) {
+      return false
+    }
+    TaktFirebaseMessagingService.preferences(context).edit()
+      .putString(TaktFirebaseMessagingService.KEY_DEVICE_ID, deviceId)
+      .putString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, token)
+      .putString(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY, registrationKey)
+      .apply()
+    return true
+  }
+
+  @JavascriptInterface
+  fun clearRegistration(): Boolean {
+    TaktFirebaseMessagingService.preferences(context).edit()
+      .remove(TaktFirebaseMessagingService.KEY_DEVICE_ID)
+      .remove(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY)
+      .apply()
+    return true
+  }
+
+  @JavascriptInterface
+  fun consumePendingChatId(): String {
+    val preferences = TaktFirebaseMessagingService.preferences(context)
+    val chatId = preferences.getString(KEY_PENDING_CHAT_ID, "").orEmpty()
+    if (chatId.isNotEmpty()) preferences.edit().remove(KEY_PENDING_CHAT_ID).apply()
+    return chatId
+  }
+
+  fun captureIntent(intent: Intent?) {
+    val chatId = intent?.getStringExtra(EXTRA_CHAT_ID).orEmpty()
+    if (!chatId.matches(Regex("[1-9][0-9]{0,18}"))) return
+    TaktFirebaseMessagingService.preferences(context).edit().putString(KEY_PENDING_CHAT_ID, chatId).apply()
+    dispatchPendingChat(chatId)
+  }
+
+  private fun dispatchToken(token: String?, error: String?) {
+    val detail = JSONObject().apply {
+      if (token != null) put("token", token)
+      if (error != null) put("error", error)
+    }
+    evaluate("window.dispatchEvent(new CustomEvent('takt-fcm-token', { detail: $detail }))")
+  }
+
+  private fun dispatchPendingChat(chatId: String) {
+    evaluate("window.dispatchEvent(new CustomEvent('takt-open-chat', { detail: { chatId: $chatId } }))")
+  }
+
+  private fun evaluate(script: String) {
+    webView?.post { webView?.evaluateJavascript(script, null) }
+  }
+
+  companion object {
+    const val EXTRA_CHAT_ID = "takt_chat_id"
+    private const val KEY_PENDING_CHAT_ID = "pending_chat_id"
+  }
+}

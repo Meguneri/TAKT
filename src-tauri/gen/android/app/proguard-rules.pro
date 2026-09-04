@@ -19,6 +19,9 @@
 -keepclassmembers class chat.meguneri.takt.DownloadBridge {
    @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class chat.meguneri.takt.NativePushBridge {
+   @android.webkit.JavascriptInterface <methods>;
+}
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
