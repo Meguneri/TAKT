@@ -109,13 +109,13 @@ else
   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" |
     while IFS= read -r item; do
       case "$item" in
-        TAKT_SECRET_KEY=*|GIPHY_API_KEY=*|TAKT_ALERT_WEBHOOK_URL=*|TAKT_ALERT_WEBHOOK_TOKEN=*|TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH=*|TAKT_VAPID_PUBLIC_KEY=*|TAKT_VAPID_PRIVATE_KEY=*|TAKT_VAPID_SUBJECT=*)
+        TAKT_SECRET_KEY=*|GIPHY_API_KEY=*|TAKT_ALERT_WEBHOOK_URL=*|TAKT_ALERT_WEBHOOK_TOKEN=*|TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH=*|TAKT_VAPID_PUBLIC_KEY=*|TAKT_VAPID_PRIVATE_KEY=*|TAKT_VAPID_SUBJECT=*|TAKT_FCM_SERVICE_ACCOUNT_B64=*)
           printf '%s\n' "$item"
           ;;
       esac
     done > "$release/.env"
   grep -q '^TAKT_SECRET_KEY=.' "$release/.env"
-  for optional_name in GIPHY_API_KEY TAKT_ALERT_WEBHOOK_URL TAKT_ALERT_WEBHOOK_TOKEN TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH TAKT_VAPID_PUBLIC_KEY TAKT_VAPID_PRIVATE_KEY TAKT_VAPID_SUBJECT; do
+  for optional_name in GIPHY_API_KEY TAKT_ALERT_WEBHOOK_URL TAKT_ALERT_WEBHOOK_TOKEN TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH TAKT_VAPID_PUBLIC_KEY TAKT_VAPID_PRIVATE_KEY TAKT_VAPID_SUBJECT TAKT_FCM_SERVICE_ACCOUNT_B64; do
     grep -q "^${optional_name}=" "$release/.env" || printf '%s=\n' "$optional_name" >> "$release/.env"
   done
   env_strategy=running-container
