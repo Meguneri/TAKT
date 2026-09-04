@@ -40,9 +40,12 @@ from takt_release import compute_release
 
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
+ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024
+VIDEO_MAX_BYTES = 100 * 1024 * 1024
+UPLOAD_REQUEST_MAX_BYTES = VIDEO_MAX_BYTES + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 20
+DATABASE_SCHEMA_VERSION = 21
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -167,6 +170,13 @@ CREATE TABLE IF NOT EXISTS chat_typing_state (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL,
     PRIMARY KEY (chat_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS user_presence_sessions (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    presence_id TEXT NOT NULL,
+    active_until INTEGER NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (user_id, presence_id)
 );
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id INTEGER PRIMARY KEY,
@@ -329,6 +339,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_seen ON app_sessions(user_id, last_
 CREATE INDEX IF NOT EXISTS idx_realtime_events_user_cursor ON realtime_events(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_realtime_events_created ON realtime_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_typing_expiry ON chat_typing_state(expires_at);
+CREATE INDEX IF NOT EXISTS idx_presence_sessions_expiry ON user_presence_sessions(active_until, user_id);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id, last_used_at);
 CREATE INDEX IF NOT EXISTS idx_e2ee_devices_user_status ON e2ee_devices(user_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_mls_key_packages_available ON mls_key_packages(device_id, claimed_at, expires_at);
@@ -348,7 +359,7 @@ CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, bl
 INLINE_ATTACHMENT_TYPES = {
     "audio/mpeg", "audio/mp4", "audio/ogg",
     "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp",
-    "video/mp4", "video/webm",
+    "video/mp4", "video/webm", "video/quicktime",
 }
 DEFAULT_SECRET_KEY = "takt-local-development-secret-change-me"
 NEXT_SESSION_REMINDER_PREFIX = "next-session:"
@@ -876,7 +887,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0020_abuse_reports", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0021_presence_sessions", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1188,14 +1199,12 @@ def blocked_response(connection: sqlite3.Connection, chat_id: int, user_id: int)
     return None
 
 
-def recently_online(value: Any) -> bool:
-    if not value:
-        return False
-    try:
-        seen_at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return seen_at >= datetime.now(UTC) - timedelta(seconds=45)
+def user_is_online(connection: sqlite3.Connection, user_id: int) -> bool:
+    now = int(datetime.now(UTC).timestamp())
+    return connection.execute(
+        "SELECT 1 FROM user_presence_sessions WHERE user_id = ? AND active_until > ? LIMIT 1",
+        (user_id, now),
+    ).fetchone() is not None
 
 
 def unlink_if_available(path: Path) -> None:
@@ -1246,7 +1255,8 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
         "mine": row["sender_id"] == user_id, "sender_id": row["sender_id"], "sender": row["display_name"], "client_id": row["client_id"],
-        "username": row["username"], "bio": row["bio"], "last_seen": row["last_seen"], "online": recently_online(row["last_seen"]),
+        "username": row["username"], "bio": row["bio"], "last_seen": row["last_seen"],
+        "online": row["sender_platform_user_id"] == TEST_COMPANION_PLATFORM_ID or bool(row["sender_online"]),
         "avatar": row["avatar"], "attachment": attachment, "attachments": attachments, "media": media, "reactions": list(reaction_map.values()),
         "forward": {"id": row["forwarded_from_id"], "sender": row["forwarded_sender"]} if row["forwarded_from_id"] else None,
         "reply": {
@@ -1278,13 +1288,16 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
             result["peer_username"] = other["username"]
             result["peer_bio"] = other["bio"]
             result["last_seen"] = other["last_seen"]
-            result["online"] = result["test_companion"] or recently_online(other["last_seen"])
+            result["online"] = result["test_companion"] or user_is_online(connection, int(other["id"]))
             result.update(block_state(connection, user_id, int(other["id"])))
     else:
-        threshold = (datetime.now(UTC) - timedelta(seconds=45)).isoformat(timespec="seconds")
         online = connection.execute(
-            "SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND u.last_seen > ?",
-            (result["id"], threshold),
+            """SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
+               WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND EXISTS (
+                   SELECT 1 FROM user_presence_sessions presence
+                   WHERE presence.user_id = cm.user_id AND presence.active_until > ?
+               )""",
+            (result["id"], int(datetime.now(UTC).timestamp())),
         ).fetchone()
         result["online_count"] = int(online["total"] if online else 0)
     return result
@@ -1292,7 +1305,9 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
 
 def message_select(where: str) -> str:
     return f"""
-        SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, a.original_name, a.content_type,
+        SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
+               EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
+               a.original_name, a.content_type,
                a.size AS attachment_size, a.kind AS attachment_kind,
                a.width AS attachment_width, a.height AS attachment_height,
                quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
@@ -1496,7 +1511,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
-        MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=UPLOAD_REQUEST_MAX_BYTES,
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=env_flag("TAKT_COOKIE_SECURE", production_mode),
         PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
@@ -2264,19 +2279,32 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_presence() -> Response:
         user_id, connection = int(current_user_id()), get_db()
-        previous = connection.execute("SELECT last_seen FROM users WHERE id = ?", (user_id,)).fetchone()
+        payload = request.get_json(silent=True) or {}
+        active = payload.get("active") is not False
+        raw_presence_id = str(payload.get("presence_id") or request.headers.get("X-Takt-Device-Id") or "legacy")
+        presence_id = raw_presence_id.strip()[:96]
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,96}", presence_id):
+            return jsonify({"error": "Некорректный идентификатор присутствия"}), 400
+        now_epoch = int(datetime.now(UTC).timestamp())
+        connection.execute("DELETE FROM user_presence_sessions WHERE active_until <= ?", (now_epoch,))
+        was_online = user_is_online(connection, user_id)
         now = utc_now()
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, user_id))
-        previous_at = None
-        if previous and previous["last_seen"]:
-            try:
-                previous_at = datetime.fromisoformat(str(previous["last_seen"]).replace("Z", "+00:00"))
-            except ValueError:
-                previous_at = None
-        if not previous_at or previous_at < datetime.now(UTC) - timedelta(seconds=35):
-            emit_presence_event(connection, user_id)
+        if active:
+            connection.execute(
+                """INSERT INTO user_presence_sessions (user_id, presence_id, active_until, last_seen) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(user_id, presence_id) DO UPDATE SET active_until = excluded.active_until, last_seen = excluded.last_seen""",
+                (user_id, presence_id, now_epoch + 45, now),
+            )
+        else:
+            connection.execute(
+                "DELETE FROM user_presence_sessions WHERE user_id = ? AND presence_id = ?", (user_id, presence_id)
+            )
+        online = user_is_online(connection, user_id)
+        if online != was_online:
+            emit_presence_event(connection, user_id, online)
         connection.commit()
-        return jsonify({"ok": True, "online": True, "last_seen": now})
+        return jsonify({"ok": True, "online": online, "last_seen": now})
 
     @app.get("/api/users")
     @login_required
@@ -2776,6 +2804,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
         upload.save(target)
+        stored_size = target.stat().st_size
+        upload_limit = VIDEO_MAX_BYTES if content_type.startswith("video/") else ATTACHMENT_MAX_BYTES
+        if stored_size > upload_limit:
+            unlink_if_available(target)
+            label = "Видео больше 100 МБ" if content_type.startswith("video/") else "Файл больше 16 МБ"
+            return jsonify({"error": label}), 413
         attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
         def media_dimension(name: str) -> int | None:
             try:
@@ -2789,7 +2823,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         created_at = utc_now()
         attachment_cursor = connection.execute(
             "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, storage_key, upload.filename[:240], content_type, target.stat().st_size, media_width, media_height, attachment_kind, client_id, created_at),
+            (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at),
         )
         attachment_id = int(attachment_cursor.lastrowid)
         if not attachment_id and client_id:
@@ -3741,7 +3775,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.errorhandler(413)
     def too_large(_: Exception) -> tuple[Response, int]:
-        return jsonify({"error": "Файл больше 16 МБ"}), 413
+        return jsonify({"error": "Видео больше 100 МБ или файл больше 16 МБ"}), 413
 
     return app
 

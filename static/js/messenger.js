@@ -62,10 +62,10 @@
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
-    ['Фото или видео', 'Photo or video'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
+    ['Фото или видео', 'Photo or video'], ['Фото до 16 МБ · видео до 100 МБ', 'Photos up to 16 MB · videos up to 100 MB'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
     ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
     ['Сжимать изображения', 'Compress images'], ['Быстрее отправка, оригинал не изменится', 'Faster uploads; the original stays unchanged'],
-    ['Отпустите файлы, чтобы отправить', 'Drop files to send'], ['Фото, видео и документы до 16 МБ', 'Photos, videos, and documents up to 16 MB'],
+    ['Отпустите файлы, чтобы отправить', 'Drop files to send'], ['Фото и документы до 16 МБ · видео до 100 МБ', 'Photos and documents up to 16 MB · videos up to 100 MB'],
     ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
@@ -378,6 +378,7 @@
   let operationalMetricFlushTimer = 0;
   let operationalMetricFlushing = false;
   let presenceTimer = 0;
+  let presenceInactiveTimer = 0;
   let typingTimer = 0;
   let typingExpiryTimer = 0;
   let serviceWorkerRegistration = null;
@@ -580,6 +581,11 @@
   };
 
   const mobileLayoutPreference = window.matchMedia('(max-width: 820px)');
+  const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
+    chatId && Number(chatId) === Number(activeChatId) && !document.hidden && document.hasFocus()
+    && !document.querySelector('dialog[open]') && profilePopover.hidden
+    && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
+  );
   const syncMobilePanelAccessibility = () => {
     const mobile = mobileLayoutPreference.matches;
     const chatOpen = mobile && app.classList.contains('chat-open');
@@ -1134,7 +1140,7 @@
   const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
   const previewableAttachmentTypes = new Set([
     'image/gif', 'image/jpeg', 'image/png', 'image/webp',
-    'video/mp4', 'video/webm',
+    'video/mp4', 'video/webm', 'video/quicktime',
   ]);
   const previewableAttachmentKind = (contentType) => {
     const normalized = String(contentType || '').toLowerCase().split(';', 1)[0].trim();
@@ -3970,13 +3976,36 @@
     typingTimer = window.setTimeout(() => stopTyping(chatId), 1800);
   };
 
+  const presenceId = (() => {
+    const key = 'takt.presence.id';
+    try {
+      const stored = sessionStorage.getItem(key);
+      if (stored) return stored;
+      const created = crypto.randomUUID();
+      sessionStorage.setItem(key, created);
+      return created;
+    } catch { return crypto.randomUUID(); }
+  })();
+  const presenceWindowActive = () => !document.hidden && document.hasFocus();
+  const publishPresence = (active, keepalive = false) => requestJson('/api/presence', {
+    method: 'POST', body: JSON.stringify({ active, presence_id: presenceId }), keepalive,
+  });
   const heartbeatPresence = async () => {
     window.clearTimeout(presenceTimer);
-    if (!serverState) return;
+    window.clearTimeout(presenceInactiveTimer);
+    if (!serverState || !presenceWindowActive()) return;
     try {
-      await requestJson('/api/presence', { method: 'POST', body: '{}' });
+      await publishPresence(true);
     } catch { /* the realtime reconnect loop also detects connectivity */ }
-    presenceTimer = window.setTimeout(heartbeatPresence, document.hidden ? 40000 : 22000);
+    if (presenceWindowActive()) presenceTimer = window.setTimeout(heartbeatPresence, 22000);
+  };
+  const suspendPresence = (immediate = false) => {
+    window.clearTimeout(presenceTimer);
+    window.clearTimeout(presenceInactiveTimer);
+    if (!serverState) return;
+    const publishInactive = () => { if (immediate || !presenceWindowActive()) void publishPresence(false, immediate).catch(() => {}); };
+    if (immediate) publishInactive();
+    else presenceInactiveTimer = window.setTimeout(publishInactive, 1200);
   };
 
   const scheduleTypingExpiry = () => {
@@ -4193,7 +4222,7 @@
     await Promise.all(Array.from({ length: Math.min(3, candidates.length) }, worker));
   };
 
-  const syncActiveConversationCard = (chatId) => {
+  const syncActiveConversationCard = (chatId, { markRead = conversationCanMarkRead(chatId) } = {}) => {
     if (currentView === 'inbox') {
       renderInbox();
       return;
@@ -4201,9 +4230,11 @@
     list.querySelectorAll('[data-chat-id]').forEach((card) => {
       card.classList.toggle('is-active', Number(card.dataset.chatId) === Number(chatId));
     });
-    const active = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
-    active?.classList.remove('has-unread');
-    active?.querySelector('.view-card-count')?.remove();
+    if (markRead) {
+      const active = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
+      active?.classList.remove('has-unread');
+      active?.querySelector('.view-card-count')?.remove();
+    }
   };
 
   const renderConversationPlaceholder = (chatId, error = '') => {
@@ -4222,16 +4253,18 @@
     messageArea.replaceChildren(placeholder);
   };
 
-  const syncOpenChatChrome = (chat) => {
+  const syncOpenChatChrome = (chat, { markRead = conversationCanMarkRead(chat?.id) } = {}) => {
     if (!chat) return;
     const stateChat = serverState?.chats.find((item) => Number(item.id) === Number(chat.id));
     if (stateChat) {
-      stateChat.unread_count = 0;
+      if (markRead) stateChat.unread_count = 0;
       Object.assign(stateChat, { ...stateChat, ...chat });
     }
-    closeReadInboxItems(Number(chat.id));
-    void syncAppBadge();
-    syncTabNotification();
+    if (markRead) {
+      closeReadInboxItems(Number(chat.id));
+      void syncAppBadge();
+      syncTabNotification();
+    }
     headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`;
     setAvatar(headerAvatar, chat.avatar, chat.title);
     headerName.textContent = chat.title;
@@ -4267,7 +4300,6 @@
   const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false) => {
     if (!chatId) return;
     chatId = Number(chatId);
-    manuallyUnreadChats.delete(chatId);
     const previousChatId = activeChatId;
     const chatChanged = Number(renderedChatId) !== chatId;
     const requestToken = ++chatRequestToken;
@@ -4301,19 +4333,21 @@
       }
     } else if (reveal) setChatPanelOpen(true, { userInitiated });
     try {
-      const payload = await requestJson(`/api/chats/${chatId}/messages`);
+      const markRead = conversationCanMarkRead(chatId);
+      if (markRead) manuallyUnreadChats.delete(chatId);
+      const payload = await requestJson(`/api/chats/${chatId}/messages${markRead ? '' : '?peek=1'}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
       rememberConversation(payload);
-      syncOpenChatChrome(payload.chat);
+      syncOpenChatChrome(payload.chat, { markRead });
       renderMessages(payload, displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
         pendingConversationViewport = null;
         scrollConversationToEnd(false);
       }
       if (!preserveScroll && !displayedCachedConversation) applyDraft(chatId);
-      syncActiveConversationCard(chatId);
+      syncActiveConversationCard(chatId, { markRead });
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
       if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
@@ -4677,7 +4711,7 @@
     const previousSignature = listStateSignature(serverState);
     const nextState = await requestJson('/api/state');
     realtimeCursor = Math.max(realtimeCursor, Number(nextState.event_cursor || 0));
-    const activeChatIsVisible = !document.hidden && app.classList.contains('chat-open') && activeChatId;
+    const activeChatIsVisible = conversationCanMarkRead(activeChatId);
     if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
       const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);
       if (visibleChat) visibleChat.unread_count = 0;
@@ -4865,7 +4899,15 @@
       try { uploadFile = await compressImageForUpload(file); }
       catch { uploadFile = file; }
     }
-    if (uploadFile.size > 16 * 1024 * 1024) { showToast(tr('Файл больше 16 МБ', 'The file is larger than 16 MB')); return null; }
+    const uploadLimit = kind === 'video' || String(uploadFile.type || '').toLowerCase().startsWith('video/')
+      ? 100 * 1024 * 1024
+      : 16 * 1024 * 1024;
+    if (uploadFile.size > uploadLimit) {
+      showToast(uploadLimit > 16 * 1024 * 1024
+        ? tr('Видео больше 100 МБ', 'The video is larger than 100 MB')
+        : tr('Файл больше 16 МБ', 'The file is larger than 16 MB'));
+      return null;
+    }
     if (uploadFile !== file) {
       showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`);
     }
@@ -6709,14 +6751,21 @@
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
+    if (presenceWindowActive()) {
       void poll();
       void heartbeatPresence();
       if (!realtimeRunning) startRealtime();
+      if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
       focusComposer();
-    }
+    } else suspendPresence();
     schedulePoll();
   });
+  window.addEventListener('focus', () => {
+    if (!serverState) return;
+    void heartbeatPresence();
+    if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
+  });
+  window.addEventListener('blur', () => suspendPresence());
   window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => app.classList.add('is-offline'));
   outboxChannel?.addEventListener('message', (event) => {
@@ -6727,6 +6776,7 @@
     captureConversationViewport();
     void flushOperationalMetrics(true);
     stopTyping();
+    suspendPresence(true);
     realtimeRunning = false;
     realtimeAbort?.abort();
   });

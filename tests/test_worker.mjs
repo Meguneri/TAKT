@@ -301,6 +301,9 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /\.profile-popover > button \{ min-height: 44px; \}/);
   assert.match(workerSource, /message_attachments/);
   assert.match(workerSource, /attachments_json/);
+  assert.match(workerSource, /user_presence_sessions/);
+  assert.match(workerSource, /payload\.active !== false/);
+  assert.match(workerSource, /updatePresence\(request, env\.DB, user\)/);
   assert.match(messengerSource, /focusComposer/);
   assert.match(messengerSource, /messageInput\.setRangeText\(event\.key/);
 });

@@ -1008,6 +1008,16 @@ test('chat chrome is visible before cached messages are measured', () => {
   assert.ok(revealPanel > openChat.indexOf('renderMessages(visiblePayload'));
   assert.ok(revealPanel > openChat.indexOf('renderConversationPlaceholder(chatId)'));
   assert.ok(openChat.indexOf('if (!mobileLayoutPreference.matches) focusComposer') > revealPanel);
+  assert.match(openChat, /messages\$\{markRead \? '' : '\?peek=1'\}/);
+  assert.match(openChat, /if \(markRead\) manuallyUnreadChats\.delete\(chatId\)/);
+});
+
+test('background tabs neither stay online nor mark a preloaded mobile chat as read', () => {
+  assert.match(script, /const presenceWindowActive = \(\) => !document\.hidden && document\.hasFocus\(\)/);
+  assert.match(script, /body: JSON\.stringify\(\{ active, presence_id: presenceId \}\)/);
+  assert.match(script, /window\.addEventListener\('blur', \(\) => suspendPresence\(\)\)/);
+  assert.match(script, /suspendPresence\(true\)/);
+  assert.match(script, /const activeChatIsVisible = conversationCanMarkRead\(activeChatId\)/);
 });
 
 test('mobile chat navigation uses one horizontal transition without opening the keyboard', () => {
@@ -1263,6 +1273,12 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(script, /reply: messageContext\.reply \|\| null/);
   assert.match(script, /`Медиа · \$\{attachmentCount\}`/);
   assert.doesNotMatch(css, /chat-open \.list-panel \{[^}]*transition-delay/);
+});
+
+test('video uploads have a practical limit while other attachments stay bounded', () => {
+  assert.match(script, /\? 100 \* 1024 \* 1024\s*: 16 \* 1024 \* 1024/);
+  assert.match(script, /Видео больше 100 МБ/);
+  assert.match(html, /Фото до 16 МБ · видео до 100 МБ/);
 });
 
 test('message reactions and metadata share one compact footer', () => {

@@ -87,7 +87,7 @@ const blockEventLabel = (body, userId = null) => {
   return mine ? 'Вы заблокировали пользователя' : 'Пользователь заблокировал вас';
 };
 const systemEventLabel = (body, userId = null) => callEventLabel(body) || blockEventLabel(body, userId);
-const recentlyOnline = (value) => Number.isFinite(Date.parse(value || '')) && Date.parse(value) > Date.now() - 45000;
+const presenceNow = () => Math.floor(Date.now() / 1000);
 
 const normalizeRequestId = (value) => {
   const candidate = String(value || '').trim();
@@ -575,19 +575,26 @@ async function chatForUser(db, row, userId) {
       result.peer_username = other.username;
       result.peer_bio = other.bio || '';
       result.last_seen = other.last_seen || null;
-      result.online = result.test_companion || recentlyOnline(other.last_seen);
+      const presence = await db.prepare('SELECT 1 AS ok FROM user_presence_sessions WHERE user_id = ? AND active_until > ? LIMIT 1')
+        .bind(other.id, presenceNow()).first();
+      result.online = result.test_companion || Boolean(presence);
       Object.assign(result, await blockState(db, userId, other.id));
     }
   } else {
-    const online = await db.prepare('SELECT COUNT(*) AS total FROM chat_members cm JOIN users u ON u.id = cm.user_id WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND u.last_seen > ?')
-      .bind(result.id, new Date(Date.now() - 45000).toISOString()).first();
+    const online = await db.prepare(`SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
+      WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND EXISTS (
+        SELECT 1 FROM user_presence_sessions presence
+        WHERE presence.user_id = cm.user_id AND presence.active_until > ?
+      )`).bind(result.id, presenceNow()).first();
     result.online_count = Number(online?.total || 0);
   }
   return result;
 }
 
 const messageSql = (where) => `
-  SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, a.original_name, a.content_type,
+  SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
+         EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
+         a.original_name, a.content_type,
          a.size AS attachment_size, a.kind AS attachment_kind,
          a.width AS attachment_width, a.height AS attachment_height,
          quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
@@ -672,7 +679,7 @@ const messageJson = (row, userId) => {
   username: row.username,
   bio: row.bio || '',
   last_seen: row.last_seen || null,
-  online: recentlyOnline(row.last_seen),
+  online: row.sender_platform_user_id === TEST_COMPANION_PLATFORM_ID || Boolean(row.sender_online),
   avatar: row.avatar,
   client_id: row.client_id || null,
   forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
@@ -785,13 +792,29 @@ async function realtimeEvents(db, url, user) {
   return json({ events, cursor: events.at(-1)?.id || after, connected: true });
 }
 
-async function updatePresence(db, user) {
-  const previous = await db.prepare('SELECT last_seen FROM users WHERE id = ?').bind(user.id).first();
+async function updatePresence(request, db, user) {
+  const payload = await request.json().catch(() => ({}));
+  const active = payload.active !== false;
+  const rawPresenceId = String(payload.presence_id || request.headers.get('x-takt-device-id') || 'legacy').trim().slice(0, 96);
+  if (!/^[A-Za-z0-9._:-]{1,96}$/.test(rawPresenceId)) return json({ error: 'Некорректный идентификатор присутствия' }, 400);
+  const nowEpoch = presenceNow();
+  await db.prepare('DELETE FROM user_presence_sessions WHERE active_until <= ?').bind(nowEpoch).run();
+  const previous = await db.prepare('SELECT 1 AS ok FROM user_presence_sessions WHERE user_id = ? AND active_until > ? LIMIT 1')
+    .bind(user.id, nowEpoch).first();
   const now = new Date().toISOString();
   await db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').bind(now, user.id).run();
-  const previousTime = Date.parse(previous?.last_seen || '') || 0;
-  if (Date.now() - previousTime > 35000) await emitPresenceEvent(db, user, true);
-  return json({ ok: true, online: true, last_seen: now });
+  if (active) {
+    await db.prepare(`INSERT INTO user_presence_sessions (user_id, presence_id, active_until, last_seen) VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id, presence_id) DO UPDATE SET active_until = excluded.active_until, last_seen = excluded.last_seen`)
+      .bind(user.id, rawPresenceId, nowEpoch + 45, now).run();
+  } else {
+    await db.prepare('DELETE FROM user_presence_sessions WHERE user_id = ? AND presence_id = ?').bind(user.id, rawPresenceId).run();
+  }
+  const current = await db.prepare('SELECT 1 AS ok FROM user_presence_sessions WHERE user_id = ? AND active_until > ? LIMIT 1')
+    .bind(user.id, nowEpoch).first();
+  const online = Boolean(current);
+  if (online !== Boolean(previous)) await emitPresenceEvent(db, user, online);
+  return json({ ok: true, online, last_seen: now });
 }
 
 async function updateTyping(request, db, chatId, user) {
@@ -1629,11 +1652,14 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   }
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
-  if (file.size > 16 * 1024 * 1024) return json({ error: 'Файл больше 16 МБ' }, 413);
   const candidateContentType = String(file.type || '').toLowerCase().trim();
   const contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(candidateContentType)
     ? candidateContentType
     : 'application/octet-stream';
+  const uploadLimit = contentType.startsWith('video/') ? 100 * 1024 * 1024 : 16 * 1024 * 1024;
+  if (file.size > uploadLimit) {
+    return json({ error: contentType.startsWith('video/') ? 'Видео больше 100 МБ' : 'Файл больше 16 МБ' }, 413);
+  }
   const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
   const keySeed = clientId
     ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${user.id}:${clientId}`)))]
@@ -1699,7 +1725,7 @@ async function getAttachment(request, env, attachmentId, user) {
   const inlineTypes = new Set([
     'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm',
     'image/gif', 'image/jpeg', 'image/png', 'image/webp',
-    'video/mp4', 'video/webm',
+    'video/mp4', 'video/webm', 'video/quicktime',
   ]);
   const forceDownload = new URL(request.url).searchParams.get('download') === '1';
   const inline = !forceDownload && (row.kind === 'voice' || inlineTypes.has(String(row.content_type).toLowerCase()));
@@ -2426,7 +2452,7 @@ async function handleRequest(request, env, context) {
       if (request.method === 'POST' && url.pathname === '/api/push/test') return testPushSubscription(request, env, user);
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/events') return realtimeEvents(env.DB, url, user);
-      if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(env.DB, user);
+      if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(request, env.DB, user);
       if (request.method === 'PATCH' && url.pathname === '/api/profile') return updateProfile(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/profile/avatar') return saveProfileAvatar(request, env, user);
       if (request.method === 'DELETE' && url.pathname === '/api/profile/avatar') return deleteProfileAvatar(env, user);

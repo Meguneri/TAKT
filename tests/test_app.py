@@ -444,6 +444,9 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     delivered = next(message for message in alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if message["id"] == message_id)
     assert delivered["delivered_at"] is not None
     assert delivered["read_at"] is None
+    anton.get(f"/api/chats/{chat_id}/messages?peek=1")
+    still_unread = next(message for message in alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if message["id"] == message_id)
+    assert still_unread["read_at"] is None
     connection = sqlite3.connect(app.config["DATABASE"])
     delivery_metric = connection.execute(
         "SELECT sample_count, value_total, value_max FROM operational_metrics WHERE metric = 'delivery_latency_ms' AND dimension = 'realtime'"
@@ -468,9 +471,17 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
         for event in read_events
     )
 
-    presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={})
+    presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-1", "active": True})
     assert presence.status_code == 200
     assert presence.get_json()["online"] is True
+    assert next(chat for chat in alexey.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)["online"] is True
+    second_presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-2", "active": True})
+    assert second_presence.get_json()["online"] is True
+    first_hidden = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-1", "active": False})
+    assert first_hidden.get_json()["online"] is True
+    last_hidden = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-2", "active": False})
+    assert last_hidden.get_json()["online"] is False
+    assert next(chat for chat in alexey.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)["online"] is False
 
 
 def test_operational_metrics_are_aggregated_without_personal_identifiers(tmp_path):
@@ -963,6 +974,29 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         content_type="multipart/form-data",
     )
     assert bad_reply.status_code == 400
+
+    large_video = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "video", "client_id": "large-video-1",
+            "file": (io.BytesIO(b"0" * (16 * 1024 * 1024 + 1)), "clip.mp4", "video/mp4"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert large_video.status_code == 201
+    assert large_video.get_json()["message"]["attachment"]["content_type"] == "video/mp4"
+
+    oversized_document = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file", "client_id": "large-document-1",
+            "file": (io.BytesIO(b"0" * (16 * 1024 * 1024 + 1)), "archive.bin", "application/octet-stream"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert oversized_document.status_code == 413
 
     image = client.post(
         "/api/chats/1/attachments",
@@ -1607,6 +1641,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS abuse_reports" in abuse_migration
     assert "idx_abuse_reports_open_message" in abuse_migration
     assert "0020_abuse_reports" in abuse_migration
+    presence_migration = (ROOT / "drizzle" / "0021_presence_sessions.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS user_presence_sessions" in presence_migration
+    assert "idx_presence_sessions_expiry" in presence_migration
+    assert "0021_presence_sessions" in presence_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
