@@ -585,7 +585,33 @@
     return attempt;
   };
 
-  const mobileLayoutPreference = window.matchMedia('(max-width: 820px)');
+  const mobileLayoutPreference = window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)');
+  let mobileViewportFrame = 0;
+  const syncMobileViewport = () => {
+    mobileViewportFrame = 0;
+    const root = document.documentElement;
+    if (!mobileLayoutPreference.matches) {
+      for (const name of ['height', 'top', 'bottom']) root.style.removeProperty(`--takt-viewport-${name}`);
+      return;
+    }
+    const viewport = window.visualViewport;
+    // Pinch zoom must keep the existing layout, rather than shrinking the app
+    // and moving controls away from the point being magnified.
+    if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
+    const layoutHeight = window.innerHeight;
+    if (!Number.isFinite(layoutHeight) || layoutHeight <= 0) return;
+    const visibleHeight = viewport?.height;
+    const height = Number.isFinite(visibleHeight) && visibleHeight > 0
+      ? Math.min(layoutHeight, visibleHeight) : layoutHeight;
+    const offset = Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0;
+    const top = Math.max(0, Math.min(layoutHeight - height, offset));
+    root.style.setProperty('--takt-viewport-height', `${height}px`);
+    root.style.setProperty('--takt-viewport-top', `${top}px`);
+    root.style.setProperty('--takt-viewport-bottom', `${Math.max(0, layoutHeight - height - top)}px`);
+  };
+  const scheduleMobileViewport = () => {
+    if (!mobileViewportFrame) mobileViewportFrame = window.requestAnimationFrame(syncMobileViewport);
+  };
   const nativeAppIsForeground = () => {
     try {
       if (window.TaktNativeAppState?.isForeground) return Boolean(window.TaktNativeAppState.isForeground());
@@ -7112,6 +7138,15 @@
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   window.addEventListener('resize', syncNativeSafeArea, { passive: true });
   window.addEventListener('takt-native-insets', syncNativeSafeArea);
+  window.addEventListener('takt-native-insets', scheduleMobileViewport);
+  window.addEventListener('resize', scheduleMobileViewport, { passive: true });
+  window.addEventListener('orientationchange', scheduleMobileViewport, { passive: true });
+  window.visualViewport?.addEventListener('resize', scheduleMobileViewport, { passive: true });
+  window.visualViewport?.addEventListener('scroll', scheduleMobileViewport, { passive: true });
+  document.addEventListener('focusin', scheduleMobileViewport);
+  document.addEventListener('focusout', scheduleMobileViewport);
+  mobileLayoutPreference.addEventListener?.('change', scheduleMobileViewport);
+  syncMobileViewport();
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
   window.addEventListener('blur', () => { cosmosWindowFocused = false; resetCosmosParallax(); });
   window.addEventListener('focus', () => { cosmosWindowFocused = true; syncCosmosAnimation(); });

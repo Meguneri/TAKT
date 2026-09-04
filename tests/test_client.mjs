@@ -685,7 +685,7 @@ test('media previews defer offscreen images and avoid preloading full video file
   assert.match(attachments, /image.loading = 'lazy'/);
   assert.match(attachments, /video.preload = 'metadata'/);
   assert.match(css, /data-theme-variant="cosmos"\] \.app-shell \{[^}]*backdrop-filter: none;/);
-  assert.match(css, /@media \(max-width: 520px\) \{[\s\S]*?\.message-area \{ overflow-x: hidden; \}/);
+  assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.message-area \{ overflow-x: hidden; \}/);
   assert.match(css, /\.message-quick-actions \{ contain: layout paint; \}/);
   assert.match(css, /\.message-quick-actions button::after \{ display: none; \}/);
   assert.match(css, /\.messenger-app\.chat-open \.list-panel \{ visibility: hidden;/);
@@ -1385,10 +1385,10 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.doesNotMatch(privateDownloadsInit, /Write-Host \"Private link: \$privateLink/);
 });
 
-test('mobile app surfaces stay outside status bars and display cutouts', () => {
-  assert.match(css, /\.messenger-app \{\s*padding-top: env\(safe-area-inset-top, 0px\);\s*padding-right: env\(safe-area-inset-right, 0px\);\s*padding-left: env\(safe-area-inset-left, 0px\);/);
-  assert.match(css, /\.chat-panel \{\s*top: env\(safe-area-inset-top, 0px\);\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
-  assert.match(css, /\.nav-rail \{\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
+test('mobile app surfaces share one safe shell during keyboard resizing', () => {
+  assert.match(css, /height: var\(--takt-viewport-height, 100dvh\);\s*padding-top: env\(safe-area-inset-top, 0px\)/);
+  assert.match(css, /\.chat-panel \{\s*position: absolute;\s*inset: 0;/);
+  assert.match(css, /\.nav-rail \{\s*position: absolute;\s*right: 0;\s*left: 0;/);
   assert.match(css, /\.media-viewer-shell \{\s*padding: env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\);/);
   assert.match(html, /<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>/);
   assert.match(css, /--takt-native-safe-top: max\(env\(safe-area-inset-top, 0px\), 28px\)/);
@@ -1397,11 +1397,86 @@ test('mobile app surfaces stay outside status bars and display cutouts', () => {
   assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{\s*padding: var\(--takt-native-safe-top\) var\(--takt-native-safe-right\) var\(--takt-native-safe-bottom\) var\(--takt-native-safe-left\);/);
   assert.match(css, /html\[data-app-shell="native"\] \.app-shell \{ height: 100%; \}/);
   assert.match(css, /html\[data-app-shell="native"\] \.list-panel \{ padding-bottom: 78px; \}/);
-  assert.match(css, /html\[data-app-shell="native"\] \.chat-panel \{\s*top: var\(--takt-native-safe-top\);\s*right: var\(--takt-native-safe-right\);\s*bottom: var\(--takt-native-safe-bottom\);\s*left: var\(--takt-native-safe-left\);/);
-  assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.chat-panel \{ top: 0;/);
+  assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.chat-panel \{/);
   assert.match(css, /html\[data-app-shell="native"\] \.composer \{ padding-bottom: 8px; \}/);
   assert.match(script, /const syncNativeSafeArea = \(\) =>/);
   assert.match(script, /window\.addEventListener\('takt-native-insets', syncNativeSafeArea\)/);
+  assert.match(html, /interactive-widget=resizes-content/);
+  const manifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
+});
+
+function mobileViewportHarness() {
+  const values = new Map();
+  const frames = [];
+  const context = vm.createContext({
+    mobileLayoutPreference: { matches: true },
+    document: { documentElement: { style: {
+      setProperty: (name, value) => values.set(name, value),
+      removeProperty: (name) => values.delete(name),
+    } } },
+    window: { innerHeight: 844, visualViewport: { height: 844, offsetTop: 0, scale: 1 },
+      requestAnimationFrame: (callback) => { frames.push(callback); return frames.length; } },
+  });
+  vm.runInContext(`${section('  let mobileViewportFrame =', '  const nativeAppIsForeground =')}
+    globalThis.api = { syncMobileViewport, scheduleMobileViewport };`, context);
+  return { ...context.api, values, frames, window: context.window, mobile: context.mobileLayoutPreference };
+}
+
+test('keyboard opening, viewport panning and closing keep the whole mobile app visible', () => {
+  const h = mobileViewportHarness();
+  for (const [layout, visible, offset] of [[844, 844, 0], [844, 510, 0], [844, 510, 120], [510, 510, 0], [844, 844, 0]]) {
+    h.window.innerHeight = layout;
+    Object.assign(h.window.visualViewport, { height: visible, offsetTop: offset });
+    h.syncMobileViewport();
+    assert.equal(h.values.get('--takt-viewport-height'), `${visible}px`);
+    assert.equal(h.values.get('--takt-viewport-top'), `${offset}px`);
+    assert.equal(h.values.get('--takt-viewport-bottom'), `${layout - visible - offset}px`);
+  }
+});
+
+test('mobile viewport adapts to different phone sizes, rotation and split-screen', () => {
+  const h = mobileViewportHarness();
+  for (const height of [240, 320, 390, 568, 667, 844, 932, 1024]) {
+    h.window.innerHeight = height;
+    Object.assign(h.window.visualViewport, { height: height * 0.6, offsetTop: height * 0.1 });
+    h.syncMobileViewport();
+    const top = parseFloat(h.values.get('--takt-viewport-top'));
+    const visible = parseFloat(h.values.get('--takt-viewport-height'));
+    const bottom = parseFloat(h.values.get('--takt-viewport-bottom'));
+    assert.ok(top >= 0 && top + visible <= height);
+    assert.ok(Math.abs(top + visible + bottom - height) < 0.001);
+  }
+});
+
+test('pinch zoom preserves layout and desktop mode releases mobile constraints', () => {
+  const h = mobileViewportHarness();
+  h.syncMobileViewport();
+  h.window.visualViewport.scale = 2;
+  h.window.visualViewport.height = 422;
+  h.syncMobileViewport();
+  assert.equal(h.values.get('--takt-viewport-height'), '844px');
+  h.mobile.matches = false;
+  h.syncMobileViewport();
+  assert.equal(h.values.size, 0);
+});
+
+test('viewport updates coalesce and tolerate missing or transient invalid measurements', () => {
+  const h = mobileViewportHarness();
+  h.scheduleMobileViewport(); h.scheduleMobileViewport();
+  assert.equal(h.frames.length, 1);
+  h.frames.shift()();
+  h.window.visualViewport = undefined;
+  h.window.innerHeight = 600;
+  h.syncMobileViewport();
+  assert.equal(h.values.get('--takt-viewport-height'), '600px');
+  h.window.visualViewport = { height: 0, offsetTop: -12, scale: 1 };
+  h.syncMobileViewport();
+  assert.equal(h.values.get('--takt-viewport-top'), '0px');
+  h.window.visualViewport = { height: 400, offsetTop: 900, scale: 1 };
+  h.syncMobileViewport();
+  assert.equal(h.values.get('--takt-viewport-top'), '200px');
+  assert.equal(h.values.get('--takt-viewport-bottom'), '0px');
 });
 
 test('mobile media tools never summon the keyboard without tapping a text field', () => {
@@ -1416,7 +1491,7 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
   assert.match(clickHandler, /event\.target\.closest\('\.message-bubble-stack'\)\?\.closest\('\.message-row\[data-message-id\]'\)/);
   assert.match(clickHandler, /mobileLayoutPreference\.matches && tappedMessage[\s\S]*!messageControl[\s\S]*openMessageMenu\(tappedMessage/);
   assert.ok(clickHandler.indexOf("const mediaTrigger = event.target.closest('[data-open-media]')") < clickHandler.indexOf('const tappedMessage ='));
-  assert.match(css, /@media \(max-width: 820px\) \{[\s\S]*?\.message-menu \{\s*top: auto !important;[\s\S]*?max-height: min\(72dvh, 520px\);/);
+  assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.message-menu \{\s*top: auto !important;[\s\S]*?max-height: min\(72dvh, 520px\);/);
   assert.match(css, /\.message-menu > button \{ min-height: 48px;/);
   assert.match(html, /class="message-menu" role="menu" aria-label="Действия с сообщением"/);
 });
@@ -1429,7 +1504,7 @@ test('media downloads use Android DownloadManager and force attachment responses
 });
 
 test('phone chats use a compact header and right-aligned own messages', () => {
-  assert.match(css, /@media \(max-width: 520px\) \{[\s\S]*?\.chat-header \{ min-height: 64px; padding: 8px 10px; \}/);
+  assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.chat-header \{ min-height: 64px; padding: 8px 10px; \}/);
   assert.match(css, /\.message-row\.outgoing > :is\(\.message-author-avatar, \.message-author-spacer\),\s*\.message-row\.outgoing \.message-author \{ display: none; \}/);
   assert.match(css, /\.message-row\.outgoing \.message-content \{ grid-column: 1; width: 100%; justify-items: end; \}/);
   assert.match(css, /\.message-row\.outgoing \.message-bubble-line \{ justify-content: flex-end; \}/);
@@ -1443,8 +1518,8 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
   for (const theme of ['dark', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
-  assert.match(css, /\.profile-popover \{\s*top: env\(safe-area-inset-top, 0px\);\s*right: env\(safe-area-inset-right, 0px\);\s*bottom: calc\(76px \+ env\(safe-area-inset-bottom, 0px\)\);\s*left: env\(safe-area-inset-left, 0px\);[\s\S]*?max-height: none;[\s\S]*?background: var\(--surface-solid\);/);
-  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: var\(--takt-native-safe-top\);[\s\S]*?bottom: calc\(76px \+ var\(--takt-native-safe-bottom\)\);/);
+  assert.match(css, /\.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ env\(safe-area-inset-top, 0px\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?max-height: none;/);
+  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ var\(--takt-native-safe-top\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ var\(--takt-native-safe-bottom\)\);/);
   assert.match(css, /data-theme-variant="cosmos"\] \.profile-popover \{ background: #1b0c32; box-shadow: none; \}/);
   assert.match(script, /const mobileThemeChoices = \[\.\.\.app\.querySelectorAll\('\[data-mobile-theme-choice\]'\)\];/);
   assert.match(script, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
@@ -1455,7 +1530,7 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
 });
 
 test('phone Cosmos uses a calm aurora background instead of the desktop panorama', () => {
-  assert.match(css, /@media \(max-width: 820px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
   assert.match(css, /radial-gradient\(circle at 16% 12%, rgba\(104, 121, 255, \.2\), transparent 34%\)/);
   assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.18; \}/);
   assert.match(script, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
@@ -1526,7 +1601,7 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   const chatPanel = html.slice(html.indexOf('<main class="chat-panel'));
   assert.match(chatPanel, /<\/header>[\s\S]*?class="update-banner update-banner-chat"[^>]*data-update-banner hidden[\s\S]*?<section class="message-area"/);
   assert.match(css, /\.update-banner-chat \{ display: none; \}/);
-  assert.match(css, /@media \(max-width: 820px\) \{[^}]*\}[\s\S]*?\.update-banner-chat:not\(\[hidden\]\) \{ display: flex; \}/);
+  assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[^}]*\}[\s\S]*?\.update-banner-chat:not\(\[hidden\]\) \{ display: flex; \}/);
 });
 
 test('the update is a compact green check-and-label row without an app-wide glow', () => {
