@@ -2386,7 +2386,11 @@
     }
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function') return 'unsupported';
-    return waitForNotification(invoke(interactive ? 'request_native_notification_permission' : 'native_notification_permission'), interactive ? 60000 : 10000);
+    // Android's plugin leaves requestPermissions unresolved when permission
+    // is already granted. Disabling in Takt does not revoke that OS permission.
+    const permission = await waitForNotification(invoke('native_notification_permission'));
+    if (!interactive || permission === 'granted') return permission;
+    return waitForNotification(invoke('request_native_notification_permission'), 60000);
   };
   const showNativeNotification = async (title, body) => {
     const installed = nativeUpdateState()?.installed_version;

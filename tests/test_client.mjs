@@ -1067,7 +1067,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(script, /takt-open-chat/);
 });
 
-function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', fcm = true, registrationError = false, version = '0.8.5', token = '' } = {}) {
+function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', requestedPermission = permission, fcm = true, registrationError = false, version = '0.8.5', token = '' } = {}) {
   const saved = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
   const calls = [];
   const context = vm.createContext({
@@ -1076,7 +1076,7 @@ function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'gr
     nativeFcmSupported: () => fcm,
     nativeUpdateState: () => ({ installed_version: version }),
     storedNativeFcmToken: () => token,
-    nativeNotificationInvoke: () => async (command) => { calls.push(command); return permission; },
+    nativeNotificationInvoke: () => async (command) => { calls.push(command); return command === 'request_native_notification_permission' ? requestedPermission : permission; },
     syncNativeFcmSubscription: async () => { calls.push('register-fcm'); if (registrationError) throw new Error('Registration failed'); },
     waitForNotification: (operation) => operation,
     tr: (ru, en) => en,
@@ -1103,7 +1103,7 @@ test('native notification opt-out survives automatic startup; only explicit enab
     assert.equal(harness.saved.get('takt.native-notifications'), 'on');
     assert.equal(harness.enabled(), true);
     assert.equal(harness.channel(), fcm ? 'fcm' : 'native');
-    assert.deepEqual(harness.calls, ['request_native_notification_permission', ...(fcm ? ['register-fcm'] : [])]);
+    assert.deepEqual(harness.calls, ['native_notification_permission', ...(fcm ? ['register-fcm'] : [])]);
   }
 });
 
@@ -1112,11 +1112,51 @@ test('native notification permission denial preserves opt-out and fresh installs
   await assert.rejects(denied.syncPushSubscription(true), /permission was not granted/);
   assert.equal(denied.saved.get('takt.native-notifications'), 'off');
   assert.equal(denied.enabled(), false);
-  assert.deepEqual(denied.calls, ['request_native_notification_permission']);
+  assert.deepEqual(denied.calls, ['native_notification_permission', 'request_native_notification_permission']);
   const fresh = nativeNotificationPreferenceHarness({ optedOut: false });
   assert.equal(fresh.nativeNotificationPromptNeeded(), true);
   assert.equal(fresh.nativeNotificationPromptNeeded(), false);
   assert.equal(await fresh.syncPushSubscription(false), true);
+  const firstPermission = nativeNotificationPreferenceHarness({ permission: 'prompt', requestedPermission: 'granted' });
+  assert.equal(await firstPermission.syncPushSubscription(true), true);
+  assert.deepEqual(firstPermission.calls, ['native_notification_permission', 'request_native_notification_permission', 'register-fcm']);
+});
+
+test('enable-disable-enable completes when Android never answers a redundant permission request', { timeout: 1000 }, async () => {
+  const storage = new Map();
+  const calls = [];
+  let token = '';
+  const context = vm.createContext({
+    localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    nativeNotificationsSupported: () => true, nativeFcmSupported: () => true,
+    nativeUpdateState: () => ({ installed_version: '0.8.5' }),
+    storedNativeFcmToken: () => token, setStoredNativeFcmToken: (value) => { token = value; },
+    nativeFcmBridge: () => ({ clearRegistration: () => calls.push('clear') }),
+    requestNotificationJson: async (_url, options) => calls.push(options.method),
+    nativeNotificationInvoke: () => (command) => {
+      calls.push(command);
+      return command === 'native_notification_permission' ? Promise.resolve('granted') : new Promise(() => {});
+    },
+    syncNativeFcmSubscription: async () => { token = 'registered-token'; calls.push('register'); },
+    waitForNotification: (operation) => operation, tr: (_ru, en) => en,
+  });
+  vm.runInContext(`
+    let notificationDeviceChannel = '', backgroundPushEnabled = false;
+    ${section('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
+    ${section('  const syncPushSubscription =', '  const syncAppBadge =')}
+    globalThis.api = { syncPushSubscription, disablePushSubscription, enabled: () => backgroundPushEnabled };
+  `, context);
+  await context.api.syncPushSubscription(true);
+  assert.equal(context.api.enabled(), true);
+  await context.api.disablePushSubscription();
+  assert.equal(context.api.enabled(), false);
+  assert.equal(storage.get('takt.native-notifications'), 'off');
+  assert.equal(token, '');
+  await context.api.syncPushSubscription(true);
+  assert.equal(context.api.enabled(), true);
+  assert.equal(storage.get('takt.native-notifications'), 'on');
+  assert.equal(token, 'registered-token');
+  assert.deepEqual(calls, ['native_notification_permission', 'register', 'DELETE', 'clear', 'native_notification_permission', 'register']);
 });
 
 test('notification requests time out and abort even when the transport never settles', async () => {
@@ -1143,7 +1183,7 @@ test('a failed FCM enable preserves the previous opt-out for automatic startup',
   assert.equal(harness.saved.get('takt.native-notifications'), 'off');
   assert.equal(harness.enabled(), false);
   assert.equal(await harness.syncPushSubscription(false), false);
-  assert.deepEqual(harness.calls, ['request_native_notification_permission', 'register-fcm']);
+  assert.deepEqual(harness.calls, ['native_notification_permission', 'register-fcm']);
 });
 
 test('Android 0.8.4 never enters the UI-blocking native permission command', async () => {
