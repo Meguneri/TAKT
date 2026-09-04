@@ -1236,7 +1236,78 @@ test('startup failures keep valid sessions and provide retry without opening the
   context.serverState = { current_user: { id: 1 } };
   vm.runInContext("handleStartupFailure(new Error('IndexedDB unavailable'));", context);
   assert.equal(context.authDialog.open, false);
-  assert.equal(children.length, 2);
+  assert.equal(children.length, 4);
+});
+
+test('stalled startup network is aborted and blocked databases close late connections', async () => {
+  const timers = new Map(); let nextTimer = 0, signal;
+  const requests = [];
+  const context = vm.createContext({
+    AbortController, tr: (_ru, en) => en,
+    window: { setTimeout: (fn) => { timers.set(++nextTimer, fn); return nextTimer; }, clearTimeout: (id) => timers.delete(id) },
+    requestJson: (_url, options) => { signal = options.signal; return new Promise(() => {}); },
+    indexedDB: { open: () => {
+      const listeners = {};
+      const request = { addEventListener: (event, fn) => { listeners[event] = fn; }, listeners };
+      requests.push(request); return request;
+    } },
+  });
+  vm.runInContext(`${section('  const waitForClientOperation =', '  const prepareDeviceKey =')}
+    globalThis.api = { requestStartupJson, openClientDatabase };`, context);
+  const network = context.api.requestStartupJson('/api/session');
+  const networkFailure = assert.rejects(network, /Loading timed out/);
+  timers.get(1)(); await networkFailure;
+  assert.equal(signal.aborted, true);
+  const database = context.api.openClientDatabase('test', () => {});
+  const blocked = assert.rejects(database, /storage is busy/);
+  requests[0].listeners.blocked(); await blocked;
+  let closed = false;
+  requests[0].result = { close: () => { closed = true; } };
+  requests[0].listeners.success();
+  assert.equal(closed, true);
+  const stalled = context.api.openClientDatabase('test', () => {});
+  const timedOut = assert.rejects(stalled, /storage did not respond/);
+  timers.get(3)(); await timedOut;
+});
+
+test('closing a conversation captures its draft and clears the saved selection', async () => {
+  const calls = [];
+  const context = vm.createContext({
+    activeChatId: 7, pendingConversationViewport: { chatId: 7 }, conversationViewportStorageKey: 'selection',
+    stopTyping: (id) => calls.push(['typing', id]),
+    persistDraft: async (id) => calls.push(['draft', id]),
+    renderNoActiveChat: () => { context.activeChatId = null; },
+    sessionStorage: { removeItem: (key) => calls.push(['clear', key]) },
+    syncActiveConversationCard: (id) => calls.push(['selected', id]),
+    setChatPanelOpen: (open) => calls.push(['panel', open]),
+  });
+  vm.runInContext(`${section('  const closeActiveConversation =', '  const openChat =')}
+    closeActiveConversation();`, context);
+  assert.equal(context.activeChatId, null);
+  assert.equal(context.pendingConversationViewport, null);
+  assert.deepEqual(calls, [['typing', 7], ['draft', 7], ['clear', 'selection'], ['selected', null], ['panel', false]]);
+  assert.match(section('  const renderNoActiveChat =', '  const closeActiveConversation ='), /\+\+chatRequestToken/);
+  assert.doesNotMatch(section('  const loadState =', '  const sendMessage ='), /activeChatId = .*chats\[0\]|activeChatId \|\| state.chats\[0\]/);
+});
+
+test('service worker never falls back to an asset from a different release', async () => {
+  const listeners = new Map();
+  const matched = [];
+  let response;
+  const source = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
+  const context = vm.createContext({
+    URL, Request, AbortController, setTimeout, clearTimeout,
+    self: { location: { origin: 'https://example.test' }, addEventListener: (name, fn) => listeners.set(name, fn) },
+    caches: { open: async () => ({ match: async (request) => { matched.push(request.url); return undefined; } }) },
+    fetch: async () => { throw new Error('Offline'); },
+  });
+  vm.runInContext(source, context);
+  listeners.get('fetch')({
+    request: new Request('https://example.test/static/js/messenger.js?v=new-release'),
+    waitUntil: (promise) => { void promise; }, respondWith: (promise) => { response = promise; },
+  });
+  await assert.rejects(response, /Offline/);
+  assert.deepEqual(matched, ['https://example.test/static/js/messenger.js?v=new-release']);
 });
 
 test('native notification commands leave the UI thread and Android persists cookies after authentication and pause', () => {
@@ -1418,7 +1489,8 @@ test('native Android back closes the top app surface before leaving the root scr
   const themeControl = { classList: { contains: () => false } };
   const listeners = new Map();
   const context = vm.createContext({
-    app, mediaViewer, authDialog, mobileLayoutPreference,
+    app, mediaViewer, authDialog, mobileLayoutPreference, activeChatId: 7,
+    closeActiveConversation: () => calls.push('chat:false'),
     attachmentPopover, mediaPicker, profilePopover, messageMenu, headerMenu, chatCardMenu, themeControl,
     Event,
     closeMediaViewer: () => { mediaViewer.open = false; calls.push('media'); },
@@ -1547,7 +1619,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.displayCutout\(\), Insets\.NONE\)/);
   assert.match(androidActivity, /ViewCompat\.requestApplyInsets\(root\)/);
   assert.match(script, /window\.addEventListener\('takt-native-back'/);
-  assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: true, userInitiated: true \}\)/);
+  assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: false, userInitiated: true \}\)/);
   assert.match(signingSetup, /RandomNumberGenerator\]::Create/);
   assert.match(signingSetup, /Export-Clixml/);
   assert.match(signingSetup, /Refusing to replace the app identity/);

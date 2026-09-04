@@ -11,9 +11,17 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || request.headers.has('range')) return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || (!url.pathname.startsWith('/static/') && !url.pathname.startsWith('/assets/'))) return;
-  const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET', credentials: 'same-origin' });
+  // Keep the release query: old JS must never accompany a new HTML document.
+  const cacheKey = new Request(url.href, { method: 'GET', credentials: 'same-origin' });
   const cachePromise = caches.open('takt-static-v1');
-  const networkPromise = fetch(request);
+  const controller = new AbortController();
+  const networkPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error('Static asset request timed out'));
+      controller.abort();
+    }, 12000);
+    fetch(request, { signal: controller.signal }).then(resolve, reject).finally(() => clearTimeout(timeout));
+  });
   event.waitUntil(Promise.all([cachePromise, networkPromise]).then(([cache, response]) => {
     if (response.ok && response.type === 'basic') return cache.put(cacheKey, response.clone());
     return null;

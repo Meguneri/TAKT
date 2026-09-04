@@ -1537,15 +1537,46 @@
     if (!unread) latestTabSender = '';
   };
 
+  const waitForClientOperation = (operation, timeoutMs = 12000, cancel = () => {}) => new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(tr('Загрузка не завершилась вовремя. Нажмите «Повторить».', 'Loading timed out. Please retry.')));
+      cancel();
+    }, timeoutMs);
+    Promise.resolve(operation).then(resolve, reject).finally(() => window.clearTimeout(timer));
+  });
+  const clientDatabases = new Set();
+  const openClientDatabase = (name, upgrade) => new Promise((resolve, reject) => {
+    let finished = false;
+    const request = indexedDB.open(name, 1);
+    const timer = window.setTimeout(() => finish(new Error('Local storage did not respond')), 8000);
+    const finish = (error, database) => {
+      if (finished) { database?.close(); return; }
+      finished = true;
+      window.clearTimeout(timer);
+      if (error) reject(error);
+      else {
+        clientDatabases.add(database);
+        database.addEventListener('versionchange', () => { database.close(); clientDatabases.delete(database); });
+        resolve(database);
+      }
+    };
+    request.addEventListener('upgradeneeded', () => {
+      if (finished) { request.transaction.abort(); return; }
+      upgrade(request.result);
+    });
+    request.addEventListener('success', () => finish(null, request.result));
+    request.addEventListener('error', () => finish(request.error));
+    request.addEventListener('blocked', () => finish(new Error('Local storage is busy. Please retry.')));
+  });
+  const requestStartupJson = (url) => {
+    const controller = new AbortController();
+    return waitForClientOperation(requestJson(url, { signal: controller.signal }), 12000, () => controller.abort());
+  };
+
   const prepareDeviceKey = async () => {
     if (!crypto.subtle || !window.indexedDB) return;
     try {
-      const database = await new Promise((resolve, reject) => {
-        const open = indexedDB.open('takt-security', 1);
-        open.addEventListener('upgradeneeded', () => open.result.createObjectStore('keys'));
-        open.addEventListener('success', () => resolve(open.result));
-        open.addEventListener('error', () => reject(open.error));
-      });
+      const database = await openClientDatabase('takt-security', (db) => db.createObjectStore('keys'));
       let keyPair = await new Promise((resolve, reject) => {
         const request = database.transaction('keys').objectStore('keys').get('device-identity');
         request.addEventListener('success', () => resolve(request.result || null));
@@ -1712,10 +1743,7 @@
 
   const openConversationDatabase = () => {
     if (!window.indexedDB) return Promise.resolve(null);
-    conversationDatabasePromise ||= new Promise((resolve, reject) => {
-      const request = indexedDB.open('takt-conversations', 1);
-      request.addEventListener('upgradeneeded', () => {
-        const database = request.result;
+    conversationDatabasePromise ||= openClientDatabase('takt-conversations', (database) => {
         if (!database.objectStoreNames.contains('snapshots')) {
           const snapshots = database.createObjectStore('snapshots', { keyPath: 'key' });
           snapshots.createIndex('userId', 'userId');
@@ -1724,10 +1752,6 @@
           const dimensions = database.createObjectStore('mediaDimensions', { keyPath: 'key' });
           dimensions.createIndex('userId', 'userId');
         }
-      });
-      request.addEventListener('success', () => resolve(request.result));
-      request.addEventListener('error', () => reject(request.error));
-      request.addEventListener('blocked', () => reject(new Error('IndexedDB upgrade blocked')));
     }).catch(() => null);
     return conversationDatabasePromise;
   };
@@ -1872,17 +1896,12 @@
 
   const openOutboxDatabase = () => {
     if (!window.indexedDB) return Promise.resolve(null);
-    outboxDatabasePromise ||= new Promise((resolve, reject) => {
-      const request = indexedDB.open('takt-outbox', 1);
-      request.addEventListener('upgradeneeded', () => {
-        const store = request.result.createObjectStore('items', { keyPath: 'clientId' });
-        store.createIndex('userId', 'userId');
-        store.createIndex('userChat', ['userId', 'chatId']);
-      });
-      request.addEventListener('success', () => resolve(request.result));
-      request.addEventListener('error', () => reject(request.error));
-      request.addEventListener('blocked', () => reject(new Error('IndexedDB upgrade blocked')));
-    }).catch(() => null);
+    outboxDatabasePromise ||= openClientDatabase('takt-outbox', (database) => {
+      const store = database.createObjectStore('items', { keyPath: 'clientId' });
+      store.createIndex('userId', 'userId');
+      store.createIndex('userChat', ['userId', 'chatId']);
+    });
+    // Retain a rejected promise: never silently replace a persisted outbox with an empty one.
     return outboxDatabasePromise;
   };
 
@@ -3078,11 +3097,6 @@
     // Only the session endpoint or an actual 401 may ask for credentials.
     // Network/storage failures must not masquerade as a signed-out session.
     if (authDialog.open) return;
-    if (serverState) {
-      completeInitialBoot();
-      showToast(tr('Не удалось завершить загрузку. Повторите запуск приложения.', 'Could not finish loading. Please restart the app.'));
-      return;
-    }
     beginInitialBoot();
     const message = document.createElement('p');
     message.textContent = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');
@@ -3103,7 +3117,7 @@
   };
 
   const establishFrontendSession = async () => {
-    const sessionData = await requestJson('/api/session');
+    const sessionData = await requestStartupJson('/api/session');
     hostedAuth = Boolean(sessionData.hosted_auth);
     if (demoAuth) demoAuth.hidden = !sessionData.demo_available;
     if (!sessionData.authenticated) {
@@ -4785,6 +4799,7 @@
   };
 
   const renderNoActiveChat = () => {
+    ++chatRequestToken;
     clearConversationViewCache();
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
@@ -4802,7 +4817,18 @@
     chatPanel.setAttribute('aria-label', tr('Переписка', 'Conversation'));
     setChatPanelOpen(false);
     app.querySelector('[data-group-action]').hidden = true;
-    messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
+    messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Выберите чат', 'Select a chat')}</strong><p>${tr('Откройте переписку из списка или начните новую.', 'Open a conversation from the list or start a new one.')}</p></div>`;
+  };
+
+  const closeActiveConversation = () => {
+    if (!activeChatId) return;
+    stopTyping(activeChatId);
+    void persistDraft(activeChatId).catch(() => {});
+    pendingConversationViewport = null;
+    renderNoActiveChat();
+    try { sessionStorage.removeItem(conversationViewportStorageKey); } catch {}
+    syncActiveConversationCard(null);
+    setChatPanelOpen(false, { restoreFocus: false, userInitiated: true });
   };
 
   const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false) => {
@@ -5134,7 +5160,7 @@
   const refreshAfterChatRemoval = async (removedChatId) => {
     if (Number(activeChatId) === Number(removedChatId)) activeChatId = null;
     await loadState(true);
-    if (serverState.chats.length) await openChat(activeChatId || serverState.chats[0].id, false, !window.matchMedia('(max-width: 820px)').matches);
+    if (activeChatId) await openChat(activeChatId, false, !window.matchMedia('(max-width: 820px)').matches);
     else renderNoActiveChat();
   };
 
@@ -5220,7 +5246,7 @@
 
   const loadState = async (renderCurrent = true) => {
     const previousSignature = listStateSignature(serverState);
-    const nextState = await requestJson('/api/state');
+    const nextState = await requestStartupJson('/api/state');
     realtimeCursor = Math.max(realtimeCursor, Number(nextState.event_cursor || 0));
     const activeChatIsVisible = conversationCanMarkRead(activeChatId);
     if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
@@ -5254,7 +5280,7 @@
       if (savedChat) {
         activeChatId = savedViewport.chatId;
         pendingConversationViewport = savedViewport;
-      } else activeChatId = serverState.inbox.find((item) => item.status === 'active')?.chat_id || serverState.chats[0].id;
+      }
     }
     if (!activeChatId) renderNoActiveChat();
     if (serverState.incoming_call && (!currentCall || currentCall.id !== serverState.incoming_call.id)) showIncomingCall(serverState.incoming_call);
@@ -5270,14 +5296,14 @@
       ++favoriteRequestToken; favoriteLoadPromise = null;
       favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
     }
-    await Promise.all([
+    await waitForClientOperation(Promise.all([
       hydrateConversationCache(state.current_user.id, state.chats),
       restoreOutbox(),
-    ]);
+    ]));
     void loadFavoriteMedia().catch(() => {});
-    if (state.chats.length) {
+    if (activeChatId) {
       const revealChat = !window.matchMedia('(max-width: 820px)').matches;
-      void openChat(activeChatId || state.chats[0].id, false, revealChat).catch(() => {});
+      void openChat(activeChatId, false, revealChat).catch(() => {});
       void warmConversationCache(state.chats).catch(() => {});
     }
     else renderNoActiveChat();
@@ -6352,7 +6378,7 @@
   const handleAction = (action, target) => {
     if (!action) return;
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
-    if (action === 'mobile-back') setChatPanelOpen(false, { restoreFocus: true, userInitiated: true });
+    if (action === 'mobile-back') closeActiveConversation();
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
@@ -6396,7 +6422,12 @@
       syncSoundControl(); unlockSounds();
       if (soundsEnabled) playSound('incoming');
     }
-    if (action === 'reload-app') window.location.reload();
+    if (action === 'reload-app') {
+      realtimeRunning = false;
+      realtimeAbort?.abort();
+      clientDatabases.forEach((database) => database.close());
+      window.location.reload();
+    }
     if (action === 'native-update') openNativeUpdate();
     if (action === 'close-native-update') nativeUpdateDialog.close();
     if (action === 'apply-native-update') {
@@ -7126,8 +7157,8 @@
       closeFloatingMenus(); setThemePickerOpen(false, { restoreFocus: true });
       return true;
     }
-    if (mobileLayoutPreference.matches && app.classList.contains('chat-open')) {
-      setChatPanelOpen(false, { restoreFocus: true, userInitiated: true });
+    if (activeChatId) {
+      closeActiveConversation();
       return true;
     }
     return false;
@@ -7391,7 +7422,9 @@
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && serverState) { event.preventDefault(); openSearch(); }
-    if (event.key === 'Escape') { hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover); setThemePickerOpen(false, { restoreFocus: true }); closeFloatingMenus(); }
+    if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+      if (handleNativeBack()) event.preventDefault();
+    }
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
     if (!activeChatId || messageInput.disabled || document.querySelector('dialog[open]')) return;
     const target = event.target;
@@ -7451,6 +7484,10 @@
     void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', () => {
+    clientDatabases.forEach((database) => database.close());
+    clientDatabases.clear();
+    conversationDatabasePromise = null;
+    outboxDatabasePromise = null;
     captureConversationViewport();
     void flushOperationalMetrics(true);
     stopTyping();
@@ -7468,7 +7505,7 @@
   syncSoundControl();
   syncComposerState();
   setAuthMode('login');
-  void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
+  void waitForClientOperation(prepareDeviceKey()).then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
       try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await navigateToChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
