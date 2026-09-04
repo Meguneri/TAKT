@@ -279,7 +279,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
   assert.match(messengerSource, /\[\[220, 0, \.18, \.018\], \[440, 0, \.16, \.022\], \[554\.37, \.018, \.15, \.016\], \[659\.25, \.036, \.14, \.013\]\]/);
-  assert.match(messengerSource, /kind === 'sent' \? 'sawtooth' : 'sine'/);
+  assert.match(messengerSource, /\[\[659\.25, 0, \.16, \.34\], \[880, \.14, \.26, \.42\]\]/);
+  assert.match(messengerSource, /kind === 'sent' \? 'sawtooth' : kind === 'incoming' \? 'triangle' : 'sine'/);
   assert.match(messengerSource, /audioContext\.createBiquadFilter\(\)/);
   assert.match(messengerSource, /uploadAttachmentAlbum/);
   assert.match(messengerSource, /messageAttachmentAlbum/);

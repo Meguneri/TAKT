@@ -811,6 +811,89 @@ test('the tab stays named Takt after locale changes and unread notifications cle
   assert.equal(document.title, 'Такт');
 });
 
+test('incoming notifications use a louder, clear two-note chime', () => {
+  const oscillators = [];
+  const gains = [];
+  class AudioContext {
+    constructor() { this.currentTime = 10; this.state = 'running'; this.destination = {}; }
+    createOscillator() {
+      const oscillator = {
+        type: '', frequency: { value: 0 },
+        connect: (target) => target,
+        start: (at) => { oscillator.startedAt = at; },
+        stop: (at) => { oscillator.stoppedAt = at; },
+      };
+      oscillators.push(oscillator);
+      return oscillator;
+    }
+    createGain() {
+      const ramps = [];
+      const gain = {
+        gain: {
+          setValueAtTime: (value, at) => ramps.push({ type: 'set', value, at }),
+          exponentialRampToValueAtTime: (value, at) => ramps.push({ type: 'ramp', value, at }),
+        },
+        connect: (target) => target,
+      };
+      gains.push(ramps);
+      return gain;
+    }
+    createBiquadFilter() { throw new Error('Incoming chime must not use the sent-message filter'); }
+    resume() {}
+  }
+  const context = vm.createContext({
+    window: { AudioContext },
+    document: { hidden: false },
+  });
+  vm.runInContext(`
+    let soundsEnabled = true, audioUnlocked = false, audioContext = null;
+    ${section('  const unlockSounds =', '  const clearReply =')}
+    unlockSounds();
+    playSound('incoming');
+  `, context);
+  assert.deepEqual(oscillators.map((item) => item.frequency.value), [659.25, 880]);
+  assert.deepEqual(oscillators.map((item) => item.type), ['triangle', 'triangle']);
+  assert.deepEqual(gains.map((ramps) => Math.max(...ramps.map((item) => item.value))), [.34, .42]);
+  assert.ok(oscillators[1].stoppedAt - oscillators[0].startedAt >= .4);
+});
+
+test('chat and inbox refreshes reuse decoded avatar elements', () => {
+  const onlineDot = { removed: false, remove() { this.removed = true; } };
+  const avatar = {
+    className: 'avatar avatar-blue',
+    classList: { contains: (name) => name === 'avatar' },
+    dataset: { avatarValue: '/api/users/5/avatar' },
+    querySelector: (selector) => selector === '.online-dot' ? onlineDot : null,
+  };
+  const list = { querySelectorAll: () => [{ dataset: { chatId: '8' }, children: [avatar] }] };
+  const context = vm.createContext({
+    list,
+    make: () => { throw new Error('A loaded avatar should be reused'); },
+    setAvatar: (node, value) => {
+      assert.equal(value, '/api/users/5/avatar');
+      return node;
+    },
+  });
+  vm.runInContext(`
+    ${section('  const captureListAvatars =', '  const iconMarkup =')}
+    const retained = captureListAvatars('.view-card');
+    globalThis.result = reuseListAvatar(retained, 8, 'avatar avatar-mint is-person', '/api/users/5/avatar', 'Мария');
+  `, context);
+  assert.equal(context.result, avatar);
+  assert.equal(avatar.className, 'avatar avatar-mint is-person');
+  assert.equal(onlineDot.removed, true);
+
+  for (const [start, end] of [
+    ['  const renderInbox =', '  const chatListStatus ='],
+    ['  const renderChats =', '  const renderSpaces ='],
+    ['  const renderSpaces =', '  const renderCalls ='],
+  ]) {
+    const render = section(start, end);
+    assert.ok(render.indexOf('captureListAvatars') < render.lastIndexOf('list.replaceChildren'));
+    assert.match(render, /reuseListAvatar\(retainedAvatars/);
+  }
+});
+
 test('a frame from another chat cannot move the current conversation', () => {
   const h = viewportHarness();
   h.scrollConversationToEnd();

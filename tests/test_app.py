@@ -1456,7 +1456,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
     assert "[[220, 0, .18, .018], [440, 0, .16, .022], [554.37, .018, .15, .016], [659.25, .036, .14, .013]]" in script
-    assert "kind === 'sent' ? 'sawtooth' : 'sine'" in script
+    assert "[[659.25, 0, .16, .34], [880, .14, .26, .42]]" in script
+    assert "kind === 'sent' ? 'sawtooth' : kind === 'incoming' ? 'triangle' : 'sine'" in script
     assert "audioContext.createBiquadFilter()" in script
     assert "uploadAttachmentAlbum" in script
     assert "messageAttachmentAlbum" in script

@@ -1130,6 +1130,27 @@
   };
   const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
 
+  const captureListAvatars = (cardSelector) => {
+    const retained = new Map();
+    list.querySelectorAll(cardSelector).forEach((card) => {
+      const avatar = [...card.children].find((child) => child.classList.contains('avatar'));
+      if (!avatar || !card.dataset.chatId) return;
+      const key = String(card.dataset.chatId);
+      const avatars = retained.get(key) || [];
+      avatars.push(avatar);
+      retained.set(key, avatars);
+    });
+    return retained;
+  };
+
+  const reuseListAvatar = (retained, chatId, className, value, fallback = '?') => {
+    const avatars = retained.get(String(chatId));
+    const avatar = avatars?.shift() || make('div');
+    avatar.querySelector('.online-dot')?.remove();
+    avatar.className = className;
+    return setAvatar(avatar, value, fallback);
+  };
+
   const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
 
   const motionValue = (name, fallback) => {
@@ -1378,10 +1399,10 @@
     if (!audioContext) return;
     const now = audioContext.currentTime;
     const notes = kind === 'call'
-      ? [[392, 0, .16, .22], [523.25, .19, .22, .25]]
+      ? [[440, 0, .17, .28], [587.33, .19, .24, .32]]
       : kind === 'sent'
         ? [[220, 0, .18, .018], [440, 0, .16, .022], [554.37, .018, .15, .016], [659.25, .036, .14, .013]]
-        : [[523.25, 0, .1, .22], [659.25, .1, .14, .25]];
+        : [[659.25, 0, .16, .34], [880, .14, .26, .42]];
     const sentFilter = kind === 'sent' ? audioContext.createBiquadFilter() : null;
     if (sentFilter) {
       sentFilter.type = 'lowpass';
@@ -1393,9 +1414,9 @@
     for (const [frequency, delay, duration, volume] of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
-      oscillator.type = kind === 'sent' ? 'sawtooth' : 'sine'; oscillator.frequency.value = frequency;
+      oscillator.type = kind === 'sent' ? 'sawtooth' : kind === 'incoming' ? 'triangle' : 'sine'; oscillator.frequency.value = frequency;
       gain.gain.setValueAtTime(.0001, now + delay);
-      gain.gain.exponentialRampToValueAtTime(volume, now + delay + .018);
+      gain.gain.exponentialRampToValueAtTime(volume, now + delay + (kind === 'incoming' ? .012 : .018));
       gain.gain.exponentialRampToValueAtTime(.0001, now + delay + duration);
       oscillator.connect(gain).connect(sentFilter || audioContext.destination);
       oscillator.start(now + delay); oscillator.stop(now + delay + duration + .03);
@@ -2677,7 +2698,8 @@
     const items = currentInboxFilter === 'later'
       ? laterItems
       : activeItems.filter((item) => currentInboxFilter === 'all' || item.kind === currentInboxFilter);
-    list.replaceChildren();
+    const retainedAvatars = captureListAvatars('.inbox-card');
+    const nextCards = [];
     const selectedChatId = activeChatId || items[0]?.chat_id;
     items.forEach((item) => {
       const card = make('article', `inbox-card${item.chat_id === selectedChatId ? ' is-active' : ''}`);
@@ -2686,7 +2708,7 @@
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
       card.dataset.status = item.status;
-      const avatar = makeAvatar(`avatar avatar-${item.accent || 'blue'}`, item.avatar, item.title);
+      const avatar = reuseListAvatar(retainedAvatars, item.chat_id, `avatar avatar-${item.accent || 'blue'}`, item.avatar, item.title);
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
       heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
@@ -2711,7 +2733,7 @@
       }
       main.append(actions);
       card.append(avatar, main);
-      list.append(card);
+      nextCards.push(card);
     });
     if (!items.length) {
       const empty = make('div', 'empty-state');
@@ -2725,8 +2747,9 @@
           ? tr('Новые сообщения появятся здесь и исчезнут после прочтения.', 'New messages appear here and leave after you read them.')
           : currentInboxFilter === 'later' ? tr('Отложенные сообщения появятся в этом разделе.', 'Reminded messages will appear here.') : tr('Для этого фильтра нет сообщений.', 'There are no messages for this filter.'))
       );
-      list.append(empty);
+      nextCards.push(empty);
     }
+    list.replaceChildren(...nextCards);
     attention.hidden = true;
     filterRow.hidden = activeItems.length === 0 && laterItems.length === 0;
     list.hidden = false;
@@ -2769,20 +2792,20 @@
     list.removeAttribute('aria-busy');
     syncAttentionIndicator();
     list.hidden = false;
-    list.replaceChildren();
     const chats = serverState?.chats || [];
+    const retainedAvatars = captureListAvatars('.view-card');
     if (!chats.length) {
       const empty = make('div', 'empty-state');
       empty.innerHTML = `<span>${iconMarkup('chat')}</span><strong>${tr('Пока нет чатов', 'No chats yet')}</strong><p>${tr('Нажмите кнопку нового чата сверху и найдите человека по логину.', 'Use the new chat button above to find someone by username.')}</p>`;
-      list.append(empty);
+      list.replaceChildren(empty);
       return;
     }
-    chats.forEach((chat) => {
+    const cards = chats.map((chat) => {
       const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
-      const avatar = makeAvatar(`avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title);
+      const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title);
       const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
@@ -2808,24 +2831,25 @@
       menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
       menu.innerHTML = iconMarkup('more');
       card.append(menu);
-      list.append(card);
+      return card;
     });
+    list.replaceChildren(...cards);
   };
 
   const renderSpaces = () => {
     list.removeAttribute('aria-busy');
     list.hidden = false;
-    list.replaceChildren();
     const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group');
+    const retainedAvatars = captureListAvatars('.view-card');
     if (!spaces.length) {
       const empty = make('div', 'empty-state');
       empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет групп', 'No groups yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
-      list.append(empty); return;
+      list.replaceChildren(empty); return;
     }
-    spaces.forEach((space) => {
+    const cards = spaces.map((space) => {
       const card = make('article', `view-card${space.id === activeChatId ? ' is-active' : ''}`);
       card.tabIndex = 0; card.dataset.chatId = space.id;
-      const avatar = makeAvatar(`avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
+      const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
@@ -2835,8 +2859,9 @@
       menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
       menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
       menu.innerHTML = iconMarkup('more');
-      card.append(avatar, copy, menu); list.append(card);
+      card.append(avatar, copy, menu); return card;
     });
+    list.replaceChildren(...cards);
   };
 
   const renderCalls = () => {
