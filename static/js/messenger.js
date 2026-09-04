@@ -2267,6 +2267,18 @@
     if (Number(activeChatId) === Number(item.chatId)) await openChat(item.chatId, true, false).catch(() => {});
   };
 
+  const waitForNotification = (operation, timeoutMs = 10000, onTimeout = () => {}) => new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(tr('Не удалось дождаться ответа. Проверьте подключение и повторите попытку.', 'No response in time. Check your connection and try again.')));
+      onTimeout();
+    }, timeoutMs);
+    Promise.resolve(operation).then(resolve, reject).finally(() => window.clearTimeout(timer));
+  });
+  const requestNotificationJson = (url, options = {}) => {
+    const controller = new AbortController();
+    return waitForNotification(requestJson(url, { ...options, signal: controller.signal }), 10000, () => controller.abort());
+  };
+
   const pushKeyBytes = (value) => {
     const source = String(value || '').replaceAll('-', '+').replaceAll('_', '/');
     const padded = source + '='.repeat((4 - source.length % 4) % 4);
@@ -2317,12 +2329,12 @@
     }
   });
   const syncNativeFcmSubscription = async (config = null) => {
-    const pushConfig = config || await requestJson('/api/push/config');
+    const pushConfig = config || await requestNotificationJson('/api/push/config');
     if (!pushConfig.native_android_enabled) {
       throw new Error(tr('FCM ещё не подключён на сервере', 'FCM is not configured on the server yet'));
     }
     const token = await requestNativeFcmToken();
-    const registration = await requestJson('/api/push/native', {
+    const registration = await requestNotificationJson('/api/push/native', {
       method: 'PUT', body: JSON.stringify({ platform: 'android', token }),
     });
     const remembered = nativeFcmBridge()?.rememberRegistration?.(deviceId, token, registration.registration_key);
@@ -2347,17 +2359,17 @@
   const nativeNotificationPermission = async (interactive = false) => {
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function') return 'unsupported';
-    return invoke(interactive ? 'request_native_notification_permission' : 'native_notification_permission');
+    return waitForNotification(invoke(interactive ? 'request_native_notification_permission' : 'native_notification_permission'), interactive ? 60000 : 10000);
   };
   const showNativeNotification = async (title, body) => {
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function' || nativeNotificationsOptedOut()) return false;
     const permission = await nativeNotificationPermission(false);
     if (permission !== 'granted') return false;
-    await invoke('show_native_notification', {
+    await waitForNotification(invoke('show_native_notification', {
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
-    });
+    }));
     return true;
   };
   const pushKeyMatches = (subscription, publicKey) => {
@@ -2370,8 +2382,8 @@
 
   const currentPushSubscription = async () => {
     if (!pushSupported()) return null;
-    serviceWorkerRegistration ||= await navigator.serviceWorker.getRegistration('/') || await ensureServiceWorker();
-    return serviceWorkerRegistration?.pushManager.getSubscription() || null;
+    serviceWorkerRegistration ||= await waitForNotification(navigator.serviceWorker.getRegistration('/')) || await waitForNotification(ensureServiceWorker());
+    return waitForNotification(serviceWorkerRegistration?.pushManager.getSubscription() || null);
   };
 
   const syncPushSubscription = async (interactive = false) => {
@@ -2382,11 +2394,11 @@
         if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
         return false;
       }
-      setNativeNotificationsOptedOut(false);
       if (nativeFcmSupported()) {
         await syncNativeFcmSubscription();
         notificationDeviceChannel = 'fcm';
       } else notificationDeviceChannel = 'native';
+      setNativeNotificationsOptedOut(false);
       backgroundPushEnabled = true;
       return true;
     }
@@ -2394,34 +2406,34 @@
       if (interactive) throw new Error(tr('Фоновые уведомления не поддерживаются этим браузером', 'Background notifications are not supported by this browser'));
       return false;
     }
-    const config = await requestJson('/api/push/config');
+    const config = await requestNotificationJson('/api/push/config');
     if (!config.enabled || !config.public_key) {
       if (interactive) throw new Error(tr('Фоновые уведомления ещё не подключены на сервере', 'Background notifications are not configured on the server yet'));
       return false;
     }
     let permission = Notification.permission;
-    if (interactive && permission === 'default') permission = await Notification.requestPermission();
+    if (interactive && permission === 'default') permission = await waitForNotification(Notification.requestPermission(), 60000);
     if (permission !== 'granted') {
       if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
       return false;
     }
-    serviceWorkerRegistration ||= await ensureServiceWorker();
-    await navigator.serviceWorker.ready;
-    let subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+    serviceWorkerRegistration ||= await waitForNotification(ensureServiceWorker());
+    await waitForNotification(navigator.serviceWorker.ready);
+    let subscription = await waitForNotification(serviceWorkerRegistration.pushManager.getSubscription());
     if (subscription && !pushKeyMatches(subscription, config.public_key)) {
-      await requestJson('/api/push/subscription', {
+      await requestNotificationJson('/api/push/subscription', {
         method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
       }).catch(() => {});
-      await subscription.unsubscribe();
+      await waitForNotification(subscription.unsubscribe());
       subscription = null;
     }
     if (!subscription) {
-      subscription = await serviceWorkerRegistration.pushManager.subscribe({
+      subscription = await waitForNotification(serviceWorkerRegistration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: pushKeyBytes(config.public_key),
-      });
+      }));
     }
-    await requestJson('/api/push/subscription', {
+    await requestNotificationJson('/api/push/subscription', {
       method: 'PUT',
       body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
@@ -2432,7 +2444,7 @@
   const disablePushSubscription = async () => {
     if (nativeNotificationsSupported()) {
       if (nativeFcmSupported()) {
-        await requestJson('/api/push/native', { method: 'DELETE', body: JSON.stringify({}) });
+        await requestNotificationJson('/api/push/native', { method: 'DELETE', body: JSON.stringify({}) });
         nativeFcmBridge()?.clearRegistration?.();
         setStoredNativeFcmToken('');
       }
@@ -2442,10 +2454,10 @@
     }
     const subscription = await currentPushSubscription();
     if (subscription) {
-      await requestJson('/api/push/subscription', {
+      await requestNotificationJson('/api/push/subscription', {
         method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
       });
-      await subscription.unsubscribe();
+      await waitForNotification(subscription.unsubscribe());
     }
     backgroundPushEnabled = false;
   };
@@ -2503,9 +2515,34 @@
     }
   };
 
+  let notificationToggleBusy = false;
+  const toggleDeviceNotifications = async () => {
+    if (notificationToggleBusy || !['enabled', 'disabled'].includes(notificationDeviceState)) return;
+    const previousState = notificationDeviceState;
+    notificationToggleBusy = true;
+    renderNotificationDeviceState('loading');
+    notificationToggle.textContent = previousState === 'enabled' ? tr('Выключаем…', 'Disabling…') : tr('Включаем…', 'Enabling…');
+    notificationStatusTitle.textContent = notificationToggle.textContent;
+    notificationStatusCopy.textContent = tr('Дождитесь завершения операции.', 'Please wait for the operation to finish.');
+    let resultState = previousState;
+    let failureMessage = '';
+    try {
+      if (previousState === 'enabled') await disablePushSubscription();
+      else await syncPushSubscription(true);
+      resultState = previousState === 'enabled' ? 'disabled' : 'enabled';
+    } catch (error) {
+      failureMessage = error.message;
+      showToast(error.message);
+    } finally {
+      notificationToggleBusy = false;
+      renderNotificationDeviceState(resultState);
+      if (failureMessage) notificationStatusCopy.textContent = failureMessage;
+    }
+  };
+
   const refreshNotificationDeviceState = async (config = null) => {
     if (nativeNotificationsSupported()) {
-      const pushConfig = config || await requestJson('/api/push/config');
+      const pushConfig = config || await requestNotificationJson('/api/push/config');
       notificationDeviceChannel = nativeFcmSupported() ? 'fcm' : 'native';
       if (nativeFcmSupported() && !pushConfig.native_android_enabled) {
         backgroundPushEnabled = false;
@@ -2522,7 +2559,7 @@
     }
     notificationDeviceChannel = 'web';
     if (!pushSupported()) { backgroundPushEnabled = false; renderNotificationDeviceState('unsupported'); return; }
-    const pushConfig = config || await requestJson('/api/push/config');
+    const pushConfig = config || await requestNotificationJson('/api/push/config');
     if (!pushConfig.enabled || !pushConfig.public_key) { backgroundPushEnabled = false; renderNotificationDeviceState('unavailable'); return; }
     if (Notification.permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
     const subscription = await currentPushSubscription();
@@ -2533,13 +2570,14 @@
 
   const openNotificationSettings = async () => {
     profilePopover.hidden = true;
+    if (notificationToggleBusy) { notificationsDialog.showModal(); return; }
     renderNotificationDeviceState('loading');
     notificationsDialog.showModal();
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     try {
       const [config, preferences] = await Promise.all([
-        requestJson('/api/push/config'),
-        requestJson(`/api/notifications/settings${activeChatId ? `?chat_id=${activeChatId}` : ''}`),
+        requestNotificationJson('/api/push/config'),
+        requestNotificationJson(`/api/notifications/settings${activeChatId ? `?chat_id=${activeChatId}` : ''}`),
       ]);
       if (!preferences.settings.timezone || preferences.settings.timezone === 'UTC') preferences.settings.timezone = timezone;
       renderNotificationPreferences(preferences);
@@ -6320,18 +6358,15 @@
     if (action === 'close-forward') { forwardDialog.close(); forwardMessage = null; }
     if (action === 'close-notifications') notificationsDialog.close();
     if (action === 'notification-toggle') {
-      notificationToggle.disabled = true;
-      const operation = notificationDeviceState === 'enabled' ? disablePushSubscription() : syncPushSubscription(true);
-      void operation.then(() => refreshNotificationDeviceState())
-        .catch((error) => { showToast(error.message); void refreshNotificationDeviceState().catch(() => {}); });
+      void toggleDeviceNotifications();
     }
     if (action === 'notification-test') {
       notificationTest.disabled = true;
       const operation = nativeFcmSupported()
-        ? requestJson('/api/push/native/test', { method: 'POST', body: JSON.stringify({}) })
+        ? requestNotificationJson('/api/push/native/test', { method: 'POST', body: JSON.stringify({}) })
         : nativeNotificationsSupported()
           ? showNativeNotification(tr('Такт', 'Takt'), tr('Тестовое уведомление работает', 'Test notification works'))
-        : currentPushSubscription().then((subscription) => requestJson('/api/push/test', {
+        : currentPushSubscription().then((subscription) => requestNotificationJson('/api/push/test', {
           method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
         }));
       void operation.then(() => showToast(tr('Тестовое уведомление отправлено', 'Test notification sent')))
@@ -6832,7 +6867,7 @@
     const submit = notificationSettingsForm.querySelector('[data-save-notification-settings]');
     submit.disabled = true;
     try {
-      await requestJson('/api/notifications/settings', {
+      await requestNotificationJson('/api/notifications/settings', {
         method: 'PATCH',
         body: JSON.stringify({
           quiet_enabled: quietEnabled.checked,

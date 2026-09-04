@@ -1067,7 +1067,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(script, /takt-open-chat/);
 });
 
-function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', fcm = true } = {}) {
+function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', fcm = true, registrationError = false } = {}) {
   const saved = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
   const calls = [];
   const context = vm.createContext({
@@ -1075,7 +1075,8 @@ function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'gr
     nativeNotificationsSupported: () => true,
     nativeFcmSupported: () => fcm,
     nativeNotificationInvoke: () => async (command) => { calls.push(command); return permission; },
-    syncNativeFcmSubscription: async () => { calls.push('register-fcm'); },
+    syncNativeFcmSubscription: async () => { calls.push('register-fcm'); if (registrationError) throw new Error('Registration failed'); },
+    waitForNotification: (operation) => operation,
     tr: (ru, en) => en,
   });
   vm.runInContext(`
@@ -1114,6 +1115,76 @@ test('native notification permission denial preserves opt-out and fresh installs
   assert.equal(fresh.nativeNotificationPromptNeeded(), true);
   assert.equal(fresh.nativeNotificationPromptNeeded(), false);
   assert.equal(await fresh.syncPushSubscription(false), true);
+});
+
+test('notification requests time out and abort even when the transport never settles', async () => {
+  const timers = new Map();
+  let signal;
+  const context = vm.createContext({
+    AbortController,
+    window: { setTimeout: (fn) => { timers.set(1, fn); return 1; }, clearTimeout: (id) => timers.delete(id) },
+    requestJson: (_url, options) => { signal = options.signal; return new Promise(() => {}); },
+    tr: (_ru, en) => en,
+  });
+  vm.runInContext(`${section('  const waitForNotification =', '  const pushKeyBytes =')}
+    globalThis.request = requestNotificationJson;`, context);
+  const pending = context.request('/api/push/native', { method: 'DELETE' });
+  const rejected = assert.rejects(pending, /No response in time/);
+  timers.get(1)();
+  await rejected;
+  assert.equal(signal.aborted, true);
+});
+
+test('a failed FCM enable preserves the previous opt-out for automatic startup', async () => {
+  const harness = nativeNotificationPreferenceHarness({ registrationError: true });
+  await assert.rejects(harness.syncPushSubscription(true), /Registration failed/);
+  assert.equal(harness.saved.get('takt.native-notifications'), 'off');
+  assert.equal(harness.enabled(), false);
+  assert.equal(await harness.syncPushSubscription(false), false);
+  assert.deepEqual(harness.calls, ['request_native_notification_permission', 'register-fcm']);
+});
+
+test('notification toggle always unlocks after failure, prevents duplicate clicks and retries without a status request', async () => {
+  let finish;
+  let calls = 0;
+  const states = [];
+  const errors = [];
+  const context = vm.createContext({
+    notificationToggle: {},
+    notificationStatusTitle: {},
+    notificationStatusCopy: {},
+    disablePushSubscription: () => { calls++; return new Promise((resolve, reject) => { finish = { resolve, reject }; }); },
+    syncPushSubscription: async () => {},
+    showToast: (message) => errors.push(message),
+    tr: (_ru, en) => en,
+    recordState: (state) => states.push(state),
+  });
+  vm.runInContext(`
+    let notificationDeviceState = 'enabled';
+    const renderNotificationDeviceState = (state) => {
+      notificationDeviceState = state;
+      notificationToggle.disabled = state === 'loading';
+      recordState(state);
+    };
+    ${section('  let notificationToggleBusy =', '  const refreshNotificationDeviceState =')}
+    globalThis.toggle = toggleDeviceNotifications;
+  `, context);
+  const first = context.toggle();
+  await context.toggle();
+  assert.equal(calls, 1);
+  assert.equal(context.notificationToggle.disabled, true);
+  finish.reject(new Error('Connection lost'));
+  await first;
+  assert.equal(context.notificationToggle.disabled, false);
+  assert.equal(states.at(-1), 'enabled');
+  assert.deepEqual(errors, ['Connection lost']);
+  assert.equal(context.notificationStatusCopy.textContent, 'Connection lost');
+  const retry = context.toggle();
+  finish.resolve();
+  await retry;
+  assert.equal(calls, 2);
+  assert.equal(states.at(-1), 'disabled');
+  assert.equal(context.notificationToggle.disabled, false);
 });
 
 test('deleted messages cannot render stale attachments, albums, voice or provider media', () => {
