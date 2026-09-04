@@ -930,6 +930,11 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(nsisHooks, /SetOutPath "\$INSTDIR"/);
   assert.match(androidManifest, /android:allowBackup="false"/);
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
+  assert.match(androidActivity, /WindowInsetsCompat\.Type\.systemBars\(\) or WindowInsetsCompat\.Type\.displayCutout\(\)/);
+  assert.match(androidActivity, /view\.setPadding\(/);
+  assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.systemBars\(\), Insets\.NONE\)/);
+  assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.displayCutout\(\), Insets\.NONE\)/);
+  assert.match(androidActivity, /ViewCompat\.requestApplyInsets\(root\)/);
   assert.match(script, /window\.addEventListener\('takt-native-back'/);
   assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: true \}\)/);
   assert.match(signingSetup, /RandomNumberGenerator\]::Create/);
@@ -945,6 +950,13 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(privateDownloadsInit, /ComputeHash/);
   assert.match(privateDownloadsInit, /private-download-link\.txt/);
   assert.doesNotMatch(privateDownloadsInit, /Write-Host \"Private link: \$privateLink/);
+});
+
+test('mobile app surfaces stay outside status bars and display cutouts', () => {
+  assert.match(css, /\.messenger-app \{\s*padding-top: env\(safe-area-inset-top, 0px\);\s*padding-right: env\(safe-area-inset-right, 0px\);\s*padding-left: env\(safe-area-inset-left, 0px\);/);
+  assert.match(css, /\.chat-panel \{\s*top: env\(safe-area-inset-top, 0px\);\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
+  assert.match(css, /\.nav-rail \{\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
+  assert.match(css, /\.media-viewer-shell \{\s*padding: env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\);/);
 });
 
 test('private app downloads exchange a URL fragment for a no-store session', () => {

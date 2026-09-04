@@ -1918,3 +1918,29 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   .message-menu > button,
   .profile-popover > button { min-height: 44px; }
 }
+
+/* Keep every mobile app surface outside status bars and display cutouts.
+   The Android shell consumes these values natively; browsers and installed
+   PWAs use the CSS environment values here. */
+@media (max-width: 820px) {
+  .messenger-app {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+  }
+  .chat-panel {
+    top: env(safe-area-inset-top, 0px);
+    right: env(safe-area-inset-right, 0px);
+    left: env(safe-area-inset-left, 0px);
+  }
+}
+
+@media (max-width: 520px) {
+  .nav-rail {
+    right: env(safe-area-inset-right, 0px);
+    left: env(safe-area-inset-left, 0px);
+  }
+  .media-viewer-shell {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+}
