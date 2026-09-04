@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -38,6 +39,11 @@ from werkzeug.utils import secure_filename
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
 
+try:
+    from pywebpush import webpush as webpush_send
+except ImportError:  # Local source checks can run before optional production dependencies are installed.
+    webpush_send = None
+
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024
@@ -45,7 +51,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = VIDEO_MAX_BYTES + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 21
+DATABASE_SCHEMA_VERSION = 22
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -56,6 +62,8 @@ PROFILE_AVATAR_TYPES = {
 PRIVATE_DOWNLOAD_PATTERN = re.compile(
     r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe)$"
 )
+YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,15}$")
+LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 
 
 SCHEMA = """
@@ -161,7 +169,7 @@ CREATE TABLE IF NOT EXISTS realtime_events (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('message', 'chat', 'read', 'typing', 'presence', 'call')),
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'chat', 'delivery', 'read', 'typing', 'presence', 'call')),
     payload TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
@@ -806,6 +814,32 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     ):
         if name not in table_columns(connection, "chat_invites"):
             connection.execute(f"ALTER TABLE chat_invites ADD COLUMN {name} {definition}")
+    realtime_schema = connection.execute(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'realtime_events'"
+    ).fetchone()
+    if realtime_schema and "'delivery'" not in str(realtime_schema[0] or ""):
+        connection.execute("DROP INDEX IF EXISTS idx_realtime_events_user_cursor")
+        connection.execute("DROP INDEX IF EXISTS idx_realtime_events_created")
+        connection.execute("ALTER TABLE realtime_events RENAME TO realtime_events_v21")
+        connection.execute(
+            """
+            CREATE TABLE realtime_events (
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('message', 'chat', 'delivery', 'read', 'typing', 'presence', 'call')),
+                payload TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO realtime_events (id, user_id, chat_id, kind, payload, created_at) "
+            "SELECT id, user_id, chat_id, kind, payload, created_at FROM realtime_events_v21"
+        )
+        connection.execute("DROP TABLE realtime_events_v21")
+        connection.execute("CREATE INDEX idx_realtime_events_user_cursor ON realtime_events(user_id, id)")
+        connection.execute("CREATE INDEX idx_realtime_events_created ON realtime_events(created_at)")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
     )
@@ -887,7 +921,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0021_presence_sessions", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0022_delivery_events", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1405,6 +1439,167 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     }, sender_id)
 
 
+def valid_push_key(value: str, max_length: int = 256) -> bool:
+    return 16 <= len(value) <= max_length and re.fullmatch(r"[A-Za-z0-9_-]+", value) is not None
+
+
+def valid_push_endpoint(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    hostname = str(parsed.hostname or "").lower()
+    allowed = (
+        hostname in {"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"}
+        or hostname.endswith(".notify.windows.com")
+        or hostname.endswith(".push.apple.com")
+    )
+    return bool(parsed.scheme == "https" and allowed and not parsed.username and not parsed.password and len(value) <= 2000)
+
+
+def quiet_hours_active(settings: sqlite3.Row, instant: datetime | None = None) -> bool:
+    if not int(settings["quiet_enabled"] or 0):
+        return False
+    try:
+        timezone = ZoneInfo(str(settings["timezone"] or "UTC"))
+        current = (instant or datetime.now(UTC)).astimezone(timezone)
+        start_hour, start_minute = (int(part) for part in str(settings["quiet_start"]).split(":"))
+        end_hour, end_minute = (int(part) for part in str(settings["quiet_end"]).split(":"))
+    except (ValueError, ZoneInfoNotFoundError):
+        return False
+    current_minutes = current.hour * 60 + current.minute
+    start = start_hour * 60 + start_minute
+    end = end_hour * 60 + end_minute
+    if start == end:
+        return True
+    return start <= current_minutes < end if start < end else current_minutes >= start or current_minutes < end
+
+
+def mentions_username(body: str, username: str) -> bool:
+    if not username:
+        return False
+    return re.search(rf"(?:^|[^\w])@{re.escape(username)}(?![\w])", body, flags=re.IGNORECASE) is not None
+
+
+def unread_count_for_user(connection: sqlite3.Connection, user_id: int) -> int:
+    row = connection.execute(
+        """
+        SELECT COUNT(*) AS total
+        FROM messages message
+        JOIN chat_members membership ON membership.chat_id = message.chat_id AND membership.user_id = ?
+          AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
+        WHERE message.sender_id != ?
+          AND message.id > COALESCE((
+            SELECT state.last_read_message_id FROM chat_read_state state
+            WHERE state.user_id = ? AND state.chat_id = message.chat_id
+          ), 0)
+        """,
+        (user_id, user_id, user_id),
+    ).fetchone()
+    return int(row["total"] if row else 0)
+
+
+def push_configured(config: dict[str, Any]) -> bool:
+    return bool(
+        webpush_send
+        and str(config.get("VAPID_PUBLIC_KEY") or "").strip()
+        and str(config.get("VAPID_PRIVATE_KEY") or "").strip()
+    )
+
+
+def send_web_push(config: dict[str, Any], subscription: sqlite3.Row | dict[str, Any], payload: dict[str, Any]) -> None:
+    if not push_configured(config):
+        raise RuntimeError("Web Push is not configured")
+    webpush_send(
+        subscription_info={
+            "endpoint": str(subscription["endpoint"]),
+            "keys": {"p256dh": str(subscription["p256dh"]), "auth": str(subscription["auth"])},
+        },
+        data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        vapid_private_key=str(config["VAPID_PRIVATE_KEY"]),
+        vapid_claims={"sub": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com")},
+        ttl=60,
+        timeout=6,
+    )
+
+
+def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> None:
+    connection = sqlite3.connect(str(config["DATABASE"]))
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 5000")
+    try:
+        message = connection.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()
+        chat = connection.execute("SELECT title, kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        sender = connection.execute("SELECT display_name FROM users WHERE id = ?", (sender_id,)).fetchone()
+        subscriptions = connection.execute(
+            """
+            SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, users.username,
+                   COALESCE(preference.mode, 'all') AS notification_mode,
+                   COALESCE(settings.quiet_enabled, 0) AS quiet_enabled,
+                   COALESCE(settings.quiet_start, '22:00') AS quiet_start,
+                   COALESCE(settings.quiet_end, '08:00') AS quiet_end,
+                   COALESCE(settings.timezone, 'UTC') AS timezone
+            FROM push_subscriptions ps
+            JOIN chat_members membership ON membership.user_id = ps.user_id AND membership.chat_id = ?
+              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
+            JOIN users ON users.id = ps.user_id
+            LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
+            LEFT JOIN chat_notification_settings preference
+              ON preference.user_id = ps.user_id AND preference.chat_id = ?
+            WHERE ps.user_id != ?
+            """,
+            (chat_id, chat_id, sender_id),
+        ).fetchall()
+        raw_body = str(message["body"] if message else "")
+        media = provider_media_from_body(raw_body)
+        body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240] or "Новое сообщение")
+        sender_name = str(sender["display_name"] if sender else "Такт")
+        title = f"{sender_name} · {chat['title']}" if chat and chat["kind"] == "group" else sender_name
+        unread_counts: dict[int, int] = {}
+        for subscription in subscriptions:
+            if subscription["notification_mode"] == "muted" or quiet_hours_active(subscription):
+                continue
+            if subscription["notification_mode"] == "mentions" and not mentions_username(raw_body, str(subscription["username"])):
+                continue
+            user_id = int(subscription["user_id"])
+            unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
+            try:
+                send_web_push(config, subscription, {
+                    "title": title, "body": body, "chat_id": chat_id, "message_id": message_id,
+                    "url": f"/#chat={chat_id}", "badge_count": unread_counts[user_id],
+                })
+                connection.execute("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?", (utc_now(), int(subscription["id"])))
+            except Exception as error:
+                response = getattr(error, "response", None)
+                status = int(getattr(response, "status_code", 0) or 0)
+                dimension = "expired" if status in {404, 410} else "rejected" if status else "network"
+                record_operational_metric(connection, "push_failure", dimension, 1)
+                if dimension == "expired":
+                    connection.execute("DELETE FROM push_subscriptions WHERE id = ?", (int(subscription["id"]),))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def schedule_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> bool:
+    if not push_configured(config):
+        return False
+    snapshot = {
+        "DATABASE": str(config["DATABASE"]),
+        "VAPID_PUBLIC_KEY": str(config["VAPID_PUBLIC_KEY"]),
+        "VAPID_PRIVATE_KEY": str(config["VAPID_PRIVATE_KEY"]),
+        "VAPID_SUBJECT": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com"),
+    }
+    threading.Thread(
+        target=deliver_push_for_message,
+        args=(snapshot, chat_id, message_id, sender_id),
+        name=f"takt-push-{message_id}",
+        daemon=True,
+    ).start()
+    return True
+
+
 def ensure_test_companion(connection: sqlite3.Connection, user_id: int) -> int:
     companion = connection.execute(
         "SELECT id FROM users WHERE platform_user_id = ?", (TEST_COMPANION_PLATFORM_ID,)
@@ -1509,6 +1704,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         PRIVATE_DOWNLOAD_FOLDER=os.getenv("TAKT_PRIVATE_DOWNLOAD_FOLDER", str(Path(app.instance_path) / "downloads")),
         PRIVATE_DOWNLOAD_TOKEN_HASH=os.getenv("TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH", "").strip().lower(),
         GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
+        VAPID_PUBLIC_KEY=os.getenv("TAKT_VAPID_PUBLIC_KEY", "").strip(),
+        VAPID_PRIVATE_KEY=os.getenv("TAKT_VAPID_PRIVATE_KEY", "").strip(),
+        VAPID_SUBJECT=os.getenv("TAKT_VAPID_SUBJECT", "mailto:notifications@aestryon.com").strip(),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=UPLOAD_REQUEST_MAX_BYTES,
@@ -1736,12 +1934,40 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.get("/api/link-preview/youtube/<video_id>")
+    @login_required
+    def api_youtube_link_preview(video_id: str) -> Response | tuple[Response, int]:
+        if not YOUTUBE_VIDEO_ID_PATTERN.fullmatch(video_id):
+            return make_response("", 404)
+        upstream_request = UrlRequest(
+            f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+            headers={"User-Agent": "Takt-Link-Preview/1.0", "Accept": "image/jpeg,image/webp"},
+        )
+        try:
+            with urlopen(upstream_request, timeout=4) as upstream:
+                content_type = str(upstream.headers.get("Content-Type", "")).split(";", 1)[0].lower()
+                content = upstream.read(LINK_PREVIEW_MAX_BYTES + 1)
+        except (HTTPError, URLError, OSError, TimeoutError):
+            return make_response("", 502)
+        if content_type not in {"image/jpeg", "image/webp"} or len(content) > LINK_PREVIEW_MAX_BYTES:
+            return make_response("", 502)
+        response = make_response(content)
+        response.headers["Content-Type"] = content_type
+        response.headers["Cache-Control"] = "private, max-age=86400"
+        return response
+
     @app.get("/service-worker.js")
     def service_worker() -> Response:
         response = make_response(current_app.send_static_file("js/service-worker.js"))
         response.headers["Content-Type"] = "application/javascript; charset=utf-8"
         response.headers["Cache-Control"] = "no-cache"
         response.headers["Service-Worker-Allowed"] = "/"
+        return response
+
+    @app.get("/assets/icons/app-icon-192.png")
+    def service_worker_notification_icon() -> Response:
+        response = make_response(current_app.send_static_file("icons/app-icon-192.png"))
+        response.headers["Cache-Control"] = "public, max-age=86400"
         return response
 
     @app.get("/api/session")
@@ -1869,7 +2095,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.get("/api/push/config")
     @login_required
     def api_push_config() -> Response:
-        return jsonify({"enabled": False, "public_key": "", "reason": "Background push is provided by the published Sites worker"})
+        enabled = push_configured(current_app.config)
+        return jsonify({
+            "enabled": enabled,
+            "public_key": str(current_app.config.get("VAPID_PUBLIC_KEY") or "") if enabled else "",
+            "reason": "" if enabled else "Web Push is not configured on this server",
+        })
 
     @app.get("/api/notifications/settings")
     @login_required
@@ -1944,6 +2175,36 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         return api_notification_settings()
 
+    @app.put("/api/push/subscription")
+    @login_required
+    @csrf_required
+    def api_save_push_subscription() -> Response | tuple[Response, int]:
+        if not push_configured(current_app.config):
+            return jsonify({"error": "Фоновые уведомления ещё не подключены на сервере"}), 503
+        payload = request.get_json(silent=True) or {}
+        subscription = payload.get("subscription") if isinstance(payload.get("subscription"), dict) else {}
+        keys = subscription.get("keys") if isinstance(subscription.get("keys"), dict) else {}
+        endpoint = str(subscription.get("endpoint") or "").strip()
+        p256dh = str(keys.get("p256dh") or "").strip()
+        auth = str(keys.get("auth") or "").strip()
+        if not valid_push_endpoint(endpoint) or not valid_push_key(p256dh) or not valid_push_key(auth, 128):
+            return jsonify({"error": "Некорректная push-подписка"}), 400
+        device_id = request_device_id() or f"push-{hashlib.sha256(endpoint.encode()).hexdigest()[:32]}"
+        now = utc_now()
+        connection = get_db()
+        connection.execute(
+            """
+            INSERT INTO push_subscriptions (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id,
+              device_id = excluded.device_id, p256dh = excluded.p256dh,
+              auth = excluded.auth, last_used_at = excluded.last_used_at
+            """,
+            (int(current_user_id()), device_id, endpoint, p256dh, auth, now, now),
+        )
+        connection.commit()
+        return jsonify({"ok": True, "enabled": True})
+
     @app.delete("/api/push/subscription")
     @login_required
     @csrf_required
@@ -1959,8 +2220,33 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.post("/api/push/test")
     @login_required
     @csrf_required
-    def api_test_push() -> tuple[Response, int]:
-        return jsonify({"error": "Тестовые push доступны на опубликованном сайте"}), 503
+    def api_test_push() -> Response | tuple[Response, int]:
+        if not push_configured(current_app.config):
+            return jsonify({"error": "Фоновые уведомления ещё не подключены на сервере"}), 503
+        endpoint = str((request.get_json(silent=True) or {}).get("endpoint") or "").strip()
+        subscription = get_db().execute(
+            "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
+            (int(current_user_id()), endpoint),
+        ).fetchone()
+        if not subscription:
+            return jsonify({"error": "Push-подписка этого устройства не найдена"}), 404
+        try:
+            send_web_push(current_app.config, subscription, {
+                "title": "Такт", "body": "Тестовое уведомление работает",
+                "url": "/", "badge_count": 1, "force_show": True,
+            })
+        except Exception as error:
+            response = getattr(error, "response", None)
+            status = int(getattr(response, "status_code", 0) or 0)
+            if status in {404, 410}:
+                connection = get_db()
+                connection.execute("DELETE FROM push_subscriptions WHERE id = ?", (int(subscription["id"]),))
+                connection.commit()
+            return jsonify({"error": "Служба уведомлений отклонила тестовый push"}), 502
+        connection = get_db()
+        connection.execute("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?", (utc_now(), int(subscription["id"])))
+        connection.commit()
+        return jsonify({"ok": True})
 
     @app.get("/api/media/favorites")
     @login_required
@@ -2247,7 +2533,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 sender = connection.execute("SELECT sender_id, chat_id, created_at FROM messages WHERE id = ?", (message_id,)).fetchone()
                 record_delivery_latency(connection, sender["created_at"], delivered_at)
                 connection.execute(
-                    "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'read', ?, ?)",
+                    "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'delivery', ?, ?)",
                     (int(sender["sender_id"]), int(sender["chat_id"]), json.dumps({
                         "message_id": message_id, "delivered_at": delivered_at,
                     }, separators=(",", ":")), delivered_at),
@@ -2571,7 +2857,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
                 emit_chat_event(connection, chat_id, "read", {
                     "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
-                })
+                }, user_id)
             connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
@@ -2641,6 +2927,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if cursor.rowcount and companion_reply_id is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
         connection.commit()
+        if cursor.rowcount and companion_reply_id is None:
+            schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         reply_row = (
             connection.execute(message_select("m.id = ?"), (companion_reply_id,)).fetchone()
@@ -2701,6 +2989,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             )
             notify_chat_members(connection, target_chat_id, forwarded_id, user_id, created_at)
         connection.commit()
+        if cursor.rowcount:
+            schedule_push_for_message(current_app.config, target_chat_id, forwarded_id, user_id)
         row = connection.execute(message_select("m.id = ?"), (forwarded_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(cursor.rowcount)}), 201 if cursor.rowcount else 200
 
@@ -2745,6 +3035,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if cursor.rowcount and companion_reply_id is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
         connection.commit()
+        if cursor.rowcount and companion_reply_id is None:
+            schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         reply_row = connection.execute(message_select("m.id = ?"), (companion_reply_id,)).fetchone() if companion_reply_id else None
         return jsonify({
@@ -2861,6 +3153,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         elif not message_created and attachment_cursor.rowcount:
             emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True}, user_id)
         connection.commit()
+        if message_created:
+            schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(attachment_cursor.rowcount)}), 201 if attachment_cursor.rowcount else 200
 

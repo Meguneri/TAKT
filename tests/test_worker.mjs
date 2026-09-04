@@ -234,6 +234,15 @@ test('Sites worker includes private chat trash lifecycle and visibility guards',
   assert.match(workerSource, /chatDeleteMatch/);
 });
 
+test('Sites worker keeps delivery distinct from read and proxies bounded YouTube previews', () => {
+  assert.match(workerSource, /kind, payload, created_at\) VALUES \(\?, \?, 'delivery', \?, \?\)/);
+  assert.match(workerSource, /emitChatEvent\(db, chatId, 'read',[\s\S]*\}, user\.id\)/);
+  assert.match(workerSource, /async function youtubeLinkPreview/);
+  assert.match(workerSource, /https:\/\/i\.ytimg\.com\/vi\/\$\{videoId\}\/hqdefault\.jpg/);
+  assert.match(workerSource, /content\.byteLength > 2 \* 1024 \* 1024/);
+  assert.match(workerSource, /youtubePreviewMatch/);
+});
+
 test('Sites worker includes message reports, group moderation, and revocable invites', () => {
   assert.match(workerSource, /async function reportMessage/);
   assert.match(workerSource, /async function chatModeration/);

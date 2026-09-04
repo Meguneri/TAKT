@@ -785,7 +785,7 @@ async function realtimeEvents(db, url, user) {
     if (updated.meta.changes) {
       const sender = await db.prepare('SELECT sender_id, chat_id, created_at FROM messages WHERE id = ?').bind(event.payload.message_id).first();
       await recordDeliveryLatency(db, sender.created_at, deliveredAt);
-      await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'read', ?, ?)")
+      await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'delivery', ?, ?)")
         .bind(sender.sender_id, sender.chat_id, eventPayload({ message_id: event.payload.message_id, delivered_at: deliveredAt }), deliveredAt).run();
     }
   }
@@ -1078,7 +1078,7 @@ async function messages(db, chatId, user, markRead = false) {
     if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
       await emitChatEvent(db, chatId, 'read', {
         user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
-      });
+      }, user.id);
     }
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
@@ -1283,6 +1283,26 @@ const mentionsUsername = (body, username) => {
   if (!escaped) return false;
   return new RegExp(`(?:^|[^\\p{L}\\p{N}_])@${escaped}(?![\\p{L}\\p{N}_])`, 'iu').test(String(body || ''));
 };
+
+async function youtubeLinkPreview(videoId) {
+  if (!/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) return new Response('', { status: 404 });
+  let upstream;
+  try {
+    upstream = await fetch(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, {
+      headers: { accept: 'image/jpeg,image/webp', 'user-agent': 'Takt-Link-Preview/1.0' },
+      cf: { cacheEverything: true, cacheTtl: 86400 },
+    });
+  } catch { return new Response('', { status: 502 }); }
+  const contentType = String(upstream.headers.get('content-type') || '').split(';', 1)[0].toLowerCase();
+  if (!upstream.ok || !['image/jpeg', 'image/webp'].includes(contentType)) return new Response('', { status: 502 });
+  const content = await upstream.arrayBuffer();
+  if (content.byteLength > 2 * 1024 * 1024) return new Response('', { status: 502 });
+  return new Response(content, { headers: {
+    'content-type': contentType,
+    'cache-control': 'private, max-age=86400',
+    'x-content-type-options': 'nosniff',
+  } });
+}
 
 async function unreadCountForUser(db, userId) {
   const row = await db.prepare(`
@@ -2433,6 +2453,8 @@ async function handleRequest(request, env, context) {
       const user = userOrResponse;
       const rateLimited = await enforceMutationRateLimit(env.DB, request, url, user);
       if (rateLimited) return rateLimited;
+      const youtubePreviewMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)$/);
+      if (youtubePreviewMatch && request.method === 'GET') return youtubeLinkPreview(youtubePreviewMatch[1]);
       if (request.method === 'POST' && url.pathname === '/api/metrics') return collectOperationalMetrics(request, env.DB);
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/e2ee/devices/current') return registerE2eeDevice(request, env.DB, user);

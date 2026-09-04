@@ -21,6 +21,9 @@ services:
       TAKT_ALERT_WEBHOOK_URL: "${TAKT_ALERT_WEBHOOK_URL:-}"
       TAKT_ALERT_WEBHOOK_TOKEN: "${TAKT_ALERT_WEBHOOK_TOKEN:-}"
       GIPHY_API_KEY: "${GIPHY_API_KEY}"
+      TAKT_VAPID_PUBLIC_KEY: "${TAKT_VAPID_PUBLIC_KEY:-}"
+      TAKT_VAPID_PRIVATE_KEY: "${TAKT_VAPID_PRIVATE_KEY:-}"
+      TAKT_VAPID_SUBJECT: "${TAKT_VAPID_SUBJECT:-mailto:notifications@aestryon.com}"
     volumes:
       - takt-data:/data
     networks:

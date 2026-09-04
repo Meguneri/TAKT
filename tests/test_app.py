@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import app as app_module
 from app import create_app
 
 
@@ -59,6 +60,45 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
     assert f'/static/css/messenger.css?v={release}' in html
     assert f'/static/js/messenger.js?v={release}' in html
     assert '__RELEASE_VERSION__' not in html
+
+
+def test_authenticated_youtube_preview_uses_bounded_trusted_proxy(tmp_path, monkeypatch):
+    requested = {}
+
+    class FakeUpstream:
+        headers = {"Content-Type": "image/jpeg; charset=binary"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, size):
+            requested["read_size"] = size
+            return b"\xff\xd8\xffyoutube-preview"
+
+    def fake_urlopen(request, timeout):
+        requested["url"] = request.full_url
+        requested["timeout"] = timeout
+        return FakeUpstream()
+
+    monkeypatch.setattr(app_module, "urlopen", fake_urlopen)
+    client = make_test_app(tmp_path).test_client()
+    demo_login(client)
+
+    response = client.get("/api/link-preview/youtube/pf7N4R87lvM")
+
+    assert response.status_code == 200
+    assert response.content_type == "image/jpeg"
+    assert response.data == b"\xff\xd8\xffyoutube-preview"
+    assert response.headers["Cache-Control"] == "private, max-age=86400"
+    assert requested == {
+        "url": "https://i.ytimg.com/vi/pf7N4R87lvM/hqdefault.jpg",
+        "timeout": 4,
+        "read_size": app_module.LINK_PREVIEW_MAX_BYTES + 1,
+    }
+    assert client.get("/api/link-preview/youtube/abcde").status_code == 404
 
 
 def test_native_shell_is_marked_before_mobile_layout_is_painted(tmp_path):
@@ -212,6 +252,59 @@ def test_notification_preferences_are_server_backed_and_scoped_to_chat(tmp_path)
     assert current["settings"]["quiet_enabled"] is True
     assert current["settings"]["timezone"] == "Europe/Moscow"
     assert current["chat"]["mode"] == "mentions"
+
+
+def test_flask_web_push_can_save_delete_and_test_a_subscription(tmp_path, monkeypatch):
+    sent = []
+
+    def fake_webpush(**kwargs):
+        sent.append(kwargs)
+
+    monkeypatch.setattr(app_module, "webpush_send", fake_webpush)
+    application = make_test_app(
+        tmp_path,
+        VAPID_PUBLIC_KEY="B" * 87,
+        VAPID_PRIVATE_KEY="private-vapid-material",
+        VAPID_SUBJECT="mailto:test@example.test",
+    )
+    client = application.test_client()
+    token = demo_login(client)
+    endpoint = "https://fcm.googleapis.com/fcm/send/test-device"
+    subscription = {
+        "endpoint": endpoint,
+        "keys": {"p256dh": "A" * 87, "auth": "C" * 22},
+    }
+
+    config = client.get("/api/push/config")
+    assert config.status_code == 200
+    assert config.get_json() == {"enabled": True, "public_key": "B" * 87, "reason": ""}
+
+    invalid = client.put(
+        "/api/push/subscription", headers=auth_headers(token),
+        json={"subscription": {**subscription, "endpoint": "https://example.test/private"}},
+    )
+    assert invalid.status_code == 400
+
+    saved = client.put(
+        "/api/push/subscription", headers=auth_headers(token),
+        json={"subscription": subscription},
+    )
+    assert saved.status_code == 200
+    with application.app_context():
+        row = app_module.get_db().execute(
+            "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = ?", (endpoint,),
+        ).fetchone()
+        assert dict(row) == {"endpoint": endpoint, "p256dh": "A" * 87, "auth": "C" * 22}
+
+    tested = client.post("/api/push/test", headers=auth_headers(token), json={"endpoint": endpoint})
+    assert tested.status_code == 200
+    assert sent[-1]["subscription_info"]["endpoint"] == endpoint
+    assert sent[-1]["vapid_claims"] == {"sub": "mailto:test@example.test"}
+    assert '\"force_show\":true' in sent[-1]["data"]
+
+    deleted = client.delete("/api/push/subscription", headers=auth_headers(token), json={"endpoint": endpoint})
+    assert deleted.status_code == 200
+    assert client.post("/api/push/test", headers=auth_headers(token), json={"endpoint": endpoint}).status_code == 404
 
 
 def test_registration_login_and_user_search(tmp_path):
@@ -432,7 +525,9 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     anton_token = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()["csrf_token"]
     chat_id = 1
 
-    anton_cursor = anton.get("/api/state").get_json()["event_cursor"]
+    anton_state = anton.get("/api/state").get_json()
+    anton_user_id = anton_state["current_user"]["id"]
+    anton_cursor = anton_state["event_cursor"]
     alexey_cursor = alexey.get("/api/state").get_json()["event_cursor"]
     sent = alexey.post(
         f"/api/chats/{chat_id}/messages",
@@ -464,7 +559,7 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     assert typing.status_code == 200
     alexey_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()
     assert any(event["kind"] == "typing" and event["payload"]["typing"] for event in alexey_events["events"])
-    assert any(event["kind"] == "read" and event["payload"].get("delivered_at") and event["payload"]["message_id"] == message_id for event in alexey_events["events"])
+    assert any(event["kind"] == "delivery" and event["payload"].get("delivered_at") and event["payload"]["message_id"] == message_id for event in alexey_events["events"])
     alexey_cursor = alexey_events["cursor"]
 
     anton.get(f"/api/chats/{chat_id}/messages?read=1")
@@ -473,6 +568,8 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
         event["kind"] == "read" and event["payload"]["last_read_message_id"] >= message_id
         for event in read_events
     )
+    own_events = anton.get(f"/api/events?after={incoming['cursor']}&wait=0").get_json()["events"]
+    assert not any(event["kind"] == "read" and event["payload"].get("user_id") == anton_user_id for event in own_events)
 
     presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-1", "active": True})
     assert presence.status_code == 200
@@ -1260,7 +1357,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "1000" in script
     assert "10000" in script
     assert "visibilitychange" in script
-    assert "!document.hidden && !pendingSendsByChat" in script
+    assert "const conversationRefresh = refreshConversation && !document.hidden" in script
     assert "activeChatIsVisible" in script
     assert "visibleChat.unread_count = 0" in script
     assert "completeInitialBoot" in script
@@ -1653,6 +1750,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS user_presence_sessions" in presence_migration
     assert "idx_presence_sessions_expiry" in presence_migration
     assert "0021_presence_sessions" in presence_migration
+    delivery_migration = (ROOT / "drizzle" / "0022_delivery_events.sql").read_text(encoding="utf-8")
+    assert "'delivery'" in delivery_migration
+    assert "ALTER TABLE realtime_events RENAME TO realtime_events_v21" in delivery_migration
+    assert "0022_delivery_events" in delivery_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

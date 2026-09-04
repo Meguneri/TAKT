@@ -82,6 +82,8 @@
     ['Логины участников', 'Member usernames'], ['Начните вводить имя или @логин', 'Enter a name or @username'],
     ['Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.'], ['Создать чат', 'Create chat'],
     ['Изменить текст', 'Edit text'], ['Текст', 'Text'], ['Сохранить', 'Save'], ['По исходным сообщениям', 'From original messages'],
+    ['Enter — сохранить · Shift+Enter — новая строка', 'Enter to save · Shift+Enter for a new line'],
+    ['Отменить редактирование', 'Cancel editing'], ['Сохранить изменения', 'Save changes'],
     ['Кратко о разговоре', 'Conversation summary'], ['Участники', 'Members'], ['@логин нового участника', '@username of new member'],
     ['Добавить', 'Add'], ['Скопировать приглашение', 'Copy invite link'], ['Выйти из группы', 'Leave group'],
     ['Модерация группы', 'Group moderation'], ['Жалобы участников и активные приглашения', 'Member reports and active invites'],
@@ -249,8 +251,6 @@
   const demoAuth = app.querySelector('[data-demo-auth]');
   const messageMenu = app.querySelector('[data-message-menu]');
   const headerMenu = app.querySelector('[data-header-menu]');
-  const editMessageDialog = app.querySelector('[data-edit-message-dialog]');
-  const editMessageForm = app.querySelector('[data-edit-message-form]');
   const summaryDialog = app.querySelector('[data-summary-dialog]');
   const summaryResults = app.querySelector('[data-summary-results]');
   const groupDialog = app.querySelector('[data-group-dialog]');
@@ -389,6 +389,7 @@
   let deferredInstallPrompt = null;
   let backgroundPushEnabled = false;
   let notificationDeviceState = 'loading';
+  let notificationDeviceChannel = 'web';
   let notificationPreferences = null;
   let localTypingChatId = null;
 
@@ -591,11 +592,13 @@
     } catch { /* the web fallback below remains authoritative */ }
     return nativeAppForeground;
   };
-  const presenceSurfaceActive = () => !document.hidden && document.hasFocus() && nativeAppIsForeground();
+  const hasNativeAppStateBridge = () => typeof window.TaktNativeAppState?.isForeground === 'function';
+  const presenceSurfaceActive = () => !document.hidden && nativeAppIsForeground()
+    && (hasNativeAppStateBridge() || document.hasFocus());
   const presenceRecentlyActive = (now = Date.now()) => now - lastPresenceActivityAt < presenceIdleMs;
   const presenceWindowActive = () => presenceSurfaceActive() && presenceRecentlyActive();
   const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
-    chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive()
+    chatId && Number(chatId) === Number(activeChatId) && presenceSurfaceActive()
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
   );
@@ -2171,6 +2174,37 @@
     return serviceWorkerRegistration;
   };
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const nativeNotificationInvoke = () => window.__TAURI__?.core?.invoke;
+  const nativeNotificationsSupported = () => typeof nativeNotificationInvoke() === 'function';
+  const nativeNotificationsOptedOut = () => {
+    try { return localStorage.getItem('takt.native-notifications') === 'off'; } catch { return false; }
+  };
+  const setNativeNotificationsOptedOut = (disabled) => {
+    try { localStorage.setItem('takt.native-notifications', disabled ? 'off' : 'on'); } catch {}
+  };
+  const nativeNotificationPromptNeeded = () => {
+    try {
+      if (localStorage.getItem('takt.native-notification-prompted') === 'yes') return false;
+      localStorage.setItem('takt.native-notification-prompted', 'yes');
+      return true;
+    } catch { return false; }
+  };
+  const nativeNotificationPermission = async (interactive = false) => {
+    const invoke = nativeNotificationInvoke();
+    if (typeof invoke !== 'function') return 'unsupported';
+    return invoke(interactive ? 'request_native_notification_permission' : 'native_notification_permission');
+  };
+  const showNativeNotification = async (title, body) => {
+    const invoke = nativeNotificationInvoke();
+    if (typeof invoke !== 'function' || nativeNotificationsOptedOut()) return false;
+    const permission = await nativeNotificationPermission(false);
+    if (permission !== 'granted') return false;
+    await invoke('show_native_notification', {
+      title: String(title || tr('Такт', 'Takt')).slice(0, 120),
+      body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
+    });
+    return true;
+  };
   const pushKeyMatches = (subscription, publicKey) => {
     const current = subscription?.options?.applicationServerKey;
     if (!current) return true;
@@ -2186,6 +2220,17 @@
   };
 
   const syncPushSubscription = async (interactive = false) => {
+    if (nativeNotificationsSupported()) {
+      const permission = await nativeNotificationPermission(interactive);
+      if (permission !== 'granted') {
+        if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
+        return false;
+      }
+      setNativeNotificationsOptedOut(false);
+      notificationDeviceChannel = 'native';
+      backgroundPushEnabled = true;
+      return true;
+    }
     if (!pushSupported()) {
       if (interactive) throw new Error(tr('Фоновые уведомления не поддерживаются этим браузером', 'Background notifications are not supported by this browser'));
       return false;
@@ -2226,6 +2271,11 @@
   };
 
   const disablePushSubscription = async () => {
+    if (nativeNotificationsSupported()) {
+      setNativeNotificationsOptedOut(true);
+      backgroundPushEnabled = false;
+      return;
+    }
     const subscription = await currentPushSubscription();
     if (subscription) {
       await requestJson('/api/push/subscription', {
@@ -2256,7 +2306,9 @@
     notificationStatus.dataset.state = state;
     const copy = {
       loading: [tr('Проверяем это устройство…', 'Checking this device…'), tr('Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.')],
-      enabled: [tr('Включены на этом устройстве', 'Enabled on this device'), tr('Сообщения придут, даже когда вкладка Такта закрыта.', 'Messages can arrive even when the Takt tab is closed.')],
+      enabled: [tr('Включены на этом устройстве', 'Enabled on this device'), notificationDeviceChannel === 'native'
+        ? tr('Приложение покажет системное уведомление, когда оно свёрнуто.', 'The app will show a system notification while it is minimized.')
+        : tr('Сообщения придут, даже когда вкладка Такта закрыта.', 'Messages can arrive even when the Takt tab is closed.')],
       disabled: [tr('Выключены в Такте', 'Disabled in Takt'), tr('Браузер готов — включение займёт одно нажатие.', 'The browser is ready — enabling takes one click.')],
       denied: [tr('Заблокированы браузером', 'Blocked by the browser'), tr('Разрешите уведомления для этого сайта в настройках браузера.', 'Allow notifications for this site in your browser settings.')],
       unsupported: [tr('Не поддерживаются', 'Not supported'), tr('Этот браузер не умеет принимать фоновые push-уведомления.', 'This browser cannot receive background push notifications.')],
@@ -2286,6 +2338,16 @@
   };
 
   const refreshNotificationDeviceState = async (config = null) => {
+    if (nativeNotificationsSupported()) {
+      notificationDeviceChannel = 'native';
+      const permission = await nativeNotificationPermission(false);
+      if (permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
+      const enabled = permission === 'granted' && !nativeNotificationsOptedOut();
+      backgroundPushEnabled = enabled;
+      renderNotificationDeviceState(enabled ? 'enabled' : 'disabled');
+      return;
+    }
+    notificationDeviceChannel = 'web';
     if (!pushSupported()) { backgroundPushEnabled = false; renderNotificationDeviceState('unsupported'); return; }
     const pushConfig = config || await requestJson('/api/push/config');
     if (!pushConfig.enabled || !pushConfig.public_key) { backgroundPushEnabled = false; renderNotificationDeviceState('unavailable'); return; }
@@ -3499,6 +3561,94 @@
     return content;
   };
 
+  const trimMessageUrl = (value) => {
+    let url = String(value || '');
+    let suffix = '';
+    while (url && /[),.!?;:\]\u2026]$/.test(url)) {
+      suffix = url.at(-1) + suffix;
+      url = url.slice(0, -1);
+    }
+    return { url, suffix };
+  };
+
+  const safeMessageUrl = (value) => {
+    try {
+      const parsed = new URL(String(value || ''));
+      return ['http:', 'https:'].includes(parsed.protocol) ? parsed : null;
+    } catch { return null; }
+  };
+
+  const firstMessageUrl = (body) => {
+    const match = String(body || '').match(/https?:\/\/[^\s<>{}"']+/iu);
+    return safeMessageUrl(trimMessageUrl(match?.[0]).url);
+  };
+
+  const youtubeVideoId = (url) => {
+    if (!url) return '';
+    const hostname = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    let candidate = '';
+    if (hostname === 'youtu.be') candidate = url.pathname.split('/').filter(Boolean)[0] || '';
+    if (hostname === 'youtube.com') {
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'watch') candidate = url.searchParams.get('v') || '';
+      if (['shorts', 'embed', 'live'].includes(parts[0])) candidate = parts[1] || '';
+    }
+    return /^[A-Za-z0-9_-]{6,15}$/.test(candidate) ? candidate : '';
+  };
+
+  const messageBodyElement = (body) => {
+    const paragraph = make('p', 'message-body');
+    const value = String(body || '');
+    const pattern = /https?:\/\/[^\s<>{}"']+/giu;
+    let cursor = 0;
+    for (const match of value.matchAll(pattern)) {
+      const { url, suffix } = trimMessageUrl(match[0]);
+      const parsed = safeMessageUrl(url);
+      if (!parsed) continue;
+      if (match.index > cursor) paragraph.append(document.createTextNode(value.slice(cursor, match.index)));
+      const link = make('a', 'message-link', url);
+      link.href = parsed.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.setAttribute('aria-label', `${tr('Открыть ссылку', 'Open link')}: ${url}`);
+      paragraph.append(link);
+      if (suffix) paragraph.append(document.createTextNode(suffix));
+      cursor = match.index + match[0].length;
+    }
+    if (cursor < value.length) paragraph.append(document.createTextNode(value.slice(cursor)));
+    return paragraph;
+  };
+
+  const messageLinkPreview = (body) => {
+    const url = firstMessageUrl(body);
+    if (!url) return null;
+    const card = make('a', 'message-link-preview');
+    card.href = url.href;
+    card.target = '_blank';
+    card.rel = 'noopener noreferrer';
+    const videoId = youtubeVideoId(url);
+    if (videoId) {
+      const image = make('img');
+      image.src = `/api/link-preview/youtube/${videoId}`;
+      image.alt = '';
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.addEventListener('error', () => { image.remove(); card.classList.add('without-image'); }, { once: true });
+      card.append(image);
+    } else {
+      card.append(make('span', 'message-link-preview-icon', '↗'));
+      card.classList.add('without-image');
+    }
+    const copy = make('span', 'message-link-preview-copy');
+    const isShort = videoId && url.pathname.startsWith('/shorts/');
+    copy.append(
+      make('strong', '', videoId ? (isShort ? 'YouTube Shorts' : 'YouTube') : url.hostname.replace(/^www\./, '')),
+      make('small', '', `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`),
+    );
+    card.append(copy);
+    return card;
+  };
+
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
@@ -3516,7 +3666,7 @@
 
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
     && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
-    && !message.transcript && !message.reactions?.length && !String(visibleBody || '').includes('\n')
+    && !message.transcript && !message.reactions?.length && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
     && String(visibleBody || '').length <= 72;
 
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
@@ -3737,7 +3887,11 @@
       ].includes(visibleBody))
       || (attachmentCount <= 1 && message.attachment && visibleBody && visibleBody === message.attachment.name)
     );
-    if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
+    if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) {
+      bubble.append(messageBodyElement(visibleBody));
+      const linkPreview = messageLinkPreview(visibleBody);
+      if (linkPreview) bubble.append(linkPreview);
+    }
     if (message.pending && message.attachment) {
       const progress = make('div', 'message-upload-progress');
       const track = make('span'); const fill = make('i'); fill.style.width = `${Math.max(3, Number(message.upload_progress || 0))}%`; track.append(fill);
@@ -4071,11 +4225,37 @@
     }, Math.max(60, Math.min(...expiries) - Date.now() + 50));
   };
 
+  const applyRealtimeReceipt = (event) => {
+    const chatId = Number(event.chat_id);
+    const payload = event.payload || {};
+    const chatKind = serverState?.chats.find((chat) => Number(chat.id) === chatId)?.kind || 'direct';
+    const syncReceipt = (message, changes) => {
+      const updated = { ...message, ...changes };
+      messagesById.set(String(message.id), updated);
+      syncMessageRowState(messageArea.querySelector(`[data-message-id="${message.id}"]`), updated, chatKind);
+    };
+    const deliveredMessageId = Number(payload.message_id || 0);
+    if ((event.kind === 'delivery' || (event.kind === 'read' && !payload.last_read_message_id)) && deliveredMessageId) {
+      const message = messagesById.get(String(deliveredMessageId));
+      if (message?.mine && payload.delivered_at) syncReceipt(message, { delivered_at: payload.delivered_at });
+      return;
+    }
+    const readThrough = Number(payload.last_read_message_id || 0);
+    if (event.kind !== 'read' || !readThrough || !payload.read_at) return;
+    if (Number(payload.user_id) === Number(serverState?.current_user?.id)) return;
+    for (const message of messagesById.values()) {
+      if (!message.mine || Number(message.chat_id) !== chatId || Number(message.id) > readThrough) continue;
+      syncReceipt(message, { delivered_at: message.delivered_at || payload.read_at, read_at: payload.read_at });
+    }
+  };
+
   const handleRealtimeEvents = async (events) => {
     if (!events.length || !serverState) return;
     let refreshState = false;
     let refreshConversation = false;
     let callSignal = false;
+    let incomingMessage = false;
+    let incomingNotification = null;
     for (const event of events) {
       realtimeCursor = Math.max(realtimeCursor, Number(event.id || 0));
       if (event.kind === 'typing') {
@@ -4093,8 +4273,10 @@
       }
       if (event.kind === 'message') {
         latestTabSender = String(event.payload?.sender || '');
-        playSound('incoming');
+        incomingMessage = true;
+        incomingNotification = event.payload || incomingNotification;
       }
+      if (event.kind === 'delivery' || event.kind === 'read') applyRealtimeReceipt(event);
       if (event.chat_id && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
         conversationDirty.add(Number(event.chat_id));
       }
@@ -4107,10 +4289,15 @@
         refreshConversation = true;
       }
     }
-    if (refreshState) await loadState(true);
-    if (refreshConversation && !document.hidden && !pendingSendsByChat.has(activeChatId)) {
-      await openChat(activeChatId, true, app.classList.contains('chat-open'));
+    const conversationRefresh = refreshConversation && !document.hidden
+      ? openChat(activeChatId, true, app.classList.contains('chat-open')) : null;
+    const stateRefresh = refreshState ? loadState(true) : null;
+    if (conversationRefresh) await conversationRefresh;
+    if (incomingMessage) playSound('incoming');
+    if (incomingNotification && nativeNotificationsSupported() && !presenceSurfaceActive()) {
+      void showNativeNotification(incomingNotification.sender, incomingNotification.body).catch(() => {});
     }
+    if (stateRefresh) await stateRefresh;
     if (callSignal && currentCall) void pollCallSignals();
   };
 
@@ -4351,6 +4538,7 @@
     const requestToken = ++chatRequestToken;
     let displayedCachedConversation = false;
     if (chatChanged) {
+      cancelInlineMessageEdit();
       cacheConversationView(renderedChatId);
       if (previousChatId) stopTyping(previousChatId);
       if (previousChatId) void persistDraft(previousChatId).catch(() => {});
@@ -4817,8 +5005,8 @@
     else renderNoActiveChat();
     startRealtime();
     void heartbeatPresence();
-    if ('Notification' in window && Notification.permission === 'granted') {
-      void syncPushSubscription(false).catch(() => {});
+    if (nativeNotificationsSupported() || ('Notification' in window && Notification.permission === 'granted')) {
+      void syncPushSubscription(nativeNotificationsSupported() && nativeNotificationPromptNeeded()).catch(() => {});
     }
     completeInitialBoot();
     focusComposer({ force: true });
@@ -5368,13 +5556,115 @@
     });
   };
 
-  const openEditMessage = () => {
-    if (!menuMessage?.mine || menuMessage.attachment || menuMessage.media) return;
-    editingMessageId = Number(menuMessage.id);
-    app.querySelector('[data-edit-message-input]').value = menuMessage.body;
-    app.querySelector('[data-edit-message-error]').hidden = true;
-    closeFloatingMenus(); editMessageDialog.showModal();
+  const resizeInlineMessageEditor = (input) => {
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(220, Math.max(54, input.scrollHeight))}px`;
+    input.style.overflowY = input.scrollHeight > 220 ? 'auto' : 'hidden';
   };
+
+  const cancelInlineMessageEdit = ({ restoreFocus = false } = {}) => {
+    const editor = messageArea.querySelector('[data-inline-message-editor]');
+    if (!editor) { editingMessageId = null; return; }
+    const row = editor.closest('.message-row');
+    const message = messagesById.get(String(editor.dataset.messageId));
+    editor.replaceWith(messageBodyElement(message?.body ?? editor.dataset.originalBody ?? ''));
+    row?.classList.remove('is-editing');
+    editingMessageId = null;
+    if (restoreFocus && !mobileLayoutPreference.matches) {
+      row?.querySelector('[data-action="message-menu"]')?.focus({ preventScroll: true });
+    }
+  };
+
+  const saveInlineMessageEdit = (form) => {
+    if (!form || form.dataset.saving === 'true') return;
+    const input = form.querySelector('textarea');
+    const errorBox = form.querySelector('[data-inline-message-error]');
+    const body = input.value.trim();
+    if (!body || body.length > 4000) {
+      errorBox.textContent = tr('Текст должен содержать от 1 до 4000 символов', 'Text must contain 1 to 4000 characters');
+      errorBox.hidden = false;
+      input.focus();
+      return;
+    }
+    const messageId = Number(form.dataset.messageId);
+    const current = messagesById.get(String(messageId));
+    if (!current) { cancelInlineMessageEdit(); return; }
+    if (body === current.body) { cancelInlineMessageEdit({ restoreFocus: true }); return; }
+    form.dataset.saving = 'true';
+    form.setAttribute('aria-busy', 'true');
+    form.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+    const chatId = Number(current.chat_id || activeChatId);
+    const row = form.closest('.message-row');
+    const showIdentity = row?.dataset.messageGroupStart !== 'false';
+    const optimistic = { ...current, body, edited_at: new Date().toISOString() };
+    messagesById.set(String(messageId), optimistic);
+    editingMessageId = null;
+    if (row) row.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', showIdentity));
+    void enqueueOutboxOperation({
+      key: `edit-${messageId}`, chatId, method: 'PATCH', url: `/api/messages/${messageId}`,
+      payload: { body }, operation: 'edit',
+    }).catch((error) => showToast(error.message));
+  };
+
+  const startInlineMessageEdit = (message) => {
+    if (!message?.mine || message.pending || message.failed || message.deleted || message.attachment || message.media) return false;
+    const messageId = Number(message.id);
+    const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
+    const bodyElement = row?.querySelector('.message-body');
+    if (!row || !bodyElement) return false;
+    closeFloatingMenus();
+    cancelInlineMessageEdit();
+    const form = make('form', 'inline-message-editor');
+    form.dataset.inlineMessageEditor = '';
+    form.dataset.messageId = String(messageId);
+    form.dataset.originalBody = message.body || '';
+    form.setAttribute('aria-label', tr('Изменить текст', 'Edit text'));
+    const input = make('textarea', 'inline-message-edit-input');
+    input.value = message.body || '';
+    input.maxLength = 4000;
+    input.rows = 2;
+    input.setAttribute('aria-label', tr('Текст', 'Text'));
+    const error = make('small', 'inline-message-edit-error');
+    error.dataset.inlineMessageError = '';
+    error.hidden = true;
+    const footer = make('div', 'inline-message-edit-footer');
+    footer.append(make('span', 'inline-message-edit-hint', tr('Enter — сохранить · Shift+Enter — новая строка', 'Enter to save · Shift+Enter for a new line')));
+    const actions = make('span', 'inline-message-edit-actions');
+    const cancel = make('button', 'inline-message-edit-cancel');
+    cancel.type = 'button'; cancel.dataset.action = 'inline-edit-cancel'; cancel.innerHTML = iconMarkup('close');
+    cancel.setAttribute('aria-label', tr('Отменить редактирование', 'Cancel editing'));
+    cancel.title = tr('Отмена', 'Cancel');
+    const save = make('button', 'inline-message-edit-save');
+    save.type = 'submit'; save.innerHTML = iconMarkup('check');
+    save.setAttribute('aria-label', tr('Сохранить изменения', 'Save changes'));
+    save.title = tr('Сохранить', 'Save');
+    actions.append(cancel, save); footer.append(actions);
+    form.append(input, error, footer);
+    form.addEventListener('submit', (event) => { event.preventDefault(); saveInlineMessageEdit(form); });
+    input.addEventListener('input', () => { error.hidden = true; resizeInlineMessageEditor(input); });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineMessageEdit({ restoreFocus: true }); return; }
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault(); event.stopPropagation(); form.requestSubmit();
+      }
+    });
+    bodyElement.replaceWith(form);
+    row.classList.add('is-editing');
+    editingMessageId = messageId;
+    window.requestAnimationFrame(() => {
+      resizeInlineMessageEditor(input);
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+      row.scrollIntoView({ block: 'nearest' });
+    });
+    return true;
+  };
+
+  const latestEditableOwnMessage = () => [...messageArea.querySelectorAll('.message-row[data-message-id]')].reverse()
+    .map((row) => messagesById.get(String(row.dataset.messageId)))
+    .find((message) => message?.mine && !message.pending && !message.failed && !message.deleted && !message.attachment && !message.media) || null;
+
+  const openEditMessage = () => startInlineMessageEdit(menuMessage);
 
   const deleteSelectedMessage = async () => {
     if (!menuMessage?.mine || !window.confirm(tr('Удалить это сообщение у всех участников?', 'Delete this message for everyone?'))) return;
@@ -5846,9 +6136,12 @@
     }
     if (action === 'notification-test') {
       notificationTest.disabled = true;
-      void currentPushSubscription().then((subscription) => requestJson('/api/push/test', {
-        method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
-      })).then(() => showToast(tr('Тестовое уведомление отправлено', 'Test notification sent')))
+      const operation = nativeNotificationsSupported()
+        ? showNativeNotification(tr('Такт', 'Takt'), tr('Тестовое уведомление работает', 'Test notification works'))
+        : currentPushSubscription().then((subscription) => requestJson('/api/push/test', {
+          method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
+        }));
+      void operation.then(() => showToast(tr('Тестовое уведомление отправлено', 'Test notification sent')))
         .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
     }
     if (action === 'logout') {
@@ -5973,6 +6266,7 @@
       closeFloatingMenus(); void toggleMediaFavorite(item);
     }
     if (action === 'menu-edit') openEditMessage();
+    if (action === 'inline-edit-cancel') cancelInlineMessageEdit({ restoreFocus: true });
     if (action === 'menu-delete') void deleteSelectedMessage();
     if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.setAttribute('aria-expanded', String(!transcript.hidden)); target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
     if (action === 'chat-menu') { headerMenu.hidden ? positionPopover(headerMenu, target) : hidePopover(headerMenu); }
@@ -5984,7 +6278,6 @@
     if (action === 'start-video-call') void startOutgoingCall('video');
     if (action === 'accept-call') void acceptIncomingCall();
     if (action === 'end-call') void endCurrentCall();
-    if (action === 'close-edit-message') editMessageDialog.close();
     if (action === 'close-summary') summaryDialog.close();
     if (action === 'close-group') groupDialog.close();
     if (action === 'close-report') { reportingMessage = null; reportDialog.close(); }
@@ -6300,27 +6593,6 @@
     clearProfilePreviewUrl();
   });
 
-  editMessageForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const input = app.querySelector('[data-edit-message-input]');
-    const errorBox = app.querySelector('[data-edit-message-error]');
-    const body = input.value.trim();
-    if (!body || body.length > 4000) { errorBox.textContent = tr('Текст должен содержать от 1 до 4000 символов', 'Text must contain 1 to 4000 characters'); errorBox.hidden = false; return; }
-    const current = messagesById.get(String(editingMessageId));
-    const chatId = Number(activeChatId);
-    if (current) {
-      const optimistic = { ...current, body, edited_at: new Date().toISOString() };
-      messagesById.set(String(editingMessageId), optimistic);
-      const row = messageArea.querySelector(`[data-message-id="${editingMessageId}"]`);
-      row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', row.dataset.messageGroupStart !== 'false'));
-    }
-    editMessageDialog.close();
-    await enqueueOutboxOperation({
-      key: `edit-${editingMessageId}`, chatId, method: 'PATCH', url: `/api/messages/${editingMessageId}`,
-      payload: { body }, operation: 'edit',
-    });
-  });
-
   reportForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!reportingMessage) return;
@@ -6430,6 +6702,13 @@
   messageInput.addEventListener('blur', () => stopTyping());
   messageInput.addEventListener('paste', (event) => { pasteClipboardFiles(event); });
   messageInput.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowUp' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+      && !messageInput.value && !replyTarget && !composerDraftAttachments().length
+      && window.matchMedia('(pointer: fine)').matches) {
+      const latest = latestEditableOwnMessage();
+      if (latest) { event.preventDefault(); startInlineMessageEdit(latest); }
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   });
   fileInput.addEventListener('change', () => {

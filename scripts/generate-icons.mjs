@@ -153,12 +153,13 @@ for (const size of [192, 512]) await writeFile(resolve(iconDirectory, `app-icon-
 
 const nativeIconDirectory = resolve(root, 'src-tauri', 'icons');
 await mkdir(nativeIconDirectory, { recursive: true });
-const nativeIcons = [32, 128, 256].map((size) => ({ size, data: png(size) }));
+const nativeIconOptions = { artScale: 1.12 };
+const nativeIcons = [32, 128, 256].map((size) => ({ size, data: png(size, nativeIconOptions) }));
 for (const { size, data } of nativeIcons) {
   const name = size === 256 ? '128x128@2x.png' : `${size}x${size}.png`;
   await writeFile(resolve(nativeIconDirectory, name), data);
 }
-await writeFile(resolve(nativeIconDirectory, 'icon.png'), png(512));
+await writeFile(resolve(nativeIconDirectory, 'icon.png'), png(512, nativeIconOptions));
 
 const icoHeader = Buffer.alloc(6 + nativeIcons.length * 16);
 icoHeader.writeUInt16LE(1, 2);

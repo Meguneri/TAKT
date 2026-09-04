@@ -1029,9 +1029,12 @@ test('chat chrome is visible before cached messages are measured', () => {
 });
 
 test('background tabs neither stay online nor mark a preloaded mobile chat as read', () => {
-  assert.match(script, /const presenceSurfaceActive = \(\) => !document\.hidden && document\.hasFocus\(\) && nativeAppIsForeground\(\)/);
+  assert.match(script, /const hasNativeAppStateBridge = \(\) => typeof window\.TaktNativeAppState\?\.isForeground === 'function'/);
+  assert.match(script, /const presenceSurfaceActive = \(\) => !document\.hidden && nativeAppIsForeground\(\)[\s\S]*hasNativeAppStateBridge\(\) \|\| document\.hasFocus\(\)/);
   assert.match(script, /const presenceRecentlyActive = \(now = Date\.now\(\)\) => now - lastPresenceActivityAt < presenceIdleMs/);
   assert.match(script, /const presenceWindowActive = \(\) => presenceSurfaceActive\(\) && presenceRecentlyActive\(\)/);
+  assert.match(script, /const conversationCanMarkRead[\s\S]*presenceSurfaceActive\(\)[\s\S]*!document\.querySelector\('dialog\[open\]'\)/);
+  assert.doesNotMatch(section('  const conversationCanMarkRead =', '  const syncMobilePanelAccessibility ='), /presenceWindowActive/);
   assert.match(script, /body: JSON\.stringify\(\{ active, presence_id: presenceId \}\)/);
   assert.match(script, /\['pointerdown', 'keydown', 'wheel'\]/);
   assert.match(script, /takt-native-app-state/);
@@ -1040,6 +1043,72 @@ test('background tabs neither stay online nor mark a preloaded mobile chat as re
   assert.match(script, /suspendPresence\(true\)/);
   assert.match(script, /const activeChatIsVisible = conversationCanMarkRead\(activeChatId\)/);
   assert.match(script, /markRead \? '\?read=1' : '\?peek=1'/);
+});
+
+test('packaged apps use native notification permission and delivery while minimized', () => {
+  const notificationSource = section('  const pushSupported =', '  const formatTime =');
+  const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
+  assert.match(notificationSource, /request_native_notification_permission/);
+  assert.match(notificationSource, /native_notification_permission/);
+  assert.match(notificationSource, /show_native_notification/);
+  assert.match(notificationSource, /takt\.native-notification-prompted/);
+  assert.match(notificationSource, /notificationDeviceChannel === 'native'/);
+  assert.match(realtimeSource, /incomingNotification = event\.payload/);
+  assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !presenceSurfaceActive\(\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body\)/);
+  assert.match(script, /syncPushSubscription\(nativeNotificationsSupported\(\) && nativeNotificationPromptNeeded\(\)\)/);
+});
+
+test('delivery and read receipts update immediately without confusing the reader with the sender', () => {
+  const receiptSource = section('  const applyRealtimeReceipt =', '  const handleRealtimeEvents =');
+  const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
+  assert.match(receiptSource, /event\.kind === 'delivery'/);
+  assert.match(receiptSource, /payload\.last_read_message_id/);
+  assert.match(receiptSource, /Number\(payload\.user_id\) === Number\(serverState\?\.current_user\?\.id\)/);
+  assert.match(receiptSource, /read_at: payload\.read_at/);
+  assert.match(realtimeSource, /if \(event\.kind === 'delivery' \|\| event\.kind === 'read'\) applyRealtimeReceipt\(event\)/);
+  assert.doesNotMatch(realtimeSource, /pendingSendsByChat\.has\(activeChatId\)/);
+});
+
+test('active conversation refresh wins over state refresh and notification sound', () => {
+  const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
+  const conversationStart = realtimeSource.indexOf('const conversationRefresh =');
+  const stateStart = realtimeSource.indexOf('const stateRefresh =');
+  const conversationAwait = realtimeSource.indexOf('await conversationRefresh');
+  const sound = realtimeSource.indexOf("playSound('incoming')");
+  const stateAwait = realtimeSource.indexOf('await stateRefresh');
+  assert.ok(conversationStart >= 0 && stateStart > conversationStart);
+  assert.ok(conversationAwait > stateStart && sound > conversationAwait && stateAwait > sound);
+});
+
+test('message links are safe and YouTube links receive an in-chat preview', () => {
+  assert.match(script, /const messageBodyElement =/);
+  assert.match(script, /link\.target = '_blank'/);
+  assert.match(script, /link\.rel = 'noopener noreferrer'/);
+  assert.match(script, /\['http:', 'https:'\]\.includes\(parsed\.protocol\)/);
+  assert.match(script, /\/api\/link-preview\/youtube\/\$\{videoId\}/);
+  assert.match(script, /YouTube Shorts/);
+  assert.match(css, /\.message-link-preview \{/);
+  assert.match(css, /\.message-link-preview > img \{[^}]*aspect-ratio: 16 \/ 9/);
+});
+
+test('message editing stays inline and ArrowUp opens the latest editable own message', () => {
+  assert.doesNotMatch(html, /data-edit-message-dialog|data-edit-message-form/);
+  assert.match(script, /const startInlineMessageEdit =/);
+  assert.match(script, /bodyElement\.replaceWith\(form\)/);
+  assert.match(script, /event\.key === 'Enter' && !event\.shiftKey && !event\.isComposing/);
+  assert.match(script, /event\.key === 'Escape'/);
+  assert.match(script, /event\.key === 'ArrowUp'[\s\S]*latestEditableOwnMessage\(\)/);
+  assert.match(script, /window\.matchMedia\('\(pointer: fine\)'\)\.matches/);
+  assert.match(css, /\.inline-message-editor \{/);
+  assert.match(css, /\.message-row\.is-editing \.message-bubble/);
+});
+
+test('boot screen and floating menus hide controls and cosmos attribution beneath them', () => {
+  assert.match(css, /\.app-boot-screen \{[^}]*z-index: 100/);
+  assert.match(css, /\.messenger-app\.is-booting \.rail-bottom \{ visibility: hidden; \}/);
+  assert.match(css, /body:has\(\.messenger-app\.is-booting\) \.cosmos-credit/);
+  assert.match(css, /body:has\(\.message-menu:not\(\[hidden\]\)\) \.cosmos-credit/);
 });
 
 test('mobile chat navigation uses one horizontal transition without opening the keyboard', () => {
@@ -1135,13 +1204,23 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.equal(capability.remote, undefined);
   assert.equal(tauriConfig.app.withGlobalTauri, true);
   assert.deepEqual(badgeCapability.remote.urls, ['https://151.243.181.177/*']);
-  assert.deepEqual(badgeCapability.platforms, ['linux', 'macOS', 'windows']);
-  assert.deepEqual(badgeCapability.permissions, ['allow-set-unread-badge']);
-  assert.match(nativeBuild, /AppManifest::new\(\)\.commands\(&\["set_unread_badge"\]\)/);
+  assert.deepEqual(badgeCapability.platforms, ['android', 'windows']);
+  assert.deepEqual(badgeCapability.permissions, [
+    'allow-set-unread-badge',
+    'allow-native-notification-permission',
+    'allow-request-native-notification-permission',
+    'allow-show-native-notification',
+  ]);
+  assert.match(nativeBuild, /"set_unread_badge"/);
+  assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
   assert.match(nativeLib, /window\.set_overlay_icon\(icon\)/);
   assert.match(nativeLib, /window\.set_badge_count\(badge\)/);
   assert.match(nativeLib, /"99\+"\.to_string\(\)/);
+  assert.match(nativeLib, /tauri_plugin_notification::init\(\)/);
+  assert.match(nativeLib, /fn request_native_notification_permission/);
+  assert.match(nativeLib, /fn show_native_notification/);
+  assert.match(iconGenerator, /nativeIconOptions = \{ artScale: 1\.12 \}/);
   assert.equal(tauriConfig.bundle.windows.nsis.installMode, 'currentUser');
   assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);

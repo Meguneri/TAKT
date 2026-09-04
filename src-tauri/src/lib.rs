@@ -1,3 +1,5 @@
+use tauri_plugin_notification::{NotificationExt, PermissionState};
+
 #[cfg(target_os = "windows")]
 fn badge_glyph(character: char) -> [&'static str; 5] {
     match character {
@@ -94,10 +96,56 @@ fn set_unread_badge(window: tauri::Window, count: u32) -> Result<(), String> {
     }
 }
 
+fn permission_label(state: PermissionState) -> &'static str {
+    if state == PermissionState::Granted {
+        "granted"
+    } else if state == PermissionState::Denied {
+        "denied"
+    } else {
+        "default"
+    }
+}
+
+#[tauri::command]
+fn native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
+    app.notification()
+        .permission_state()
+        .map(permission_label)
+        .map(str::to_string)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn request_native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
+    app.notification()
+        .request_permission()
+        .map(permission_label)
+        .map(str::to_string)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn show_native_notification(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    let title = title.trim().chars().take(120).collect::<String>();
+    let body = body.trim().chars().take(500).collect::<String>();
+    app.notification()
+        .builder()
+        .title(if title.is_empty() { "Такт" } else { title.as_str() })
+        .body(if body.is_empty() { "Новое сообщение" } else { body.as_str() })
+        .show()
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![set_unread_badge])
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![
+            set_unread_badge,
+            native_notification_permission,
+            request_native_notification_permission,
+            show_native_notification,
+        ])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");
 }

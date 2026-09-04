@@ -1,7 +1,7 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.8.1",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_client.mjs",
@@ -17,6 +17,7 @@
     "app:android:signing:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-android-signing.ps1",
     "app:android:build:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-release.ps1",
     "app:downloads:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-private-downloads.ps1",
+    "push:keys:init": "node scripts/generate-vapid-env.mjs",
     "test:worker": "npm run build && node --test tests/test_worker.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
