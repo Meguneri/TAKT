@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "remote-unread-badge",
+  "description": "The production Takt page may update only the desktop unread badge.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://151.243.181.177/*"]
+  },
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": ["allow-set-unread-badge"]
+}

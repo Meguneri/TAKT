@@ -1,6 +1,103 @@
+#[cfg(target_os = "windows")]
+fn badge_glyph(character: char) -> [&'static str; 5] {
+    match character {
+        '0' => ["111", "101", "101", "101", "111"],
+        '1' => ["010", "110", "010", "010", "111"],
+        '2' => ["111", "001", "111", "100", "111"],
+        '3' => ["111", "001", "111", "001", "111"],
+        '4' => ["101", "101", "111", "001", "001"],
+        '5' => ["111", "100", "111", "001", "111"],
+        '6' => ["111", "100", "111", "101", "111"],
+        '7' => ["111", "001", "010", "010", "010"],
+        '8' => ["111", "101", "111", "101", "111"],
+        '9' => ["111", "101", "111", "001", "111"],
+        '+' => ["000", "010", "111", "010", "000"],
+        _ => ["000", "000", "000", "000", "000"],
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn unread_badge_icon(count: u32) -> tauri::image::Image<'static> {
+    const SIZE: u32 = 32;
+    let mut pixels = vec![0_u8; (SIZE * SIZE * 4) as usize];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - 15.5;
+            let dy = y as f32 - 15.5;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance > 15.5 {
+                continue;
+            }
+            let offset = ((y * SIZE + x) * 4) as usize;
+            let color = if distance > 13.8 {
+                [190, 38, 45, 255]
+            } else {
+                [242, 58, 66, 255]
+            };
+            pixels[offset..offset + 4].copy_from_slice(&color);
+        }
+    }
+
+    let label = if count > 99 {
+        "99+".to_string()
+    } else {
+        count.max(1).to_string()
+    };
+    let characters: Vec<char> = label.chars().collect();
+    let scale = match characters.len() {
+        1 => 5,
+        2 => 4,
+        _ => 2,
+    };
+    let glyph_width = 3 * scale;
+    let gap = scale;
+    let label_width = characters.len() as u32 * glyph_width + (characters.len() as u32 - 1) * gap;
+    let start_x = (SIZE - label_width) / 2;
+    let start_y = (SIZE - 5 * scale) / 2;
+    for (glyph_index, character) in characters.into_iter().enumerate() {
+        for (row, pattern) in badge_glyph(character).into_iter().enumerate() {
+            for (column, pixel) in pattern.bytes().enumerate() {
+                if pixel != b'1' {
+                    continue;
+                }
+                let origin_x = start_x + glyph_index as u32 * (glyph_width + gap) + column as u32 * scale;
+                let origin_y = start_y + row as u32 * scale;
+                for y in origin_y..origin_y + scale {
+                    for x in origin_x..origin_x + scale {
+                        let offset = ((y * SIZE + x) * 4) as usize;
+                        pixels[offset..offset + 4].copy_from_slice(&[255, 255, 255, 255]);
+                    }
+                }
+            }
+        }
+    }
+    tauri::image::Image::new_owned(pixels, SIZE, SIZE)
+}
+
+#[tauri::command]
+fn set_unread_badge(window: tauri::Window, count: u32) -> Result<(), String> {
+    let count = count.min(999);
+    #[cfg(target_os = "windows")]
+    {
+        let icon = (count > 0).then(|| unread_badge_icon(count));
+        return window.set_overlay_icon(icon).map_err(|error| error.to_string());
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let badge = (count > 0).then_some(i64::from(count));
+        return window.set_badge_count(badge).map_err(|error| error.to_string());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (window, count);
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![set_unread_badge])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");
 }

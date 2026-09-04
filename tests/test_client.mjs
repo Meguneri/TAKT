@@ -811,6 +811,34 @@ test('the tab stays named Takt after locale changes and unread notifications cle
   assert.equal(document.title, 'Такт');
 });
 
+test('desktop app badges follow unread messages and clear after reading', async () => {
+  const browserBadges = [];
+  const nativeBadges = [];
+  const context = vm.createContext({
+    serverState: { chats: [{ unread_count: 2 }, { unread_count: 3 }] },
+    navigator: {
+      setAppBadge: async (count) => browserBadges.push(count),
+      clearAppBadge: async () => browserBadges.push(0),
+    },
+    window: {
+      __TAURI__: { core: { invoke: async (command, payload) => nativeBadges.push({ command, ...payload }) } },
+    },
+  });
+  vm.runInContext(`
+    ${section('  const syncAppBadge =', '  const renderNotificationDeviceState =')}
+    globalThis.syncAppBadge = syncAppBadge;
+  `, context);
+  await context.syncAppBadge();
+  await context.syncAppBadge(0);
+  assert.deepEqual(browserBadges, [5, 0]);
+  assert.deepEqual(nativeBadges, [
+    { command: 'set_unread_badge', count: 5 },
+    { command: 'set_unread_badge', count: 0 },
+  ]);
+  assert.match(section('  const syncOpenChatChrome =', '  const renderNoActiveChat ='), /void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
+  assert.match(script, /action === 'mark-chat-unread'[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
+});
+
 test('incoming notifications use a louder, clear two-note chime', () => {
   const oscillators = [];
   const gains = [];
@@ -990,6 +1018,9 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
   const shell = readFileSync(new URL('../native-shell/shell.js', import.meta.url), 'utf8');
   const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
+  const badgeCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/remote-unread-badge.json', import.meta.url), 'utf8'));
+  const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+  const nativeBuild = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
   const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
@@ -1007,6 +1038,15 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.doesNotMatch(serviceWorker, /caches\.open[\s\S]+\/api\//);
   assert.match(shell, /location\.replace\('https:\/\/151\.243\.181\.177\/\?source=native'\)/);
   assert.equal(capability.remote, undefined);
+  assert.equal(tauriConfig.app.withGlobalTauri, true);
+  assert.deepEqual(badgeCapability.remote.urls, ['https://151.243.181.177/*']);
+  assert.deepEqual(badgeCapability.platforms, ['linux', 'macOS', 'windows']);
+  assert.deepEqual(badgeCapability.permissions, ['allow-set-unread-badge']);
+  assert.match(nativeBuild, /AppManifest::new\(\)\.commands\(&\["set_unread_badge"\]\)/);
+  assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
+  assert.match(nativeLib, /window\.set_overlay_icon\(icon\)/);
+  assert.match(nativeLib, /window\.set_badge_count\(badge\)/);
+  assert.match(nativeLib, /"99\+"\.to_string\(\)/);
   assert.equal(tauriConfig.bundle.windows.nsis.installMode, 'currentUser');
   assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);
