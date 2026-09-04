@@ -1258,6 +1258,10 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(css, /\.message-bubble\.has-media-album \{ padding: 3px 3px 5px; \}/);
   assert.match(script, /media-count-\$\{Math\.min\(8, message\.attachments\.length\)\}/);
   assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
+  assert.match(script, /if \(body && !stagedAttachments\.length\)/);
+  assert.match(script, /body: messageContext\.body \|\|/);
+  assert.match(script, /reply: messageContext\.reply \|\| null/);
+  assert.match(script, /`Медиа · \$\{attachmentCount\}`/);
   assert.doesNotMatch(css, /chat-open \.list-panel \{[^}]*transition-delay/);
 });
 

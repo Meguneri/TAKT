@@ -910,6 +910,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         data={
             "kind": "file", "client_id": "album-file-1", "message_client_id": "album-message-1",
             "position": "0", "total": "2", "width": "120", "height": "80",
+            "body": "Фото с прогулки", "reply_to_id": str(uploaded.get_json()["message"]["id"]),
             "file": (io.BytesIO(b"first-image"), "first.png", "image/png"),
         },
         content_type="multipart/form-data",
@@ -927,7 +928,9 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert album_first.status_code == album_second.status_code == 201
     assert album_first.get_json()["message"]["id"] == album_second.get_json()["message"]["id"]
     album_message = album_second.get_json()["message"]
-    assert album_message["body"] == "Медиа · 2"
+    assert album_message["body"] == "Фото с прогулки"
+    assert album_message["reply_to_id"] == uploaded.get_json()["message"]["id"]
+    assert album_message["reply"]["body"] == "brief.txt"
     assert [item["name"] for item in album_message["attachments"]] == ["first.png", "second.png"]
     assert album_message["attachment"] == album_message["attachments"][0]
     assert client.get(album_message["attachments"][0]["url"]).data == b"first-image"
@@ -949,6 +952,17 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         if message["id"] == album_message["id"]
     )
     assert [item["id"] for item in stored_album["attachments"]] == [item["id"] for item in album_message["attachments"]]
+
+    bad_reply = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file", "body": "Не должно отправиться", "reply_to_id": "not-a-number",
+            "file": (io.BytesIO(b"bad-reply"), "bad.txt"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert bad_reply.status_code == 400
 
     image = client.post(
         "/api/chats/1/attachments",
@@ -1476,6 +1490,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "uploadAttachmentAlbum" in script
     assert "messageAttachmentAlbum" in script
     assert "form.append('message_client_id', item.clientId)" in script
+    assert "form.append('body', item.body)" in script
+    assert "form.append('reply_to_id', String(item.reply.id))" in script
+    assert "if (body && !stagedAttachments.length)" in script
+    assert "body: messageContext.body ||" in script
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css
     assert "*::-webkit-scrollbar-thumb:hover" in css

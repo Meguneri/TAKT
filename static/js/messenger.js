@@ -1963,6 +1963,8 @@
     form.append('message_client_id', item.clientId);
     form.append('position', String(position));
     form.append('total', String(total));
+    if (position === 0 && item.body) form.append('body', item.body);
+    if (position === 0 && item.reply?.id) form.append('reply_to_id', String(item.reply.id));
     if (attachment.width) form.append('width', String(attachment.width));
     if (attachment.height) form.append('height', String(attachment.height));
     if (attachment.transcript) form.append('transcript', attachment.transcript);
@@ -3689,7 +3691,14 @@
       bubbleStack.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
     }
     if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '440px');
-    const repeatsAttachmentName = Boolean(message.attachments?.length > 1 || (message.attachment && visibleBody && visibleBody === message.attachment.name));
+    const attachmentCount = message.attachments?.length || 0;
+    const repeatsAttachmentName = Boolean(
+      (attachmentCount > 1 && [
+        `Медиа · ${attachmentCount}`,
+        `Media · ${attachmentCount}`,
+      ].includes(visibleBody))
+      || (attachmentCount <= 1 && message.attachment && visibleBody && visibleBody === message.attachment.name)
+    );
     if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) bubble.append(make('p', '', visibleBody));
     if (message.pending && message.attachment) {
       const progress = make('div', 'message-upload-progress');
@@ -4744,12 +4753,18 @@
     stopTyping(chatId);
     const replySnapshot = replyTarget ? { ...replyTarget } : null;
     messageInput.value = ''; messageInput.style.height = 'auto'; clearReply(); clearComposerAttachments(chatId); syncComposerState();
-    if (body) {
+    if (body && !stagedAttachments.length) {
       await enqueueOutboxItem({
         clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
         reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
       });
     }
+    let pendingAttachmentContext = { body, reply: replySnapshot };
+    const enqueueAttachmentMessage = async (operation) => {
+      const sent = await operation(pendingAttachmentContext);
+      if (sent) pendingAttachmentContext = { body: '', reply: null };
+      return sent;
+    };
     const visualAttachments = stagedAttachments.filter((attachment) => ['image', 'video'].includes(attachment.kind));
     const albumAttachments = visualAttachments.length > 1 ? new Set(visualAttachments) : new Set();
     if (albumAttachments.size) {
@@ -4758,13 +4773,21 @@
       if (batches.length > 1 && batches.at(-1).length === 1) batches.at(-2).push(...batches.pop());
       for (const batch of batches) {
         if (batch.length > 8) {
-          await uploadAttachmentAlbum(batch.slice(0, 8), chatId);
-          await uploadAttachment(batch[8].file, batch[8].kind, '', chatId);
-        } else await uploadAttachmentAlbum(batch, chatId);
+          await enqueueAttachmentMessage((context) => uploadAttachmentAlbum(batch.slice(0, 8), chatId, context));
+          await enqueueAttachmentMessage((context) => uploadAttachment(batch[8].file, batch[8].kind, '', chatId, context));
+        } else await enqueueAttachmentMessage((context) => uploadAttachmentAlbum(batch, chatId, context));
       }
     }
     for (const attachment of stagedAttachments) {
-      if (!albumAttachments.has(attachment)) await uploadAttachment(attachment.file, attachment.kind, '', chatId);
+      if (!albumAttachments.has(attachment)) {
+        await enqueueAttachmentMessage((context) => uploadAttachment(attachment.file, attachment.kind, '', chatId, context));
+      }
+    }
+    if (stagedAttachments.length && body && pendingAttachmentContext.body) {
+      await enqueueOutboxItem({
+        clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
+        reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
+      });
     }
     const drafts = serverState?.drafts || [];
     const draftIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
@@ -4856,21 +4879,23 @@
     };
   };
 
-  const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId) => {
+  const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId, messageContext = {}) => {
     const chatId = Number(targetChatId);
-    if (!file || !chatId) return;
+    if (!file || !chatId) return false;
     const prepared = await prepareAttachmentForUpload(file, kind, transcript);
-    if (!prepared) return;
+    if (!prepared) return false;
     await enqueueOutboxItem({
       ...prepared, userId: Number(serverState.current_user.id), chatId, type: 'attachment',
-      body: kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : prepared.fileName,
+      body: messageContext.body || (kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : prepared.fileName),
+      reply: messageContext.reply || null,
       createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     });
+    return true;
   };
 
-  const uploadAttachmentAlbum = async (stagedAttachments, targetChatId = activeChatId) => {
+  const uploadAttachmentAlbum = async (stagedAttachments, targetChatId = activeChatId, messageContext = {}) => {
     const chatId = Number(targetChatId);
-    if (!chatId || stagedAttachments.length < 2) return;
+    if (!chatId || stagedAttachments.length < 2) return false;
     const attachments = [];
     for (const attachment of stagedAttachments) {
       const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind);
@@ -4878,16 +4903,19 @@
     }
     if (attachments.length < 2) {
       if (attachments[0]) await enqueueOutboxItem({
-        ...attachments[0], userId: Number(serverState.current_user.id), chatId, type: 'attachment', body: attachments[0].fileName,
+        ...attachments[0], userId: Number(serverState.current_user.id), chatId, type: 'attachment',
+        body: messageContext.body || attachments[0].fileName, reply: messageContext.reply || null,
         createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
       });
-      return;
+      return Boolean(attachments[0]);
     }
     await enqueueOutboxItem({
       clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'album',
-      body: currentLocale === 'en' ? `Media · ${attachments.length}` : `Медиа · ${attachments.length}`,
+      body: messageContext.body || (currentLocale === 'en' ? `Media · ${attachments.length}` : `Медиа · ${attachments.length}`),
+      reply: messageContext.reply || null,
       attachments, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     });
+    return true;
   };
 
   const dragHasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');

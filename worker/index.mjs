@@ -1606,6 +1606,15 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const form = await request.formData();
   const clientId = String(form.get('client_id') || '').trim().slice(0, 80) || null;
   const messageClientId = String(form.get('message_client_id') || '').trim().slice(0, 80) || clientId;
+  const messageBody = String(form.get('body') || '').trim();
+  if (messageBody.length > 4000) return json({ error: 'Сообщение длиннее 4000 символов' }, 400);
+  const replyValue = String(form.get('reply_to_id') || '').trim();
+  const replyToId = replyValue && /^\d+$/.test(replyValue) ? Number(replyValue) : null;
+  if (replyValue && !replyToId) return json({ error: 'Некорректное исходное сообщение' }, 400);
+  if (replyToId !== null) {
+    const reply = await env.DB.prepare('SELECT chat_id FROM messages WHERE id = ?').bind(replyToId).first();
+    if (!reply || Number(reply.chat_id) !== Number(chatId)) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
+  }
   const position = Number(form.get('position') || 0);
   const total = Number(form.get('total') || 1);
   if (!Number.isInteger(position) || !Number.isInteger(total) || position < 0 || position >= 8 || total < 1 || total > 8 || position >= total) {
@@ -1652,9 +1661,9 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   if (storedMessage && Number(storedMessage.chat_id) !== Number(chatId)) return json({ error: 'Идентификатор медиагруппы уже используется' }, 409);
   let messageCreated = !storedMessage;
   if (messageCreated) {
-    const body = kind === 'voice' ? 'Голосовое сообщение' : (total > 1 ? `Медиа · ${total}` : file.name.slice(0, 240));
-    const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(chatId, user.id, body, kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, messageClientId, now).run();
+    const body = messageBody || (kind === 'voice' ? 'Голосовое сообщение' : (total > 1 ? `Медиа · ${total}` : file.name.slice(0, 240)));
+    const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(chatId, user.id, body, kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, replyToId, messageClientId, now).run();
     storedMessage = message.meta.changes
       ? { id: message.meta.last_row_id, chat_id: chatId }
       : await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first();

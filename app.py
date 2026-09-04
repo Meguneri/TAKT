@@ -2736,6 +2736,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return blocked
         client_id = str(request.form.get("client_id", "")).strip()[:80] or None
         message_client_id = str(request.form.get("message_client_id", "")).strip()[:80] or client_id
+        message_body = str(request.form.get("body", "")).strip()
+        if len(message_body) > 4000:
+            return jsonify({"error": "Сообщение длиннее 4000 символов"}), 400
+        reply_value = str(request.form.get("reply_to_id", "")).strip()
+        try:
+            reply_to_id = int(reply_value) if reply_value else None
+        except ValueError:
+            return jsonify({"error": "Некорректное исходное сообщение"}), 400
+        if reply_to_id is not None:
+            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
+            if not reply or int(reply["chat_id"]) != chat_id:
+                return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
         try:
             attachment_position = int(request.form.get("position", 0))
             attachment_total = int(request.form.get("total", 1))
@@ -2792,10 +2804,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Идентификатор медиагруппы уже используется"}), 409
         message_created = stored_message is None
         if message_created:
-            message_body = "Голосовое сообщение" if attachment_kind == "voice" else (f"Медиа · {attachment_total}" if attachment_total > 1 else upload.filename[:240])
+            stored_body = message_body or ("Голосовое сообщение" if attachment_kind == "voice" else (f"Медиа · {attachment_total}" if attachment_total > 1 else upload.filename[:240]))
             cursor = connection.execute(
-                "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (chat_id, user_id, message_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, message_client_id, created_at),
+                "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (chat_id, user_id, stored_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, reply_to_id, message_client_id, created_at),
             )
             message_id = int(cursor.lastrowid)
             if not message_id and message_client_id:
