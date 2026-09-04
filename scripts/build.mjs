@@ -35,6 +35,7 @@ await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
 let html = await readFile(templatePath, 'utf8');
 html = html
   .replaceAll('__RELEASE_VERSION__', releaseVersion)
+  .replaceAll('__APP_SHELL_ATTRIBUTE__', '')
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')

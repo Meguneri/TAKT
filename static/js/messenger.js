@@ -220,6 +220,7 @@
   const themeToggleIcon = app.querySelector('[data-theme-icon]');
   const themeLabels = [...app.querySelectorAll('[data-theme-label]')];
   const themeChoices = [...app.querySelectorAll('[data-theme-choice]')];
+  const mobileThemeChoices = [...app.querySelectorAll('[data-mobile-theme-choice]')];
   const profileDialog = app.querySelector('[data-profile-dialog]');
   const profileForm = app.querySelector('[data-profile-form]');
   const profileAvatarInput = app.querySelector('[data-profile-avatar-input]');
@@ -5449,8 +5450,8 @@
     }
     if (themeToggleIcon) themeToggleIcon.setAttribute('href', `#icon-${themeIcons[theme]}`);
     for (const node of themeLabels) node.textContent = label;
-    for (const choice of themeChoices) {
-      const active = choice.dataset.themeChoice === theme;
+    for (const choice of [...themeChoices, ...mobileThemeChoices]) {
+      const active = (choice.dataset.themeChoice || choice.dataset.mobileThemeChoice) === theme;
       choice.classList.toggle('is-active', active);
       choice.setAttribute('aria-checked', String(active));
     }
@@ -5528,14 +5529,15 @@
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'set-theme') {
-      setTheme(target.dataset.themeChoice);
-      setThemePickerOpen(false, { restoreFocus: true });
+      setTheme(target.dataset.themeChoice || target.dataset.mobileThemeChoice);
+      setThemePickerOpen(false, { restoreFocus: Boolean(target.dataset.themeChoice) });
+      if (target.dataset.mobileThemeChoice) profilePopover.hidden = true;
     }
     if (action === 'theme') {
       profilePopover.hidden = true;
       setThemePickerOpen(!themeControl.classList.contains('is-open'));
     }
-    if (action === 'profile') togglePopover(profilePopover);
+    if (action === 'profile') { closeFloatingMenus(); togglePopover(profilePopover); }
     if (action === 'install-app') void installApp();
     if (action === 'profile-settings') openProfileSettings();
     if (action === 'open-own-profile') openProfileSettings();
@@ -5899,13 +5901,14 @@
   });
 
   app.addEventListener('keydown', (event) => {
-    const themeChoice = event.target.closest?.('[data-theme-choice]');
+    const themeChoice = event.target.closest?.('[data-theme-choice], [data-mobile-theme-choice]');
     if (themeChoice && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
-      const currentIndex = themeChoices.indexOf(themeChoice);
-      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? themeChoices.length - 1
-        : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + themeChoices.length) % themeChoices.length;
-      themeChoices[nextIndex].focus();
+      const choices = themeChoice.matches('[data-mobile-theme-choice]') ? mobileThemeChoices : themeChoices;
+      const currentIndex = choices.indexOf(themeChoice);
+      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
+        : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+      choices[nextIndex].focus();
       return;
     }
     const mediaTabButton = event.target.closest?.('[data-media-tab]');

@@ -61,6 +61,16 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
     assert '__RELEASE_VERSION__' not in html
 
 
+def test_native_shell_is_marked_before_mobile_layout_is_painted(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    browser_page = client.get("/").get_data(as_text=True)
+    native_page = client.get("/?source=native").get_data(as_text=True)
+    assert 'data-app-shell="native"' not in browser_page
+    assert '<html lang="ru" data-theme="dark" data-app-shell="native">' in native_page
+    assert "__APP_SHELL_ATTRIBUTE__" not in browser_page
+    assert "__APP_SHELL_ATTRIBUTE__" not in native_page
+
+
 def test_security_headers_keep_the_app_restricted(tmp_path):
     response = make_test_app(tmp_path).test_client().get("/")
     assert response.headers["Cache-Control"] == "no-store"

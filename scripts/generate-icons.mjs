@@ -73,7 +73,7 @@ const gradientColor = (mix) => {
   return lower.color.map((channel, index) => channel + (upper.color[index] - channel) * localMix);
 };
 
-const renderIcon = (size, { maskable = false } = {}) => {
+const renderIcon = (size, { maskable = false, artScale = 1 } = {}) => {
   const pixels = Buffer.alloc(size * size * 4);
   const sampleCount = samples * samples;
   for (let py = 0; py < size; py += 1) {
@@ -81,8 +81,10 @@ const renderIcon = (size, { maskable = false } = {}) => {
       let red = 0; let green = 0; let blue = 0; let alpha = 0;
       for (let sy = 0; sy < samples; sy += 1) {
         for (let sx = 0; sx < samples; sx += 1) {
-          const x = ((px + (sx + .5) / samples) / size) * 40;
-          const y = ((py + (sy + .5) / samples) / size) * 40;
+          const sourceX = ((px + (sx + .5) / samples) / size) * 40;
+          const sourceY = ((py + (sy + .5) / samples) / size) * 40;
+          const x = 20 + (sourceX - 20) / artScale;
+          const y = 20 + (sourceY - 20) / artScale;
           if (!maskable && Math.hypot(x - 20, y - 20) > 17) continue;
           const mix = Math.max(0, Math.min(1, ((x - 7) + (y - 6)) / 55));
           let [localRed, localGreen, localBlue] = gradientColor(mix);
@@ -149,4 +151,21 @@ nativeIcons.forEach(({ size, data }, index) => {
   icoOffset += data.length;
 });
 await writeFile(resolve(nativeIconDirectory, 'icon.ico'), Buffer.concat([icoHeader, ...nativeIcons.map(({ data }) => data)]));
-console.log('Generated Takt web, maskable, Windows and Tauri icons');
+
+const androidResourceDirectory = resolve(root, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'res');
+const androidDensities = [
+  ['mdpi', 48, 108],
+  ['hdpi', 72, 162],
+  ['xhdpi', 96, 216],
+  ['xxhdpi', 144, 324],
+  ['xxxhdpi', 192, 432],
+];
+for (const [density, legacySize, foregroundSize] of androidDensities) {
+  const directory = resolve(androidResourceDirectory, `mipmap-${density}`);
+  await mkdir(directory, { recursive: true });
+  await writeFile(resolve(directory, 'ic_launcher.png'), png(legacySize));
+  await writeFile(resolve(directory, 'ic_launcher_round.png'), png(legacySize));
+  await writeFile(resolve(directory, 'ic_launcher_foreground.png'), png(foregroundSize, { artScale: .72 }));
+}
+
+console.log('Generated Takt web, maskable, Windows, Tauri and Android icons');

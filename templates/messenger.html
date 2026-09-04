@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -86,6 +86,7 @@
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
+          <button class="rail-button mobile-settings-button" type="button" data-action="profile" aria-label="Настройки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-user"/></svg></span><small>Настройки</small></button>
         </nav>
         <div class="rail-bottom">
           <div class="theme-control" data-theme-control>
@@ -524,6 +525,14 @@
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
       <button type="button" data-action="theme"><span><svg class="ui-icon"><use href="#icon-stars"/></svg></span>Оформление <b data-theme-label>Тёмная</b></button>
+      <div class="mobile-theme-options" role="radiogroup" aria-label="Оформление">
+        <strong>Оформление</strong>
+        <div>
+          <button type="button" role="radio" aria-checked="true" data-action="set-theme" data-mobile-theme-choice="dark"><svg class="ui-icon"><use href="#icon-moon"/></svg><span>Тёмная</span></button>
+          <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="cosmos"><svg class="ui-icon"><use href="#icon-stars"/></svg><span>Космос</span></button>
+          <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="light"><svg class="ui-icon"><use href="#icon-sun"/></svg><span>Светлая</span></button>
+        </div>
+      </div>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
       <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
@@ -534,6 +543,7 @@
       <button type="button" data-action="summary">Что я пропустил?</button>
       <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
       <button type="button" data-action="video-call">Видеозвонок</button>
+      <button type="button" data-action="profile">Настройки</button>
     </div>
 
     <div class="chat-card-menu" hidden data-chat-card-menu role="menu" aria-label="Действия с диалогом">

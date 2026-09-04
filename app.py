@@ -1641,7 +1641,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.get("/")
     @app.get("/messenger")
     def messenger() -> Response:
-        response = make_response(render_template("messenger.html").replace("__RELEASE_VERSION__", APP_RELEASE))
+        shell_attribute = ' data-app-shell="native"' if request.args.get("source") == "native" else ""
+        page = render_template("messenger.html").replace("__RELEASE_VERSION__", APP_RELEASE)
+        response = make_response(page.replace("__APP_SHELL_ATTRIBUTE__", shell_attribute))
         response.headers["Cache-Control"] = "no-store"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = (

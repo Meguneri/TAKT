@@ -1025,6 +1025,12 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
   const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
   const androidManifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const androidAdaptiveIcon = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', import.meta.url), 'utf8');
+  const androidIconBackground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml', import.meta.url), 'utf8');
+  const androidIconForeground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml', import.meta.url), 'utf8');
+  const androidLauncher = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', import.meta.url));
+  const webLauncher = readFileSync(new URL('../static/icons/app-icon-192.png', import.meta.url));
+  const iconGenerator = readFileSync(new URL('../scripts/generate-icons.mjs', import.meta.url), 'utf8');
   const signingSetup = readFileSync(new URL('../scripts/initialize-android-signing.ps1', import.meta.url), 'utf8');
   const releaseBuild = readFileSync(new URL('../scripts/build-android-release.ps1', import.meta.url), 'utf8');
   const privateDownloadsInit = readFileSync(new URL('../scripts/initialize-private-downloads.ps1', import.meta.url), 'utf8');
@@ -1052,6 +1058,16 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);
   assert.match(nsisHooks, /SetOutPath "\$INSTDIR"/);
   assert.match(androidManifest, /android:allowBackup="false"/);
+  assert.match(androidManifest, /android:roundIcon="@mipmap\/ic_launcher_round"/);
+  assert.deepEqual(androidLauncher, webLauncher);
+  assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_background/);
+  assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_foreground/);
+  assert.match(androidIconBackground, /#FF8064F4/);
+  assert.match(androidIconBackground, /#FF4A8FEA/);
+  assert.match(androidIconBackground, /#FF2FC0B5/);
+  assert.match(androidIconForeground, /android:pathData="M8\.5,22C12\.5,22/);
+  assert.match(androidIconForeground, /android:strokeColor="#FFFFFFFF"/);
+  assert.match(iconGenerator, /ic_launcher_foreground\.png'\), png\(foregroundSize, \{ artScale: \.72 \}\)/);
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
   assert.match(androidActivity, /WindowInsetsCompat\.Type\.systemBars\(\) or WindowInsetsCompat\.Type\.displayCutout\(\)/);
   assert.match(androidActivity, /view\.setPadding\(/);
@@ -1080,6 +1096,30 @@ test('mobile app surfaces stay outside status bars and display cutouts', () => {
   assert.match(css, /\.chat-panel \{\s*top: env\(safe-area-inset-top, 0px\);\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
   assert.match(css, /\.nav-rail \{\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
   assert.match(css, /\.media-viewer-shell \{\s*padding: env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\);/);
+  assert.match(html, /<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>/);
+  assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{ padding-top: 0; padding-right: 0; padding-left: 0; \}/);
+  assert.match(css, /html\[data-app-shell="native"\] \.chat-panel \{ top: 0; right: 0; left: 0; \}/);
+  assert.match(css, /html\[data-app-shell="native"\] \.composer \{ padding-bottom: 8px; \}/);
+});
+
+test('phone chats use a compact header and right-aligned own messages', () => {
+  assert.match(css, /@media \(max-width: 520px\) \{[\s\S]*?\.chat-header \{ min-height: 64px; padding: 8px 10px; \}/);
+  assert.match(css, /\.message-row\.outgoing > :is\(\.message-author-avatar, \.message-author-spacer\),\s*\.message-row\.outgoing \.message-author \{ display: none; \}/);
+  assert.match(css, /\.message-row\.outgoing \.message-content \{ grid-column: 1; width: 100%; justify-items: end; \}/);
+  assert.match(css, /\.message-row\.outgoing \.message-bubble-line \{ justify-content: flex-end; \}/);
+  assert.match(css, /\.message-row\.outgoing \.message-bubble-line > \.message-bubble-stack \{ max-width: 82%; \}/);
+  assert.match(css, /\.composer textarea \{ min-height: 42px;[^}]*font-size: 16px;/);
+});
+
+test('phone navigation exposes complete settings and an inline theme picker', () => {
+  assert.match(html, /class="rail-button mobile-settings-button"[^>]*data-action="profile"[^>]*aria-label="Настройки"/);
+  assert.match(html, /class="header-menu"[\s\S]*data-action="profile">Настройки<\/button>/);
+  assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
+  for (const theme of ['dark', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
+  assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
+  assert.match(css, /\.profile-popover \{ max-height: calc\(100dvh - 96px - env\(safe-area-inset-top, 0px\)\); overflow-y: auto;/);
+  assert.match(script, /const mobileThemeChoices = \[\.\.\.app\.querySelectorAll\('\[data-mobile-theme-choice\]'\)\];/);
+  assert.match(script, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
 });
 
 test('private app downloads exchange a URL fragment for a no-store session', () => {
