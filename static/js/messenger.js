@@ -2550,9 +2550,10 @@
     }
   };
 
-  const refreshNotificationDeviceState = async (config = null) => {
+  const refreshNotificationDeviceState = async (config = null, isCurrent = () => true) => {
     if (nativeNotificationsSupported()) {
       const pushConfig = config || await requestNotificationJson('/api/push/config');
+      if (!isCurrent()) return;
       notificationDeviceChannel = nativeFcmSupported() ? 'fcm' : 'native';
       if (nativeFcmSupported() && !pushConfig.native_android_enabled) {
         backgroundPushEnabled = false;
@@ -2560,6 +2561,7 @@
         return;
       }
       const permission = await nativeNotificationPermission(false);
+      if (!isCurrent()) return;
       if (permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
       const registered = !nativeFcmSupported() || Boolean(storedNativeFcmToken());
       const enabled = permission === 'granted' && !nativeNotificationsOptedOut() && registered;
@@ -2570,31 +2572,63 @@
     notificationDeviceChannel = 'web';
     if (!pushSupported()) { backgroundPushEnabled = false; renderNotificationDeviceState('unsupported'); return; }
     const pushConfig = config || await requestNotificationJson('/api/push/config');
+    if (!isCurrent()) return;
     if (!pushConfig.enabled || !pushConfig.public_key) { backgroundPushEnabled = false; renderNotificationDeviceState('unavailable'); return; }
     if (Notification.permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
     const subscription = await currentPushSubscription();
+    if (!isCurrent()) return;
     const enabled = Boolean(subscription && pushKeyMatches(subscription, pushConfig.public_key));
     backgroundPushEnabled = enabled;
     renderNotificationDeviceState(enabled ? 'enabled' : 'disabled');
   };
 
+  let notificationSettingsRequest = 0;
+  let notificationDeviceRequest = 0;
+  let notificationPreferencesReady = false;
+  let notificationSettingsChatId = null;
+  const loadNotificationPreferences = async () => {
+    const generation = ++notificationSettingsRequest;
+    notificationPreferencesReady = false;
+    const status = notificationSettingsForm.querySelector('[data-notification-settings-status]');
+    const retry = notificationSettingsForm.querySelector('[data-action="retry-notification-settings"]');
+    const submit = notificationSettingsForm.querySelector('[data-save-notification-settings]');
+    submit.disabled = true;
+    notificationSettingsForm.querySelectorAll('fieldset').forEach((field) => { field.disabled = true; });
+    status.textContent = tr('Загружаем настройки…', 'Loading settings…');
+    retry.textContent = tr('Повторить загрузку настроек', 'Retry loading settings');
+    retry.hidden = true;
+    try {
+      const preferences = await requestNotificationJson(`/api/notifications/settings${notificationSettingsChatId ? `?chat_id=${notificationSettingsChatId}` : ''}`);
+      if (generation !== notificationSettingsRequest) return;
+      if (!preferences.settings.timezone || preferences.settings.timezone === 'UTC') {
+        preferences.settings.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      }
+      renderNotificationPreferences(preferences);
+      notificationPreferencesReady = true;
+      status.textContent = '';
+      notificationSettingsForm.querySelectorAll('fieldset').forEach((field) => { field.disabled = false; });
+      submit.disabled = false;
+    } catch (error) {
+      if (generation !== notificationSettingsRequest) return;
+      status.textContent = error.message;
+      retry.hidden = false;
+    }
+  };
+
   const openNotificationSettings = async () => {
     profilePopover.hidden = true;
-    if (notificationToggleBusy) { notificationsDialog.showModal(); return; }
+    if (notificationToggleBusy) { if (!notificationsDialog.open) notificationsDialog.showModal(); return; }
+    const generation = ++notificationDeviceRequest;
+    notificationSettingsChatId = activeChatId;
     renderNotificationDeviceState('loading');
-    notificationsDialog.showModal();
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    if (!notificationsDialog.open) notificationsDialog.showModal();
+    void loadNotificationPreferences();
     try {
-      const [config, preferences] = await Promise.all([
-        requestNotificationJson('/api/push/config'),
-        requestNotificationJson(`/api/notifications/settings${activeChatId ? `?chat_id=${activeChatId}` : ''}`),
-      ]);
-      if (!preferences.settings.timezone || preferences.settings.timezone === 'UTC') preferences.settings.timezone = timezone;
-      renderNotificationPreferences(preferences);
-      await refreshNotificationDeviceState(config);
+      await refreshNotificationDeviceState(null, () => generation === notificationDeviceRequest);
     } catch (error) {
+      if (generation !== notificationDeviceRequest) return;
       renderNotificationDeviceState('unavailable');
-      showToast(error.message);
+      notificationStatusCopy.textContent = error.message;
     }
   };
 
@@ -5046,7 +5080,9 @@
     setAvatar(profileAvatarPreview, user.avatar, user.display_name);
     app.querySelector('[data-remove-profile-avatar]').hidden = !isAvatarImage(user.avatar);
     profileDialog.showModal();
-    window.setTimeout(() => profileForm.elements.display_name.focus(), 30);
+    if (!mobileLayoutPreference.matches) window.setTimeout(() => {
+      if (profileDialog.open) profileForm.elements.display_name.focus();
+    }, 30);
   };
 
   const formatTrashDate = (value) => {
@@ -6353,6 +6389,7 @@
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
     if (action === 'export') void exportData();
     if (action === 'notifications') void openNotificationSettings();
+    if (action === 'retry-notification-settings') void loadNotificationPreferences();
     if (action === 'sounds') {
       soundsEnabled = !soundsEnabled;
       try { localStorage.setItem('takt.sounds', soundsEnabled ? 'on' : 'off'); } catch {}
@@ -6894,7 +6931,10 @@
 
   notificationSettingsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!notificationPreferencesReady) return;
     const submit = notificationSettingsForm.querySelector('[data-save-notification-settings]');
+    if (submit.disabled) return;
+    const generation = notificationSettingsRequest;
     submit.disabled = true;
     try {
       await requestNotificationJson('/api/notifications/settings', {
@@ -6904,14 +6944,18 @@
           quiet_start: quietStart.value,
           quiet_end: quietEnd.value,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          chat_id: notificationPreferences?.chat?.id || activeChatId || null,
+          chat_id: notificationPreferences?.chat?.id || notificationSettingsChatId || null,
           chat_mode: chatNotificationMode.value,
         }),
       });
+      if (generation !== notificationSettingsRequest) return;
       notificationsDialog.close();
       showToast(tr('Настройки уведомлений сохранены', 'Notification settings saved'));
-    } catch (error) { showToast(error.message); }
-    finally { submit.disabled = false; }
+    } catch (error) {
+      if (generation !== notificationSettingsRequest) return;
+      notificationSettingsForm.querySelector('[data-notification-settings-status]').textContent = error.message;
+    }
+    finally { if (generation === notificationSettingsRequest) submit.disabled = !notificationPreferencesReady; }
   });
 
   newChatForm.addEventListener('submit', async (event) => {

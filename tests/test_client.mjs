@@ -1158,6 +1158,68 @@ test('Android 0.8.4 never enters the UI-blocking native permission command', asy
   assert.deepEqual(registered.calls, ['register-fcm']);
 });
 
+function notificationSettingsHarness() {
+  const requests = [];
+  const fields = [{ disabled: false }, { disabled: false }];
+  const status = {}, retry = {}, submit = {};
+  const rendered = [];
+  let failPush;
+  const context = vm.createContext({
+    profilePopover: {}, notificationToggleBusy: false, activeChatId: 7,
+    notificationsDialog: { open: false, showModal() { this.open = true; } },
+    notificationStatusCopy: {},
+    notificationSettingsForm: {
+      querySelector: (selector) => selector.includes('status') ? status : selector.includes('retry') ? retry : submit,
+      querySelectorAll: () => fields,
+    },
+    requestNotificationJson: (url) => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),
+    refreshNotificationDeviceState: () => new Promise((_resolve, reject) => { failPush = reject; }),
+    renderNotificationDeviceState: () => {},
+    renderNotificationPreferences: (value) => rendered.push(value),
+    tr: (_ru, en) => en,
+  });
+  vm.runInContext(`${section('  let notificationSettingsRequest =', "  if ('serviceWorker' in navigator)")}
+    globalThis.api = { openNotificationSettings, loadNotificationPreferences, ready: () => notificationPreferencesReady };`, context);
+  return { ...context.api, context, requests, fields, status, retry, submit, rendered, failPush: () => failPush(new Error('Push unavailable')) };
+}
+
+test('quiet hours load and become editable while the push permission check is stalled', async () => {
+  const h = notificationSettingsHarness();
+  const opening = h.openNotificationSettings();
+  assert.equal(h.submit.disabled, true);
+  assert.equal(h.fields.every((field) => field.disabled), true);
+  assert.equal(h.requests[0].url, '/api/notifications/settings?chat_id=7');
+  h.requests[0].resolve({ settings: { timezone: 'Europe/Volgograd' } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.ready(), true);
+  assert.equal(h.submit.disabled, false);
+  assert.equal(h.fields.every((field) => !field.disabled), true);
+  h.failPush();
+  await opening;
+  assert.equal(h.ready(), true);
+  assert.equal(h.context.notificationStatusCopy.textContent, 'Push unavailable');
+});
+
+test('failed settings cannot overwrite preferences and stale responses cannot replace a retry', async () => {
+  const h = notificationSettingsHarness();
+  const first = h.loadNotificationPreferences();
+  h.requests[0].reject(new Error('Offline'));
+  await first;
+  assert.equal(h.submit.disabled, true);
+  assert.equal(h.ready(), false);
+  assert.equal(h.retry.hidden, false);
+  assert.equal(h.status.textContent, 'Offline');
+  const older = h.loadNotificationPreferences();
+  const newer = h.loadNotificationPreferences();
+  h.requests[2].resolve({ settings: { timezone: 'Europe/Volgograd', quiet_enabled: true } });
+  await newer;
+  h.requests[1].resolve({ settings: { timezone: 'Europe/Volgograd', quiet_enabled: false } });
+  await older;
+  assert.equal(h.rendered.length, 1);
+  assert.equal(h.rendered[0].settings.quiet_enabled, true);
+  assert.equal(h.submit.disabled, false);
+});
+
 test('startup failures keep valid sessions and provide retry without opening the login dialog', () => {
   const children = [];
   const context = vm.createContext({

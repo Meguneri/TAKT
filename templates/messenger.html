@@ -413,6 +413,8 @@
           <button type="button" data-action="notification-test" data-notification-test disabled>Отправить тест</button>
         </div>
         <form class="notification-settings-form" data-notification-settings-form>
+          <p class="notification-settings-status" data-notification-settings-status role="status"></p>
+          <button type="button" data-action="retry-notification-settings" hidden>Повторить загрузку настроек</button>
           <fieldset>
             <label class="notification-switch"><span><strong>Тихие часы</strong><small>В это время Такт не будет присылать push.</small></span><input type="checkbox" data-quiet-enabled></label>
             <div class="quiet-hours" data-quiet-hours>
