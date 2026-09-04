@@ -533,6 +533,15 @@
           <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="light"><svg class="ui-icon"><use href="#icon-sun"/></svg><span>Светлая</span></button>
         </div>
       </div>
+      <div class="launcher-icon-options" role="radiogroup" aria-label="Иконка приложения" hidden data-launcher-icon-settings>
+        <strong>Иконка приложения</strong>
+        <div>
+          <button type="button" role="radio" aria-checked="true" data-action="set-launcher-icon" data-launcher-icon-choice="default"><img src="{{ url_for('static', filename='icons/app-icon-192.png') }}?v=__RELEASE_VERSION__" alt=""><span>Фирменная</span></button>
+          <button type="button" role="radio" aria-checked="false" data-action="set-launcher-icon" data-launcher-icon-choice="deep"><img src="{{ url_for('static', filename='icons/app-icon-deep-192.png') }}?v=__RELEASE_VERSION__" alt=""><span>Глубокая</span></button>
+          <button type="button" role="radio" aria-checked="false" data-action="set-launcher-icon" data-launcher-icon-choice="airy"><img src="{{ url_for('static', filename='icons/app-icon-airy-192.png') }}?v=__RELEASE_VERSION__" alt=""><span>Воздушная</span></button>
+        </div>
+        <small>Иконка на главном экране может обновиться через несколько секунд.</small>
+      </div>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
       <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>

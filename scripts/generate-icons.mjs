@@ -5,11 +5,32 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const iconDirectory = resolve(root, 'static', 'icons');
-const gradientStops = [
-  { offset: 0, color: [128, 100, 244] },
-  { offset: 0.52, color: [74, 143, 234] },
-  { offset: 1, color: [47, 192, 181] },
-];
+const iconPalettes = {
+  default: {
+    gradientStops: [
+      { offset: 0, color: [128, 100, 244] },
+      { offset: 0.52, color: [74, 143, 234] },
+      { offset: 1, color: [47, 192, 181] },
+    ],
+    waveform: [255, 255, 255],
+  },
+  deep: {
+    gradientStops: [
+      { offset: 0, color: [42, 35, 92] },
+      { offset: 0.54, color: [49, 72, 139] },
+      { offset: 1, color: [36, 126, 145] },
+    ],
+    waveform: [255, 255, 255],
+  },
+  airy: {
+    gradientStops: [
+      { offset: 0, color: [236, 232, 255] },
+      { offset: 0.54, color: [198, 221, 255] },
+      { offset: 1, color: [174, 239, 229] },
+    ],
+    waveform: [67, 77, 148],
+  },
+};
 const samples = 4;
 
 const crcTable = new Uint32Array(256);
@@ -64,7 +85,7 @@ const distanceToSegment = (x, y, start, end) => {
 const onWaveform = (x, y) => waveform.slice(1)
   .some((end, index) => distanceToSegment(x, y, waveform[index], end) <= 1.8);
 
-const gradientColor = (mix) => {
+const gradientColor = (gradientStops, mix) => {
   const upperIndex = gradientStops.findIndex(({ offset }) => offset >= mix);
   if (upperIndex <= 0) return gradientStops[0].color;
   const lower = gradientStops[upperIndex - 1];
@@ -73,7 +94,7 @@ const gradientColor = (mix) => {
   return lower.color.map((channel, index) => channel + (upper.color[index] - channel) * localMix);
 };
 
-const renderIcon = (size, { maskable = false, artScale = 1 } = {}) => {
+const renderIcon = (size, { maskable = false, artScale = 1, palette = iconPalettes.default } = {}) => {
   const pixels = Buffer.alloc(size * size * 4);
   const sampleCount = samples * samples;
   for (let py = 0; py < size; py += 1) {
@@ -87,8 +108,8 @@ const renderIcon = (size, { maskable = false, artScale = 1 } = {}) => {
           const y = 20 + (sourceY - 20) / artScale;
           if (!maskable && Math.hypot(x - 20, y - 20) > 17) continue;
           const mix = Math.max(0, Math.min(1, ((x - 7) + (y - 6)) / 55));
-          let [localRed, localGreen, localBlue] = gradientColor(mix);
-          if (onWaveform(x, y)) localRed = localGreen = localBlue = 255;
+          let [localRed, localGreen, localBlue] = gradientColor(palette.gradientStops, mix);
+          if (onWaveform(x, y)) [localRed, localGreen, localBlue] = palette.waveform;
           red += localRed;
           green += localGreen;
           blue += localBlue;
@@ -125,6 +146,9 @@ const png = (size, options) => {
 };
 
 for (const size of [180, 192, 512]) await writeFile(resolve(iconDirectory, `app-icon-${size}.png`), png(size));
+for (const name of ['deep', 'airy']) {
+  await writeFile(resolve(iconDirectory, `app-icon-${name}-192.png`), png(192, { palette: iconPalettes[name] }));
+}
 for (const size of [192, 512]) await writeFile(resolve(iconDirectory, `app-icon-maskable-${size}.png`), png(size, { maskable: true }));
 
 const nativeIconDirectory = resolve(root, 'src-tauri', 'icons');
@@ -166,6 +190,8 @@ for (const [density, legacySize, foregroundSize] of androidDensities) {
   await writeFile(resolve(directory, 'ic_launcher.png'), png(legacySize));
   await writeFile(resolve(directory, 'ic_launcher_round.png'), png(legacySize));
   await writeFile(resolve(directory, 'ic_launcher_foreground.png'), png(foregroundSize, { artScale: .72 }));
+  await writeFile(resolve(directory, 'ic_launcher_deep.png'), png(legacySize, { palette: iconPalettes.deep }));
+  await writeFile(resolve(directory, 'ic_launcher_airy.png'), png(legacySize, { palette: iconPalettes.airy }));
 }
 
-console.log('Generated Takt web, maskable, Windows, Tauri and Android icons');
+console.log('Generated Takt web, maskable, Windows, Tauri and Android icon variants');

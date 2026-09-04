@@ -364,6 +364,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const faviconResponse = await worker.fetch(new Request('https://takt.test/assets/favicon.svg?v=20260902m'), {});
   const manifestResponse = await worker.fetch(new Request('https://takt.test/assets/manifest.webmanifest?v=20260902m'), {});
   const appIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-192.png?v=20260902m'), {});
+  const deepIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-deep-192.png?v=release-test'), {});
+  const airyIconResponse = await worker.fetch(new Request('https://takt.test/assets/icons/app-icon-airy-192.png?v=release-test'), {});
   const cosmosSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-real-sky-fast.jpg?v=20260903r'), {});
   const gaiaCatalogResponse = await worker.fetch(new Request('https://takt.test/assets/data/gaia-nearby-stars.csv?v=20260830m'), {});
   const page = await pageResponse.text();
@@ -383,6 +385,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(cssResponse.headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.equal(scriptResponse.headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.equal(serviceWorkerResponse.headers.get('cache-control'), 'no-cache');
+  for (const iconResponse of [appIconResponse, deepIconResponse, airyIconResponse]) {
+    assert.equal(iconResponse.status, 200);
+    assert.equal(iconResponse.headers.get('content-type'), 'image/png');
+  }
   const css = await cssResponse.text();
   assert.match(css, /\.messenger-app/);
   assert.match(css, /\.messenger-app\.is-booting \.app-boot-screen/);

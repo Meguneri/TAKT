@@ -5,12 +5,14 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# These deliberately narrow bridges expose safe-area measurements and launcher
+# icon selection to the production WebView. Keep their annotated entry points.
+-keepclassmembers class chat.meguneri.takt.NativeInsetsBridge {
+   @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class chat.meguneri.takt.LauncherIconBridge {
+   @android.webkit.JavascriptInterface <methods>;
+}
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.

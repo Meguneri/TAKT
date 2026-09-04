@@ -592,7 +592,7 @@ test('mobile navigation exposes only the visible panel and restores chat-card fo
   const list = { querySelector: () => ({ focus: () => { focusCount += 1; } }) };
   const window = { matchMedia: () => preference, requestAnimationFrame: (callback) => callback() };
   const context = vm.createContext({ app, navRail, listPanel, chatPanel, list, window });
-  vm.runInContext(`let activeChatId = 42;
+  vm.runInContext(`let activeChatId = 42, mobileChatDismissed = false;
     ${section('  const mobileLayoutPreference =', '  const makeCosmosRandom =')}
     globalThis.api = { syncMobilePanelAccessibility, setChatPanelOpen };`, context);
 
@@ -605,8 +605,12 @@ test('mobile navigation exposes only the visible panel and restores chat-card fo
   assert.equal(listPanel.inert, true);
   assert.equal(chatPanel.inert, false);
   assert.equal(chatPanel.values.get('aria-hidden'), 'false');
-  context.api.setChatPanelOpen(false, { restoreFocus: true });
+  context.api.setChatPanelOpen(false, { restoreFocus: true, userInitiated: true });
   assert.equal(focusCount, 1);
+  assert.equal(context.api.setChatPanelOpen(true), false);
+  assert.equal(classes.has('chat-open'), false);
+  assert.equal(context.api.setChatPanelOpen(true, { userInitiated: true }), true);
+  assert.equal(classes.has('chat-open'), true);
   preference.matches = false;
   context.api.syncMobilePanelAccessibility();
   assert.equal(navRail.inert, false);
@@ -954,7 +958,7 @@ test('session snapshots are isolated by user and invalid storage is ignored', ()
 test('chat chrome is visible before cached messages are measured', () => {
   const openChat = section('  const openChat =', '  const syncCurrentUserUI =');
   const showChrome = openChat.indexOf("chatPanel.classList.remove('has-no-chat')");
-  const revealPanel = openChat.indexOf('setChatPanelOpen(true)');
+  const revealPanel = openChat.indexOf('setChatPanelOpen(true, { userInitiated })');
   assert.ok(showChrome >= 0 && showChrome < openChat.indexOf('restoreConversationView(chatId)'));
   assert.ok(showChrome < openChat.indexOf('renderMessages(visiblePayload'));
   assert.ok(revealPanel > openChat.indexOf('renderMessages(visiblePayload'));
@@ -1024,12 +1028,18 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
   const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
+  const androidInsetsBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativeInsetsBridge.kt', import.meta.url), 'utf8');
+  const androidIconBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/LauncherIconBridge.kt', import.meta.url), 'utf8');
   const androidManifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
   const androidAdaptiveIcon = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', import.meta.url), 'utf8');
   const androidIconBackground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml', import.meta.url), 'utf8');
   const androidIconForeground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml', import.meta.url), 'utf8');
   const androidLauncher = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', import.meta.url));
+  const androidDeepLauncher = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_deep.png', import.meta.url));
+  const androidAiryLauncher = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_airy.png', import.meta.url));
   const webLauncher = readFileSync(new URL('../static/icons/app-icon-192.png', import.meta.url));
+  const webDeepLauncher = readFileSync(new URL('../static/icons/app-icon-deep-192.png', import.meta.url));
+  const webAiryLauncher = readFileSync(new URL('../static/icons/app-icon-airy-192.png', import.meta.url));
   const iconGenerator = readFileSync(new URL('../scripts/generate-icons.mjs', import.meta.url), 'utf8');
   const signingSetup = readFileSync(new URL('../scripts/initialize-android-signing.ps1', import.meta.url), 'utf8');
   const releaseBuild = readFileSync(new URL('../scripts/build-android-release.ps1', import.meta.url), 'utf8');
@@ -1059,7 +1069,13 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(nsisHooks, /SetOutPath "\$INSTDIR"/);
   assert.match(androidManifest, /android:allowBackup="false"/);
   assert.match(androidManifest, /android:roundIcon="@mipmap\/ic_launcher_round"/);
+  for (const alias of ['LauncherDefault', 'LauncherDeep', 'LauncherAiry']) {
+    assert.match(androidManifest, new RegExp(`android:name="\\.${alias}"[\\s\\S]*?android:targetActivity="\\.MainActivity"`));
+  }
+  assert.match(androidManifest, /<activity\s+[\s\S]*?android:name="\.MainActivity"\s+android:exported="true" \/>/);
   assert.deepEqual(androidLauncher, webLauncher);
+  assert.deepEqual(androidDeepLauncher, webDeepLauncher);
+  assert.deepEqual(androidAiryLauncher, webAiryLauncher);
   assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_background/);
   assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_foreground/);
   assert.match(androidIconBackground, /#FF8064F4/);
@@ -1070,12 +1086,18 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(iconGenerator, /ic_launcher_foreground\.png'\), png\(foregroundSize, \{ artScale: \.72 \}\)/);
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
   assert.match(androidActivity, /WindowInsetsCompat\.Type\.systemBars\(\) or WindowInsetsCompat\.Type\.displayCutout\(\)/);
-  assert.match(androidActivity, /view\.setPadding\(/);
+  assert.doesNotMatch(androidActivity, /setPadding\(/);
+  assert.match(androidActivity, /nativeInsetsBridge\.update\(safeArea, resources\.displayMetrics\.density\)/);
+  assert.match(androidActivity, /addJavascriptInterface\(nativeInsetsBridge, "TaktNativeInsets"\)/);
+  assert.match(androidActivity, /addJavascriptInterface\(LauncherIconBridge\(this\), "TaktLauncherIcons"\)/);
+  assert.match(androidInsetsBridge, /@JavascriptInterface fun isReady\(\): Boolean/);
+  assert.match(androidIconBridge, /PackageManager\.DONT_KILL_APP/);
+  assert.match(androidIconBridge, /setAliasState\(packageManager, aliases\.getValue\(selected\), PackageManager\.COMPONENT_ENABLED_STATE_ENABLED\)/);
   assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.systemBars\(\), Insets\.NONE\)/);
   assert.match(androidActivity, /\.setInsets\(WindowInsetsCompat\.Type\.displayCutout\(\), Insets\.NONE\)/);
   assert.match(androidActivity, /ViewCompat\.requestApplyInsets\(root\)/);
   assert.match(script, /window\.addEventListener\('takt-native-back'/);
-  assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: true \}\)/);
+  assert.match(script, /setChatPanelOpen\(false, \{ restoreFocus: true, userInitiated: true \}\)/);
   assert.match(signingSetup, /RandomNumberGenerator\]::Create/);
   assert.match(signingSetup, /Export-Clixml/);
   assert.match(signingSetup, /Refusing to replace the app identity/);
@@ -1099,10 +1121,14 @@ test('mobile app surfaces stay outside status bars and display cutouts', () => {
   assert.match(html, /<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>/);
   assert.match(css, /--takt-native-safe-top: max\(env\(safe-area-inset-top, 0px\), 28px\)/);
   assert.match(css, /--takt-native-safe-bottom: max\(env\(safe-area-inset-bottom, 0px\), 24px\)/);
-  assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{ padding-top: 0; padding-right: 0; padding-left: 0; \}/);
+  assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{\s*padding: var\(--takt-native-safe-top\) var\(--takt-native-safe-right\) var\(--takt-native-safe-bottom\) var\(--takt-native-safe-left\);/);
+  assert.match(css, /html\[data-app-shell="native"\] \.app-shell \{ height: 100%; \}/);
+  assert.match(css, /html\[data-app-shell="native"\] \.list-panel \{ padding-bottom: 78px; \}/);
   assert.match(css, /html\[data-app-shell="native"\] \.chat-panel \{\s*top: var\(--takt-native-safe-top\);\s*right: var\(--takt-native-safe-right\);\s*bottom: var\(--takt-native-safe-bottom\);\s*left: var\(--takt-native-safe-left\);/);
   assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.chat-panel \{ top: 0;/);
   assert.match(css, /html\[data-app-shell="native"\] \.composer \{ padding-bottom: 8px; \}/);
+  assert.match(script, /const syncNativeSafeArea = \(\) =>/);
+  assert.match(script, /window\.addEventListener\('takt-native-insets', syncNativeSafeArea\)/);
 });
 
 test('phone chats use a compact header and right-aligned own messages', () => {
@@ -1125,6 +1151,17 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   assert.match(css, /data-theme-variant="cosmos"\] \.profile-popover \{ background: #1b0c32; box-shadow: none; \}/);
   assert.match(script, /const mobileThemeChoices = \[\.\.\.app\.querySelectorAll\('\[data-mobile-theme-choice\]'\)\];/);
   assert.match(script, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
+  assert.match(html, /data-launcher-icon-settings/);
+  for (const icon of ['default', 'deep', 'airy']) assert.match(html, new RegExp(`data-launcher-icon-choice="${icon}"`));
+  assert.match(script, /window\.TaktLauncherIcons/);
+  assert.match(script, /bridge\.setCurrent\(icon\)/);
+});
+
+test('phone Cosmos uses a calm aurora background instead of the desktop panorama', () => {
+  assert.match(css, /@media \(max-width: 820px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
+  assert.match(css, /radial-gradient\(circle at 16% 12%, rgba\(104, 121, 255, \.2\), transparent 34%\)/);
+  assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.18; \}/);
+  assert.match(script, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
 });
 
 test('private app downloads exchange a URL fragment for a no-store session', () => {

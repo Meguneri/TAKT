@@ -98,6 +98,9 @@
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
     ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
+    ['Иконка приложения', 'App icon'], ['Фирменная', 'Brand'], ['Глубокая', 'Deep'], ['Воздушная', 'Airy'],
+    ['Иконка изменена', 'App icon changed'], ['Не удалось изменить иконку', 'Could not change the app icon'],
+    ['Иконка на главном экране может обновиться через несколько секунд.', 'The home screen icon may take a few seconds to update.'],
     ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
     ['Выбрать аватар', 'Choose avatar'], ['Открыть фотографию профиля', 'Open profile photo'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
     ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
@@ -221,6 +224,8 @@
   const themeLabels = [...app.querySelectorAll('[data-theme-label]')];
   const themeChoices = [...app.querySelectorAll('[data-theme-choice]')];
   const mobileThemeChoices = [...app.querySelectorAll('[data-mobile-theme-choice]')];
+  const launcherIconSettings = app.querySelector('[data-launcher-icon-settings]');
+  const launcherIconChoices = [...app.querySelectorAll('[data-launcher-icon-choice]')];
   const profileDialog = app.querySelector('[data-profile-dialog]');
   const profileForm = app.querySelector('[data-profile-form]');
   const profileAvatarInput = app.querySelector('[data-profile-avatar-input]');
@@ -407,6 +412,34 @@
     syncInstallAppButton();
   });
   standaloneDisplay.addEventListener?.('change', syncInstallAppButton);
+
+  const syncLauncherIconSettings = () => {
+    const bridge = window.TaktLauncherIcons;
+    const supported = Boolean(bridge && typeof bridge.getCurrent === 'function' && typeof bridge.setCurrent === 'function');
+    if (launcherIconSettings) launcherIconSettings.hidden = !supported;
+    if (!supported) return;
+    const current = String(bridge.getCurrent() || 'default');
+    for (const choice of launcherIconChoices) {
+      const active = choice.dataset.launcherIconChoice === current;
+      choice.classList.toggle('is-active', active);
+      choice.setAttribute('aria-checked', String(active));
+    }
+  };
+
+  const setLauncherIcon = (icon) => {
+    const bridge = window.TaktLauncherIcons;
+    if (!bridge || !launcherIconChoices.some((choice) => choice.dataset.launcherIconChoice === icon)) return;
+    launcherIconChoices.forEach((choice) => { choice.disabled = true; });
+    try {
+      if (!bridge.setCurrent(icon)) throw new Error('launcher icon rejected');
+      syncLauncherIconSettings();
+      showToast(tr('Иконка изменена', 'App icon changed'));
+    } catch {
+      showToast(tr('Не удалось изменить иконку', 'Could not change the app icon'));
+    } finally {
+      launcherIconChoices.forEach((choice) => { choice.disabled = false; });
+    }
+  };
   let lastTypingSentAt = 0;
   const remoteTypingByChat = new Map();
   let lastMessageId = 0;
@@ -496,6 +529,21 @@
   const cosmosHaloCache = new Map();
   const activeAnimations = new WeakMap();
   let cosmosPanoramaPromise = null;
+  let mobileChatDismissed = false;
+
+  const syncNativeSafeArea = () => {
+    const bridge = window.TaktNativeInsets;
+    if (!bridge || typeof bridge.isReady !== 'function' || !bridge.isReady()) return;
+    const root = document.documentElement;
+    const values = {
+      top: Number(bridge.getTop()), right: Number(bridge.getRight()),
+      bottom: Number(bridge.getBottom()), left: Number(bridge.getLeft()),
+    };
+    if (Object.values(values).some((value) => !Number.isFinite(value) || value < 0)) return;
+    for (const [edge, value] of Object.entries(values)) {
+      root.style.setProperty(`--takt-native-safe-${edge}`, `${value}px`);
+    }
+  };
 
   const waitForCosmosImage = (image) => new Promise((resolve) => {
     if (!image) { resolve(false); return; }
@@ -540,7 +588,10 @@
     setInactive(chatPanel, mobile && !chatOpen);
   };
 
-  const setChatPanelOpen = (open, { restoreFocus = false } = {}) => {
+  const setChatPanelOpen = (open, { restoreFocus = false, userInitiated = false } = {}) => {
+    const mobile = mobileLayoutPreference.matches;
+    if (mobile && open && mobileChatDismissed && !userInitiated) return false;
+    if (mobile && userInitiated) mobileChatDismissed = !open;
     app.classList.toggle('chat-open', Boolean(open));
     syncMobilePanelAccessibility();
     if (!open && restoreFocus) {
@@ -548,6 +599,7 @@
         list.querySelector(`[data-chat-id="${Number(activeChatId)}"]`)?.focus({ preventScroll: true });
       });
     }
+    return true;
   };
 
   const makeCosmosRandom = (initialSeed) => {
@@ -2213,7 +2265,7 @@
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'takt-open-chat' && event.data.chat_id) {
-        void openChat(Number(event.data.chat_id));
+        void navigateToChat(Number(event.data.chat_id));
       } else if (event.data?.type === 'takt-push') {
         if (event.data.payload?.badge_count !== undefined) void syncAppBadge(event.data.payload.badge_count);
         void poll();
@@ -4139,7 +4191,7 @@
     messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Создайте первый чат', 'Create your first chat')}</strong><p>${tr('Нажмите кнопку нового чата в колонке слева.', 'Use the new chat button in the left column.')}</p></div>`;
   };
 
-  const openChat = async (chatId, preserveScroll = false, reveal = true) => {
+  const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false) => {
     if (!chatId) return;
     chatId = Number(chatId);
     manuallyUnreadChats.delete(chatId);
@@ -4171,10 +4223,10 @@
       } else renderConversationPlaceholder(chatId);
       applyDraft(chatId);
       if (reveal) {
-        setChatPanelOpen(true);
+        setChatPanelOpen(true, { userInitiated });
         if (!mobileLayoutPreference.matches) focusComposer({ force: true });
       }
-    } else if (reveal) setChatPanelOpen(true);
+    } else if (reveal) setChatPanelOpen(true, { userInitiated });
     try {
       const payload = await requestJson(`/api/chats/${chatId}/messages`);
       if (requestToken !== chatRequestToken) return;
@@ -4199,6 +4251,8 @@
       }
     }
   };
+
+  const navigateToChat = (chatId, preserveScroll = false) => openChat(chatId, preserveScroll, true, true);
 
   const syncCurrentUserUI = (user) => {
     if (!user) return;
@@ -4289,7 +4343,7 @@
         method: 'POST', body: JSON.stringify({ chat_id: Number(chatId), client_id: crypto.randomUUID() }),
       });
       forwardDialog.close(); forwardMessage = null;
-      await loadState(true); await openChat(Number(chatId)); playSound('sent');
+      await loadState(true); await navigateToChat(Number(chatId)); playSound('sent');
       showToast(tr('Сообщение переслано', 'Message forwarded'));
     } catch (error) {
       forwardList.querySelectorAll('button').forEach((button) => { button.disabled = false; });
@@ -5466,7 +5520,7 @@
     const applyTheme = () => {
       applyThemeAttributes(nextTheme);
       if (nextTheme === 'cosmos') {
-        void loadCosmosPanorama();
+        if (!mobileLayoutPreference.matches) void loadCosmosPanorama();
         void loadCosmosCatalog(); syncCosmosAnimation();
       } else resetCosmosParallax();
       if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
@@ -5524,7 +5578,7 @@
   const handleAction = (action, target) => {
     if (!action) return;
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
-    if (action === 'mobile-back') setChatPanelOpen(false, { restoreFocus: true });
+    if (action === 'mobile-back') setChatPanelOpen(false, { restoreFocus: true, userInitiated: true });
     if (action === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
@@ -5533,6 +5587,7 @@
       setThemePickerOpen(false, { restoreFocus: Boolean(target.dataset.themeChoice) });
       if (target.dataset.mobileThemeChoice) profilePopover.hidden = true;
     }
+    if (action === 'set-launcher-icon') setLauncherIcon(target.dataset.launcherIconChoice);
     if (action === 'theme') {
       profilePopover.hidden = true;
       setThemePickerOpen(!themeControl.classList.contains('is-open'));
@@ -5610,7 +5665,7 @@
       const card = target.closest('.inbox-card');
       const item = serverState?.inbox.find((candidate) => candidate.id === Number(card?.dataset.inboxId));
       if (card?.dataset.chatId) {
-        void openChat(Number(card.dataset.chatId)).then(() => showReplyTarget({
+        void navigateToChat(Number(card.dataset.chatId)).then(() => showReplyTarget({
           id: item?.message_id, body: item?.body, sender: item?.title,
         }));
       }
@@ -5679,7 +5734,7 @@
       row?.remove();
       if (chatId) void openChat(chatId, true, false);
     }
-    if (action === 'open-card-chat') { const chatId = Number(menuChatId); closeChatCardMenu(); if (chatId) void openChat(chatId); }
+    if (action === 'open-card-chat') { const chatId = Number(menuChatId); closeChatCardMenu(); if (chatId) void navigateToChat(chatId); }
     if (action === 'open-card-profile') {
       const chat = serverState?.chats.find((item) => Number(item.id) === Number(menuChatId));
       closeChatCardMenu();
@@ -5774,7 +5829,7 @@
     if (summarySource) {
       const chatId = Number(summarySource.dataset.chatId); const messageId = summarySource.dataset.summaryMessageId;
       summaryDialog.close();
-      void openChat(chatId).then(() => {
+      void navigateToChat(chatId).then(() => {
         const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
         if (row) releaseConversationEnd();
         row?.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
@@ -5841,7 +5896,7 @@
     const chatCard = event.target.closest('[data-chat-id]');
     if (chatCard && !event.target.closest('[data-action]')) {
       if (searchDialog.open) searchDialog.close();
-      void openChat(Number(chatCard.dataset.chatId));
+      void navigateToChat(Number(chatCard.dataset.chatId));
     }
     const actionTarget = event.target.closest('[data-action]');
     handleAction(actionTarget?.dataset.action, actionTarget);
@@ -5911,6 +5966,15 @@
       choices[nextIndex].focus();
       return;
     }
+    const launcherIconChoice = event.target.closest?.('[data-launcher-icon-choice]');
+    if (launcherIconChoice && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const currentIndex = launcherIconChoices.indexOf(launcherIconChoice);
+      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? launcherIconChoices.length - 1
+        : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + launcherIconChoices.length) % launcherIconChoices.length;
+      launcherIconChoices[nextIndex].focus();
+      return;
+    }
     const mediaTabButton = event.target.closest?.('[data-media-tab]');
     if (mediaTabButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
@@ -5924,7 +5988,7 @@
     const card = event.target.closest?.('[data-chat-id]');
     if (!card || event.target.closest('[data-action]') || !['Enter', ' '].includes(event.key)) return;
     event.preventDefault();
-    void openChat(Number(card.dataset.chatId));
+    void navigateToChat(Number(card.dataset.chatId));
   });
 
   authForm.addEventListener('submit', async (event) => {
@@ -6110,7 +6174,7 @@
     button.disabled = true; errorBox.hidden = true;
     try {
       const data = await requestJson('/api/chats', { method: 'POST', body: JSON.stringify({ kind: newChatForm.elements.kind.value, title: newChatForm.elements.title.value, usernames }) });
-      newChatDialog.close(); await loadState(false); switchView('chats'); await openChat(data.chat.id); showToast(data.existing ? tr('Этот чат уже существует', 'This chat already exists') : tr('Чат создан', 'Chat created'));
+      newChatDialog.close(); await loadState(false); switchView('chats'); await navigateToChat(data.chat.id); showToast(data.existing ? tr('Этот чат уже существует', 'This chat already exists') : tr('Чат создан', 'Chat created'));
     } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
     finally { button.disabled = false; }
   });
@@ -6264,7 +6328,7 @@
       return true;
     }
     if (mobileLayoutPreference.matches && app.classList.contains('chat-open')) {
-      setChatPanelOpen(false, { restoreFocus: true });
+      setChatPanelOpen(false, { restoreFocus: true, userInitiated: true });
       return true;
     }
     return false;
@@ -6349,6 +6413,8 @@
   mediaViewer.addEventListener('pointercancel', () => { viewerPointerStart = null; viewerSuppressClick = true; });
   window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
+  window.addEventListener('resize', syncNativeSafeArea, { passive: true });
+  window.addEventListener('takt-native-insets', syncNativeSafeArea);
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
   window.addEventListener('blur', () => { cosmosWindowFocused = false; resetCosmosParallax(); });
   window.addEventListener('focus', () => { cosmosWindowFocused = true; syncCosmosAnimation(); });
@@ -6423,6 +6489,8 @@
   });
 
   setTheme(initialTheme, { animate: false, persist: false });
+  syncNativeSafeArea();
+  syncLauncherIconSettings();
   syncInstallAppButton();
   void ensureServiceWorker().catch(() => {});
   syncSoundControl();
@@ -6431,13 +6499,13 @@
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
-      try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await openChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
+      try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await navigateToChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
       catch (error) { showToast(error.message); }
     }
     const linkedChat = Number(location.hash.match(/^#chat=(\d+)$/)?.[1] || 0);
     if (linkedChat && serverState?.chats.some((chat) => Number(chat.id) === linkedChat)) {
       history.replaceState(null, '', '/');
-      await openChat(linkedChat);
+      await navigateToChat(linkedChat);
     }
   }).catch(() => showAuth());
   void checkForUpdate();
