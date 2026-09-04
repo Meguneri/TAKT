@@ -1211,6 +1211,10 @@ body { font-size: var(--font-ui); }
 .empty-state > span, .empty-conversation > span { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 18px; color: var(--blue-dark); background: var(--soft-blue); font-size: 26px; }
 .empty-state strong, .empty-conversation strong { color: var(--text); font-size: 17px; }
 .empty-state p, .empty-conversation p { max-width: 330px; margin: 0; font-size: 14px; line-height: 1.55; }
+.chat-panel.has-no-chat .message-area > .empty-conversation {
+  margin: auto;
+  min-height: 0;
+}
 .native-voice audio { width: min(310px, 66vw); height: 42px; }
 .file-card { min-width: min(230px, 100%); max-width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--soft-blue) 78%, transparent); text-decoration: none; }
 .file-card > span { flex: 0 0 38px; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; color: white; background: var(--blue); }

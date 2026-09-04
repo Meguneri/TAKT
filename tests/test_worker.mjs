@@ -593,7 +593,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /mediaViewerVideo\.requestFullscreen/);
   assert.match(script, /attachment-video/);
   assert.doesNotMatch(script, /Отправляем GIF/);
-  assert.match(script, /indexedDB\.open\('takt-outbox', 1\)/);
+  assert.match(script, /openClientDatabase\('takt-outbox'/);
   assert.match(script, /BroadcastChannel\('takt-outbox-v1'\)/);
   assert.match(script, /navigator\.locks\.request\('takt-outbox-flush'/);
   assert.match(script, /request\.upload\.addEventListener\('progress'/);
@@ -608,7 +608,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /applyAdaptiveMediaSize/);
   assert.match(script, /conversationCache/);
   assert.match(script, /rememberConversation/);
-  assert.match(script, /indexedDB\.open\('takt-conversations', 1\)/);
+  assert.match(script, /openClientDatabase\('takt-conversations'/);
   assert.match(script, /hydrateConversationCache/);
   assert.match(script, /messages\?peek=1/);
   assert.match(script, /renderConversationPlaceholder/);

@@ -314,6 +314,26 @@
     'dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])',
   )];
 
+  const dialogStack = [];
+  const openAppDialog = (dialog) => {
+    if (dialog.open) return;
+    dialog.showModal();
+    const oldIndex = dialogStack.indexOf(dialog);
+    if (oldIndex >= 0) dialogStack.splice(oldIndex, 1);
+    dialogStack.push(dialog);
+  };
+  const topAppDialog = () => {
+    while (dialogStack.length && !dialogStack.at(-1).open) dialogStack.pop();
+    return dialogStack.at(-1) || null;
+  };
+  app.querySelectorAll('dialog').forEach((dialog) => {
+    dialog.addEventListener('close', () => {
+      if (dialog.open) return;
+      const index = dialogStack.indexOf(dialog);
+      if (index >= 0) dialogStack.splice(index, 1);
+    });
+  });
+
   let currentView = 'chats';
   let currentInboxFilter = 'all';
   let activeChatId = null;
@@ -519,7 +539,7 @@
     profilePopover.hidden = true;
     dismissMobileKeyboard();
     syncNativeUpdateUI();
-    if (!nativeUpdateDialog.open) nativeUpdateDialog.showModal();
+    if (!nativeUpdateDialog.open) openAppDialog(nativeUpdateDialog);
     if (['idle', 'current', 'error'].includes(nativeUpdateState()?.status)) checkNativeAppUpdate(true);
   };
   let lastTypingSentAt = 0;
@@ -2640,11 +2660,11 @@
 
   const openNotificationSettings = async () => {
     profilePopover.hidden = true;
-    if (notificationToggleBusy) { if (!notificationsDialog.open) notificationsDialog.showModal(); return; }
+    if (notificationToggleBusy) { if (!notificationsDialog.open) openAppDialog(notificationsDialog); return; }
     const generation = ++notificationDeviceRequest;
     notificationSettingsChatId = activeChatId;
     renderNotificationDeviceState('loading');
-    if (!notificationsDialog.open) notificationsDialog.showModal();
+    if (!notificationsDialog.open) openAppDialog(notificationsDialog);
     void loadNotificationPreferences();
     try {
       await refreshNotificationDeviceState(null, () => generation === notificationDeviceRequest);
@@ -3086,7 +3106,7 @@
 
   const showAuth = () => {
     app.classList.add('is-locked');
-    if (!authDialog.open) authDialog.showModal();
+    if (!authDialog.open) openAppDialog(authDialog);
     completeInitialBoot();
   };
 
@@ -3794,7 +3814,7 @@
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
     document.body.classList.add('media-viewer-open');
-    mediaViewer.showModal();
+    openAppDialog(mediaViewer);
     syncCosmosAnimation();
     renderMediaViewer(0, true);
   };
@@ -3809,7 +3829,7 @@
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
     document.body.classList.add('media-viewer-open');
-    mediaViewer.showModal();
+    openAppDialog(mediaViewer);
     syncCosmosAnimation();
     renderMediaViewer(0, true);
   };
@@ -4645,7 +4665,8 @@
 
   const scheduleDraftSave = () => {
     window.clearTimeout(draftTimer);
-    draftTimer = window.setTimeout(() => void persistDraft().catch(() => {}), 500);
+    const chatId = activeChatId;
+    draftTimer = window.setTimeout(() => void persistDraft(chatId).catch(() => {}), 500);
   };
 
   const applyDraft = (chatId) => {
@@ -4885,7 +4906,6 @@
         pendingConversationViewport = null;
         scrollConversationToEnd(false);
       }
-      if (!preserveScroll && !displayedCachedConversation) applyDraft(chatId);
       syncActiveConversationCard(chatId, { markRead });
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
@@ -4938,7 +4958,7 @@
     peerProfileBio.textContent = profile.bio || tr('Пользователь пока ничего о себе не написал.', 'This user has not added a bio yet.');
     peerBlockButton.textContent = profile.blocked_by_me ? tr('Разблокировать', 'Unblock') : tr('Заблокировать', 'Block');
     peerBlockButton.classList.toggle('is-unblock', Boolean(profile.blocked_by_me));
-    peerProfileDialog.showModal();
+    openAppDialog(peerProfileDialog);
   };
 
   const togglePeerBlock = async () => {
@@ -4977,7 +4997,7 @@
       const copy = make('span'); copy.append(make('strong', '', chat.title), make('small', '', chat.kind === 'group' ? tr('Группа', 'Group') : formatPresence(chat)));
       button.append(copy); forwardList.append(button);
     }
-    forwardDialog.showModal();
+    openAppDialog(forwardDialog);
   };
 
   const forwardToChat = async (chatId) => {
@@ -5044,7 +5064,7 @@
       if (!avatarCropState) return;
       avatarCropState.naturalWidth = avatarCropImage.naturalWidth;
       avatarCropState.naturalHeight = avatarCropImage.naturalHeight;
-      avatarCropDialog.showModal();
+      openAppDialog(avatarCropDialog);
       window.requestAnimationFrame(() => {
         renderAvatarCrop();
         avatarCropViewport.focus();
@@ -5109,7 +5129,7 @@
     profileError.hidden = true;
     setAvatar(profileAvatarPreview, user.avatar, user.display_name);
     app.querySelector('[data-remove-profile-avatar]').hidden = !isAvatarImage(user.avatar);
-    profileDialog.showModal();
+    openAppDialog(profileDialog);
     if (!mobileLayoutPreference.matches) window.setTimeout(() => {
       if (profileDialog.open) profileForm.elements.display_name.focus();
     }, 30);
@@ -5157,7 +5177,7 @@
   const openTrash = () => {
     profilePopover.hidden = true;
     trashList.innerHTML = `<div class="empty-state"><span>${iconMarkup('trash')}</span><strong>${tr('Загружаем корзину…', 'Loading trash…')}</strong></div>`;
-    trashDialog.showModal();
+    openAppDialog(trashDialog);
     void loadTrash().catch((error) => { trashList.replaceChildren(make('p', 'form-error', error.message)); });
   };
 
@@ -5666,7 +5686,7 @@
     if (!pendingInboxId && !pendingLaterMessageId) { showToast(tr('Для этого сообщения напоминание уже не нужно', 'This message no longer needs a reminder')); return; }
     const item = serverState?.inbox.find((candidate) => candidate.id === pendingInboxId);
     app.querySelector('[data-later-note]').value = item?.note || '';
-    laterDialog.showModal();
+    openAppDialog(laterDialog);
   };
 
   const markDone = async (target) => {
@@ -5679,7 +5699,7 @@
   };
 
   const openSearch = () => {
-    searchDialog.showModal();
+    openAppDialog(searchDialog);
     window.setTimeout(() => globalSearch.focus(), 30);
   };
 
@@ -5992,7 +6012,7 @@
     reportForm.reset();
     reportError.hidden = true;
     closeFloatingMenus();
-    reportDialog.showModal();
+    openAppDialog(reportDialog);
   };
 
   const reportReasonLabel = (reason) => ({
@@ -6063,7 +6083,7 @@
   const openSummary = async () => {
     if (!activeChatId) return;
     summaryResults.innerHTML = `<p class="summary-muted">${tr('Собираем только факты из сообщений…', 'Collecting facts from the messages only…')}</p>`;
-    summaryDialog.showModal(); closeFloatingMenus();
+    openAppDialog(summaryDialog); closeFloatingMenus();
     try {
       const data = await requestJson(`/api/chats/${activeChatId}/summary`);
       summaryResults.replaceChildren();
@@ -6109,14 +6129,14 @@
     const error = app.querySelector('[data-group-error]'); error.hidden = true;
     try {
       const payload = await requestJson(`/api/chats/${activeChatId}/members`);
-      renderMembers(payload); groupDialog.showModal();
+      renderMembers(payload); openAppDialog(groupDialog);
       if (payload.current_role === 'admin') void loadGroupModeration();
     }
     catch (requestError) { showToast(requestError.message); }
   };
 
   const openSessions = async () => {
-    profilePopover.hidden = true; sessionList.innerHTML = `<p class="summary-muted">${tr('Загружаем…', 'Loading…')}</p>`; sessionsDialog.showModal();
+    profilePopover.hidden = true; sessionList.innerHTML = `<p class="summary-muted">${tr('Загружаем…', 'Loading…')}</p>`; openAppDialog(sessionsDialog);
     try {
       const data = await requestJson('/api/sessions'); sessionList.replaceChildren();
       data.sessions.forEach((item) => {
@@ -6147,7 +6167,7 @@
     app.querySelector('[data-action="start-audio-call"]').hidden = !chooser;
     app.querySelector('[data-action="start-video-call"]').hidden = !chooser;
     const end = app.querySelector('[data-action="end-call"]'); end.hidden = chooser; end.textContent = incoming ? tr('Отклонить', 'Decline') : tr('Завершить', 'End');
-    if (!callDialog.open) callDialog.showModal();
+    if (!callDialog.open) openAppDialog(callDialog);
   };
 
   const sendCallSignal = (payload) => requestJson(`/api/calls/${currentCall.id}/signals`, { method: 'POST', body: JSON.stringify(payload) });
@@ -6384,7 +6404,7 @@
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
     if (action === 'mobile-back') closeActiveConversation();
     if (action === 'search') openSearch();
-    if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; newChatDialog.showModal(); window.setTimeout(() => peopleInput.focus(), 30); }
+    if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; openAppDialog(newChatDialog); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'set-theme') {
       setTheme(target.dataset.themeChoice || target.dataset.mobileThemeChoice);
@@ -7116,6 +7136,7 @@
     earlierMessagesFrame = window.requestAnimationFrame(revealEarlierMessages);
   }, { passive: true });
   document.addEventListener('paste', (event) => {
+    if (topAppDialog()) return;
     if (event.target === messageInput || event.target.closest?.('input, textarea, [contenteditable="true"]') || !activeChatId) return;
     if (pasteClipboardFiles(event)) return;
     const text = event.clipboardData?.getData('text/plain') || '';
@@ -7145,8 +7166,8 @@
     });
   });
   const handleNativeBack = () => {
-    if (mediaViewer.open) { closeMediaViewer(); return true; }
-    const openDialog = [...app.querySelectorAll('dialog[open]')].at(-1);
+    const openDialog = topAppDialog();
+    if (openDialog === mediaViewer) { closeMediaViewer(); return true; }
     if (openDialog) {
       if (openDialog === authDialog) return false;
       const cancelEvent = new Event('cancel', { cancelable: true });
@@ -7419,7 +7440,7 @@
     if (!event.target.closest('[data-theme-control], [data-action="theme"]')) setThemePickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (mediaViewer.open) {
+    if (topAppDialog() === mediaViewer) {
       if (event.key === 'ArrowLeft') { event.preventDefault(); navigateMediaViewer(-1); }
       if (event.key === 'ArrowRight') { event.preventDefault(); navigateMediaViewer(1); }
       if (event.key === 'Escape') { event.preventDefault(); closeMediaViewer(); }

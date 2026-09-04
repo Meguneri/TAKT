@@ -1207,6 +1207,7 @@ function notificationSettingsHarness() {
   const context = vm.createContext({
     profilePopover: {}, notificationToggleBusy: false, activeChatId: 7,
     notificationsDialog: { open: false, showModal() { this.open = true; } },
+    openAppDialog: (dialog) => dialog.showModal(),
     notificationStatusCopy: {},
     notificationSettingsForm: {
       querySelector: (selector) => selector.includes('status') ? status : selector.includes('retry') ? retry : submit,
@@ -1328,6 +1329,63 @@ test('closing a conversation captures its draft and clears the saved selection',
   assert.deepEqual(calls, [['typing', 7], ['draft', 7], ['clear', 'selection'], ['selected', null], ['panel', false]]);
   assert.match(section('  const renderNoActiveChat =', '  const closeActiveConversation ='), /\+\+chatRequestToken/);
   assert.doesNotMatch(section('  const loadState =', '  const sendMessage ='), /activeChatId = .*chats\[0\]|activeChatId \|\| state.chats\[0\]/);
+});
+
+test('dialog order follows opening order and reopening survives a delayed close event', () => {
+  const createDialog = () => ({
+    open: false, listeners: {}, showModal() { this.open = true; },
+    addEventListener(event, handler) { this.listeners[event] = handler; },
+  });
+  const first = createDialog(), second = createDialog(), third = createDialog();
+  const context = vm.createContext({ app: { querySelectorAll: () => [third, first, second] } });
+  vm.runInContext(`${section('  const dialogStack =', "  let currentView = 'chats';")}
+    globalThis.api = { openAppDialog, topAppDialog };`, context);
+  for (const dialog of [first, second, third]) context.api.openAppDialog(dialog);
+  assert.equal(context.api.topAppDialog(), third);
+  third.open = false; third.listeners.close();
+  assert.equal(context.api.topAppDialog(), second);
+  second.open = false;
+  context.api.openAppDialog(second);
+  second.listeners.close();
+  assert.equal(context.api.topAppDialog(), second);
+  second.open = false; second.listeners.close();
+  assert.equal(context.api.topAppDialog(), first);
+});
+
+test('a late chat response cannot replace text typed while it was loading', async () => {
+  let finish;
+  const input = { value: 'saved draft' };
+  const context = vm.createContext({
+    activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, pendingConversationViewport: null,
+    conversationCanMarkRead: () => false,
+    requestJson: () => new Promise((resolve) => { finish = resolve; }),
+    chatPanel: { classList: { remove: () => {} } }, messageArea: { removeAttribute: () => {} },
+    rememberConversation: () => {}, syncOpenChatChrome: () => {}, renderMessages: () => {},
+    syncActiveConversationCard: () => {}, applyDraft: () => { input.value = 'saved draft'; },
+    showToast: (message) => { throw new Error(message); },
+  });
+  vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')}
+    globalThis.openChat = openChat;`, context);
+  const opening = context.openChat(7, false, false);
+  input.value = 'new text typed while loading';
+  finish({ chat: { id: 7 }, messages: [] });
+  await opening;
+  assert.equal(input.value, 'new text typed while loading');
+});
+
+test('delayed draft save remains attached to the chat where typing happened', async () => {
+  let callback;
+  const saved = [];
+  const context = vm.createContext({
+    draftTimer: 0, activeChatId: 7,
+    window: { clearTimeout: () => {}, setTimeout: (fn) => { callback = fn; return 1; } },
+    persistDraft: async (chatId) => saved.push(chatId),
+  });
+  vm.runInContext(`${section('  const scheduleDraftSave =', '  const applyDraft =')} scheduleDraftSave();`, context);
+  context.activeChatId = 8;
+  callback();
+  await Promise.resolve();
+  assert.deepEqual(saved, [7]);
 });
 
 test('service worker never falls back to an asset from a different release', async () => {
@@ -1531,6 +1589,7 @@ test('native Android back closes the top app surface before leaving the root scr
   const context = vm.createContext({
     app, mediaViewer, authDialog, mobileLayoutPreference, activeChatId: 7,
     closeActiveConversation: () => calls.push('chat:false'),
+    topAppDialog: () => mediaViewer.open ? mediaViewer : openDialogs.at(-1),
     attachmentPopover, mediaPicker, profilePopover, messageMenu, headerMenu, chatCardMenu, themeControl,
     Event,
     closeMediaViewer: () => { mediaViewer.open = false; calls.push('media'); },
