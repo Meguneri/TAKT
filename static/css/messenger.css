@@ -1943,6 +1943,22 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   .header-menu > button,
   .message-menu > button,
   .profile-popover > button { min-height: 44px; }
+  .message-bubble-stack { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .message-row.has-open-menu .message-bubble-stack { filter: brightness(1.06); }
+  .message-menu {
+    top: auto !important;
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    left: max(10px, env(safe-area-inset-left, 0px)) !important;
+    width: auto;
+    max-height: min(72dvh, 520px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px;
+    border-radius: 18px;
+  }
+  .message-menu > button { min-height: 48px; padding-inline: 13px; font-size: 14px; }
+  .message-menu .reaction-picker { position: sticky; top: -8px; z-index: 1; padding-top: 8px; background: var(--surface-solid); }
 }
 
 /* Keep every mobile app surface outside status bars and display cutouts.
@@ -2075,5 +2091,10 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
     right: var(--takt-native-safe-right);
     bottom: calc(76px + var(--takt-native-safe-bottom));
     left: var(--takt-native-safe-left);
+  }
+  html[data-app-shell="native"] .message-menu {
+    right: calc(10px + var(--takt-native-safe-right));
+    bottom: calc(10px + var(--takt-native-safe-bottom));
+    left: calc(10px + var(--takt-native-safe-left)) !important;
   }
 }

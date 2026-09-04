@@ -5182,6 +5182,8 @@
     const row = target.closest('.message-row');
     const message = messagesById.get(String(row?.dataset.messageId));
     if (!message || message.deleted) return;
+    messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
+    row.classList.add('has-open-menu');
     menuMessage = message;
     messageMenu.querySelector('[data-edit-own-message]').hidden = !message.mine || Boolean(message.attachment) || Boolean(message.media);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
@@ -5192,7 +5194,12 @@
       const active = favoriteMedia.has(String(message.media.provider_id));
       mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
     }
-    if (coordinates) {
+    if (mobileLayoutPreference.matches) {
+      dismissMobileKeyboard();
+      messageMenu.style.removeProperty('left');
+      messageMenu.style.removeProperty('top');
+      showPopover(messageMenu);
+    } else if (coordinates) {
       const width = 210;
       const left = Math.max(8, Math.min(window.innerWidth - width - 8, coordinates.x));
       const top = Math.max(8, Math.min(window.innerHeight - 280, coordinates.y));
@@ -5200,8 +5207,13 @@
     } else positionPopover(messageMenu, target);
   };
 
+  const closeMessageMenu = () => {
+    hidePopover(messageMenu);
+    messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
+  };
+
   const closeFloatingMenus = () => {
-    hidePopover(messageMenu); hidePopover(headerMenu); closeChatCardMenu();
+    closeMessageMenu(); hidePopover(headerMenu); closeChatCardMenu();
   };
 
   const toggleReaction = async (messageId, emoji) => {
@@ -5911,6 +5923,16 @@
       const messageId = Number(reaction.dataset.messageId || menuMessage?.id);
       if (messageId) void toggleReaction(messageId, reaction.dataset.messageReaction);
       closeFloatingMenus(); return;
+    }
+    const tappedMessage = event.target.closest('.message-bubble-stack')?.closest('.message-row[data-message-id]');
+    const messageControl = event.target.closest('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    if (mobileLayoutPreference.matches && tappedMessage
+      && !tappedMessage.matches('.is-system, .is-deleted, .is-pending, .is-failed')
+      && !messageControl && !window.getSelection()?.toString()) {
+      event.preventDefault();
+      event.stopPropagation();
+      openMessageMenu(tappedMessage, { x: event.clientX, y: event.clientY });
+      return;
     }
     const reportAction = event.target.closest('[data-report-action]');
     if (reportAction) {
@@ -6632,7 +6654,7 @@
     if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
     if (!event.target.closest('[data-media-picker], [data-action="emoji"], [data-action="media-picker"]')) hidePopover(mediaPicker);
     if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
-    if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) hidePopover(messageMenu);
+    if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) closeMessageMenu();
     if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
     if (!event.target.closest('[data-chat-card-menu], [data-action="chat-card-menu"]')) closeChatCardMenu();
     if (!event.target.closest('[data-theme-control]')) setThemePickerOpen(false);

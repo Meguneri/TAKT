@@ -1191,6 +1191,16 @@ test('mobile media tools never summon the keyboard without tapping a text field'
   assert.match(script, /if \(!mobileLayoutPreference\.matches\) messageInput\.focus\(\)/);
 });
 
+test('tapping a mobile message opens a touch-sized action sheet without stealing media controls', () => {
+  const clickHandler = section("  app.addEventListener('click'", "  app.addEventListener('contextmenu'");
+  assert.match(clickHandler, /event\.target\.closest\('\.message-bubble-stack'\)\?\.closest\('\.message-row\[data-message-id\]'\)/);
+  assert.match(clickHandler, /mobileLayoutPreference\.matches && tappedMessage[\s\S]*!messageControl[\s\S]*openMessageMenu\(tappedMessage/);
+  assert.ok(clickHandler.indexOf("const mediaTrigger = event.target.closest('[data-open-media]')") < clickHandler.indexOf('const tappedMessage ='));
+  assert.match(css, /@media \(max-width: 820px\) \{[\s\S]*?\.message-menu \{\s*top: auto !important;[\s\S]*?max-height: min\(72dvh, 520px\);/);
+  assert.match(css, /\.message-menu > button \{ min-height: 48px;/);
+  assert.match(html, /class="message-menu" role="menu" aria-label="Действия с сообщением"/);
+});
+
 test('media downloads use Android DownloadManager and force attachment responses', () => {
   assert.match(section('  const downloadViewerMedia =', '  const openMediaViewer ='), /window\.TaktDownloads\?\.download\?\./);
   assert.match(section('  const downloadViewerMedia =', '  const openMediaViewer ='), /navigator\.canShare\(\{ files: \[file\] \}\)/);
