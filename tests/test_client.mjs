@@ -1067,6 +1067,99 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(script, /takt-open-chat/);
 });
 
+function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', fcm = true } = {}) {
+  const saved = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
+  const calls = [];
+  const context = vm.createContext({
+    localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    nativeNotificationsSupported: () => true,
+    nativeFcmSupported: () => fcm,
+    nativeNotificationInvoke: () => async (command) => { calls.push(command); return permission; },
+    syncNativeFcmSubscription: async () => { calls.push('register-fcm'); },
+    tr: (ru, en) => en,
+  });
+  vm.runInContext(`
+    let notificationDeviceChannel = '', backgroundPushEnabled = false;
+    ${section('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
+    ${section('  const syncPushSubscription =', '  const disablePushSubscription =')}
+    globalThis.api = { syncPushSubscription, nativeNotificationPromptNeeded,
+      enabled: () => backgroundPushEnabled, channel: () => notificationDeviceChannel };
+  `, context);
+  return { ...context.api, saved, calls };
+}
+
+test('native notification opt-out survives automatic startup; only explicit enable re-registers', async () => {
+  for (const fcm of [true, false]) {
+    const harness = nativeNotificationPreferenceHarness({ fcm });
+    assert.equal(harness.nativeNotificationPromptNeeded(), false);
+    assert.equal(harness.saved.has('takt.native-notification-prompted'), false);
+    assert.equal(await harness.syncPushSubscription(false), false);
+    assert.deepEqual(harness.calls, []);
+    assert.equal(harness.saved.get('takt.native-notifications'), 'off');
+    assert.equal(await harness.syncPushSubscription(true), true);
+    assert.equal(harness.saved.get('takt.native-notifications'), 'on');
+    assert.equal(harness.enabled(), true);
+    assert.equal(harness.channel(), fcm ? 'fcm' : 'native');
+    assert.deepEqual(harness.calls, ['request_native_notification_permission', ...(fcm ? ['register-fcm'] : [])]);
+  }
+});
+
+test('native notification permission denial preserves opt-out and fresh installs prompt once', async () => {
+  const denied = nativeNotificationPreferenceHarness({ permission: 'denied' });
+  await assert.rejects(denied.syncPushSubscription(true), /permission was not granted/);
+  assert.equal(denied.saved.get('takt.native-notifications'), 'off');
+  assert.equal(denied.enabled(), false);
+  assert.deepEqual(denied.calls, ['request_native_notification_permission']);
+  const fresh = nativeNotificationPreferenceHarness({ optedOut: false });
+  assert.equal(fresh.nativeNotificationPromptNeeded(), true);
+  assert.equal(fresh.nativeNotificationPromptNeeded(), false);
+  assert.equal(await fresh.syncPushSubscription(false), true);
+});
+
+test('deleted messages cannot render stale attachments, albums, voice or provider media', () => {
+  const context = vm.createContext({});
+  vm.runInContext(`
+    ${section('  const messageAttachment =', '  const mediaItemsInConversation =')}
+    globalThis.renderers = [messageAttachment, messageAttachmentAlbum, providerMedia];
+  `, context);
+  for (const kind of ['image', 'video', 'file', 'voice']) {
+    const message = { deleted: true, attachment: { kind, url: '/stale' },
+      attachments: [{ kind, url: '/stale' }, { kind, url: '/stale-2' }],
+      media: { kind: 'gif', url: '/stale-gif' } };
+    for (const render of context.renderers) assert.equal(render(message), null);
+  }
+});
+
+test('optimistic deletion clears message content immediately without mutating the original', async () => {
+  const original = { id: 9, mine: true, body: 'caption', kind: 'file', attachment: { id: 1 },
+    attachments: [{ id: 1 }, { id: 2 }], media: { url: '/gif' }, reply: { id: 2 },
+    forward: { id: 3 }, transcript: 'voice text', reactions: [{ emoji: 'heart' }] };
+  const messages = new Map([['9', original]]);
+  const requests = [];
+  let rendered;
+  const row = { dataset: {}, replaceWith: (value) => { rendered = value; } };
+  const context = vm.createContext({
+    menuMessage: original, activeChatId: 1, window: { confirm: () => true }, tr: (ru) => ru,
+    closeFloatingMenus: () => {}, messagesById: messages,
+    messageArea: { querySelector: () => row }, serverState: { chats: [{ id: 1, kind: 'direct' }] },
+    messageRow: (message) => message, enqueueOutboxOperation: async (request) => requests.push(request),
+  });
+  vm.runInContext(`${section('  const deleteSelectedMessage =', '  const openReportMessage =')}
+    globalThis.remove = deleteSelectedMessage;`, context);
+  await context.remove();
+  assert.equal(rendered.deleted, true);
+  assert.equal(rendered.kind, 'text');
+  for (const field of ['attachment', 'media', 'reply', 'forward']) assert.equal(rendered[field], null);
+  for (const field of ['body', 'transcript']) assert.equal(rendered[field], '');
+  assert.equal(rendered.attachments.length, 0);
+  assert.equal(rendered.reactions.length, 0);
+  assert.equal(messages.get('9'), rendered);
+  assert.equal(original.body, 'caption');
+  assert.equal(original.attachments.length, 2);
+  assert.equal(requests[0].method, 'DELETE');
+  assert.equal(requests[0].url, '/api/messages/9');
+});
+
 test('delivery and read receipts update immediately without confusing the reader with the sender', () => {
   const receiptSource = section('  const applyRealtimeReceipt =', '  const handleRealtimeEvents =');
   const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
@@ -1110,6 +1203,8 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
   assert.match(script, /window\.matchMedia\('\(pointer: fine\)'\)\.matches/);
   assert.match(css, /\.inline-message-editor \{/);
   assert.match(css, /\.message-row\.is-editing \.message-bubble/);
+  assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
+    /releaseConversationEnd\(\);[\s\S]*row\.scrollIntoView/);
 });
 
 test('boot screen and floating menus hide controls and cosmos attribution beneath them', () => {
@@ -1380,7 +1475,7 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(css, /\.composer-attachments \{[^}]*justify-content: flex-start;[^}]*gap: 6px;/);
   assert.match(css, /\.composer-attachment \{[^}]*margin: 0;/);
   assert.match(css, /\.message-media-album \{[^}]*gap: 2px;/);
-  assert.match(css, /\.message-bubble\.has-media-album \{ padding: 3px 3px 5px; \}/);
+  assert.match(css, /\.message-row\.has-media \.message-bubble\.has-media-album \{ --media-inset: 3px; padding-bottom: 5px; \}/);
   assert.match(script, /media-count-\$\{Math\.min\(8, message\.attachments\.length\)\}/);
   assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
   assert.match(script, /if \(body && !stagedAttachments\.length\)/);

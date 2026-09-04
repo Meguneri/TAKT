@@ -432,7 +432,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /theme-control-fade-in/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]/);
-  assert.match(css, /\.theme-control:hover \.theme-picker/);
+  assert.match(css, /\.theme-control\.is-open \.theme-picker/);
+  assert.doesNotMatch(css, /\.theme-control:hover \.theme-picker/);
   assert.match(css, /\.theme-swatch-cosmos/);
   assert.match(css, /\.cosmos-starfield/);
   assert.match(css, /\.messenger-app \{ padding-bottom: max\(16px, 1\.4vh, env\(safe-area-inset-bottom\)\); \}/);
@@ -513,7 +514,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /window\.addEventListener\('pointermove', updateCosmosParallax/);
   assert.doesNotMatch(script, /action === 'theme-menu'/);
   assert.match(script, /dataset\.themeVariant === 'cosmos'/);
-  assert.match(script, /Космос · экспериментальная/);
+  assert.match(script, /cosmos: tr\('Космос', 'Cosmos'\)/);
   assert.match(script, /completeInitialBoot/);
   assert.match(script, /app\.classList\.remove\('is-booting'\)/);
   assert.match(script, /list\.removeAttribute\('aria-busy'\)/);

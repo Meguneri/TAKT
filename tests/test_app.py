@@ -1622,7 +1622,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "action === 'theme-menu'" not in script
     assert "dataset.themeVariant === 'cosmos'" in script
     assert "applyThemeAttributes(initialTheme)" in script
-    assert "Космос · экспериментальная" in script
+    assert "cosmos: tr('Космос', 'Cosmos')" in script
     assert "theme-diagonal-reveal" in css
     assert "linear-gradient(135deg" in css
     assert "animation: theme-diagonal-reveal 500ms cubic-bezier(.4, 0, .2, 1)" in css
@@ -1639,7 +1639,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"]' in css
     assert "cosmos-stars-v3.png" not in css
     assert "cosmos-sky-v2.png" not in css
-    assert ".theme-control:hover .theme-picker" in css
+    assert ".theme-control.is-open .theme-picker" in css
+    assert ".theme-control:hover .theme-picker" not in css
+    assert "themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true))" in script
     assert ".theme-swatch-cosmos" in css
     assert ".cosmos-starfield" in css
     assert ".cosmos-panorama" in css

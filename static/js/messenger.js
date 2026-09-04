@@ -2232,6 +2232,7 @@
     try { localStorage.setItem('takt.native-notifications', disabled ? 'off' : 'on'); } catch {}
   };
   const nativeNotificationPromptNeeded = () => {
+    if (nativeNotificationsOptedOut()) return false;
     try {
       if (localStorage.getItem('takt.native-notification-prompted') === 'yes') return false;
       localStorage.setItem('takt.native-notification-prompted', 'yes');
@@ -2270,6 +2271,7 @@
 
   const syncPushSubscription = async (interactive = false) => {
     if (nativeNotificationsSupported()) {
+      if (!interactive && nativeNotificationsOptedOut()) return false;
       const permission = await nativeNotificationPermission(interactive);
       if (permission !== 'granted') {
         if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
@@ -3214,7 +3216,7 @@
   };
 
   const messageAttachment = (message) => {
-    if (!message.attachment) return null;
+    if (message.deleted || !message.attachment) return null;
     if (message.attachment.kind === 'voice') {
       const player = make('div', 'native-voice');
       const audio = document.createElement('audio');
@@ -3288,7 +3290,7 @@
   };
 
   const messageAttachmentAlbum = (message) => {
-    if (!Array.isArray(message.attachments) || message.attachments.length < 2) return null;
+    if (message.deleted || !Array.isArray(message.attachments) || message.attachments.length < 2) return null;
     const album = make('div', `message-media-album media-count-${Math.min(8, message.attachments.length)}`);
     album.setAttribute('aria-label', currentLocale === 'en'
       ? `${message.attachments.length} media attachments`
@@ -3304,7 +3306,7 @@
   };
 
   const providerMedia = (message) => {
-    if (!message.media?.url) return null;
+    if (message.deleted || !message.media?.url) return null;
     const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'} is-loading`);
     const open = make('button', 'message-media-open');
     open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.media.url;
@@ -5718,6 +5720,8 @@
     row.classList.add('is-editing');
     editingMessageId = messageId;
     window.requestAnimationFrame(() => {
+      if (!input.isConnected || editingMessageId !== messageId) return;
+      releaseConversationEnd();
       resizeInlineMessageEditor(input);
       input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
@@ -5735,7 +5739,7 @@
   const deleteSelectedMessage = async () => {
     if (!menuMessage?.mine || !window.confirm(tr('Удалить это сообщение у всех участников?', 'Delete this message for everyone?'))) return;
     const id = Number(menuMessage.id); const chatId = Number(activeChatId); closeFloatingMenus();
-    const optimistic = { ...menuMessage, body: '', deleted: true, deleted_at: new Date().toISOString(), reactions: [] };
+    const optimistic = { ...menuMessage, body: '', kind: 'text', deleted: true, deleted_at: new Date().toISOString(), reactions: [], attachment: null, attachments: [], media: null, reply: null, forward: null, transcript: '' };
     messagesById.set(String(id), optimistic);
     const row = messageArea.querySelector(`[data-message-id="${id}"]`);
     row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', row.dataset.messageGroupStart !== 'false'));
@@ -6037,7 +6041,7 @@
 
   const themeLabel = (theme) => ({
     dark: tr('Тёмная', 'Dark'),
-    cosmos: tr('Космос · экспериментальная', 'Cosmos · experimental'),
+    cosmos: tr('Космос', 'Cosmos'),
     light: tr('Светлая', 'Light'),
   })[normalizeTheme(theme)];
 
@@ -6149,7 +6153,8 @@
     if (action === 'set-launcher-icon') setLauncherIcon(target.dataset.launcherIconChoice);
     if (action === 'theme') {
       profilePopover.hidden = true;
-      setThemePickerOpen(!themeControl.classList.contains('is-open'));
+      setThemePickerOpen(true);
+      themeChoices.find((choice) => choice.classList.contains('is-active'))?.focus({ preventScroll: true });
     }
     if (action === 'profile') { closeFloatingMenus(); togglePopover(profilePopover); }
     if (action === 'install-app') void installApp();
@@ -7134,7 +7139,7 @@
     if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) closeMessageMenu();
     if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
     if (!event.target.closest('[data-chat-card-menu], [data-action="chat-card-menu"]')) closeChatCardMenu();
-    if (!event.target.closest('[data-theme-control]')) setThemePickerOpen(false);
+    if (!event.target.closest('[data-theme-control], [data-action="theme"]')) setThemePickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
     if (mediaViewer.open) {
@@ -7221,9 +7226,6 @@
   syncComposerState();
   setAuthMode('login');
   void prepareDeviceKey().then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
-    if (serverState && nativeFcmSupported() && !nativeNotificationsOptedOut()) {
-      void syncPushSubscription(false).catch(() => {});
-    }
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
       try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await navigateToChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
