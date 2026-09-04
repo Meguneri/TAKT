@@ -200,7 +200,7 @@ html[data-theme="dark"] .update-banner { --update-accent: #80dfa3; --update-fill
 .theme-swatch-cosmos { color: #f2deff; background: radial-gradient(circle at 24% 28%, #fff 0 1px, transparent 1.5px), radial-gradient(circle at 70% 23%, #afa4ff 0 1.2px, transparent 1.7px), radial-gradient(circle at 77% 73%, #fff 0 .8px, transparent 1.3px), radial-gradient(circle at 38% 72%, #729cff 0 .7px, transparent 1.2px), linear-gradient(145deg, #130729, #05020d); }
 .theme-swatch-light { color: #435b87; background: linear-gradient(145deg, #fff, #e8edf7); }
 .user-avatar { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: #243552; background: #dfe7fb; font-weight: 800; font-size: 12px; line-height: 1; }
-.user-avatar > img, .avatar > img, .profile-avatar-preview > img, .call-avatar > img, .message-author-avatar > img { width: 100%; height: 100%; display: block; border-radius: inherit; object-fit: cover; }
+.user-avatar > img, .avatar > img, .profile-avatar-preview > img, .peer-profile-avatar > img, .call-avatar > img, .message-author-avatar > img { width: 100%; height: 100%; display: block; border-radius: inherit; object-fit: cover; }
 .online-dot { position: absolute; right: 0; bottom: 1px; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #40bd83; }
 
 .list-panel, .chat-panel { min-width: 0; min-height: 0; background: rgba(255,255,255,.79); }
