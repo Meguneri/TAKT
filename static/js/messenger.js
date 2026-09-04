@@ -2357,6 +2357,14 @@
     } catch { return false; }
   };
   const nativeNotificationPermission = async (interactive = false) => {
+    // 0.8.4 and older execute these plugin calls on the native UI thread.
+    // A JS timeout cannot unblock that thread: never enter the broken command.
+    const installed = nativeUpdateState()?.installed_version;
+    if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) {
+      if (storedNativeFcmToken()) return 'granted';
+      if (interactive) throw new Error(tr('Обновите приложение до 0.8.5, чтобы включить уведомления.', 'Update the app to 0.8.5 to enable notifications.'));
+      return 'default';
+    }
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function') return 'unsupported';
     return waitForNotification(invoke(interactive ? 'request_native_notification_permission' : 'native_notification_permission'), interactive ? 60000 : 10000);
@@ -3027,6 +3035,26 @@
     app.classList.remove('is-locked');
     if (authDialog.open) authDialog.close();
     authError.hidden = true;
+    window.TaktNativeAppState?.persistSession?.();
+  };
+
+  const handleStartupFailure = (error) => {
+    // Only the session endpoint or an actual 401 may ask for credentials.
+    // Network/storage failures must not masquerade as a signed-out session.
+    if (authDialog.open) return;
+    if (serverState) {
+      completeInitialBoot();
+      showToast(tr('Не удалось завершить загрузку. Повторите запуск приложения.', 'Could not finish loading. Please restart the app.'));
+      return;
+    }
+    beginInitialBoot();
+    const message = document.createElement('p');
+    message.textContent = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.dataset.action = 'reload-app';
+    retry.textContent = tr('Повторить', 'Retry');
+    bootScreen?.replaceChildren(message, retry);
   };
 
   const setAuthMode = (mode) => {
@@ -7409,7 +7437,7 @@
     if (nativeLinkedChat && serverState?.chats.some((chat) => Number(chat.id) === nativeLinkedChat)) {
       await navigateToChat(nativeLinkedChat);
     }
-  }).catch(() => showAuth());
+  }).catch(handleStartupFailure);
   void checkForUpdate();
   schedulePoll();
 })();

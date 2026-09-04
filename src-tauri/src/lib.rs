@@ -107,25 +107,28 @@ fn permission_label(state: PermissionState) -> &'static str {
 }
 
 #[tauri::command]
-fn native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
-    app.notification()
+async fn native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app.notification()
         .permission_state()
         .map(permission_label)
         .map(str::to_string)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn request_native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
-    app.notification()
+async fn request_native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app.notification()
         .request_permission()
         .map(permission_label)
         .map(str::to_string)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn show_native_notification(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+async fn show_native_notification(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
     let title = title.trim().chars().take(120).collect::<String>();
     let body = body.trim().chars().take(500).collect::<String>();
     app.notification()
@@ -134,6 +137,8 @@ fn show_native_notification(app: tauri::AppHandle, title: String, body: String) 
         .body(if body.is_empty() { "Новое сообщение" } else { body.as_str() })
         .show()
         .map_err(|error| error.to_string())
+    })
+        .await.map_err(|error| error.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

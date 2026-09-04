@@ -1067,13 +1067,15 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(script, /takt-open-chat/);
 });
 
-function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', fcm = true, registrationError = false } = {}) {
+function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', fcm = true, registrationError = false, version = '0.8.5', token = '' } = {}) {
   const saved = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
   const calls = [];
   const context = vm.createContext({
     localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
     nativeNotificationsSupported: () => true,
     nativeFcmSupported: () => fcm,
+    nativeUpdateState: () => ({ installed_version: version }),
+    storedNativeFcmToken: () => token,
     nativeNotificationInvoke: () => async (command) => { calls.push(command); return permission; },
     syncNativeFcmSubscription: async () => { calls.push('register-fcm'); if (registrationError) throw new Error('Registration failed'); },
     waitForNotification: (operation) => operation,
@@ -1142,6 +1144,47 @@ test('a failed FCM enable preserves the previous opt-out for automatic startup',
   assert.equal(harness.enabled(), false);
   assert.equal(await harness.syncPushSubscription(false), false);
   assert.deepEqual(harness.calls, ['request_native_notification_permission', 'register-fcm']);
+});
+
+test('Android 0.8.4 never enters the UI-blocking native permission command', async () => {
+  const old = nativeNotificationPreferenceHarness({ version: '0.8.4', optedOut: false });
+  assert.equal(await old.syncPushSubscription(false), false);
+  await assert.rejects(old.syncPushSubscription(true), /Update the app to 0.8.5/);
+  assert.deepEqual(old.calls, []);
+  const registered = nativeNotificationPreferenceHarness({ version: '0.8.4', token: 'existing-token' });
+  assert.equal(await registered.syncPushSubscription(true), true);
+  assert.deepEqual(registered.calls, ['register-fcm']);
+});
+
+test('startup failures keep valid sessions and provide retry without opening the login dialog', () => {
+  const children = [];
+  const context = vm.createContext({
+    authDialog: { open: false }, serverState: null,
+    beginInitialBoot: () => {}, completeInitialBoot: () => {}, showToast: () => {},
+    document: { createElement: () => ({ dataset: {} }) },
+    bootScreen: { replaceChildren: (...items) => children.push(...items) },
+    tr: (_ru, en) => en,
+  });
+  vm.runInContext(`${section('  const handleStartupFailure =', '  const setAuthMode =')}
+    handleStartupFailure(new Error('Network unavailable'));`, context);
+  assert.equal(context.authDialog.open, false);
+  assert.equal(children[1].dataset.action, 'reload-app');
+  context.serverState = { current_user: { id: 1 } };
+  vm.runInContext("handleStartupFailure(new Error('IndexedDB unavailable'));", context);
+  assert.equal(context.authDialog.open, false);
+  assert.equal(children.length, 2);
+});
+
+test('native notification commands leave the UI thread and Android persists cookies after authentication and pause', () => {
+  const native = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+  for (const command of ['native_notification_permission', 'request_native_notification_permission', 'show_native_notification']) {
+    const start = native.indexOf(`async fn ${command}(`);
+    assert.ok(start >= 0);
+    assert.match(native.slice(start, native.indexOf('\n#[', start)), /spawn_blocking\(move \|\|/);
+  }
+  const bridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/AppStateBridge.kt', import.meta.url), 'utf8');
+  assert.match(bridge, /thread\(name = "takt-cookie-flush"[\s\S]*CookieManager.getInstance\(\).flush\(\)/);
+  assert.match(section('  const hideAuth =', '  const setAuthMode ='), /persistSession/);
 });
 
 test('notification toggle always unlocks after failure, prevents duplicate clicks and retries without a status request', async () => {
