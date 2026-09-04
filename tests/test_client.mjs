@@ -1085,7 +1085,7 @@ function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'gr
     let notificationDeviceChannel = '', backgroundPushEnabled = false;
     ${section('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
     ${section('  const syncPushSubscription =', '  const disablePushSubscription =')}
-    globalThis.api = { syncPushSubscription, nativeNotificationPromptNeeded,
+    globalThis.api = { syncPushSubscription, nativeNotificationPromptNeeded, showNativeNotification,
       enabled: () => backgroundPushEnabled, channel: () => notificationDeviceChannel };
   `, context);
   return { ...context.api, saved, calls };
@@ -1150,6 +1150,8 @@ test('Android 0.8.4 never enters the UI-blocking native permission command', asy
   const old = nativeNotificationPreferenceHarness({ version: '0.8.4', optedOut: false });
   assert.equal(await old.syncPushSubscription(false), false);
   await assert.rejects(old.syncPushSubscription(true), /Update the app to 0.8.5/);
+  assert.deepEqual(old.calls, []);
+  assert.equal(await old.showNativeNotification('Message', 'Body'), false);
   assert.deepEqual(old.calls, []);
   const registered = nativeNotificationPreferenceHarness({ version: '0.8.4', token: 'existing-token' });
   assert.equal(await registered.syncPushSubscription(true), true);

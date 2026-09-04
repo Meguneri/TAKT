@@ -2370,6 +2370,8 @@
     return waitForNotification(invoke(interactive ? 'request_native_notification_permission' : 'native_notification_permission'), interactive ? 60000 : 10000);
   };
   const showNativeNotification = async (title, body) => {
+    const installed = nativeUpdateState()?.installed_version;
+    if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function' || nativeNotificationsOptedOut()) return false;
     const permission = await nativeNotificationPermission(false);
