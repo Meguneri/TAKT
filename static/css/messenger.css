@@ -1923,6 +1923,16 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 /* Keep every mobile app surface outside status bars and display cutouts.
    The Android shell consumes these values natively; browsers and installed
    PWAs use the CSS environment values here. */
+html[data-app-shell="native"] {
+  /* Fixed WebView descendants do not inherit the padding applied to the
+     Android content root. Keep a conservative dp-sized fallback because the
+     shell deliberately consumes system insets before they reach CSS env(). */
+  --takt-native-safe-top: max(env(safe-area-inset-top, 0px), 28px);
+  --takt-native-safe-right: env(safe-area-inset-right, 0px);
+  --takt-native-safe-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+  --takt-native-safe-left: env(safe-area-inset-left, 0px);
+}
+
 @media (max-width: 820px) {
   .messenger-app {
     padding-top: env(safe-area-inset-top, 0px);
@@ -1951,7 +1961,22 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
    against the right edge without repeating their identity. */
 @media (max-width: 520px) {
   .mobile-settings-button { display: grid; }
-  .profile-popover { max-height: calc(100dvh - 96px - env(safe-area-inset-top, 0px)); overflow-y: auto; overscroll-behavior: contain; }
+  .profile-popover {
+    top: env(safe-area-inset-top, 0px);
+    right: env(safe-area-inset-right, 0px);
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    left: env(safe-area-inset-left, 0px);
+    width: auto;
+    max-height: none;
+    padding: 12px 14px 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: 0;
+    background: var(--surface-solid);
+    box-shadow: none;
+  }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .profile-popover { background: #1b0c32; box-shadow: none; }
   .profile-popover > button[data-action="theme"] { display: none; }
   .mobile-theme-options { display: grid; gap: 7px; margin: 5px 0; padding: 9px 8px; border-block: 1px solid var(--line); }
   .mobile-theme-options > strong { font-size: var(--font-caption); }
@@ -1985,20 +2010,39 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   .composer textarea { min-height: 42px; padding: 8px 5px 7px; font-size: 16px; line-height: 1.4; }
 }
 
-/* Tauri's Android root has already consumed system-bar and cutout insets.
-   Reset only the web safe-area additions for that shell to prevent doubling. */
+/* The in-flow conversation list inherits padding from Android's content root,
+   while fixed surfaces need their own offsets because fixed positioning is
+   relative to the WebView viewport rather than that padded root. */
 @media (max-width: 820px) {
   html[data-app-shell="native"] .messenger-app { padding-top: 0; padding-right: 0; padding-left: 0; }
-  html[data-app-shell="native"] .chat-panel { top: 0; right: 0; left: 0; }
+  html[data-app-shell="native"] .chat-panel {
+    top: var(--takt-native-safe-top);
+    right: var(--takt-native-safe-right);
+    bottom: var(--takt-native-safe-bottom);
+    left: var(--takt-native-safe-left);
+  }
 }
 
 @media (max-width: 520px) {
-  html[data-app-shell="native"] .nav-rail { right: 0; left: 0; height: 76px; padding-bottom: 7px; }
-  html[data-app-shell="native"] .list-panel { padding-bottom: 78px; }
+  html[data-app-shell="native"] .nav-rail {
+    right: var(--takt-native-safe-right);
+    bottom: var(--takt-native-safe-bottom);
+    left: var(--takt-native-safe-left);
+    height: 76px;
+    padding-bottom: 7px;
+  }
+  html[data-app-shell="native"] .list-panel { padding-bottom: calc(78px + var(--takt-native-safe-bottom)); }
   html[data-app-shell="native"] .list-header { padding-top: 20px; }
-  html[data-app-shell="native"] .toast { bottom: 90px; }
+  html[data-app-shell="native"] .toast { bottom: calc(90px + var(--takt-native-safe-bottom)); }
   html[data-app-shell="native"] .composer { padding-bottom: 8px; }
   html[data-app-shell="native"] .attachment-popover { bottom: 76px; }
-  html[data-app-shell="native"] .media-viewer-shell { padding: 0; }
-  html[data-app-shell="native"] .profile-popover { max-height: calc(100dvh - 96px); }
+  html[data-app-shell="native"] .media-viewer-shell {
+    padding: var(--takt-native-safe-top) var(--takt-native-safe-right) var(--takt-native-safe-bottom) var(--takt-native-safe-left);
+  }
+  html[data-app-shell="native"] .profile-popover {
+    top: var(--takt-native-safe-top);
+    right: var(--takt-native-safe-right);
+    bottom: calc(76px + var(--takt-native-safe-bottom));
+    left: var(--takt-native-safe-left);
+  }
 }

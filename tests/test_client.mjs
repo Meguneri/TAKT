@@ -1097,8 +1097,11 @@ test('mobile app surfaces stay outside status bars and display cutouts', () => {
   assert.match(css, /\.nav-rail \{\s*right: env\(safe-area-inset-right, 0px\);\s*left: env\(safe-area-inset-left, 0px\);/);
   assert.match(css, /\.media-viewer-shell \{\s*padding: env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\);/);
   assert.match(html, /<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>/);
+  assert.match(css, /--takt-native-safe-top: max\(env\(safe-area-inset-top, 0px\), 28px\)/);
+  assert.match(css, /--takt-native-safe-bottom: max\(env\(safe-area-inset-bottom, 0px\), 24px\)/);
   assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{ padding-top: 0; padding-right: 0; padding-left: 0; \}/);
-  assert.match(css, /html\[data-app-shell="native"\] \.chat-panel \{ top: 0; right: 0; left: 0; \}/);
+  assert.match(css, /html\[data-app-shell="native"\] \.chat-panel \{\s*top: var\(--takt-native-safe-top\);\s*right: var\(--takt-native-safe-right\);\s*bottom: var\(--takt-native-safe-bottom\);\s*left: var\(--takt-native-safe-left\);/);
+  assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.chat-panel \{ top: 0;/);
   assert.match(css, /html\[data-app-shell="native"\] \.composer \{ padding-bottom: 8px; \}/);
 });
 
@@ -1117,7 +1120,9 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
   for (const theme of ['dark', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
-  assert.match(css, /\.profile-popover \{ max-height: calc\(100dvh - 96px - env\(safe-area-inset-top, 0px\)\); overflow-y: auto;/);
+  assert.match(css, /\.profile-popover \{\s*top: env\(safe-area-inset-top, 0px\);\s*right: env\(safe-area-inset-right, 0px\);\s*bottom: calc\(76px \+ env\(safe-area-inset-bottom, 0px\)\);\s*left: env\(safe-area-inset-left, 0px\);[\s\S]*?max-height: none;[\s\S]*?background: var\(--surface-solid\);/);
+  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: var\(--takt-native-safe-top\);[\s\S]*?bottom: calc\(76px \+ var\(--takt-native-safe-bottom\)\);/);
+  assert.match(css, /data-theme-variant="cosmos"\] \.profile-popover \{ background: #1b0c32; box-shadow: none; \}/);
   assert.match(script, /const mobileThemeChoices = \[\.\.\.app\.querySelectorAll\('\[data-mobile-theme-choice\]'\)\];/);
   assert.match(script, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
 });
