@@ -8,6 +8,19 @@ const section = (start, end) => source.slice(source.indexOf(start), source.index
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const payload = (ids, next_before = null, focus_message_id = 0) => ({ chat: { id: 7 }, messages: ids.map((id) => ({ id, created_at: String(id).padStart(8, '0') })), next_before, focus_message_id });
 
+test('conversation dates use compact relative labels and stable local calendar keys', () => {
+  const context = vm.createContext({ currentLocale: 'ru', tr: (ru) => ru, Intl, Date });
+  vm.runInContext(`${section('  const calendarDateKey =', '  const formatPresence =')} globalThis.dates = { calendarDateKey, formatConversationDate };`, context);
+  const today = new Date();
+  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+  const old = new Date(today); old.setFullYear(old.getFullYear() - 1);
+  assert.equal(context.dates.formatConversationDate(today), 'Сегодня');
+  assert.equal(context.dates.formatConversationDate(yesterday), 'Вчера');
+  assert.match(context.dates.calendarDateKey(today), /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(context.dates.formatConversationDate(old), /\d{4}/);
+  assert.equal(context.dates.calendarDateKey('broken'), '');
+});
+
 function historyHarness() {
   const requests = [], renders = [], restored = [];
   const cache = new Map([[7, payload([10, 11], 10)]]);
@@ -89,6 +102,8 @@ function searchHarness() {
     searchStatus: node(), searchMore: node(), searchController: null, searchCursor: null, searchSpecKey: '', searchRequestToken: 0,
     searchDialog: { open: true }, tr: (ru) => ru, currentLocale: 'ru',
     make: (_tag, _class, text) => ({ ...node(), textContent: text }), makeAvatar: node,
+    compactMediaPreview: (result) => result.attachment ? { ...node(), kind: 'preview' } : null,
+    attachmentPreviewLabel: (attachment, count) => count > 1 ? `Медиа · ${count}` : attachment ? 'Файл' : 'Вложение',
     waitForClientOperation: (promise) => promise,
     requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
   });
@@ -147,4 +162,14 @@ test('search pagination retry preserves results and uses the same cursor', async
   assert.equal(requests[2].url, requests[1].url);
   requests[2].resolve({ results: [], next_before: null }); await retry;
   assert.equal(results.childElementCount, 1);
+});
+
+test('search results show attachment context when the message has no caption', async () => {
+  const { context, requests, results } = searchHarness();
+  const search = context.api.renderSearch('документ');
+  requests[0].resolve({ results: [{ id: 5, chat_id: 7, chat_title: 'Проект', sender: 'Анна', created_at: '2026-09-05', body: '', attachment: { name: 'план.pdf' } }], next_before: null });
+  await search;
+  const card = results.children[0];
+  assert.equal(card.children.some((child) => child.kind === 'preview'), true);
+  assert.equal(card.children.find((child) => child.children?.length)?.children.at(-1).textContent, 'Файл');
 });

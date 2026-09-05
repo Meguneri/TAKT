@@ -169,7 +169,10 @@
           </div>
         </header>
 
-        <button type="button" class="history-return" data-action="latest-messages" data-history-return hidden>Вернуться к последним сообщениям</button>
+        <div class="history-actions" data-history-actions hidden>
+          <button type="button" class="history-return" data-action="latest-messages" data-history-return>К последним сообщениям</button>
+          <button type="button" class="history-return history-return-context" data-action="return-to-results" data-history-return-context hidden>Назад к результатам</button>
+        </div>
         <section class="message-area" aria-live="polite" aria-busy="true"></section>
 
         <footer class="composer">

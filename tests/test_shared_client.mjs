@@ -98,6 +98,24 @@ test('mixed albums classify by MIME type including legacy attachment and audio',
   assert.equal(context.select({ attachment: message.attachments[0] }, 'files').length, 1);
 });
 
+test('shared files use the guarded downloader instead of direct browser links', () => {
+  const rendered = [];
+  const make = (tag, className = '', text = '') => ({
+    tag, className, textContent: text, dataset: {}, children: [],
+    append(...children) { this.children.push(...children); }, setAttribute() {},
+  });
+  const context = vm.createContext({
+    make, tr: (ru) => ru, currentLocale: 'ru', formatSize: () => '2 МБ', iconMarkup: (name) => name,
+    sharedAttachments: (message) => message.attachments,
+  });
+  vm.runInContext(`${section('  const renderSharedMessage =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
+  rendered.push(context.render({ id: 9, sender: 'Анна', created_at: '2026-09-05T12:00:00Z', body: '', attachments: [{ url: '/api/attachments/2', name: 'отчёт.pdf', size: 2, content_type: 'application/pdf' }] }, 'files', 7));
+  const download = rendered[0].children.flatMap((child) => child.children || []).find((child) => child.dataset?.sharedDownload !== undefined);
+  assert.equal(download.tag, 'button');
+  assert.equal(download.dataset.downloadUrl, '/api/attachments/2');
+  assert.equal(download.dataset.downloadName, 'отчёт.pdf');
+});
+
 function focusedChatHarness() {
   const requests = [], rendered = [], scrolls = [];
   const cache = new Map();

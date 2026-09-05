@@ -220,6 +220,7 @@
   let sharedBefore = null;
   let sharedRequestToken = 0;
   let sharedController = null;
+  let sourceResultsContext = null;
   const attachmentPopover = app.querySelector('[data-attachment-popover]');
   const attachmentDropZone = app.querySelector('[data-attachment-drop-zone]');
   const compressUploadsInput = app.querySelector('[data-compress-uploads]');
@@ -3019,6 +3020,25 @@
     return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(currentLocale, { hour: '2-digit', minute: '2-digit' }).format(date);
   };
 
+  const calendarDateKey = (value) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+
+  const formatConversationDate = (value) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const target = new Date(date); target.setHours(0, 0, 0, 0);
+    const days = Math.round((today.getTime() - target.getTime()) / 86400000);
+    if (days === 0) return tr('Сегодня', 'Today');
+    if (days === 1) return tr('Вчера', 'Yesterday');
+    return new Intl.DateTimeFormat(currentLocale, {
+      day: 'numeric', month: 'long', ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
+    }).format(date);
+  };
+
   const formatPresence = (chat) => {
     if (!chat) return tr('личный чат', 'direct chat');
     if (chat.test_companion) return tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately');
@@ -3947,7 +3967,7 @@
     return figure;
   };
 
-  const mediaItemsInConversation = () => [...messageArea.querySelectorAll('[data-open-media]')].map((trigger) => ({
+  const mediaItemsIn = (container) => [...container.querySelectorAll('[data-open-media]')].map((trigger) => ({
     trigger,
     url: trigger.dataset.mediaUrl,
     previewUrl: trigger.dataset.mediaPreviewUrl || trigger.dataset.mediaUrl,
@@ -3959,6 +3979,8 @@
     download: trigger.dataset.mediaDownload || '',
     mime: trigger.dataset.mediaMime || '',
   })).filter((item) => item.url);
+
+  const mediaItemsInConversation = () => mediaItemsIn(messageArea);
 
   const viewerFavoriteItem = () => {
     const item = viewerItems[viewerIndex];
@@ -4175,7 +4197,7 @@
   };
 
   const openMediaViewer = (trigger) => {
-    viewerItems = mediaItemsInConversation();
+    viewerItems = mediaItemsIn(trigger.closest('[data-shared-dialog]') || messageArea);
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
     stopInlineYoutube?.();
@@ -4682,6 +4704,7 @@
   const isMessageGroupStart = (message, previousMessage) => {
     if (message?.kind === 'system' || previousMessage?.kind === 'system') return true;
     if (!previousMessage || messageAuthorKey(message) !== messageAuthorKey(previousMessage)) return true;
+    if (calendarDateKey(message.created_at) !== calendarDateKey(previousMessage.created_at)) return true;
     const createdAt = Date.parse(message.created_at || '');
     const previousCreatedAt = Date.parse(previousMessage.created_at || '');
     return !Number.isFinite(createdAt) || !Number.isFinite(previousCreatedAt) || createdAt - previousCreatedAt > 5 * 60 * 1000;
@@ -4690,6 +4713,7 @@
   const isMessageGroupStartAfterRow = (message, previousRow) => {
     if (message?.kind === 'system' || previousRow?.classList.contains('is-system')) return true;
     if (!previousRow || previousRow.dataset.messageAuthorKey !== messageAuthorKey(message)) return true;
+    if (calendarDateKey(message.created_at) !== calendarDateKey(previousRow.dataset.messageCreatedAt)) return true;
     const createdAt = Date.parse(message.created_at || '');
     const previousCreatedAt = Date.parse(previousRow.dataset.messageCreatedAt || '');
     return !Number.isFinite(createdAt) || !Number.isFinite(previousCreatedAt) || createdAt - previousCreatedAt > 5 * 60 * 1000;
@@ -5027,6 +5051,25 @@
       : fallbackTop;
   };
 
+  const syncConversationDateDividers = (messages) => {
+    messageArea.querySelectorAll('.date-divider').forEach((divider) => divider.remove());
+    const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')]
+      .map((row) => [row.dataset.messageId, row]));
+    let previousDay = '';
+    messages.forEach((message) => {
+      const day = calendarDateKey(message.created_at);
+      if (!day || day === previousDay) return;
+      const row = rows.get(String(message.id));
+      if (!row) return;
+      previousDay = day;
+      const date = new Date(message.created_at);
+      const divider = make('time', 'date-divider', formatConversationDate(date));
+      divider.dateTime = day;
+      divider.setAttribute('aria-label', new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' }).format(date));
+      messageArea.insertBefore(divider, row);
+    });
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     messageArea.removeAttribute('aria-busy');
     payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
@@ -5056,7 +5099,14 @@
       windowStart = Math.max(0, focusedIndex - 5);
       conversationRenderStart.set(chatId, windowStart);
     }
-    app.querySelector('[data-history-return]')?.toggleAttribute('hidden', !payload.focus_message_id);
+    const hasFocusedHistory = Boolean(payload.focus_message_id);
+    const canReturnToResults = hasFocusedHistory && sourceResultsContext
+      && Number(sourceResultsContext.chatId) === chatId && Number(sourceResultsContext.messageId) === Number(payload.focus_message_id);
+    app.querySelector('[data-history-actions]')?.toggleAttribute('hidden', !hasFocusedHistory);
+    const resultsReturn = app.querySelector('[data-history-return-context]');
+    resultsReturn?.toggleAttribute('hidden', !canReturnToResults);
+    if (canReturnToResults) resultsReturn.textContent = sourceResultsContext.kind === 'shared'
+      ? tr('Назад к материалам', 'Back to shared items') : tr('Назад к поиску', 'Back to search');
     const visibleMessages = combinedMessages.slice(windowStart);
     const newRows = [];
     messagesById.clear();
@@ -5071,7 +5121,7 @@
       });
     } else {
       messageArea.querySelector('.empty-conversation')?.remove();
-      messageArea.querySelector('.date-divider')?.remove();
+      messageArea.querySelectorAll('.date-divider').forEach((divider) => divider.remove());
       messageArea.querySelector('.conversation-placeholder')?.remove();
       const earlierControl = syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
       const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
@@ -5109,6 +5159,8 @@
         if (!desiredIds.has(id)) { releaseObservedMedia(row); row.remove(); }
       });
     }
+
+    syncConversationDateDividers(visibleMessages);
 
     if (!combinedMessages.length) {
       const empty = make('div', 'empty-conversation');
@@ -6779,14 +6831,34 @@
     const card = make('article', 'shared-card');
     const attachments = sharedAttachments(message, kind);
     if (kind === 'media') {
-      const preview = make('div', 'shared-preview');
-      const first = attachments[0];
-      const imageUrl = /^image\//i.test(first?.content_type || '') ? first.url : message.media?.preview_url;
-      if (imageUrl) {
-        const image = make('img'); image.src = imageUrl; image.alt = first?.name || message.body || '';
-        image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
-      } else preview.innerHTML = iconMarkup('file');
-      card.append(preview);
+      const mediaItems = attachments.length ? attachments.map((attachment) => ({
+        url: attachment.url, previewUrl: attachment.url,
+        kind: previewableAttachmentKind(attachment.content_type) || 'image',
+        title: attachment.name || attachmentPreviewLabel(attachment), download: attachment.name || '', mime: attachment.content_type || '',
+      })) : message.media ? [{
+        url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
+        kind: message.media.kind === 'sticker' ? 'sticker' : 'gif', title: message.media.title || message.body || tr('Медиа', 'Media'),
+        providerId: message.media.provider_id || message.media.id || '', width: message.media.width, height: message.media.height,
+      }] : [];
+      const gallery = make('div', `shared-preview-grid count-${Math.min(mediaItems.length, 4)}`);
+      mediaItems.slice(0, 4).forEach((item, index) => {
+        const preview = make('button', 'shared-preview'); preview.type = 'button';
+        preview.dataset.openMedia = ''; preview.dataset.mediaUrl = item.url;
+        preview.dataset.mediaPreviewUrl = item.previewUrl || item.url; preview.dataset.mediaKind = item.kind;
+        preview.dataset.mediaTitle = item.title || ''; preview.dataset.mediaDownload = item.download || '';
+        preview.dataset.mediaMime = item.mime || ''; preview.dataset.providerId = item.providerId || '';
+        if (item.width) preview.dataset.mediaWidth = item.width; if (item.height) preview.dataset.mediaHeight = item.height;
+        preview.setAttribute('aria-label', tr(`Открыть ${item.title || 'медиа'}`, `Open ${item.title || 'media'}`));
+        if (item.kind === 'video') {
+          const video = make('video'); video.src = item.previewUrl || item.url; video.muted = true; video.playsInline = true; video.preload = 'metadata';
+          preview.append(video, make('span', 'video-play-indicator'));
+        } else if (item.previewUrl || item.url) {
+          const image = make('img'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
+        } else preview.innerHTML = iconMarkup('file');
+        if (index === 3 && mediaItems.length > 4) preview.append(make('span', 'shared-preview-more', `+${mediaItems.length - 3}`));
+        gallery.append(preview);
+      });
+      card.append(gallery);
     }
     const label = kind === 'links' ? message.body : (attachments.map((item) => item.name).join(', ') || message.body);
     card.append(make('strong', '', label.length > 180 ? `${label.slice(0, 180)}…` : label));
@@ -6795,8 +6867,13 @@
     if (kind === 'files') {
       const links = make('div', 'shared-links');
       attachments.forEach((attachment) => {
-        const link = make('a', '', `${attachment.name} · ${formatSize(attachment.size)}`);
-        link.href = attachmentDownloadUrl(attachment.url); link.download = attachment.name; links.append(link);
+        const button = make('button', 'shared-download'); button.type = 'button'; button.dataset.sharedDownload = '';
+        button.dataset.downloadUrl = attachment.url; button.dataset.downloadName = attachment.name || '';
+        button.dataset.downloadMime = attachment.content_type || '';
+        const icon = make('span', 'shared-download-icon'); icon.innerHTML = iconMarkup(String(attachment.content_type || '').startsWith('audio/') ? 'mic' : 'file');
+        const copy = make('span'); copy.append(make('strong', '', attachment.name || tr('Файл', 'File')), make('small', '', formatSize(Number(attachment.size))));
+        const action = make('span', 'shared-download-action'); action.innerHTML = iconMarkup('download');
+        button.append(icon, copy, action); links.append(button);
       });
       card.append(links);
     }
@@ -6893,9 +6970,15 @@
     }
     const source = event.target.closest('[data-shared-message-id]');
     if (source) {
+      sourceResultsContext = { kind: 'shared', chatId: Number(source.dataset.sharedChatId), messageId: Number(source.dataset.sharedMessageId) };
       sharedDialog.close();
       void openChat(Number(source.dataset.sharedChatId), false, true, true, Number(source.dataset.sharedMessageId));
     }
+    const download = event.target.closest('[data-shared-download]');
+    if (download) void downloadViewerMedia({
+      url: download.dataset.downloadUrl, download: download.dataset.downloadName,
+      title: download.dataset.downloadName, mime: download.dataset.downloadMime, kind: 'file',
+    }, download);
   });
 
   const searchParameters = (query) => {
@@ -6942,9 +7025,13 @@
           const card = make('button', 'search-source');
           card.type = 'button'; card.dataset.searchMessageId = result.id; card.dataset.searchChatId = result.chat_id;
           const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
-          const copy = make('div');
-          copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', result.body));
-          card.append(avatar, copy, make('time', '', new Date(result.created_at).toLocaleDateString(currentLocale === 'en' ? 'en-GB' : 'ru-RU')));
+          const copy = make('div', 'search-source-copy');
+          const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
+          const preview = compactMediaPreview(result, 'search-media-preview');
+          const resultLabel = result.body || attachmentPreviewLabel(attachments[0], attachments.length);
+          copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', resultLabel));
+          card.append(avatar); if (preview) card.append(preview);
+          card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(currentLocale === 'en' ? 'en-GB' : 'ru-RU')));
           searchResults.append(card);
         });
         searchCursor = data.next_before;
@@ -6989,6 +7076,7 @@
   searchResults.addEventListener('click', (event) => {
     const source = event.target.closest('[data-search-message-id]');
     if (!source) return;
+    sourceResultsContext = { kind: 'search', chatId: Number(source.dataset.searchChatId), messageId: Number(source.dataset.searchMessageId) };
     searchDialog.close();
     void openChat(Number(source.dataset.searchChatId), false, true, true, Number(source.dataset.searchMessageId));
   });
@@ -7858,7 +7946,9 @@
     if (action === 'search') openSearch();
     if (action === 'search-chat') openSearch(activeChatId);
     if (action === 'shared-materials') openShared();
-    if (action === 'latest-messages') void openChat(activeChatId, false, true, true, 0);
+    if (action === 'latest-messages') { sourceResultsContext = null; void openChat(activeChatId, false, true, true, 0); }
+    if (action === 'return-to-results' && sourceResultsContext?.kind === 'shared') openShared();
+    if (action === 'return-to-results' && sourceResultsContext?.kind === 'search') openSearch();
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; openAppDialog(newChatDialog); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'set-theme') {
