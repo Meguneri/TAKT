@@ -1738,11 +1738,10 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.deepEqual(androidAiryLauncher, webAiryLauncher);
   assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_background/);
   assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_foreground/);
-  assert.match(androidIconBackground, /#FF8064F4/);
-  assert.match(androidIconBackground, /#FF4A8FEA/);
-  assert.match(androidIconBackground, /#FF2FC0B5/);
-  assert.match(androidIconForeground, /android:pathData="M8\.5,22C12\.5,22/);
-  assert.match(androidIconForeground, /android:strokeColor="#FFFFFFFF"/);
+  assert.match(androidIconBackground, /#16182A/);
+  assert.match(androidIconForeground, /android:pathData="M7 20C7/);
+  assert.match(androidIconForeground, /#B8ACFF/);
+  assert.match(androidIconForeground, /#8BE9E5/);
   assert.match(iconGenerator, /ic_launcher_foreground\.png'\), png\(foregroundSize, \{ artScale: \.72 \}\)/);
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
   assert.match(androidActivity, /WindowInsetsCompat\.Type\.systemBars\(\) or WindowInsetsCompat\.Type\.displayCutout\(\)/);

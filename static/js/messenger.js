@@ -5166,7 +5166,7 @@
       ? openChat(activeChatId, true, app.classList.contains('chat-open')) : null;
     const stateRefresh = refreshState ? loadState(true) : null;
     if (conversationRefresh) await conversationRefresh;
-    if (incomingMessage) playSound('incoming');
+    if (incomingMessage) { playSound('incoming'); animateBrandMessage(); }
     if (incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()) {
       void showNativeNotification(incomingNotification.sender, incomingNotification.body).catch(() => {});
     }
@@ -8756,6 +8756,26 @@
   window.addEventListener('online', () => { void checkConnection(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => { void checkConnection(); });
   window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 10000);
+  let brandMessageTimer = 0;
+  const animateBrandMessage = () => {
+    if (document.hidden || motionPreference.matches || brandMessageTimer) return;
+    const mark = app.querySelector('.brand-mark .takt-brand');
+    if (!mark) return;
+    mark.classList.add('is-message');
+    brandMessageTimer = window.setTimeout(() => {
+      mark.classList.remove('is-message'); brandMessageTimer = 0;
+    }, 1100);
+  };
+  const syncBrandVisibility = () => {
+    app.classList.toggle('brand-motion-paused', document.hidden);
+    if (document.hidden) {
+      window.clearTimeout(brandMessageTimer); brandMessageTimer = 0;
+      app.querySelector('.takt-brand.is-message')?.classList.remove('is-message');
+    }
+  };
+  document.addEventListener('visibilitychange', syncBrandVisibility);
+  syncBrandVisibility();
+
   const refreshVisiblePresence = () => {
     if (document.hidden) return;
     serverState?.chats.forEach((chat) => syncChatCardStatus(chat.id));

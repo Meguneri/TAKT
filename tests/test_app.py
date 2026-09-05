@@ -1461,7 +1461,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     token = demo_login(client)
     page = client.get("/")
     assert b'rel="icon" type="image/svg+xml"' in page.data
-    assert page.data.count(b"icons/favicon.svg") == 4
+    assert page.data.count(b"icons/favicon.svg") == 1
+    assert page.data.count(b'data-takt-icon="meeting"') == 3
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
     assert b'<html lang="ru" data-theme="dark">' in page.data
@@ -1495,7 +1496,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Пространств" not in page.get_data(as_text=True)
     manifest = client.get("/static/manifest.webmanifest")
     assert manifest.status_code == 200
-    assert b'"src": "favicon.svg?v=20260902m"' in manifest.data
+    assert b'"src": "favicon.svg?v=20260905meeting"' in manifest.data
     assert b"icons/app-icon-192.png" in manifest.data
     assert client.get("/static/icons/app-icon-180.png").data.startswith(b"\x89PNG")
     results = client.get("/api/search?q=расходами").get_json()["results"]
@@ -1720,7 +1721,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
     assert 'class="brand-name">Такт</span>' in page.get_data(as_text=True)
-    assert ".brand-mark img { display: block; width: 29px; height: 29px; }" in css
+    assert ".brand-mark .takt-brand { display: block; width: 29px; height: 29px; }" in css
     assert ".brand-name { font-size: 10.5px; font-weight: 800" in css
     assert ".brand-name { font-size: 13.5px; }" in css
     assert ".view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }" in css

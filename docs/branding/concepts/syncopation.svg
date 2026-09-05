@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="tf-paint-13a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"></stop><stop offset="0.5" stop-color="#8F7FFF"></stop><stop offset="1" stop-color="#6255DC"></stop></linearGradient><linearGradient id="tf-paint-13b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"></stop><stop offset="0.5" stop-color="#54BCCD"></stop><stop offset="1" stop-color="#4B8DD2"></stop></linearGradient></defs>
+      <rect class="tf-part tf-a" x="6" y="6" width="29" height="29" rx="12" fill="url(#tf-paint-13a)"></rect>
+      <rect class="tf-part tf-b" x="41" y="6" width="17" height="23" rx="8.5" fill="url(#tf-paint-13b)"></rect>
+      <path class="tf-part tf-c" d="M24 41h13a4 4 0 0 0 4-4v-1h7a10 10 0 0 1 10 10v2a10 10 0 0 1-10 10H24a8.5 8.5 0 0 1 0-17Z" fill="url(#tf-paint-13a)"></path>
+    </svg>

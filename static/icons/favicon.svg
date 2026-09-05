@@ -1,11 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 40 40" fill="none" data-takt-icon="flow-signal">
-  <defs>
-    <linearGradient id="takt-flow" x1="7" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8064F4"/>
-      <stop offset="0.52" stop-color="#4A8FEA"/>
-      <stop offset="1" stop-color="#2FC0B5"/>
-    </linearGradient>
-  </defs>
-  <circle cx="20" cy="20" r="17" fill="url(#takt-flow)"/>
-  <path d="M8.5 22C12.5 22 13 13.5 18 13.5C22.5 13.5 19.5 27 24 27C28.5 27 27.5 19.5 31.5 19.5" stroke="white" stroke-width="3.6" stroke-linecap="round" fill="none"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" data-takt-icon="meeting" ><defs><linearGradient id="takt-meeting-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-meeting-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20c0 1-.8 1.1-2.2 1.65L15.1 35.25C11.3 36.55 7 34.75 7 30.5V20Z" fill="url(#takt-meeting-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44c0-1 .8-1.1 2.2-1.65l39.7-13.6C52.7 27.45 57 29.25 57 33.5V44Z" fill="url(#takt-meeting-1)"/></svg>

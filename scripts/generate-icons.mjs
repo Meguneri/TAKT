@@ -1,36 +1,12 @@
+import { brandPalettes, brandPolygons, brandPaths, brandSvg } from './takt-brand.mjs';
 import { deflateSync } from 'node:zlib';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const iconDirectory = resolve(root, 'static', 'icons');
-const iconPalettes = {
-  default: {
-    gradientStops: [
-      { offset: 0, color: [128, 100, 244] },
-      { offset: 0.52, color: [74, 143, 234] },
-      { offset: 1, color: [47, 192, 181] },
-    ],
-    waveform: [255, 255, 255],
-  },
-  deep: {
-    gradientStops: [
-      { offset: 0, color: [42, 35, 92] },
-      { offset: 0.54, color: [49, 72, 139] },
-      { offset: 1, color: [36, 126, 145] },
-    ],
-    waveform: [255, 255, 255],
-  },
-  airy: {
-    gradientStops: [
-      { offset: 0, color: [236, 232, 255] },
-      { offset: 0.54, color: [198, 221, 255] },
-      { offset: 1, color: [174, 239, 229] },
-    ],
-    waveform: [67, 77, 148],
-  },
-};
+const iconPalettes = brandPalettes;
 const samples = 4;
 
 const crcTable = new Uint32Array(256);
@@ -56,35 +32,6 @@ const chunk = (type, data = Buffer.alloc(0)) => {
   return result;
 };
 
-const cubicPoint = (start, controlA, controlB, end, position) => {
-  const inverse = 1 - position;
-  return [
-    inverse ** 3 * start[0] + 3 * inverse ** 2 * position * controlA[0] + 3 * inverse * position ** 2 * controlB[0] + position ** 3 * end[0],
-    inverse ** 3 * start[1] + 3 * inverse ** 2 * position * controlA[1] + 3 * inverse * position ** 2 * controlB[1] + position ** 3 * end[1],
-  ];
-};
-
-const curveSegments = [
-  [[8.5, 22], [12.5, 22], [13, 13.5], [18, 13.5]],
-  [[18, 13.5], [22.5, 13.5], [19.5, 27], [24, 27]],
-  [[24, 27], [28.5, 27], [27.5, 19.5], [31.5, 19.5]],
-];
-const waveform = curveSegments.flatMap((segment, segmentIndex) => Array.from({ length: 17 }, (_, index) => {
-  if (segmentIndex && index === 0) return null;
-  return cubicPoint(...segment, index / 16);
-}).filter(Boolean));
-
-const distanceToSegment = (x, y, start, end) => {
-  const dx = end[0] - start[0];
-  const dy = end[1] - start[1];
-  const lengthSquared = dx * dx + dy * dy;
-  const position = lengthSquared ? Math.max(0, Math.min(1, ((x - start[0]) * dx + (y - start[1]) * dy) / lengthSquared)) : 0;
-  return Math.hypot(x - (start[0] + position * dx), y - (start[1] + position * dy));
-};
-
-const onWaveform = (x, y) => waveform.slice(1)
-  .some((end, index) => distanceToSegment(x, y, waveform[index], end) <= 1.8);
-
 const gradientColor = (gradientStops, mix) => {
   const upperIndex = gradientStops.findIndex(({ offset }) => offset >= mix);
   if (upperIndex <= 0) return gradientStops[0].color;
@@ -96,34 +43,33 @@ const gradientColor = (gradientStops, mix) => {
 
 const renderIcon = (size, { maskable = false, artScale = 1, palette = iconPalettes.default } = {}) => {
   const pixels = Buffer.alloc(size * size * 4);
-  const sampleCount = samples * samples;
-  for (let py = 0; py < size; py += 1) {
-    for (let px = 0; px < size; px += 1) {
-      let red = 0; let green = 0; let blue = 0; let alpha = 0;
-      for (let sy = 0; sy < samples; sy += 1) {
-        for (let sx = 0; sx < samples; sx += 1) {
-          const sourceX = ((px + (sx + .5) / samples) / size) * 40;
-          const sourceY = ((py + (sy + .5) / samples) / size) * 40;
-          const x = 20 + (sourceX - 20) / artScale;
-          const y = 20 + (sourceY - 20) / artScale;
-          if (!maskable && Math.hypot(x - 20, y - 20) > 17) continue;
-          const mix = Math.max(0, Math.min(1, ((x - 7) + (y - 6)) / 55));
-          let [localRed, localGreen, localBlue] = gradientColor(palette.gradientStops, mix);
-          if (onWaveform(x, y)) [localRed, localGreen, localBlue] = palette.waveform;
-          red += localRed;
-          green += localGreen;
-          blue += localBlue;
-          alpha += 1;
+  const colors = palette.map(stops=>stops.map((hex,i)=>({offset:i/2,color:[1,3,5].map(offset=>parseInt(hex.slice(offset,offset+2),16))})));
+  const bounds=brandPolygons.map(points=>({minY:Math.min(...points.map(p=>p[1])),maxY:Math.max(...points.map(p=>p[1]))}));
+  const scanlines=Array.from({length:size*samples},(_,sampleY)=>{
+    const y=32+(((sampleY+.5)/(size*samples))*64-32)/artScale;
+    return brandPolygons.map(points=>{
+      const hits=[];for(let i=0,j=points.length-1;i<points.length;j=i++){
+        const [xi,yi]=points[i],[xj,yj]=points[j];
+        if((yi>y)!==(yj>y))hits.push(xi+(y-yi)*(xj-xi)/(yj-yi));
+      }return hits.sort((a,b)=>a-b);
+    });
+  });
+  for(let py=0;py<size;py++)for(let px=0;px<size;px++){
+    const sum=[0,0,0];let alpha=0;
+    for(let sy=0;sy<samples;sy++)for(let sx=0;sx<samples;sx++){
+      const x=32+(((px+(sx+.5)/samples)/size)*64-32)/artScale;
+      const y=32+(((py+(sy+.5)/samples)/size)*64-32)/artScale;
+      let color=maskable?[22,24,42]:null;
+      scanlines[py*samples+sy].forEach((hits,i)=>{
+        for(let n=0;n<hits.length;n+=2)if(x>=hits[n]&&x<=hits[n+1]){
+          const mix=Math.max(0,Math.min(1,((x-7)/50+(y-bounds[i].minY)/(bounds[i].maxY-bounds[i].minY))/2));
+          color=gradientColor(colors[i],mix);break;
         }
-      }
-      const offset = (py * size + px) * 4;
-      if (alpha) {
-        pixels[offset] = Math.round(red / alpha);
-        pixels[offset + 1] = Math.round(green / alpha);
-        pixels[offset + 2] = Math.round(blue / alpha);
-        pixels[offset + 3] = Math.round((alpha / sampleCount) * 255);
-      }
+      });
+      if(color){alpha++;for(let c=0;c<3;c++)sum[c]+=color[c];}
     }
+    const offset=(py*size+px)*4;
+    if(alpha){for(let c=0;c<3;c++)pixels[offset+c]=Math.round(sum[c]/alpha);pixels[offset+3]=Math.round(alpha/(samples*samples)*255);}
   }
   return pixels;
 };
@@ -149,7 +95,7 @@ for (const size of [180, 192, 512]) await writeFile(resolve(iconDirectory, `app-
 for (const name of ['deep', 'airy']) {
   await writeFile(resolve(iconDirectory, `app-icon-${name}-192.png`), png(192, { palette: iconPalettes[name] }));
 }
-for (const size of [192, 512]) await writeFile(resolve(iconDirectory, `app-icon-maskable-${size}.png`), png(size, { maskable: true }));
+for (const size of [192, 512]) await writeFile(resolve(iconDirectory, `app-icon-maskable-${size}.png`), png(size, { maskable: true, artScale: .8 }));
 
 const nativeIconDirectory = resolve(root, 'src-tauri', 'icons');
 await mkdir(nativeIconDirectory, { recursive: true });
@@ -194,6 +140,27 @@ for (const [density, legacySize, foregroundSize] of androidDensities) {
   await writeFile(resolve(directory, 'ic_launcher_foreground.png'), png(foregroundSize, { artScale: .72 }));
   await writeFile(resolve(directory, 'ic_launcher_deep.png'), png(legacySize, { palette: iconPalettes.deep }));
   await writeFile(resolve(directory, 'ic_launcher_airy.png'), png(legacySize, { palette: iconPalettes.airy }));
+}
+
+for (const name of ['default', 'deep', 'airy']) {
+  const suffix = name === 'default' ? '' : `_${name}`;
+  const vector = `<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><group android:scaleX="1.215" android:scaleY="1.215" android:translateX="15.12" android:translateY="15.12">${brandPaths.map((d,i)=>`<path android:pathData="${d}"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="7" android:startY="${i ? 27 : 6}" android:endX="57" android:endY="${i ? 58 : 36}">${brandPalettes[name][i].map((color,j)=>`<item android:offset="${j/2}" android:color="${color}"/>`).join('')}</gradient></aapt:attr></path>`).join('')}</group></vector>`;
+  await writeFile(resolve(androidResourceDirectory, 'drawable-v24', `ic_launcher_foreground${suffix}.xml`), vector);
+  const background = { default: '#16182A', deep: '#100E20', airy: '#F0EFF8' }[name];
+  await writeFile(resolve(androidResourceDirectory, 'drawable', `ic_launcher_background${suffix}.xml`), `<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="${background}"/></shape>`);
+}
+await writeFile(resolve(androidResourceDirectory, 'drawable', 'ic_takt_notification.xml'), `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">${brandPaths.map(d=>`<path android:fillColor="#FFFFFFFF" android:pathData="${d}"/>`).join('')}</vector>`);
+await writeFile(resolve(iconDirectory, 'favicon.svg'), brandSvg());
+await writeFile(resolve(root, 'native-shell', 'favicon.svg'), brandSvg());
+for (const relative of ['templates/messenger.html', 'native-shell/index.html']) {
+  const file = resolve(root, relative);
+  const html = await readFile(file, 'utf8');
+  const updated = html.replace(/<svg[^>]*data-takt-icon="meeting"[^>]*>[\s\S]*?<\/svg>/g, (svg) => {
+    const prefix = svg.match(/linearGradient id="([^"]+)-0"/)[1];
+    const attributes = svg.match(/data-takt-icon="meeting"\s*([^>]*)/)[1];
+    return brandSvg(prefix, attributes);
+  });
+  await writeFile(file, updated);
 }
 
 console.log('Generated Takt web, maskable, Windows, Tauri and Android icon variants');

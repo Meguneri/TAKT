@@ -19,9 +19,9 @@
   <meta name="twitter:description" content="Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.">
   <meta name="twitter:image" content="https://takt-messenger.meguneri.chatgpt.site/assets/images/og.png">
   <title>Такт</title>
-  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260902m">
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m">
-  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260902m">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260905meeting">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260905meeting">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260905meeting">
   <link rel="preload" as="image" href="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" fetchpriority="high">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=__RELEASE_VERSION__">
 </head>
@@ -74,14 +74,14 @@
   <div class="messenger-app is-booting" id="messenger-app" aria-busy="true" data-release="__RELEASE_VERSION__">
     <div class="app-shell">
       <div class="app-boot-screen" data-boot-screen role="status" aria-label="Загрузка переписок">
-        <img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m" alt="" width="44" height="44">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="44" height="44"><defs><linearGradient id="takt-mark-1-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-1-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20c0 1-.8 1.1-2.2 1.65L15.1 35.25C11.3 36.55 7 34.75 7 30.5V20Z" fill="url(#takt-mark-1-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44c0-1 .8-1.1 2.2-1.65l39.7-13.6C52.7 27.45 57 29.25 57 33.5V44Z" fill="url(#takt-mark-1-1)"/></svg>
         <strong>Загружаем ваши чаты…</strong>
         <span class="app-boot-progress" aria-hidden="true"></span>
         <a class="boot-retry" href="/?reload=1">Повторить загрузку</a>
       </div>
       <aside class="nav-rail" aria-label="Основная навигация">
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">
-          <span class="brand-icon"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m" alt="" width="42" height="42"></span>
+          <span class="brand-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="42" height="42"><defs><linearGradient id="takt-mark-2-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-2-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20c0 1-.8 1.1-2.2 1.65L15.1 35.25C11.3 36.55 7 34.75 7 30.5V20Z" fill="url(#takt-mark-2-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44c0-1 .8-1.1 2.2-1.65l39.7-13.6C52.7 27.45 57 29.25 57 33.5V44Z" fill="url(#takt-mark-2-1)"/></svg></span>
           <span class="brand-name">Такт</span>
         </a>
         <nav class="rail-nav">
@@ -567,7 +567,7 @@
     <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
       <form class="auth-shell" data-auth-form>
         <button class="auth-language-toggle" type="button" data-action="language" data-language-toggle>English</button>
-        <div class="auth-brand" aria-hidden="true"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260902m" alt="" width="50" height="50"></div>
+        <div class="auth-brand" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="50" height="50"><defs><linearGradient id="takt-mark-3-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-3-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20c0 1-.8 1.1-2.2 1.65L15.1 35.25C11.3 36.55 7 34.75 7 30.5V20Z" fill="url(#takt-mark-3-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44c0-1 .8-1.1 2.2-1.65l39.7-13.6C52.7 27.45 57 29.25 57 33.5V44Z" fill="url(#takt-mark-3-1)"/></svg></div>
         <p class="eyebrow">Спокойный мессенджер</p>
         <h2 id="auth-title">Войти в Такт</h2>
         <div class="auth-tabs">
