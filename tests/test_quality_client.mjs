@@ -3,6 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const stylesheet=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
  const copy={},retry={},notice={querySelector:s=>s==='button'?retry:copy};let pending;let timeout;
@@ -14,6 +15,11 @@ test('offline state is immediate and makes no request',async()=>{const h=harness
 test('server failure is distinct from browser offline and retry recovers',async()=>{const h=harness();const p=h.probe();assert.equal(h.get(),'connecting');h.pending().reject(Error('network'));await p;assert.equal(h.get(),'unavailable');assert.equal(h.retry.disabled,false);const r=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await r;assert.equal(h.get(),'connected');assert.equal(h.notice.hidden,true);});
 test('late success cannot erase a newer offline event',async()=>{const h=harness();const p=h.probe();const old=h.pending();h.context.navigator.onLine=false;await h.probe();old.resolve({ok:true,json:async()=>({release:'test'})});await p;assert.equal(h.get(),'offline');assert.equal(old.signal.aborted,true);});
 test('connection probes coalesce and reject invalid captive portal responses',async()=>{const h=harness();const p=h.probe();const first=h.pending();await h.probe();assert.equal(h.pending(),first);first.resolve({ok:true,json:async()=>({html:'login'})});await p;assert.equal(h.get(),'unavailable');});
+test('connection status floats compactly without changing chat geometry',()=>{
+ assert.match(stylesheet,/\.connection-notice \{ position: absolute;/);
+ assert.match(stylesheet,/\.connection-notice > span \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+ assert.match(stylesheet,/\.connection-notice button \{[^}]*width: 32px;[^}]*min-height: 32px;/);
+});
 test('IME confirmation and mobile Enter do not send a message',()=>{
  const handlers={};let sent=0,prevented=0;
  const context=vm.createContext({Date,messageInput:{value:'',addEventListener:(name,fn)=>handlers[name]=fn},sendMessage:()=>sent++,mobileLayoutPreference:{matches:false},composerIsComposing:false,composerCompositionEndedAt:0,replyTarget:null,composerDraftAttachments:()=>[],window:{matchMedia:()=>({matches:true})},latestEditableOwnMessage:()=>null});

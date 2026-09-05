@@ -22,9 +22,10 @@ test('conversation dates use compact relative labels and stable local calendar k
   assert.equal(context.dates.calendarDateKey('broken'), '');
 });
 
-test('conversation date separators stay in the message flow and cannot overlap while scrolling', () => {
-  assert.match(stylesheet, /\.date-divider\s*\{[^}]*position:\s*relative/);
-  assert.doesNotMatch(stylesheet, /\.date-divider\s*\{[^}]*position:\s*sticky/);
+test('sticky conversation dates fully cover the previous label instead of exposing it underneath', () => {
+  assert.match(stylesheet, /\.date-divider\s*\{[^}]*position:\s*sticky/);
+  assert.match(stylesheet, /\.date-divider\s*\{[^}]*width:\s*min\(148px, 76%\)/);
+  assert.match(stylesheet, /\.date-divider\s*\{[^}]*background:\s*var\(--surface-solid\)/);
 });
 
 function historyHarness() {

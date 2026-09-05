@@ -150,8 +150,7 @@ for (const name of ['default', 'deep', 'airy']) {
   const suffix = name === 'default' ? '' : `_${name}`;
   const vector = `<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><group android:scaleX="1.215" android:scaleY="1.215" android:translateX="15.12" android:translateY="15.12">${brandPaths.map((d,i)=>`<path android:pathData="${d}"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="7" android:startY="${i ? 27 : 6}" android:endX="57" android:endY="${i ? 58 : 36}">${brandPalettes[name][i].map((color,j)=>`<item android:offset="${j/2}" android:color="${color}"/>`).join('')}</gradient></aapt:attr></path>`).join('')}</group></vector>`;
   await writeFile(resolve(androidResourceDirectory, 'drawable-v24', `ic_launcher_foreground${suffix}.xml`), vector);
-  const background = { default: '#16182A', deep: '#100E20', airy: '#F0EFF8' }[name];
-  await writeFile(resolve(androidResourceDirectory, 'drawable', `ic_launcher_background${suffix}.xml`), `<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="${background}"/></shape>`);
+  await writeFile(resolve(androidResourceDirectory, 'drawable', `ic_launcher_background${suffix}.xml`), '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#00000000"/></shape>');
 }
 await writeFile(resolve(androidResourceDirectory, 'drawable', 'ic_takt_notification.xml'), `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">${brandPaths.map(d=>`<path android:fillColor="#FFFFFFFF" android:pathData="${d}"/>`).join('')}</vector>`);
 await writeFile(resolve(iconDirectory, 'favicon.svg'), brandSvg());

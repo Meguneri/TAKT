@@ -243,6 +243,8 @@ test('reading just above the end does not become auto-follow during a refresh', 
 test('preview loading/error/decoded pixels cannot participate in message layout', () => {
   assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\) \{\s*position: absolute;\s*inset: 0;\s*width: 100%;\s*height: 100%;/);
   assert.match(css, /\.message-row\.has-media \.message-media-open \{[^}]*aspect-ratio: var\(--media-aspect-ratio, 1\)/);
+  assert.match(css, /\.message-row\.has-media \.message-media\.is-loading :is\(img, video\),/);
+  assert.match(css, /\.message-row\.has-media \.attachment-video\.is-unavailable video \{ opacity: 0; \}/);
   assert.match(css, /\.media-unavailable \{ position: absolute; inset: 0;/);
   assert.doesNotMatch(css, /\.provider-media[^}]*min-height: (150|180|92)px/);
   assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: var\(--album-tile-ratio\); \}/);
@@ -1738,7 +1740,8 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.deepEqual(androidAiryLauncher, webAiryLauncher);
   assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_background/);
   assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_foreground/);
-  assert.match(androidIconBackground, /#16182A/);
+  assert.match(androidIconBackground, /#00000000/);
+  assert.doesNotMatch(iconGenerator, /ic_launcher_background[^\n]+#16182A/);
   assert.match(androidIconForeground, /android:pathData="M7 20C7/);
   assert.match(androidIconForeground, /#B8ACFF/);
   assert.match(androidIconForeground, /#8BE9E5/);
