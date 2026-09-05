@@ -10,6 +10,9 @@ test('brand uses softened diagonals and high-quality small-size sampling',()=>{
   assert.match(brandSource,/C44\.2 25\.62 25\.8 31\.93 15\.2 35\.55/);
   assert.match(brandSource,/C19\.8 38\.38 38\.2 32\.07 48\.8 28\.45/);
   assert.match(iconGenerator,/const samples = 8;/);
+  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+  assert.match(css,/\.brand-mark \.takt-brand \{ position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate\(-50%,-50%\) scale\(\.5\); transform-origin: center; filter: blur\(\.3px\)/);
+  assert.match(css,/\.brand-mark \.takt-brand \{ width: 80px; height: 80px; \}/);
 });
 test('Windows ICO exposes a full-resolution first entry for Tauri and retains native small sizes',()=>{
   const ico=readFileSync(new URL('../src-tauri/icons/icon.ico',import.meta.url));

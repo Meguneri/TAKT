@@ -23,6 +23,20 @@
   const initialThemeMeta = document.querySelector('meta[name="theme-color"]');
   if (initialThemeMeta) initialThemeMeta.content = themeMetaColors[initialTheme];
 
+  const messageColorSequence = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite'];
+  const normalizeMessageColor = (value) => messageColorSequence.includes(value) ? value : 'auto';
+  const initialMessageColor = (() => {
+    try { return normalizeMessageColor(localStorage.getItem('takt.message-color') || 'auto'); }
+    catch { return 'auto'; }
+  })();
+  const applyMessageColorAttribute = (color) => {
+    const normalized = normalizeMessageColor(color);
+    if (normalized === 'auto') delete document.documentElement.dataset.messageColor;
+    else document.documentElement.dataset.messageColor = normalized;
+    return normalized;
+  };
+  applyMessageColorAttribute(initialMessageColor);
+
   const appIconUrl = document.querySelector('link[rel="apple-touch-icon"]')?.href
     || document.querySelector('link[rel="icon"]')?.href;
   const clientRelease = String(app.dataset.release || 'dev');
@@ -100,6 +114,8 @@
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
     ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Графит', 'Graphite'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
+    ['Цвет моих сообщений', 'My message color'], ['Применяется ко всем вашим сообщениям.', 'Applies to all your messages.'],
+    ['По теме', 'Theme default'], ['Синий', 'Blue'], ['Фиолетовый', 'Violet'], ['Бирюзовый', 'Teal'], ['Зелёный', 'Green'], ['Коралловый', 'Coral'], ['Графитовый', 'Graphite'],
     ['Иконка приложения', 'App icon'], ['Фирменная', 'Brand'], ['Глубокая', 'Deep'], ['Воздушная', 'Airy'],
     ['Иконка изменена', 'App icon changed'], ['Не удалось изменить иконку', 'Could not change the app icon'],
     ['Иконка на главном экране может обновиться через несколько секунд.', 'The home screen icon may take a few seconds to update.'],
@@ -242,6 +258,7 @@
   const themeLabels = [...app.querySelectorAll('[data-theme-label]')];
   const themeChoices = [...app.querySelectorAll('[data-theme-choice]')];
   const mobileThemeChoices = [...app.querySelectorAll('[data-mobile-theme-choice]')];
+  const messageColorChoices = [...app.querySelectorAll('[data-message-color-choice]')];
   const launcherIconSettings = app.querySelector('[data-launcher-icon-settings]');
   const nativeUpdateSettings = app.querySelector('[data-native-update-settings]');
   const nativeUpdateVersion = app.querySelector('[data-native-update-version]');
@@ -7514,6 +7531,23 @@
     }
   };
 
+  const syncMessageColorControls = () => {
+    const color = normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto');
+    for (const choice of messageColorChoices) {
+      const active = choice.dataset.messageColorChoice === color;
+      choice.classList.toggle('is-active', active);
+      choice.setAttribute('aria-checked', String(active));
+    }
+  };
+
+  const setMessageColor = (requestedColor, { persist = true } = {}) => {
+    const color = applyMessageColorAttribute(requestedColor);
+    syncMessageColorControls();
+    if (persist) {
+      try { localStorage.setItem('takt.message-color', color); } catch {}
+    }
+  };
+
   const toggleLocale = () => {
     currentLocale = currentLocale === 'ru' ? 'en' : 'ru';
     try { localStorage.setItem('takt.locale', currentLocale); } catch {}
@@ -7555,6 +7589,7 @@
       setThemePickerOpen(false, { restoreFocus: Boolean(target.dataset.themeChoice) });
       if (target.dataset.mobileThemeChoice) profilePopover.hidden = true;
     }
+    if (action === 'set-message-color') setMessageColor(target.dataset.messageColorChoice);
     if (action === 'set-launcher-icon') setLauncherIcon(target.dataset.launcherIconChoice);
     if (action === 'theme') {
       profilePopover.hidden = true;
@@ -8058,6 +8093,15 @@
       const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
         : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
       choices[nextIndex].focus();
+      return;
+    }
+    const messageColorChoice = event.target.closest?.('[data-message-color-choice]');
+    if (messageColorChoice && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const currentIndex = messageColorChoices.indexOf(messageColorChoice);
+      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? messageColorChoices.length - 1
+        : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + messageColorChoices.length) % messageColorChoices.length;
+      messageColorChoices[nextIndex].focus();
       return;
     }
     const launcherIconChoice = event.target.closest?.('[data-launcher-icon-choice]');
@@ -8819,6 +8863,7 @@
   });
 
   setTheme(initialTheme, { animate: false, persist: false });
+  setMessageColor(initialMessageColor, { persist: false });
   syncNativeSafeArea();
   syncLauncherIconSettings();
   syncNativeUpdateUI();

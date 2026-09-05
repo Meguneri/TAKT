@@ -4,6 +4,8 @@
     const theme = localStorage.getItem('takt.theme');
     root.dataset.theme = theme === 'light' ? 'light' : 'dark';
     if (theme === 'cosmos' || theme === 'graphite') root.dataset.themeVariant = theme;
+    const messageColor = localStorage.getItem('takt.message-color');
+    if (['blue', 'violet', 'teal', 'green', 'coral', 'graphite'].includes(messageColor)) root.dataset.messageColor = messageColor;
   } catch { /* The default theme remains usable when storage is blocked. */ }
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('.boot-retry')) {

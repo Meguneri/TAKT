@@ -1472,6 +1472,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-picker' in page.data
     assert b'data-theme-choice="graphite"' in page.data
     assert b'data-theme-choice="cosmos"' in page.data
+    assert b'data-message-color-choice="auto"' in page.data
+    assert b'data-message-color-choice="graphite"' in page.data
     assert b'data-cosmos-parallax' in page.data
     assert b'data-cosmos-panorama' in page.data
     assert b'images/cosmos-real-sky-fast.jpg' in page.data
@@ -1650,6 +1652,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
+    assert "action === 'set-message-color'" in script
     assert "theme enabled" not in script
     assert "Включена тема" not in script
     assert "scheduleCosmosParallax" in script
@@ -1722,7 +1725,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
     assert 'class="brand-name">Такт</span>' in page.get_data(as_text=True)
-    assert ".brand-mark .takt-brand { display: block; width: 29px; height: 29px; }" in css
+    assert ".brand-mark .takt-brand { position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate(-50%,-50%) scale(.5); transform-origin: center; filter: blur(.3px);" in css
     assert ".brand-name { font-size: 10.5px; font-weight: 800" in css
     assert ".brand-name { font-size: 13.5px; }" in css
     assert ".view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }" in css

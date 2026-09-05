@@ -568,7 +568,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
-  assert.match(css, /\.brand-mark \.takt-brand \{ display: block; width: 29px; height: 29px; \}/);
+  assert.match(css, /\.brand-mark \.takt-brand \{ position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate\(-50%,-50%\) scale\(\.5\); transform-origin: center; filter: blur\(\.3px\)/);
   assert.match(css, /\.brand-name \{ font-size: 10\.5px; font-weight: 800/);
   assert.match(css, /\.brand-name \{ font-size: 13\.5px; \}/);
   assert.match(css, /\.view-card \.avatar \{ width: 35px; height: 35px; border-radius: 50%; \}/);

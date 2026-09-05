@@ -1916,8 +1916,8 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
   for (const theme of ['dark', 'graphite', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
-  assert.match(css, /\.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ env\(safe-area-inset-top, 0px\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?max-height: none;/);
-  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ var\(--takt-native-safe-top\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ var\(--takt-native-safe-bottom\)\);/);
+  assert.match(css, /\.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ env\(safe-area-inset-top, 0px\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?max-height: calc\(var\(--takt-viewport-height, 100dvh\) - 76px/);
+  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ var\(--takt-native-safe-top\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ var\(--takt-native-safe-bottom\)\);[\s\S]*?max-height: calc\(var\(--takt-viewport-height, 100dvh\) - 76px/);
   assert.match(css, /data-theme-variant="cosmos"\] \.profile-popover \{ background: #1b0c32; box-shadow: none; \}/);
   assert.match(script, /const mobileThemeChoices = \[\.\.\.app\.querySelectorAll\('\[data-mobile-theme-choice\]'\)\];/);
   assert.match(script, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
@@ -1938,6 +1938,45 @@ test('graphite is a complete persisted theme on desktop and mobile', () => {
     assert.match(css, new RegExp(`data-theme-variant="graphite"[^}]+\\.${surface}`));
   }
   assert.match(css, /mobile-theme-options > div \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+});
+
+test('message color setting updates every outgoing bubble and persists', () => {
+  const values = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite'];
+  for (const value of values) assert.match(html, new RegExp(`data-message-color-choice="${value}"`));
+  assert.match(html, /class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений"/);
+  assert.match(script, /localStorage\.getItem\('takt\.message-color'\)/);
+  assert.match(script, /localStorage\.setItem\('takt\.message-color', color\)/);
+  assert.match(script, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
+  assert.match(script, /if \(action === 'set-message-color'\) setMessageColor\(target\.dataset\.messageColorChoice\)/);
+  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\):not\(\.has-reactions\) \.message-bubble/);
+  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing\.has-reactions:not\(\.is-failed\) \.message-bubble-stack/);
+
+  const choices = values.map((value) => ({
+    dataset: { messageColorChoice: value },
+    classList: { active: false, toggle(_name, active) { this.active = active; } },
+    setAttribute(name, value) { this[name] = value; },
+  }));
+  const writes = [];
+  const context = {
+    document: { documentElement: { dataset: {} } },
+    messageColorChoices: choices,
+    localStorage: { setItem: (...args) => writes.push(args) },
+    normalizeMessageColor: (value) => values.includes(value) ? value : 'auto',
+  };
+  context.applyMessageColorAttribute = (value) => {
+    const normalized = context.normalizeMessageColor(value);
+    if (normalized === 'auto') delete context.document.documentElement.dataset.messageColor;
+    else context.document.documentElement.dataset.messageColor = normalized;
+    return normalized;
+  };
+  const source = section('  const syncMessageColorControls =', '  const toggleLocale =');
+  vm.runInNewContext(`${source}; globalThis.setMessageColorForTest = setMessageColor;`, context);
+  context.setMessageColorForTest('violet');
+  assert.equal(context.document.documentElement.dataset.messageColor, 'violet');
+  assert.deepEqual([...writes[0]], ['takt.message-color', 'violet']);
+  assert.equal(choices.find((choice) => choice.dataset.messageColorChoice === 'violet').classList.active, true);
+  context.setMessageColorForTest('auto');
+  assert.equal(context.document.documentElement.dataset.messageColor, undefined);
 });
 
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {

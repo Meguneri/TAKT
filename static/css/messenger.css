@@ -137,8 +137,11 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .brand-mark { display: grid; place-items: center; gap: 2px; width: 100%; max-width: 54px; min-height: 52px; margin-bottom: 7px; padding: 4px; border: 1px solid rgba(165,181,213,.55); border-radius: 15px; color: #294260; background: rgba(255,255,255,.46); box-shadow: inset 0 1px 0 rgba(255,255,255,.82), 0 6px 16px rgba(39,62,104,.06); text-decoration: none; transition: transform var(--motion-short) var(--ease-enter), filter var(--motion-short) linear, background-color var(--motion-ui) ease, border-color var(--motion-ui) ease, box-shadow var(--motion-ui) ease; }
 .brand-mark:hover { transform: translateY(-1px); filter: brightness(1.04); box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 10px 26px rgba(39,62,104,.1); }
 .brand-mark:focus-visible { outline: 3px solid rgba(103,183,255,.65); outline-offset: 3px; }
-.brand-icon { display: grid; place-items: center; width: 29px; height: 29px; }
-.brand-mark img, .brand-mark .takt-brand { display: block; width: 29px; height: 29px; }
+.brand-icon { position: relative; display: grid; place-items: center; width: 32px; height: 32px; }
+.brand-mark img { display: block; width: 32px; height: 32px; }
+/* Paint the vector at twice its visible size and let the compositor reduce it.
+   This preserves the animated paths while smoothing diagonals at 100–150% DPI. */
+.brand-mark .takt-brand { position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate(-50%,-50%) scale(.5); transform-origin: center; filter: blur(.3px); backface-visibility: hidden; }
 .brand-name { font-size: 10.5px; font-weight: 800; letter-spacing: .01em; line-height: 1.1; text-transform: none; }
 .rail-nav { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: 58px; padding: 3px; border: 1px solid rgba(165,181,213,.48); border-radius: 17px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 .rail-button { position: relative; display: grid; grid-template-rows: 23px auto; align-content: center; justify-items: center; gap: 2px; width: 100%; min-height: 49px; padding: 5px 2px; border: 0; border-radius: 13px; color: #71809b; background: transparent; cursor: pointer; }
@@ -157,6 +160,23 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .launcher-icon-options button:disabled { opacity: .6; cursor: wait; }
 .launcher-icon-options img { width: 30px; height: 30px; border-radius: 9px; }
 .launcher-icon-options > small { color: var(--faint); font-size: 9px; line-height: 1.35; }
+.message-color-options { display: grid; gap: 7px; margin: 5px 0; padding: 9px 8px; border-block: 1px solid var(--line); }
+.message-color-options > strong { font-size: var(--font-caption); }
+.message-color-options > div { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: center; gap: 4px; }
+.message-color-options button { position: relative; display: grid; place-items: center; min-width: 0; width: 100%; aspect-ratio: 1; padding: 3px; border: 1px solid transparent; border-radius: 10px; color: var(--text); background: transparent; cursor: pointer; }
+.message-color-options button:hover,
+.message-color-options button:focus-visible { border-color: var(--line-strong); background: var(--soft); outline: 0; }
+.message-color-options button.is-active { border-color: color-mix(in srgb, var(--blue) 70%, var(--line)); background: var(--soft-blue); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 18%, transparent); }
+.message-color-options button.is-active::after { content: ""; position: absolute; right: 1px; bottom: 1px; width: 7px; height: 7px; border: 2px solid var(--surface-solid); border-radius: 50%; background: var(--mint); }
+.message-color-options > small { color: var(--faint); font-size: 9px; line-height: 1.35; }
+.message-color-swatch { display: block; width: 21px; height: 21px; border: 1px solid rgba(255,255,255,.26); border-radius: 7px; box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 2px 5px rgba(0,0,0,.16); }
+.message-color-auto { background: conic-gradient(from 35deg, #315f99, #604497, #176d69, #8a453f, #315f99); }
+.message-color-blue { background: linear-gradient(145deg, #386eae, #284e80); }
+.message-color-violet { background: linear-gradient(145deg, #7657aa, #4c367a); }
+.message-color-teal { background: linear-gradient(145deg, #21817c, #145a58); }
+.message-color-green { background: linear-gradient(145deg, #3d7d58, #28583e); }
+.message-color-coral { background: linear-gradient(145deg, #a5544c, #733934); }
+.message-color-graphite { background: linear-gradient(145deg, #444a54, #2b3037); }
 .rail-bottom { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 /* One update action in the list panel, which is hidden while a mobile chat is open. */
 .update-banner { position: static; flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; margin: 0 .5rem .25rem; padding: 0; --update-accent: #176d57; --update-fill: #ffffffb8; --update-border: #78b7a58c; }
@@ -1186,6 +1206,23 @@ html[data-theme="dark"][data-theme-variant="graphite"] .message-quick-actions bu
 html[data-theme="dark"][data-theme-variant="graphite"] .message-quick-actions button:hover,
 html[data-theme="dark"][data-theme-variant="graphite"] .message-quick-actions button:focus-visible { color: #f3f7fd; border-color: #647389; background: #2a313a; }
 
+html[data-message-color="blue"] { --chosen-message-background: linear-gradient(145deg, #386eae, #284e80); --chosen-message-border: #5685bf; --chosen-message-meta: #b8cff0; }
+html[data-message-color="violet"] { --chosen-message-background: linear-gradient(145deg, #7657aa, #4c367a); --chosen-message-border: #9273c4; --chosen-message-meta: #d6c6ee; }
+html[data-message-color="teal"] { --chosen-message-background: linear-gradient(145deg, #21817c, #145a58); --chosen-message-border: #3a9d96; --chosen-message-meta: #b5e1dd; }
+html[data-message-color="green"] { --chosen-message-background: linear-gradient(145deg, #3d7d58, #28583e); --chosen-message-border: #58946e; --chosen-message-meta: #c2dfcb; }
+html[data-message-color="coral"] { --chosen-message-background: linear-gradient(145deg, #a5544c, #733934); --chosen-message-border: #bd6c63; --chosen-message-meta: #f0c8c3; }
+html[data-message-color="graphite"] { --chosen-message-background: linear-gradient(145deg, #444a54, #2b3037); --chosen-message-border: #626a76; --chosen-message-meta: #c3cad4; }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed):not(.has-reactions) .message-bubble,
+html[data-theme][data-message-color] .message-row.outgoing.has-reactions:not(.is-failed) .message-bubble-stack {
+  color: #f8fbff;
+  border-color: var(--chosen-message-border);
+  background: var(--chosen-message-background);
+  box-shadow: 0 8px 24px rgba(0,0,0,.16);
+}
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-meta { color: var(--chosen-message-meta); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote { border-color: color-mix(in srgb, #fff 24%, transparent); background: rgba(5,10,18,.18); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote-icon { color: #e7f0ff; background: rgba(8,14,24,.26); }
+
 @media (prefers-reduced-motion: reduce) {
   .cosmos-panorama { transform: scale(1.08); }
 }
@@ -1272,7 +1309,8 @@ body { font-size: var(--font-ui); }
 
   .nav-rail { padding: 14px 8px 12px; }
   .brand-mark { max-width: 72px; min-height: 70px; gap: 4px; margin-bottom: 10px; padding: 7px; border-radius: 20px; }
-  .brand-icon, .brand-mark img, .brand-mark .takt-brand { width: 38px; height: 38px; }
+  .brand-icon, .brand-mark img { width: 40px; height: 40px; }
+  .brand-mark .takt-brand { width: 80px; height: 80px; }
   .brand-name { font-size: 13.5px; }
   .rail-nav { max-width: 76px; gap: 3px; padding: 4px; border-radius: 22px; }
   .rail-button { grid-template-rows: 29px auto; gap: 3px; min-height: 62px; padding: 7px 3px; border-radius: 17px; }
@@ -2329,7 +2367,7 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
     bottom: calc(var(--takt-viewport-bottom, 0px) + 76px + env(safe-area-inset-bottom, 0px));
     left: env(safe-area-inset-left, 0px);
     width: auto;
-    max-height: none;
+    max-height: calc(var(--takt-viewport-height, 100dvh) - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     padding: 12px 14px 18px;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -2402,6 +2440,7 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
     right: var(--takt-native-safe-right);
     bottom: calc(var(--takt-viewport-bottom, 0px) + 76px + var(--takt-native-safe-bottom));
     left: var(--takt-native-safe-left);
+    max-height: calc(var(--takt-viewport-height, 100dvh) - 76px - var(--takt-native-safe-top) - var(--takt-native-safe-bottom));
   }
   html[data-app-shell="native"] .message-menu {
     right: calc(10px + var(--takt-native-safe-right));
