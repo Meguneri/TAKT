@@ -2364,7 +2364,11 @@ async function updateCall(request, db, callId, user) {
   const status = String(payload.status || '');
   if (!['active', 'declined', 'ended'].includes(status)) return json({ error: 'Неизвестный статус звонка' }, 400);
   const endedAt = ['declined', 'ended'].includes(status) ? new Date().toISOString() : null;
-  await db.prepare('UPDATE calls SET status = ?, ended_at = ? WHERE id = ?').bind(status, endedAt, callId).run();
+  const updated = await db.prepare("UPDATE calls SET status = ?, ended_at = ? WHERE id = ? AND status IN ('ringing', 'active')").bind(status, endedAt, callId).run();
+  if (!updated.meta.changes) {
+    const terminal = await db.prepare('SELECT status FROM calls WHERE id = ?').bind(callId).first();
+    return status === 'active' ? json({ error: 'Звонок уже завершён', status: terminal.status }, 409) : json({ ok: true, status: terminal.status });
+  }
   if (call.status === 'ringing' && ['declined', 'ended'].includes(status)) {
     const createdAt = endedAt || new Date().toISOString();
     const notice = await db.prepare(`
@@ -2378,13 +2382,14 @@ async function updateCall(request, db, callId, user) {
 }
 
 async function callSignals(request, db, callId, user, url) {
-  const call = await db.prepare('SELECT chat_id FROM calls WHERE id = ?').bind(callId).first();
+  const call = await db.prepare('SELECT chat_id, status FROM calls WHERE id = ?').bind(callId).first();
   if (!call || !await isMember(db, call.chat_id, user.id)) return json({ error: 'Звонок не найден' }, 404);
   if (request.method === 'GET') {
     const after = Math.max(0, Number(url.searchParams.get('after') || 0));
     const rows = await db.prepare('SELECT id, sender_id, payload, created_at FROM call_signals WHERE call_id = ? AND id > ? AND sender_id != ? ORDER BY id LIMIT 100').bind(callId, after, user.id).all();
     return json({ signals: rows.results.map((row) => ({ ...row, payload: JSON.parse(row.payload) })) });
   }
+  if (['ended', 'declined'].includes(call.status)) return json({ error: 'Звонок уже завершён' }, 409);
   const payload = await request.json().catch(() => ({}));
   const serialized = JSON.stringify(payload);
   if (serialized.length > 24000) return json({ error: 'Сигнал слишком большой' }, 413);

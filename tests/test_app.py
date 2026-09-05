@@ -2158,3 +2158,25 @@ def test_transcripts_summaries_semantic_search_and_call_signaling(tmp_path):
     signals = anton.get(f"/api/calls/{call_id}/signals?after=0").get_json()["signals"]
     assert signals[0]["payload"]["type"] == "offer"
     assert anton.patch(f"/api/calls/{call_id}", headers=auth_headers(anton_token), json={"status": "active"}).status_code == 200
+
+
+@pytest.mark.parametrize("terminal", ["ended", "declined"])
+def test_terminal_call_cannot_be_reactivated_or_signaled(tmp_path, terminal):
+    app = make_test_app(tmp_path)
+    caller, receiver = app.test_client(), app.test_client()
+    caller_headers = auth_headers(demo_login(caller))
+    token = receiver.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'}).get_json()['csrf_token']
+    receiver_headers = auth_headers(token)
+    call_id = caller.post('/api/chats/1/calls', headers=caller_headers, json={'mode': 'audio'}).get_json()['call']['id']
+    assert receiver.patch(f'/api/calls/{call_id}', headers=receiver_headers, json={'status': terminal}).status_code == 200
+    original = caller.get(f'/api/calls/{call_id}').get_json()['call']
+    late = receiver.patch(f'/api/calls/{call_id}', headers=receiver_headers, json={'status': 'active'})
+    assert late.status_code == 409
+    assert caller.post(f'/api/calls/{call_id}/signals', headers=caller_headers, json={'type': 'offer'}).status_code == 409
+    repeated = caller.patch(f'/api/calls/{call_id}', headers=caller_headers, json={'status': 'ended'})
+    assert repeated.status_code == 200
+    assert repeated.get_json()['status'] == terminal
+    after = caller.get(f'/api/calls/{call_id}').get_json()['call']
+    assert (after['status'], after['ended_at']) == (terminal, original['ended_at'])
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        assert db.execute('SELECT COUNT(*) FROM messages WHERE client_id = ?', (f'call-{call_id}',)).fetchone()[0] == 1

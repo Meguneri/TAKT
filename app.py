@@ -4341,7 +4341,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if status not in {"active", "declined", "ended"}:
             return jsonify({"error": "Неизвестный статус звонка"}), 400
         ended_at = utc_now() if status in {"declined", "ended"} else None
-        connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ?", (status, ended_at, call_id))
+        updated = connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ? AND status IN ('ringing', 'active')", (status, ended_at, call_id))
+        if not updated.rowcount:
+            terminal = connection.execute("SELECT status FROM calls WHERE id = ?", (call_id,)).fetchone()["status"]
+            if status == "active":
+                return jsonify({"error": "Звонок уже завершён", "status": terminal}), 409
+            return jsonify({"ok": True, "status": terminal})
         if call["status"] == "ringing" and status in {"declined", "ended"}:
             created_at = ended_at or utc_now()
             marker = f"{CALL_EVENT_PREFIX}missed:{call['mode']}"
@@ -4372,6 +4377,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         expected, received = str(session.get("csrf_token", "")), request.headers.get("X-CSRF-Token", "")
         if not expected or not hmac.compare_digest(expected, received):
             return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
+        if call["status"] in {"ended", "declined"}:
+            return jsonify({"error": "Звонок уже завершён"}), 409
         payload = request.get_json(silent=True) or {}
         serialized = json.dumps(payload, ensure_ascii=False)
         if len(serialized) > 24000:

@@ -12,6 +12,29 @@ const messengerSource = readFileSync(new URL('../static/js/messenger.js', import
 const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 
+test('Worker keeps terminal calls closed and rejects late signaling', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec("CREATE TABLE calls (id TEXT PRIMARY KEY, chat_id INTEGER, initiator_id INTEGER, mode TEXT, status TEXT, ended_at TEXT); INSERT INTO calls VALUES ('one', 1, 1, 'audio', 'active', NULL);");
+    const db = { prepare(sql) { const statement = sqlite.prepare(sql); return { args: [], bind(...args) { this.args = args; return this; },
+      async run() { const result = statement.run(...this.args); return { meta: { changes: result.changes } }; },
+      async first() { return statement.get(...this.args); } }; } };
+    const events = [];
+    const context = vm.createContext({ json: (data, status = 200) => ({ data, status }), isMember: async () => true,
+      emitChatEvent: async (...args) => events.push(args), Date });
+    const start = workerSource.indexOf('async function updateCall('), end = workerSource.indexOf('async function search(', start);
+    vm.runInContext(`${workerSource.slice(start, end)}; globalThis.api = { updateCall, callSignals };`, context);
+    const request = (status) => ({ json: async () => ({ status }) });
+    assert.equal((await context.api.updateCall(request('ended'), db, 'one', { id: 1 })).status, 200);
+    const endedAt = sqlite.prepare("SELECT ended_at FROM calls WHERE id = 'one'").get().ended_at;
+    assert.equal((await context.api.updateCall(request('active'), db, 'one', { id: 1 })).status, 409);
+    assert.equal((await context.api.updateCall(request('declined'), db, 'one', { id: 1 })).data.status, 'ended');
+    assert.equal((await context.api.callSignals({ method: 'POST' }, db, 'one', { id: 1 })).status, 409);
+    assert.equal(sqlite.prepare("SELECT ended_at FROM calls WHERE id = 'one'").get().ended_at, endedAt);
+    assert.equal(events.length, 1);
+  } finally { sqlite.close(); }
+});
+
 test('shared Worker queries paginate mixed albums and authorize historical context on SQLite', async () => {
   const sourceSection = (start, end) => workerSource.slice(workerSource.indexOf(start), workerSource.indexOf(end, workerSource.indexOf(start)));
   const sqlite = new DatabaseSync(':memory:');

@@ -477,7 +477,18 @@
           <video autoplay playsinline muted data-local-video></video>
           <div class="call-avatar" data-call-avatar>Т</div>
         </div>
-        <div class="call-copy"><strong id="call-title" data-call-title>Звонок</strong><span data-call-status>Подключение…</span></div>
+        <div class="call-copy"><strong id="call-title" data-call-title>Звонок</strong><span data-call-status role="status">Подключение…</span></div>
+        <div class="call-controls" data-call-controls hidden>
+          <div class="call-actions">
+            <button type="button" data-action="toggle-call-audio" aria-pressed="false">Выключить микрофон</button>
+            <button type="button" data-action="toggle-call-video" aria-pressed="false">Выключить камеру</button>
+          </div>
+          <div class="call-devices">
+            <label><span data-call-microphone-label>Микрофон</span><select data-call-device="audio" aria-label="Микрофон"></select></label>
+            <label data-call-camera-control><span data-call-camera-label>Камера</span><select data-call-device="video" aria-label="Камера"></select></label>
+          </div>
+          <p class="call-device-status" data-call-device-status role="status" hidden></p>
+        </div>
         <div class="call-actions" data-call-actions>
           <button type="button" data-action="accept-call" hidden>Ответить</button>
           <button type="button" data-action="start-audio-call">Аудио</button>
