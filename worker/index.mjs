@@ -563,8 +563,35 @@ async function touchSession(request, db, user, renew = false) {
 
 async function chatForUser(db, row, userId) {
   const result = { ...row, test_companion: false };
+  result.last_attachment = null;
+  result.last_attachment_count = 0;
+  if (result.last_message_id) {
+    const attachment = await db.prepare(`
+      SELECT attachment.id, attachment.original_name, attachment.content_type,
+             attachment.size, attachment.kind, attachment.width, attachment.height,
+             (SELECT COUNT(*) FROM message_attachments WHERE message_id = ?) AS attachment_count
+      FROM message_attachments link
+      JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.message_id = ?
+      ORDER BY link.position, attachment.id LIMIT 1
+    `).bind(result.last_message_id, result.last_message_id).first();
+    if (attachment) {
+      result.last_attachment = {
+        id: attachment.id,
+        name: attachment.original_name,
+        content_type: attachment.content_type,
+        size: attachment.size,
+        kind: attachment.kind,
+        width: attachment.width || null,
+        height: attachment.height || null,
+        url: `/api/attachments/${attachment.id}`,
+      };
+      result.last_attachment_count = Number(attachment.attachment_count || 1);
+    }
+  }
   const previewLabel = systemEventLabel(result.last_message, userId);
   const previewMedia = providerMediaFromBody(result.last_message);
+  result.last_media = previewMedia;
   if (previewLabel) result.last_message = previewLabel;
   else if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
   if (result.kind === 'direct') {
@@ -601,6 +628,13 @@ const messageSql = (where) => `
          a.width AS attachment_width, a.height AS attachment_height,
          quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
          quoted_sender.display_name AS reply_sender,
+         quoted.attachment_id AS reply_attachment_id,
+         quoted_attachment.original_name AS reply_original_name,
+         quoted_attachment.content_type AS reply_content_type,
+         quoted_attachment.size AS reply_attachment_size,
+         quoted_attachment.kind AS reply_attachment_kind,
+         quoted_attachment.width AS reply_attachment_width,
+         quoted_attachment.height AS reply_attachment_height,
          forwarded_sender.display_name AS forwarded_sender,
          COALESCE((
            SELECT json_group_array(json_object(
@@ -616,12 +650,27 @@ const messageSql = (where) => `
              ORDER BY grouped_link.position, grouped_attachment.id
            ) AS grouped
          ), '[]') AS attachments_json,
+         COALESCE((
+           SELECT json_group_array(json_object(
+             'id', grouped.id, 'name', grouped.original_name,
+             'content_type', grouped.content_type, 'size', grouped.size,
+             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+           ))
+           FROM (
+             SELECT grouped_attachment.*
+             FROM message_attachments grouped_link
+             JOIN attachments grouped_attachment ON grouped_attachment.id = grouped_link.attachment_id
+             WHERE grouped_link.message_id = quoted.id
+             ORDER BY grouped_link.position, grouped_attachment.id
+           ) AS grouped
+         ), '[]') AS reply_attachments_json,
          COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
                    FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
   FROM messages m JOIN users u ON u.id = m.sender_id
   LEFT JOIN attachments a ON a.id = m.attachment_id
   LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
   LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
+  LEFT JOIN attachments quoted_attachment ON quoted_attachment.id = quoted.attachment_id
   LEFT JOIN messages forwarded ON forwarded.id = m.forwarded_from_id
   LEFT JOIN users forwarded_sender ON forwarded_sender.id = forwarded.sender_id
   WHERE ${where}`;
@@ -631,6 +680,8 @@ const messageJson = (row, userId) => {
   try { rawReactions = JSON.parse(row.reactions_json || '[]'); } catch { rawReactions = []; }
   let rawAttachments = [];
   try { rawAttachments = JSON.parse(row.attachments_json || '[]'); } catch { rawAttachments = []; }
+  let rawReplyAttachments = [];
+  try { rawReplyAttachments = JSON.parse(row.reply_attachments_json || '[]'); } catch { rawReplyAttachments = []; }
   const reactionMap = new Map();
   rawReactions.forEach((reaction) => {
     const current = reactionMap.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false };
@@ -662,6 +713,28 @@ const messageJson = (row, userId) => {
     height: row.attachment_height || null,
     url: `/api/attachments/${row.attachment_id}`,
   });
+  const replyAttachments = row.reply_to_id && !row.reply_deleted_at ? rawReplyAttachments
+    .filter((attachment) => attachment && attachment.id)
+    .map((attachment) => ({
+      id: attachment.id,
+      name: attachment.name || 'Вложение',
+      content_type: attachment.content_type || 'application/octet-stream',
+      size: attachment.size || 0,
+      kind: attachment.kind || 'file',
+      width: attachment.width || null,
+      height: attachment.height || null,
+      url: `/api/attachments/${attachment.id}`,
+    })) : [];
+  if (row.reply_to_id && !row.reply_deleted_at && !replyAttachments.length && row.reply_attachment_id) replyAttachments.push({
+    id: row.reply_attachment_id,
+    name: row.reply_original_name || 'Вложение',
+    content_type: row.reply_content_type || 'application/octet-stream',
+    size: row.reply_attachment_size || 0,
+    kind: row.reply_attachment_kind || 'file',
+    width: row.reply_attachment_width || null,
+    height: row.reply_attachment_height || null,
+    url: `/api/attachments/${row.reply_attachment_id}`,
+  });
   return ({
   id: row.id,
   chat_id: row.chat_id,
@@ -685,7 +758,14 @@ const messageJson = (row, userId) => {
   avatar: row.avatar,
   client_id: row.client_id || null,
   forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
-  reply: row.reply_to_id ? { id: row.reply_to_id, body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body), sender: row.reply_sender } : null,
+  reply: row.reply_to_id ? {
+    id: row.reply_to_id,
+    body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body),
+    sender: row.reply_sender,
+    attachment: replyAttachments[0] || null,
+    attachments: replyAttachments,
+    media: replyMedia,
+  } : null,
   media,
   attachment: attachments[0] || null,
   attachments,

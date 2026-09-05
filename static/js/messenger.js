@@ -1342,6 +1342,71 @@
     if (!previewableAttachmentTypes.has(normalized)) return '';
     return normalized.startsWith('video/') ? 'video' : 'image';
   };
+  const compactMediaPreview = (source, className = 'compact-media-preview') => {
+    const attachment = source?.attachment || source?.attachments?.[0] || null;
+    const media = source?.media || null;
+    const previewKind = attachment ? previewableAttachmentKind(attachment.content_type) : (media ? 'image' : '');
+    const previewUrl = attachment?.url || media?.preview_url || media?.url || '';
+    if (!attachment && !media) return null;
+    const preview = make('span', `compact-media-preview ${className} is-${previewKind || 'file'}`);
+    preview.setAttribute('aria-hidden', 'true');
+    if (previewKind === 'image' && previewUrl) {
+      const image = document.createElement('img');
+      image.src = previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+      preview.append(image);
+    } else if (previewKind === 'video' && previewUrl) {
+      const video = document.createElement('video');
+      video.src = previewUrl; video.muted = true; video.playsInline = true; video.preload = 'metadata';
+      video.addEventListener('loadedmetadata', () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); } catch {}
+        }
+      }, { once: true });
+      preview.append(video, make('i', 'compact-media-play'));
+    } else {
+      preview.innerHTML = iconMarkup(attachment?.kind === 'voice' || String(attachment?.content_type || '').startsWith('audio/') ? 'mic' : 'file');
+    }
+    return preview;
+  };
+  const attachmentPreviewLabel = (attachment, count = 1) => {
+    if (count > 1) return `${tr('Медиа', 'Media')} · ${count}`;
+    if (!attachment) return tr('Вложение', 'Attachment');
+    const kind = previewableAttachmentKind(attachment.content_type);
+    if (kind === 'image') return tr('Фотография', 'Photo');
+    if (kind === 'video') return tr('Видео', 'Video');
+    if (attachment.kind === 'voice') return tr('Голосовое сообщение', 'Voice message');
+    if (String(attachment.content_type || '').startsWith('audio/')) return tr('Аудио', 'Audio');
+    return tr('Файл', 'File');
+  };
+  const compactMessagePreviewText = (message) => {
+    const body = String(message?.body || '');
+    const attachments = message?.attachments || (message?.attachment ? [message.attachment] : []);
+    const attachment = message?.attachment || attachments[0] || null;
+    const attachmentCount = Number(message?.attachment_count || attachments.length || (attachment ? 1 : 0));
+    const generatedAttachmentText = attachment && (
+      body === attachment.name || /^Медиа · \d+$/.test(body) || /^Media · \d+$/.test(body)
+    );
+    if (attachment && (!body || generatedAttachmentText)) return attachmentPreviewLabel(attachment, attachmentCount || 1);
+    if (message?.media && (!body || body === 'GIF' || body === 'Стикер')) return body || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
+    return body || tr('Вложение', 'Attachment');
+  };
+  const chatCardMediaPreview = (chat, emptyText) => {
+    const senderPrefix = !chat.last_message
+      ? ''
+      : chat.last_sender_id === serverState.current_user.id ? `${tr('Вы', 'You')}: `
+        : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
+    const rawPreview = chat.last_message || '';
+    const previewText = chat.last_attachment || chat.last_media
+      ? compactMessagePreviewText({ body: rawPreview, attachment: chat.last_attachment,
+        attachment_count: Number(chat.last_attachment_count || 1), media: chat.last_media })
+      : rawPreview;
+    const hasMedia = Boolean(chat.last_attachment || chat.last_media);
+    const preview = make('span', `chat-card-preview${hasMedia ? ' has-media-preview' : ''}`);
+    const mediaThumb = compactMediaPreview(hasMedia ? { attachment: chat.last_attachment, media: chat.last_media } : null, 'chat-card-media-thumb');
+    if (mediaThumb) preview.append(mediaThumb);
+    preview.append(make('span', 'chat-card-preview-copy', previewText ? `${senderPrefix}${previewText}` : emptyText));
+    return preview;
+  };
   const avatarInitials = (value) => {
     const name = String(value || '?').trim();
     if (!name) return '?';
@@ -1763,13 +1828,26 @@
   const clearReply = () => {
     replyTarget = null;
     replying.hidden = true;
+    const preview = replying.querySelector('[data-replying-media]');
+    if (preview) { preview.replaceChildren(); preview.hidden = true; }
   };
 
   const showReplyTarget = (message, focus = true) => {
     if (!message?.id) return;
-    replyTarget = { id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || tr('сообщение', 'message')) };
+    replyTarget = {
+      id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || tr('сообщение', 'message')),
+      attachment: message.attachment || message.attachments?.[0] || null,
+      attachments: message.attachments || (message.attachment ? [message.attachment] : []),
+      media: message.media || null,
+    };
     replying.querySelector('strong').textContent = `${tr('Ответ', 'Reply')}: ${replyTarget.sender}`;
-    replying.querySelector('small').textContent = replyTarget.body || tr('Вложение', 'Attachment');
+    replying.querySelector('small').textContent = compactMessagePreviewText(replyTarget);
+    const previewSlot = replying.querySelector('[data-replying-media]');
+    const preview = compactMediaPreview(replyTarget, 'replying-media-preview');
+    if (previewSlot) {
+      previewSlot.replaceChildren(...(preview ? [preview] : []));
+      previewSlot.hidden = !preview;
+    }
     replying.hidden = false;
     if (focus) { messageInput.focus(); scheduleDraftSave(); }
   };
@@ -3555,11 +3633,7 @@
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
-      const senderPrefix = !chat.last_message
-        ? ''
-        : chat.last_sender_id === serverState.current_user.id ? `${tr('Вы', 'You')}: `
-          : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
-      const preview = make('span', 'chat-card-preview', chat.last_message ? `${senderPrefix}${chat.last_message}` : tr('Начните разговор', 'Start a conversation'));
+      const preview = chatCardMediaPreview(chat, tr('Начните разговор', 'Start a conversation'));
       const listStatus = chatListStatus(chat);
       const presence = make('small', `chat-card-status${listStatus.typing ? ' is-typing' : ''}`, listStatus.text); presence.dataset.chatStatus = '';
       copy.append(heading, preview, presence);
@@ -3598,7 +3672,7 @@
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
-      copy.append(heading, make('span', '', space.last_message || tr('Начните обсуждение', 'Start a discussion')));
+      copy.append(heading, chatCardMediaPreview(space, tr('Начните обсуждение', 'Start a discussion')));
       const menu = make('button', 'view-card-menu-button');
       menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = space.id;
       menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
@@ -4802,10 +4876,11 @@
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
       quote.setAttribute('aria-label', tr('Перейти к исходному сообщению', 'Go to original message'));
       const replyBody = message.reply.body === 'Сообщение удалено' ? tr('Сообщение удалено', 'Message deleted') : message.reply.body;
+      const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
       const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
       const quoteCopy = make('span', 'message-quote-copy');
-      quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', replyBody || tr('Вложение', 'Attachment')));
-      quote.append(quoteIcon, quoteCopy);
+      quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', compactMessagePreviewText({ ...message.reply, body: replyBody })));
+      quote.append(quotePreview || quoteIcon, quoteCopy);
       bubble.append(quote);
     }
     const attachment = messageAttachmentAlbum(message) || messageAttachment(message);
@@ -5047,6 +5122,7 @@
     const restoredStoredViewport = restoreStoredConversationViewport(chatId);
     if (restoredStoredViewport) { /* reload has already positioned the chat at its end */ }
     else if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
+    else if (payload.focus_message_id && !preserveScroll) { /* openChat positions the requested source after render */ }
     else if (!preserveScroll) scrollConversationToEnd(false);
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else restoreReadingAnchor(anchor, oldTop);
@@ -5762,15 +5838,44 @@
           { boxShadow: '0 0 0 4px rgba(115,135,233,0)' },
         ], { duration: 1200 });
       }
+      return payload;
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
       if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
       showToast(error.message);
+      return null;
     } finally {
       if (chatNavigationToken === requestToken) chatNavigationToken = 0;
       if (requestToken === chatRequestToken) {
         messageArea.removeAttribute('aria-busy');
       }
+    }
+  };
+
+  const focusConversationMessage = (row, smooth = true) => {
+    if (!row) return false;
+    releaseConversationEnd();
+    row.scrollIntoView({ block: 'center', behavior: smooth && !motionPreference.matches ? 'smooth' : 'auto' });
+    row.classList.remove('is-reply-focus'); void row.offsetWidth; row.classList.add('is-reply-focus');
+    window.setTimeout(() => row.classList.remove('is-reply-focus'), 1100);
+    return true;
+  };
+
+  const jumpToReplySource = async (replyId, trigger = null) => {
+    const targetId = Number(replyId);
+    const chatId = Number(activeChatId);
+    if (!Number.isSafeInteger(targetId) || targetId <= 0 || !chatId) return;
+    const existing = messageArea.querySelector(`[data-message-id="${targetId}"]`);
+    if (focusConversationMessage(existing)) return;
+    trigger?.classList.add('is-loading');
+    trigger?.setAttribute('aria-busy', 'true');
+    const payload = await openChat(chatId, false, true, true, targetId);
+    trigger?.classList.remove('is-loading');
+    trigger?.removeAttribute('aria-busy');
+    if (!payload) return;
+    const source = messageArea.querySelector(`[data-message-id="${targetId}"]`);
+    if (!focusConversationMessage(source, false)) {
+      showToast(tr('Не удалось показать исходное сообщение', 'Could not show the original message'));
     }
   };
 
@@ -7900,19 +8005,12 @@
     }
     if (action === 'reply-message') {
       const row = target.closest('.message-row');
-      showReplyTarget({ id: row?.dataset.messageId, body: row?.dataset.messageBody, sender: row?.dataset.messageSender });
+      const message = messagesById.get(String(row?.dataset.messageId || ''));
+      showReplyTarget(message || { id: row?.dataset.messageId, body: row?.dataset.messageBody, sender: row?.dataset.messageSender });
     }
     if (action === 'jump-reply') {
       const replyId = String(target.closest('[data-reply-id]')?.dataset.replyId || '');
-      const source = replyId ? messageArea.querySelector(`[data-message-id="${replyId}"]`) : null;
-      if (source) {
-        releaseConversationEnd();
-        source.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
-        source.classList.remove('is-reply-focus'); void source.offsetWidth; source.classList.add('is-reply-focus');
-        window.setTimeout(() => source.classList.remove('is-reply-focus'), 900);
-      } else if (replyId && activeChatId) {
-        void openChat(activeChatId, false, true, true, Number(replyId));
-      }
+      if (replyId) void jumpToReplySource(replyId, target.closest('[data-reply-id]'));
     }
     if (action === 'cancel-reply') { clearReply(); scheduleDraftSave(); }
     if (action === 'later') openLater(target);

@@ -987,6 +987,7 @@ def test_group_important_filter_and_message_replies(tmp_path):
     assert replied.status_code == 201
     assert replied.get_json()["message"]["reply"] == {
         "id": ordinary["id"], "body": ordinary["body"], "sender": "Алексей Соколов",
+        "attachment": None, "attachments": [], "media": None,
     }
     important_reply = next(item for item in alexey.get("/api/state").get_json()["inbox"] if item["chat_id"] == chat_id)
     assert important_reply["body"] == "Отвечаю на конкретное сообщение"
@@ -1196,9 +1197,14 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert album_message["body"] == "Фото с прогулки"
     assert album_message["reply_to_id"] == uploaded.get_json()["message"]["id"]
     assert album_message["reply"]["body"] == "brief.txt"
+    assert album_message["reply"]["attachment"]["name"] == "brief.txt"
+    assert album_message["reply"]["attachments"] == [album_message["reply"]["attachment"]]
     assert [item["name"] for item in album_message["attachments"]] == ["first.png", "second.png"]
     assert album_message["attachment"] == album_message["attachments"][0]
     assert client.get(album_message["attachments"][0]["url"]).data == b"first-image"
+    chat_preview = next(chat for chat in client.get("/api/state").get_json()["chats"] if chat["id"] == 1)
+    assert chat_preview["last_attachment"]["name"] == "first.png"
+    assert chat_preview["last_attachment_count"] == 2
     album_duplicate = client.post(
         "/api/chats/1/attachments",
         headers=auth_headers(token),

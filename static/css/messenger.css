@@ -343,6 +343,12 @@ h1, h2, h3, p { margin-top: 0; }
 .message-quote-copy { display: grid; min-width: 0; gap: 2px; }
 .message-quote strong { overflow: hidden; color: var(--blue-dark); font-size: 11px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .message-quote-copy > span { max-width: min(360px, 60vw); overflow: hidden; font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.compact-media-preview { position: relative; display: grid; place-items: center; flex: 0 0 auto; overflow: hidden; color: var(--blue-dark); background: color-mix(in srgb, var(--primary) 12%, var(--surface-solid)); }
+.compact-media-preview img, .compact-media-preview video { width: 100%; height: 100%; object-fit: cover; }
+.compact-media-preview .ui-icon { width: 52%; height: 52%; }
+.compact-media-play { position: absolute; inset: 50% auto auto 50%; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 6px solid rgba(255,255,255,.94); filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); transform: translate(-42%, -50%); }
+.message-quote-preview { width: 23px; height: 23px; border-radius: 7px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.message-quote.is-loading { cursor: wait; opacity: .78; }
 .message-meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 5px; color: #95a1b3; font-size: 9px; }
 .message-meta button { border: 0; color: inherit; background: transparent; cursor: pointer; }
 .message-reply-action { padding: 2px 4px; font-weight: 700; }
@@ -420,6 +426,8 @@ h1, h2, h3, p { margin-top: 0; }
 .send-button { color: white; background: linear-gradient(145deg, #6385f1, #4167df); box-shadow: 0 6px 14px rgba(59,93,200,.2); }
 .replying { display: flex; align-items: center; gap: 8px; padding: 7px 10px; }
 .replying > span { width: 3px; height: 30px; border-radius: 3px; background: var(--blue); }
+.replying > .replying-media { width: 34px; height: 34px; overflow: hidden; border-radius: 9px; background: transparent; }
+.replying-media-preview { width: 100%; height: 100%; border-radius: inherit; }
 .replying div { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .replying strong { font-size: 10px; color: var(--blue-dark); }
 .replying small { display: -webkit-box; max-height: 2.7em; overflow: hidden; color: var(--muted); font-size: 9px; line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -1371,7 +1379,7 @@ body { font-size: var(--font-ui); }
   .message-row.is-compact .message-bubble { padding: 11px 14px 8px; }
   .message-row.is-compact .message-meta { margin-top: 4px; }
   .message-quote { grid-template-columns: 29px minmax(0, 1fr); gap: 9px; min-width: min(220px, 100%); margin-bottom: 9px; padding: 8px 9px; border-radius: 13px; }
-  .message-quote-icon { width: 29px; height: 29px; border-radius: 9px; }
+  .message-quote-icon, .message-quote-preview { width: 29px; height: 29px; border-radius: 9px; }
   .message-quote strong { font-size: 12.5px; }
   .message-quote-copy > span { max-width: min(470px, 60vw); font-size: 13.5px; }
   .message-menu-trigger { right: -40px; width: 32px; height: 32px; }
@@ -1860,7 +1868,9 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 /* Stable realtime messaging and compact identity controls. */
 .chat-profile-trigger { min-width: 0; display: flex; align-items: center; padding: 0; border: 0; color: inherit; background: transparent; cursor: pointer; text-align: left; }
 .chat-profile-trigger:focus-visible { border-radius: 12px; outline: 2px solid color-mix(in srgb, var(--blue) 62%, transparent); outline-offset: 3px; }
-.chat-card-preview { display: block; }
+.chat-card-preview { display: flex; align-items: center; gap: 6px; }
+.chat-card-preview-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-card-media-thumb { width: 22px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 74%, transparent); }
 .view-card-copy > .chat-card-status { overflow: hidden; color: var(--faint); font-size: 9px; font-weight: 600; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
 .view-card-copy > .chat-card-status.is-typing, .chat-person span.is-typing { color: var(--primary); font-weight: 750; }
 .chat-card-status.is-typing::after, .chat-person span.is-typing::after { content: ' · · ·'; display: inline; margin-left: 3px; letter-spacing: 1px; animation: typing-glow 1.05s ease-in-out infinite alternate; }

@@ -46,10 +46,22 @@ test('text interaction keeps the 4000-character limit, long quotes and source lo
  assert.match(source,/const messageTextLimit = 4000/);
  assert.doesNotMatch(readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8'),/data-message-input[^>]*maxlength=/);
  assert.match(source,/Array\.from\(String\(snapshot\.body \|\| ''\)\)\.length > 4000/);
- assert.match(source,/openChat\(activeChatId, false, true, true, Number\(replyId\)\)/);
+ assert.match(source,/jumpToReplySource\(replyId/);
+ assert.match(source,/openChat\(chatId, false, true, true, targetId\)/);
+ assert.match(source,/if \(!focusConversationMessage\(source, false\)\)/);
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
  assert.match(css,/\.replying small \{[^}]*-webkit-line-clamp: 2/);
  assert.match(css,/\.message-body \{[^}]*overflow-wrap: anywhere[^}]*white-space: pre-wrap/);
+});
+
+test('reply and chat previews render real media instead of raw attachment names',()=>{
+ assert.match(source,/const compactMediaPreview =/);
+ assert.match(source,/message\.reply, 'message-quote-preview'/);
+ assert.match(source,/data-replying-media/);
+ assert.match(source,/const compactMessagePreviewText =/);
+ const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+ assert.match(css,/\.message-quote-preview/);
+ assert.match(css,/\.chat-card-media-thumb/);
 });
 test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=vm.createContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 

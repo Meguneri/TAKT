@@ -1338,6 +1338,29 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     attachment = attachments[0] if attachments else None
     media = None if row["deleted_at"] else provider_media_from_body(str(row["body"] or ""))
     reply_media = provider_media_from_body(str(row["reply_body"] or "")) if row["reply_to_id"] and not row["reply_deleted_at"] else None
+    reply_attachments: list[dict[str, Any]] = []
+    if row["reply_to_id"] and not row["reply_deleted_at"]:
+        try:
+            raw_reply_attachments = json.loads(row["reply_attachments_json"] or "[]")
+        except (json.JSONDecodeError, TypeError):
+            raw_reply_attachments = []
+        for item in raw_reply_attachments:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            reply_attachments.append({
+                "id": item["id"], "name": item.get("name") or "Вложение",
+                "content_type": item.get("content_type") or "application/octet-stream",
+                "size": item.get("size") or 0, "kind": item.get("kind") or "file",
+                "width": item.get("width"), "height": item.get("height"),
+                "url": f"/api/attachments/{item['id']}",
+            })
+        if not reply_attachments and row["reply_attachment_id"]:
+            reply_attachments.append({
+                "id": row["reply_attachment_id"], "name": row["reply_original_name"],
+                "content_type": row["reply_content_type"], "size": row["reply_attachment_size"],
+                "kind": row["reply_attachment_kind"], "width": row["reply_attachment_width"],
+                "height": row["reply_attachment_height"], "url": f"/api/attachments/{row['reply_attachment_id']}",
+            })
     return {
         "id": row["id"], "chat_id": row["chat_id"],
         "body": "Сообщение удалено" if row["deleted_at"] else ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else row["body"]), "kind": row["kind"],
@@ -1353,6 +1376,9 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
             "id": row["reply_to_id"],
             "body": "Сообщение удалено" if row["reply_deleted_at"] else ("Стикер" if reply_media and reply_media["kind"] == "sticker" else "GIF" if reply_media else row["reply_body"]),
             "sender": row["reply_sender"],
+            "attachment": reply_attachments[0] if reply_attachments else None,
+            "attachments": reply_attachments,
+            "media": reply_media,
         } if row["reply_to_id"] else None,
     }
 
@@ -1360,8 +1386,30 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     result = dict(row)
     result["test_companion"] = False
+    result["last_attachment"] = None
+    result["last_attachment_count"] = 0
+    if result.get("last_message_id"):
+        last_attachment = connection.execute(
+            """SELECT attachment.id, attachment.original_name, attachment.content_type,
+                      attachment.size, attachment.kind, attachment.width, attachment.height,
+                      (SELECT COUNT(*) FROM message_attachments WHERE message_id = ?) AS attachment_count
+               FROM message_attachments link
+               JOIN attachments attachment ON attachment.id = link.attachment_id
+               WHERE link.message_id = ?
+               ORDER BY link.position, attachment.id LIMIT 1""",
+            (result["last_message_id"], result["last_message_id"]),
+        ).fetchone()
+        if last_attachment:
+            result["last_attachment"] = {
+                "id": last_attachment["id"], "name": last_attachment["original_name"],
+                "content_type": last_attachment["content_type"], "size": last_attachment["size"],
+                "kind": last_attachment["kind"], "width": last_attachment["width"],
+                "height": last_attachment["height"], "url": f"/api/attachments/{last_attachment['id']}",
+            }
+            result["last_attachment_count"] = int(last_attachment["attachment_count"] or 1)
     preview_label = system_event_label(str(result.get("last_message") or ""), user_id)
     preview_media = provider_media_from_body(str(result.get("last_message") or ""))
+    result["last_media"] = preview_media
     if preview_label:
         result["last_message"] = preview_label
     elif preview_media:
@@ -1402,6 +1450,13 @@ def message_select(where: str) -> str:
                a.width AS attachment_width, a.height AS attachment_height,
                quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                quoted_sender.display_name AS reply_sender,
+               quoted.attachment_id AS reply_attachment_id,
+               quoted_attachment.original_name AS reply_original_name,
+               quoted_attachment.content_type AS reply_content_type,
+               quoted_attachment.size AS reply_attachment_size,
+               quoted_attachment.kind AS reply_attachment_kind,
+               quoted_attachment.width AS reply_attachment_width,
+               quoted_attachment.height AS reply_attachment_height,
                forwarded_sender.display_name AS forwarded_sender,
                COALESCE((
                    SELECT json_group_array(json_object(
@@ -1417,12 +1472,27 @@ def message_select(where: str) -> str:
                        ORDER BY grouped_link.position, grouped_attachment.id
                    ) AS grouped
                ), '[]') AS attachments_json,
+               COALESCE((
+                   SELECT json_group_array(json_object(
+                       'id', grouped.id, 'name', grouped.original_name,
+                       'content_type', grouped.content_type, 'size', grouped.size,
+                       'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+                   ))
+                   FROM (
+                       SELECT grouped_attachment.*
+                       FROM message_attachments grouped_link
+                       JOIN attachments grouped_attachment ON grouped_attachment.id = grouped_link.attachment_id
+                       WHERE grouped_link.message_id = quoted.id
+                       ORDER BY grouped_link.position, grouped_attachment.id
+                   ) AS grouped
+               ), '[]') AS reply_attachments_json,
                COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
                          FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
         FROM messages m JOIN users u ON u.id = m.sender_id
         LEFT JOIN attachments a ON a.id = m.attachment_id
         LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
         LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
+        LEFT JOIN attachments quoted_attachment ON quoted_attachment.id = quoted.attachment_id
         LEFT JOIN messages forwarded ON forwarded.id = m.forwarded_from_id
         LEFT JOIN users forwarded_sender ON forwarded_sender.id = forwarded.sender_id
         WHERE {where}
