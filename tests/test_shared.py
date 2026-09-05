@@ -88,3 +88,23 @@ def test_source_context_beyond_loaded_history_does_not_mark_chat_read(tmp_path):
     db.commit()
     assert client.get(f'/api/chats/1/messages?focus={ids[51]}').status_code == 404
     db.close()
+
+
+def test_sparse_bare_links_remain_reachable_in_shared_and_search(tmp_path):
+    app, client, db, user_id, ids, stamp = seed_history(tmp_path)
+    try:
+        db.execute("UPDATE messages SET body = 'user@example.com report.pdf version 0.8.6' WHERE chat_id = 1")
+        db.execute('UPDATE messages SET body = ? WHERE id = ?', ('пример.рф/страница', ids[0]))
+        db.execute('UPDATE messages SET body = ? WHERE id = ?', ('example.com/path', ids[1]))
+        db.execute('UPDATE messages SET body = ?, deleted_at = ? WHERE id = ?', ('deleted.example.com', stamp, ids[-1]))
+        db.execute('UPDATE messages SET body = ? WHERE id = ?', ('__TAKT_GIPHY__:{"url":"https://example.com/gif"}', ids[-2]))
+        db.commit()
+        for endpoint, field in (('/api/chats/1/shared?kind=links', 'messages'), ('/api/search?chat_id=1&kind=links', 'results')):
+            first = client.get(endpoint).get_json()
+            assert first[field] == []
+            assert first['next_before']
+            second = client.get(f"{endpoint}&before={first['next_before']}").get_json()
+            assert [item['id'] for item in second[field]] == [ids[1], ids[0]]
+            assert second['next_before'] is None
+    finally:
+        db.close()

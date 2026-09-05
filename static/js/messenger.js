@@ -3921,7 +3921,11 @@
   const trimMessageUrl = (value) => {
     let url = String(value || '');
     let suffix = '';
-    while (url && /[),.!?;:\]\u2026]$/.test(url)) {
+    const pairs = { ')': '(', ']': '[' };
+    while (url) {
+      const last = url.at(-1), opener = pairs[last];
+      const unbalanced = opener && url.split(last).length > url.split(opener).length;
+      if (!/[,.!?;:\u2026]$/.test(url) && !unbalanced) break;
       suffix = url.at(-1) + suffix;
       url = url.slice(0, -1);
     }
@@ -3930,15 +3934,31 @@
 
   const safeMessageUrl = (value) => {
     try {
+      if (/[\p{Cc}\p{Cf}]/u.test(String(value))) return null;
       const parsed = new URL(String(value || ''));
-      return ['http:', 'https:'].includes(parsed.protocol) ? parsed : null;
+      return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname && !parsed.username && !parsed.password ? parsed : null;
     } catch { return null; }
   };
 
-  const firstMessageUrl = (body) => {
-    const match = String(body || '').match(/https?:\/\/[^\s<>{}"']+/iu);
-    return safeMessageUrl(trimMessageUrl(match?.[0]).url);
+  const extractMessageLinks = (body) => {
+    const value = String(body || ''), links = [];
+    const pattern = /https?:\/\/[^\s<>{}"'«»“”‘’]+|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{2,59}|[\p{L}]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>{}"'«»“”‘’]*)?/giu;
+    const fileExtensions = new Set('txt pdf doc docx xls xlsx csv json xml yaml yml png jpg jpeg gif webp svg mp3 mp4 zip rar apk exe mjs js ts css html md log py'.split(' '));
+    for (const match of value.matchAll(pattern)) {
+      const before = value.slice(0, match.index), after = value[match.index + match[0].length] || '';
+      if (/[\p{L}\p{N}_@./\\\-\p{Cf}]$/u.test(before) || /[a-z][a-z0-9+.-]*:$/iu.test(before)
+          || /^[\p{L}\p{N}_\-\p{Cf}]/u.test(after)) continue;
+      const { url } = trimMessageUrl(match[0]);
+      const explicit = /^https?:\/\//iu.test(url);
+      const parsed = safeMessageUrl(explicit ? url : `https://${url}`);
+      if (!parsed) continue;
+      if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
+      links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
+    }
+    return links;
   };
+
+  const firstMessageUrl = (body) => safeMessageUrl(extractMessageLinks(body)[0]?.href);
 
   const handleExternalMessageLink = (event) => {
     if (event.defaultPrevented || (event.button !== undefined && ![0, 1].includes(event.button))) return;
@@ -3974,21 +3994,16 @@
   const messageBodyElement = (body) => {
     const paragraph = make('p', 'message-body');
     const value = String(body || '');
-    const pattern = /https?:\/\/[^\s<>{}"']+/giu;
     let cursor = 0;
-    for (const match of value.matchAll(pattern)) {
-      const { url, suffix } = trimMessageUrl(match[0]);
-      const parsed = safeMessageUrl(url);
-      if (!parsed) continue;
+    for (const match of extractMessageLinks(value)) {
       if (match.index > cursor) paragraph.append(document.createTextNode(value.slice(cursor, match.index)));
-      const link = make('a', 'message-link', url);
-      link.href = parsed.href;
+      const link = make('a', 'message-link', match.text);
+      link.href = match.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.setAttribute('aria-label', `${tr('Открыть ссылку', 'Open link')}: ${url}`);
+      link.setAttribute('aria-label', `${tr('Открыть ссылку', 'Open link')}: ${match.text}`);
       paragraph.append(link);
-      if (suffix) paragraph.append(document.createTextNode(suffix));
-      cursor = match.index + match[0].length;
+      cursor = match.end;
     }
     if (cursor < value.length) paragraph.append(document.createTextNode(value.slice(cursor)));
     return paragraph;
@@ -6036,11 +6051,10 @@
     if (kind === 'links') {
       const links = make('div', 'shared-links');
       const seen = new Set();
-      for (const match of String(message.body || '').matchAll(/https?:\/\/[^\s<>{}"']+/giu)) {
-        const url = safeMessageUrl(trimMessageUrl(match[0]).url);
-        if (!url || seen.has(url.href)) continue;
-        seen.add(url.href);
-        const link = make('a', '', url.href); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link);
+      for (const match of extractMessageLinks(message.body)) {
+        if (seen.has(match.href)) continue;
+        seen.add(match.href);
+        const link = make('a', '', match.text); link.href = match.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link);
       }
       card.append(links);
     }
@@ -6064,14 +6078,21 @@
     sharedStatus.textContent = tr('Загружаем материалы…', 'Loading shared items…');
     const timeout = window.setTimeout(() => controller.abort(), 12000);
     try {
-      const payload = await requestJson(`/api/chats/${chatId}/shared?kind=${kind}${before ? `&before=${before}` : ''}`, { signal: controller.signal });
-      if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
+      let cursor = before, payload;
+      for (let page = 0; page < 3; page += 1) {
+        payload = await requestJson(`/api/chats/${chatId}/shared?kind=${kind}${cursor ? `&before=${cursor}` : ''}`, { signal: controller.signal });
+        if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
+        if (payload.messages.length || !payload.next_before || payload.next_before === cursor) break;
+        cursor = payload.next_before;
+      }
       payload.messages.forEach((message) => sharedResults.append(renderSharedMessage(message, kind, chatId)));
       sharedBefore = payload.next_before;
       sharedMore.dataset.append = 'true';
       sharedMore.hidden = !sharedBefore;
       sharedMore.textContent = tr('Показать ещё', 'Show more');
-      sharedStatus.textContent = sharedResults.childElementCount ? '' : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
+      sharedStatus.textContent = sharedResults.childElementCount ? '' : sharedBefore
+        ? tr('В этой части истории ничего не найдено. Можно продолжить поиск.', 'Nothing found in this part of the history. You can keep looking.')
+        : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
     } catch (error) {
       if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
       sharedStatus.textContent = tr('Не удалось загрузить материалы. Попробуйте ещё раз.', 'Could not load shared items. Please try again.');

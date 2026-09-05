@@ -1049,6 +1049,46 @@ async function state(db, user) {
   });
 }
 
+  const trimMessageUrl = (value) => {
+    let url = String(value || '');
+    let suffix = '';
+    const pairs = { ')': '(', ']': '[' };
+    while (url) {
+      const last = url.at(-1), opener = pairs[last];
+      const unbalanced = opener && url.split(last).length > url.split(opener).length;
+      if (!/[,.!?;:\u2026]$/.test(url) && !unbalanced) break;
+      suffix = url.at(-1) + suffix;
+      url = url.slice(0, -1);
+    }
+    return { url, suffix };
+  };
+
+  const safeMessageUrl = (value) => {
+    try {
+      if (/[\p{Cc}\p{Cf}]/u.test(String(value))) return null;
+      const parsed = new URL(String(value || ''));
+      return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname && !parsed.username && !parsed.password ? parsed : null;
+    } catch { return null; }
+  };
+
+  const extractMessageLinks = (body) => {
+    const value = String(body || ''), links = [];
+    const pattern = /https?:\/\/[^\s<>{}"'«»“”‘’]+|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{2,59}|[\p{L}]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>{}"'«»“”‘’]*)?/giu;
+    const fileExtensions = new Set('txt pdf doc docx xls xlsx csv json xml yaml yml png jpg jpeg gif webp svg mp3 mp4 zip rar apk exe mjs js ts css html md log py'.split(' '));
+    for (const match of value.matchAll(pattern)) {
+      const before = value.slice(0, match.index), after = value[match.index + match[0].length] || '';
+      if (/[\p{L}\p{N}_@./\\\-\p{Cf}]$/u.test(before) || /[a-z][a-z0-9+.-]*:$/iu.test(before)
+          || /^[\p{L}\p{N}_\-\p{Cf}]/u.test(after)) continue;
+      const { url } = trimMessageUrl(match[0]);
+      const explicit = /^https?:\/\//iu.test(url);
+      const parsed = safeMessageUrl(explicit ? url : `https://${url}`);
+      if (!parsed) continue;
+      if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
+      links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
+    }
+    return links;
+  };
+
 async function sharedMessages(db, chatId, user, params) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const kind = params.get('kind') || 'media';
@@ -1058,7 +1098,7 @@ async function sharedMessages(db, chatId, user, params) {
       || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) return json({ error: 'Некорректные параметры раздела' }, 400);
   let category;
   if (kind === 'links') {
-    category = "(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'";
+    category = "(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'";
   } else {
     category = `EXISTS (SELECT 1 FROM attachments shared WHERE
       (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id))
@@ -1066,7 +1106,18 @@ async function sharedMessages(db, chatId, user, params) {
     if (kind === 'media') category = `(${category} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')`;
   }
   const rows = await db.prepare(`${messageSql(`m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND ${category}`)} ORDER BY m.id DESC LIMIT ?`)
-    .bind(chatId, before, before, limit + 1).all();
+    .bind(chatId, before, before, kind === 'links' ? 501 : limit + 1).all();
+  if (kind === 'links') {
+    const page = []; let examined = 0;
+    for (const row of rows.results.slice(0, 500)) {
+      examined++;
+      if (extractMessageLinks(row.body).length) {
+        page.push(row);
+        if (page.length >= limit) break;
+      }
+    }
+    return json({ messages: page.map((row) => messageJson(row, user.id)), next_before: examined && examined < rows.results.length ? rows.results[examined - 1].id : null });
+  }
   const page = rows.results.slice(0, limit);
   return json({ messages: page.map((row) => messageJson(row, user.id)), next_before: rows.results.length > limit ? page.at(-1).id : null });
 }
@@ -2424,12 +2475,13 @@ async function search(db, query, user, params = new URLSearchParams()) {
     let condition = `EXISTS (SELECT 1 FROM attachments shared WHERE (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id)) AND ${type})`;
     if (kind === 'media') condition = `(${condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')`;
     where.push(condition);
-  } else if (kind === 'links') where.push("(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'");
+  } else if (kind === 'links') where.push("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'");
   const rows = await db.prepare(`${messageSql(where.join(' AND '))} ORDER BY m.id DESC LIMIT 501`).bind(...args).all();
   const results = [];
   let examined = 0;
   for (const row of rows.results.slice(0, 500)) {
     examined += 1;
+    if (kind === 'links' && !extractMessageLinks(row.body).length) continue;
     if (sender && !`${row.username} ${row.display_name}`.toLocaleLowerCase('ru').includes(sender)) continue;
     const names = JSON.parse(row.attachments_json || '[]').map((item) => item.name || '').join(' ');
     const haystack = `${row.body || ''} ${row.transcript || ''} ${row.original_name || ''} ${names} ${row.display_name || ''}`.toLocaleLowerCase('ru');

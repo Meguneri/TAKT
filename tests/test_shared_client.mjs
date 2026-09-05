@@ -60,6 +60,35 @@ test('closing the shared dialog prevents a pending result from rendering', async
   assert.deepEqual(results.items, []);
 });
 
+test('shared links scan empty candidate pages before displaying an older link', async () => {
+  const { context, results, requests } = sharedHarness();
+  context.sharedKind = 'links';
+  const pending = context.load();
+  requests[0].resolve({ messages: [], next_before: 500 }); await new Promise(setImmediate);
+  assert.match(requests[1].url, /before=500$/);
+  requests[1].resolve({ messages: [{ id: 20 }], next_before: null }); await pending;
+  assert.deepEqual(results.items.map((item) => item.id), [20]);
+  assert.equal(context.sharedMore.hidden, true);
+});
+
+test('shared links bound empty scans and let the user continue from the last cursor', async () => {
+  const { context, results, requests } = sharedHarness();
+  context.sharedKind = 'links';
+  const pending = context.load();
+  for (let i = 0; i < 3; i += 1) {
+    requests[i].resolve({ messages: [], next_before: 2000 - i * 500 }); await new Promise(setImmediate);
+  }
+  await pending;
+  assert.equal(requests.length, 3);
+  assert.equal(context.sharedBefore, 1000);
+  assert.equal(context.sharedMore.hidden, false);
+  assert.match(context.sharedStatus.textContent, /продолжить/);
+  const more = context.load(true);
+  assert.match(requests[3].url, /before=1000$/);
+  requests[3].resolve({ messages: [{ id: 20 }], next_before: null }); await more;
+  assert.deepEqual(results.items.map((item) => item.id), [20]);
+});
+
 test('mixed albums classify by MIME type including legacy attachment and audio', () => {
   const context = vm.createContext({});
   vm.runInContext(`${section('  const sharedAttachments =', '  const renderSharedMessage =')} globalThis.select = sharedAttachments;`, context);

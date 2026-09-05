@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, wraps
@@ -38,6 +39,40 @@ from werkzeug.utils import secure_filename
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
+
+
+def message_links(body: str | None) -> list[str]:
+    """Detect the same web-link text as the clients; shared fixtures guard parity."""
+    value = str(body or "")
+    pattern = re.compile(r'''https?://[^\s<>{}"'«»“”‘’]+|(?:[^\W_](?:[^\W_]|-){0,61}[^\W_]\.|[^\W_]\.)+(?:xn--[a-z0-9-]{2,59}|[^\W\d_]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>{}"'«»“”‘’]*)?''', re.I)
+    file_extensions = set("txt pdf doc docx xls xlsx csv json xml yaml yml png jpg jpeg gif webp svg mp3 mp4 zip rar apk exe mjs js ts css html md log py".split())
+    links = []
+    for match in pattern.finditer(value):
+        before, after = value[:match.start()], value[match.end():match.end() + 1]
+        if re.search(r"[\w@./\\\-]$", before) or re.search(r"[a-z][a-z0-9+.-]*:$", before, re.I) or re.match(r"[\w\-]", after) or (before and unicodedata.category(before[-1]) == 'Cf') or (after and unicodedata.category(after) == 'Cf'):
+            continue
+        text = match[0]
+        while text:
+            last = text[-1]
+            opener = {')': '(', ']': '['}.get(last)
+            if last not in ',.!?;:…' and not (opener and text.count(last) > text.count(opener)):
+                break
+            text = text[:-1]
+        explicit = bool(re.match(r"https?://", text, re.I))
+        try:
+            if any(unicodedata.category(character) in ('Cc', 'Cf') for character in text):
+                continue
+            parsed = urlsplit(text if explicit else f"https://{text}")
+            host, port = parsed.hostname, parsed.port
+            if not host or parsed.username or parsed.password or parsed.scheme not in ('http', 'https'):
+                continue
+            host.encode('idna')
+            if not explicit and not text.lower().startswith('www.') and host.rsplit('.', 1)[-1].lower() in file_extensions:
+                continue
+        except (ValueError, UnicodeError):
+            continue
+        links.append(text)
+    return links
 
 try:
     from pywebpush import webpush as webpush_send
@@ -3120,7 +3155,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         except ValueError:
             return jsonify({"error": "Некорректные параметры раздела"}), 400
         if kind == "links":
-            category = "(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%')"
+            category = "(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%')"
         else:
             visual = "(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%')"
             category = f"""EXISTS (SELECT 1 FROM attachments shared WHERE
@@ -3134,8 +3169,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             category += " AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'"
         rows = connection.execute(
             message_select(f"m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND {category}")
-            + " ORDER BY m.id DESC LIMIT ?", (chat_id, before, before, limit + 1),
+            + " ORDER BY m.id DESC LIMIT ?", (chat_id, before, before, 501 if kind == 'links' else limit + 1),
         ).fetchall()
+        if kind == 'links':
+            page, examined = [], 0
+            for row in rows[:500]:
+                examined += 1
+                if message_links(row['body']):
+                    page.append(row)
+                    if len(page) >= limit:
+                        break
+            return jsonify({'messages': [serialize_message(row, user_id) for row in page],
+                            'next_before': int(rows[examined - 1]['id']) if examined and examined < len(rows) else None})
         page = rows[:limit]
         return jsonify({"messages": [serialize_message(row, user_id) for row in page],
                         "next_before": int(page[-1]["id"]) if len(rows) > limit else None})
@@ -4433,7 +4478,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 condition = f"({condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')"
             where.append(condition)
         elif kind == "links":
-            where.append("(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'")
+            where.append("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'")
         rows = connection.execute(
             message_select(" AND ".join(where)) + " ORDER BY m.id DESC LIMIT 501", parameters,
         ).fetchall()
@@ -4441,6 +4486,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         examined = 0
         for row in rows[:500]:
             examined += 1
+            if kind == 'links' and not message_links(row['body']):
+                continue
             if sender and sender not in f"{row['username']} {row['display_name']}".casefold():
                 continue
             attachment_names = " ".join(str(item.get("name", "")) for item in json.loads(row["attachments_json"] or "[]"))

@@ -61,11 +61,11 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const context = vm.createContext({
       json: (data, status = 200) => ({ data, status }),
       messageJson: (row) => ({ id: row.id, attachments: JSON.parse(row.attachments_json) }),
-      chatForUser: async (_db, row) => row,
+      chatForUser: async (_db, row) => row, URL,
     });
     vm.runInContext(`${sourceSection('const messageSql =', 'const messageJson =')}
       ${sourceSection('async function isMember(', 'async function blockState(')}
-      ${sourceSection('async function sharedMessages(', 'async function sendMessage(')}
+      ${sourceSection('  const trimMessageUrl =', 'async function sendMessage(')}
       ${sourceSection('async function search(', 'async function handleRequest(')}
       globalThis.api = { sharedMessages, messages, search };`, context);
     const first = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('kind=links&limit=2'));
@@ -104,6 +104,18 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 619)).status, 404);
     assert.equal((await context.api.sharedMessages(db, 1, { id: 2 }, new URLSearchParams())).status, 404);
     assert.equal((await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('limit=51'))).status, 400);
+    sqlite.exec("UPDATE messages SET body = 'user@example.com report.pdf 0.8.6'; UPDATE messages SET body = 'пример.рф/страница' WHERE id = 1; UPDATE messages SET body = 'example.com/path' WHERE id = 2;");
+    for (const [method, field] of [['sharedMessages', 'messages'], ['search', 'results']]) {
+      const fetch = (params) => method === 'sharedMessages'
+        ? context.api.sharedMessages(db, 1, { id: 1 }, params)
+        : context.api.search(db, '', { id: 1 }, params);
+      const sparse = await fetch(new URLSearchParams('kind=links&chat_id=1'));
+      assert.equal(sparse.data[field].length, 0);
+      assert.ok(sparse.data.next_before);
+      const older = await fetch(new URLSearchParams(`kind=links&chat_id=1&before=${sparse.data.next_before}`));
+      assert.deepEqual(Array.from(older.data[field], (item) => item.id), [2, 1]);
+      assert.equal(older.data.next_before, null);
+    }
     sqlite.exec("UPDATE chat_members SET removed_at = '2026-09-05' WHERE user_id = 1");
     assert.equal((await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams())).status, 404);
     assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 50)).status, 404);
