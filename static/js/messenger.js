@@ -2144,6 +2144,13 @@
 
   const uploadOutboxAttachment = (item, onProgress, attachment = item, position = 0, total = 1) => new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
+    let stalled = false;
+    let idleTimer;
+    const resetIdleTimer = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => { stalled = true; request.abort(); }, 45000);
+    };
+    request.addEventListener('loadend', () => window.clearTimeout(idleTimer));
     activeUploadRequests.set(item.clientId, request);
     request.open('POST', `/api/chats/${item.chatId}/attachments`);
     request.responseType = 'json'; request.withCredentials = true;
@@ -2152,6 +2159,7 @@
     request.setRequestHeader('X-Takt-Device-Label', deviceLabel);
     if (devicePublicKey) request.setRequestHeader('X-Takt-Device-Key', devicePublicKey);
     request.upload.addEventListener('progress', (event) => {
+      resetIdleTimer();
       if (event.lengthComputable) onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
     });
     request.addEventListener('load', () => {
@@ -2161,7 +2169,12 @@
       else { const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded')); error.status = request.status; reject(error); }
     });
     request.addEventListener('error', () => { activeUploadRequests.delete(item.clientId); reject(new TypeError('Network request failed')); });
-    request.addEventListener('abort', () => { activeUploadRequests.delete(item.clientId); const error = new Error(tr('Загрузка отменена', 'Upload cancelled')); error.cancelled = true; reject(error); });
+    request.addEventListener('abort', () => {
+      activeUploadRequests.delete(item.clientId);
+      const error = new Error(stalled ? tr('Сервер не отвечает на загрузку. Повторим отправку.', 'Upload stalled. Sending will be retried.') : tr('Загрузка отменена', 'Upload cancelled'));
+      if (stalled) error.status = 408; else error.cancelled = true;
+      reject(error);
+    });
     const form = new FormData();
     form.append('file', attachment.file, attachment.fileName);
     form.append('kind', attachment.kind);
@@ -2174,12 +2187,17 @@
     if (attachment.width) form.append('width', String(attachment.width));
     if (attachment.height) form.append('height', String(attachment.height));
     if (attachment.transcript) form.append('transcript', attachment.transcript);
-    request.send(form);
+    resetIdleTimer();
+    try { request.send(form); } catch (error) { window.clearTimeout(idleTimer); activeUploadRequests.delete(item.clientId); reject(error); }
   });
 
+  const requestOutboxJson = (url, options) => {
+    const controller = new AbortController();
+    return waitForClientOperation(requestJson(url, { ...options, signal: controller.signal }), 20000, () => controller.abort());
+  };
   const sendOutboxItem = async (item) => {
     if (item.type === 'operation') {
-      return requestJson(item.url, {
+      return requestOutboxJson(item.url, {
         method: item.method,
         body: item.payload === undefined ? undefined : JSON.stringify(item.payload),
       });
@@ -2206,7 +2224,7 @@
     const body = item.type === 'media'
       ? { ...item.mediaPayload, client_id: item.clientId }
       : { body: item.body, reply_to_id: item.reply?.id || null, client_id: item.clientId };
-    return requestJson(`/api/chats/${item.chatId}/${endpoint}`, { method: 'POST', body: JSON.stringify(body) });
+    return requestOutboxJson(`/api/chats/${item.chatId}/${endpoint}`, { method: 'POST', body: JSON.stringify(body) });
   };
 
   const scheduleOutboxFlush = (delay = 0) => {
@@ -2612,6 +2630,13 @@
     }
   };
 
+  // Startup registration and manual changes must not overwrite each other.
+  let notificationOperation = Promise.resolve();
+  const runNotificationOperation = (operation) => {
+    const pending = notificationOperation.then(operation, operation);
+    notificationOperation = pending.catch(() => {});
+    return pending;
+  };
   let notificationToggleBusy = false;
   const toggleDeviceNotifications = async () => {
     if (notificationToggleBusy || !['enabled', 'disabled'].includes(notificationDeviceState)) return;
@@ -2624,8 +2649,7 @@
     let resultState = previousState;
     let failureMessage = '';
     try {
-      if (previousState === 'enabled') await disablePushSubscription();
-      else await syncPushSubscription(true);
+      await runNotificationOperation(() => previousState === 'enabled' ? disablePushSubscription() : syncPushSubscription(true));
       resultState = previousState === 'enabled' ? 'disabled' : 'enabled';
     } catch (error) {
       failureMessage = error.message;
@@ -3170,7 +3194,7 @@
     message.textContent = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');
     const retry = document.createElement('button');
     retry.type = 'button';
-    retry.dataset.action = 'reload-app';
+    retry.dataset.action = 'retry-startup';
     retry.textContent = tr('Повторить', 'Retry');
     bootScreen?.replaceChildren(message, retry);
   };
@@ -4043,6 +4067,8 @@
   let stopInlineYoutube = null;
   const playYoutubeCard = (card, url) => {
     stopInlineYoutube?.();
+    releaseConversationEnd();
+    const chatId = activeChatId;
     const bubble = card.closest('.message-bubble');
     const player = make('div', 'message-youtube-player');
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
@@ -4053,14 +4079,23 @@
     frame.allowFullscreen = true;
     frame.src = youtubeEmbedUrl(url);
     const actions = make('div', 'message-youtube-actions');
-    const external = make('a', 'message-link', tr('На YouTube ↗', 'On YouTube ↗'));
+    const external = make('a', 'message-link', 'YouTube ↗');
     external.href = url.href;
     external.target = '_blank';
     external.rel = 'noopener noreferrer';
     external.setAttribute('data-youtube-external', '');
     const close = make('button', '', tr('Свернуть', 'Collapse'));
     close.type = 'button';
-    actions.append(external, close);
+    const fullscreen = make('button', '', tr('На весь экран', 'Fullscreen'));
+    fullscreen.type = 'button';
+    fullscreen.setAttribute('aria-label', tr('На весь экран', 'Fullscreen'));
+    fullscreen.title = tr('На весь экран', 'Fullscreen');
+    fullscreen.innerHTML = iconMarkup('expand');
+    fullscreen.addEventListener('click', () => {
+      if (!frame.requestFullscreen) { showToast(tr('Используйте кнопку полного экрана в плеере.', 'Use the player fullscreen button.')); return; }
+      void frame.requestFullscreen().catch(() => showToast(tr('Полный экран недоступен. Используйте кнопку в плеере.', 'Fullscreen unavailable. Use the player button.')));
+    });
+    actions.append(external, fullscreen, close);
     player.append(frame, actions);
     card.hidden = true;
     card.after(player);
@@ -4072,10 +4107,12 @@
       bubble?.classList.remove('has-youtube-player');
       if (stopInlineYoutube === stop) stopInlineYoutube = null;
     };
-    const observer = new MutationObserver(() => { if (!player.isConnected) stop(); });
+    const observer = new MutationObserver(() => { if (!player.isConnected || activeChatId !== chatId || app.classList.contains('is-locked')) stop(); });
     observer.observe(messageArea, { childList: true, subtree: true });
+    observer.observe(app, { attributes: true, attributeFilter: ['class'] });
     stopInlineYoutube = stop;
     close.addEventListener('click', () => { stop(); card.focus({ preventScroll: true }); });
+    window.requestAnimationFrame(() => { if (player.isConnected) player.scrollIntoView({ block: 'nearest' }); });
   };
 
   const handleYoutubeMessageLink = (event) => {
@@ -4173,6 +4210,13 @@
     youtubeExternal.removeAttribute('href');
     youtubeComments.removeAttribute('href');
   });
+  const suspendYoutubePlayback = () => {
+    stopInlineYoutube?.();
+    if (!youtubePlayer.childElementCount) return;
+    clearYoutubePlayer();
+    youtubePlay.hidden = false;
+    youtubeHint.textContent = tr('Просмотр остановлен. Нажмите «Смотреть в Такте», чтобы запустить снова.', 'Playback stopped. Choose Watch in Takt to start again.');
+  };
 
   const messageBodyElement = (body) => {
     const paragraph = make('p', 'message-body');
@@ -5314,7 +5358,9 @@
       cancelInlineMessageEdit();
       cacheConversationView(renderedChatId);
       if (previousChatId) stopTyping(previousChatId);
-      if (previousChatId) void persistDraft(previousChatId).catch(() => {});
+      // A restored selection is not yet a rendered composer. Saving it here
+      // would overwrite its recovered draft with the initially empty textarea.
+      if (previousChatId && Number(renderedChatId) === Number(previousChatId)) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
       conversationFollowsEnd = true;
       if (!pendingConversationViewport || Number(pendingConversationViewport.chatId) !== chatId) {
@@ -5798,7 +5844,7 @@
     startRealtime();
     void heartbeatPresence();
     if (nativeNotificationsSupported() || ('Notification' in window && Notification.permission === 'granted')) {
-      void syncPushSubscription(nativeNotificationsSupported() && nativeNotificationPromptNeeded()).catch(() => {});
+      void runNotificationOperation(() => syncPushSubscription(nativeNotificationsSupported() && nativeNotificationPromptNeeded())).catch(() => {});
     }
     completeInitialBoot();
     focusComposer({ force: true });
@@ -7291,6 +7337,10 @@
       syncSoundControl(); unlockSounds();
       if (soundsEnabled) playSound('incoming');
     }
+    if (action === 'retry-startup') {
+      clientDatabases.forEach((database) => database.close());
+      window.location.reload();
+    }
     if (action === 'reload-app') {
       void waitForClientOperation(persistDraft()).then(() => {
         realtimeRunning = false;
@@ -8357,7 +8407,7 @@
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) void persistDraft().catch(() => {});
+    if (document.hidden) { suspendYoutubePlayback(); void persistDraft().catch(() => {}); }
     if (presenceSurfaceActive()) {
       notePresenceActivity();
       void poll();
@@ -8381,6 +8431,7 @@
   window.addEventListener('takt-native-app-state', (event) => {
     nativeAppForeground = event.detail?.active !== false;
     if (!nativeAppForeground) {
+      suspendYoutubePlayback();
       void persistDraft().catch(() => {});
       stopTyping();
       suspendPresence(true);
@@ -8405,6 +8456,7 @@
     void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', () => {
+    suspendYoutubePlayback();
     if (currentCall) cleanupCall('', false);
     captureLocalComposer();
     clientDatabases.forEach((database) => database.close());
@@ -8418,6 +8470,14 @@
     suspendPresence(true);
     realtimeRunning = false;
     realtimeAbort?.abort();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted || !serverState?.current_user) return;
+    // pagehide closes local databases and stops realtime even for the back/forward cache.
+    if (!realtimeRunning) startRealtime();
+    schedulePoll();
+    scheduleOutboxFlush();
+    void loadState(true).catch(() => {});
   });
 
   setTheme(initialTheme, { animate: false, persist: false });

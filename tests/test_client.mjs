@@ -1274,7 +1274,7 @@ test('startup failures keep valid sessions and provide retry without opening the
   vm.runInContext(`${section('  const handleStartupFailure =', '  const setAuthMode =')}
     handleStartupFailure(new Error('Network unavailable'));`, context);
   assert.equal(context.authDialog.open, false);
-  assert.equal(children[1].dataset.action, 'reload-app');
+  assert.equal(children[1].dataset.action, 'retry-startup');
   context.serverState = { current_user: { id: 1 } };
   vm.runInContext("handleStartupFailure(new Error('IndexedDB unavailable'));", context);
   assert.equal(context.authDialog.open, false);
@@ -1444,11 +1444,12 @@ test('notification toggle always unlocks after failure, prevents duplicate click
       notificationToggle.disabled = state === 'loading';
       recordState(state);
     };
-    ${section('  let notificationToggleBusy =', '  const refreshNotificationDeviceState =')}
+    ${section('  let notificationOperation =', '  const refreshNotificationDeviceState =')}
     globalThis.toggle = toggleDeviceNotifications;
   `, context);
   const first = context.toggle();
   await context.toggle();
+  await Promise.resolve();
   assert.equal(calls, 1);
   assert.equal(context.notificationToggle.disabled, true);
   finish.reject(new Error('Connection lost'));
@@ -1458,6 +1459,7 @@ test('notification toggle always unlocks after failure, prevents duplicate click
   assert.deepEqual(errors, ['Connection lost']);
   assert.equal(context.notificationStatusCopy.textContent, 'Connection lost');
   const retry = context.toggle();
+  await Promise.resolve();
   finish.resolve();
   await retry;
   assert.equal(calls, 2);
@@ -1982,9 +1984,10 @@ test('message actions appear after an optimistic send settles and menus stay ins
 test('update notice lives outside the scrolling chat list with an accessible refresh button', () => {
   const listPanel = html.match(/<section class="list-panel"[\s\S]*?<\/section>/)?.[0];
   assert.ok(listPanel);
-  assert.match(listPanel, /data-inbox-list[^>]*><\/div>[\s\S]*data-update-banner hidden/);
-  assert.match(listPanel, /role="status" aria-live="polite" aria-atomic="true"/);
-  assert.match(listPanel, /<button[^>]+data-action="reload-app"[^>]*title="Доступно обновление"[^>]*>[\s\S]*?<\/button>/);
+  assert.match(listPanel, /data-mobile-update-slot/);
+  assert.match(html, /class="rail-bottom">\s*<div class="update-banner" data-update-banner hidden/);
+  assert.match(html, /role="status" aria-live="polite" aria-atomic="true"/);
+  assert.match(html, /<button[^>]+data-action="reload-app"[^>]*title="Доступно обновление"[^>]*>[\s\S]*?<\/button>/);
   assert.doesNotMatch(html, /data-update-indicator/);
   assert.match(css, /\.update-banner \{ position: static; flex: 0 0 auto;[^}]*padding: 0/);
   assert.match(css, /\.update-banner\[hidden\] \{ display: none/);

@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+function uploadHarness(){
+ const timers=new Map();let id=0;let request;
+ class Target{listeners={};addEventListener(n,f){this.listeners[n]=f;}emit(n,e={}){this.listeners[n]?.(e);}}
+ class Xhr extends Target{upload=new Target();constructor(){super();request=this;}open(){}setRequestHeader(){}send(){}abort(){this.emit('abort');this.emit('loadend');}}
+ const active=new Map();const context=vm.createContext({XMLHttpRequest:Xhr,FormData:class{append(){}},activeUploadRequests:active,csrfToken:'',deviceId:'device',deviceLabel:'test',devicePublicKey:'',tr:ru=>ru,window:{setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(i){timers.delete(i);}}});
+ vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
+ const progress=[];const promise=context.upload({clientId:'one',chatId:1,fileName:'file'},p=>progress.push(p));
+ return {request,promise,timers,active,progress,expire(){const fn=[...timers.values()][0];timers.clear();fn();}};
+}
+test('stalled upload aborts and becomes retryable, not a user cancellation',async()=>{
+ const h=uploadHarness();const rejection=assert.rejects(h.promise,e=>e.status===408&&!e.cancelled);h.expire();await rejection;assert.equal(h.active.size,0);assert.equal(h.timers.size,0);
+});
+test('upload progress renews idle deadline and successful upload clears it',async()=>{
+ const h=uploadHarness();const previous=[...h.timers.keys()][0];h.request.upload.emit('progress',{lengthComputable:true,loaded:5,total:10});assert.equal(h.timers.has(previous),false);assert.deepEqual(h.progress,[50]);h.request.status=201;h.request.response={ok:true};h.request.emit('load');h.request.emit('loadend');assert.equal((await h.promise).ok,true);assert.equal(h.timers.size,0);assert.equal(h.active.size,0);
+});
+test('manual upload cancellation never schedules an automatic retry',async()=>{
+ const h=uploadHarness();const rejection=assert.rejects(h.promise,e=>e.cancelled===true&&!e.status);h.request.abort();await rejection;assert.equal(h.timers.size,0);
+});
+test('notification operations serialize startup and manual changes and recover after failure',async()=>{
+ let finish;const calls=[];const context=vm.createContext({});vm.runInContext(section('  let notificationOperation =','  let notificationToggleBusy =')+'globalThis.run=runNotificationOperation;',context);
+ const startup=context.run(()=>new Promise(resolve=>{calls.push('startup');finish=resolve;}));const disable=context.run(()=>calls.push('disable'));await Promise.resolve();assert.deepEqual(calls,['startup']);finish();await startup;await disable;assert.deepEqual(calls,['startup','disable']);await assert.rejects(context.run(()=>Promise.reject(Error('offline'))));await context.run(()=>calls.push('enable'));assert.equal(calls.at(-1),'enable');
+});
+test('outbox text request timeout aborts its network request',async()=>{
+ let timeout;let signal;const context=vm.createContext({AbortController,requestJson:(_url,options)=>{signal=options.signal;return new Promise(()=>{});},waitForClientOperation:(_op,ms,cancel)=>{assert.equal(ms,20000);timeout=cancel;return Promise.resolve();}});vm.runInContext(section('  const requestOutboxJson =','  const sendOutboxItem =')+'globalThis.send=requestOutboxJson;',context);await context.send('/api/chats/1/messages',{});timeout();assert.equal(signal.aborted,true);
+});
+
+test('startup retry reloads even when draft storage is unavailable',()=>{
+ let reloads=0,closed=0;const context=vm.createContext({action:'retry-startup',clientDatabases:new Set([{close(){closed++;}}]),window:{location:{reload(){reloads++;}}}});
+ vm.runInContext(section("    if (action === 'retry-startup') {","    if (action === 'reload-app') {"),context);assert.equal(closed,1);assert.equal(reloads,1);
+});
+test('returning from back-forward cache resumes realtime, polling and queued sends',async()=>{
+ let callback;const calls=[];const context=vm.createContext({window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,startRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});
+ vm.runInContext(section("  window.addEventListener('pageshow', (event) => {","  setTheme(initialTheme"),context);callback({persisted:false});assert.deepEqual(calls,[]);callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
+});
+
+test('restored selection cannot overwrite its saved draft before the composer renders',async()=>{
+ let saved='caption before update',input='';let writes=0;
+ const noop=()=>{};
+ const context=vm.createContext({activeChatId:7,renderedChatId:null,chatRequestToken:0,chatNavigationToken:0,historyNavigationEpoch:0,pendingConversationViewport:null,conversationCache:new Map(),serverState:{current_user:{id:1},chats:[{id:7}]},cancelInlineMessageEdit:noop,cacheConversationView:noop,stopTyping:noop,persistDraft:async()=>{writes++;saved=input;},writeConversationViewport:noop,messageArea:{setAttribute:noop,removeAttribute:noop},syncActiveConversationCard:noop,conversationCanMarkRead:()=>false,chatPanel:{classList:{remove:noop}},syncOpenChatChrome:noop,renderConversationPlaceholder:noop,applyDraft:()=>{input=saved;},requestStartupJson:async()=>({chat:{id:7},messages:[]}),rememberConversation:noop,renderMessages:noop,showToast:message=>{throw Error(message);}});
+ vm.runInContext(section('  const openChat =','  const navigateToChat =')+'globalThis.open=openChat;',context);await context.open(7,false,false);assert.equal(writes,0);assert.equal(input,'caption before update');assert.equal(saved,'caption before update');
+});
