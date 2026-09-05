@@ -7538,6 +7538,25 @@
     if (person) addPerson(person.dataset.personUsername);
   });
 
+  let pressedChatCard = null;
+  const clearPressedChatCard = () => {
+    pressedChatCard?.card.classList.remove('is-pressed');
+    pressedChatCard = null;
+  };
+  list.addEventListener('pointerdown', (event) => {
+    clearPressedChatCard();
+    if (!mobileLayoutPreference.matches || !event.isPrimary || event.button !== 0) return;
+    const card = event.target.closest('.inbox-card[data-chat-id], .view-card[data-chat-id]');
+    if (!card || event.target.closest('[data-action], button, a, input')) return;
+    pressedChatCard = { card, x: event.clientX, y: event.clientY };
+    card.classList.add('is-pressed');
+  }, { passive: true });
+  list.addEventListener('pointermove', (event) => {
+    if (pressedChatCard && Math.hypot(event.clientX - pressedChatCard.x, event.clientY - pressedChatCard.y) > 10) clearPressedChatCard();
+  }, { passive: true });
+  document.addEventListener('pointerup', clearPressedChatCard, { passive: true });
+  document.addEventListener('pointercancel', clearPressedChatCard, { passive: true });
+
   app.addEventListener('click', handleYoutubeMessageLink);
   app.addEventListener('click', handleExternalMessageLink);
   app.addEventListener('auxclick', handleExternalMessageLink);

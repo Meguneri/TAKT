@@ -1729,9 +1729,14 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   html[data-theme="dark"][data-theme-variant="cosmos"] .message-area { background: transparent; }
   html .messenger-app .list-panel :is(.inbox-card, .view-card) {
     -webkit-tap-highlight-color: transparent;
+    transition: none;
   }
-  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(:hover, :active, .is-active) {
+  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(:hover, :active, .is-active, .is-pressed) {
     background: transparent; border-color: transparent; box-shadow: none; transform: none; transition: none;
+  }
+  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(.is-active, .is-pressed) {
+    background: color-mix(in srgb, var(--blue) 14%, transparent);
+    border-color: color-mix(in srgb, var(--blue) 38%, transparent);
   }
   html .messenger-app .list-panel :is(.inbox-card, .view-card).is-active::before { display: none; }
   html .messenger-app .list-panel :is(.inbox-card, .view-card):focus-visible {
