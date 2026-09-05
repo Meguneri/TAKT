@@ -1541,6 +1541,48 @@ test('message links are safe and YouTube links receive an in-chat preview', () =
   assert.match(css, /\.message-link-preview > img \{[^}]*aspect-ratio: 16 \/ 9/);
 });
 
+test('native message links use the system opener and preserve browser navigation', async () => {
+  const calls = [], notices = [];
+  let prevented = 0;
+  const link = { href: 'https://example.com/a?q=1&b=2#part', hasAttribute: () => false };
+  const context = vm.createContext({ URL, Promise, window: {}, tr: (ru) => ru, showToast: (value) => notices.push(value),
+    waitForClientOperation: (promise) => promise });
+  vm.runInContext(`${section('  const safeMessageUrl =', '  const firstMessageUrl =')}
+    ${section('  const handleExternalMessageLink =', '  const youtubeVideoId =')}
+    globalThis.open = handleExternalMessageLink;`, context);
+  const event = (button = 0) => ({ button, target: { closest: () => link }, preventDefault() { prevented++; } });
+  context.open(event()); assert.equal(prevented, 0);
+  context.window.__TAURI__ = { core: { invoke: async (...args) => calls.push(args) } };
+  for (const button of [0, 1]) context.open(event(button));
+  context.open({ ...event(), button: undefined }); // keyboard activation
+  context.open(event(2));
+  context.open({ ...event(), defaultPrevented: true });
+  await new Promise(setImmediate);
+  assert.equal(prevented, 3); assert.equal(calls.length, 3);
+  assert.ok(calls.every(([command, args]) => command === 'open_external_url' && args.url === link.href));
+  assert.equal(notices.length, 0);
+});
+
+test('native links reject unsafe schemes and downloads and explain an outdated shell', async () => {
+  const calls = [], notices = [];
+  let prevented = 0, download = false;
+  const link = { href: 'javascript:alert(1)', hasAttribute: () => download };
+  const context = vm.createContext({ URL, Promise, window: { __TAURI__: { core: { invoke: async (...args) => { calls.push(args); throw new Error('Command open_external_url not found'); } } } },
+    tr: (ru) => ru, showToast: (value) => notices.push(value), waitForClientOperation: (promise) => promise });
+  vm.runInContext(`${section('  const safeMessageUrl =', '  const firstMessageUrl =')}
+    ${section('  const handleExternalMessageLink =', '  const youtubeVideoId =')}
+    globalThis.open = handleExternalMessageLink;`, context);
+  const event = { button: 0, target: { closest: () => link }, preventDefault() { prevented++; } };
+  for (const href of ['javascript:alert(1)', 'file:///C:/Windows', 'https://user:password@example.com']) {
+    link.href = href; context.open(event);
+  }
+  assert.equal(calls.length, 0); assert.equal(notices.length, 3);
+  download = true; context.open(event); assert.equal(prevented, 3);
+  download = false; link.href = 'https://example.com'; context.open(event);
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1); assert.match(notices.at(-1), /0\.8\.6/);
+});
+
 test('message editing stays inline and ArrowUp opens the latest editable own message', () => {
   assert.doesNotMatch(html, /data-edit-message-dialog|data-edit-message-form/);
   assert.match(script, /const startInlineMessageEdit =/);
@@ -1663,6 +1705,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
     'allow-native-notification-permission',
     'allow-request-native-notification-permission',
     'allow-show-native-notification',
+    'allow-open-external-url',
   ]);
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);

@@ -6,6 +6,7 @@ fn main() {
                 "native_notification_permission",
                 "request_native_notification_permission",
                 "show_native_notification",
+                "open_external_url",
             ])),
     )
     .expect("failed to build Takt")

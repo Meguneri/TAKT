@@ -3940,6 +3940,24 @@
     return safeMessageUrl(trimMessageUrl(match?.[0]).url);
   };
 
+  const handleExternalMessageLink = (event) => {
+    if (event.defaultPrevented || (event.button !== undefined && ![0, 1].includes(event.button))) return;
+    const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
+    if (!link || link.hasAttribute('download')) return;
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') return; // Browser links retain normal navigation and modifiers.
+    event.preventDefault();
+    const url = safeMessageUrl(link.href);
+    if (!url || url.username || url.password) { showToast(tr('Эту ссылку открыть нельзя', 'This link cannot be opened')); return; }
+    void waitForClientOperation(Promise.resolve().then(() => invoke('open_external_url', { url: url.href })), 8000)
+      .catch((error) => {
+        const unsupported = /not found|unknown command|not allowed|not permitted/i.test(String(error?.message || error));
+        showToast(unsupported
+          ? tr('Для открытия ссылок обновите приложение «Такт» до 0.8.6 или новее.', 'Update the Takt app to 0.8.6 or newer to open links.')
+          : tr('Не удалось открыть браузер. Попробуйте ещё раз или скопируйте ссылку.', 'Could not open the browser. Retry or copy the link.'));
+      });
+  };
+
   const youtubeVideoId = (url) => {
     if (!url) return '';
     const hostname = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
@@ -7434,6 +7452,8 @@
     if (person) addPerson(person.dataset.personUsername);
   });
 
+  app.addEventListener('click', handleExternalMessageLink);
+  app.addEventListener('auxclick', handleExternalMessageLink);
   app.addEventListener('contextmenu', (event) => {
     const message = event.target.closest('.message-row[data-message-id]');
     if (message && !event.target.closest('button, a, input, textarea, video, audio')) {

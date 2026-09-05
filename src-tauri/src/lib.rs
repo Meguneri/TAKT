@@ -1,4 +1,46 @@
 use tauri_plugin_notification::{NotificationExt, PermissionState};
+use tauri_plugin_opener::OpenerExt;
+
+fn external_web_url(value: &str) -> Result<tauri::Url, String> {
+    if value.len() > 8192 || value.chars().any(char::is_control) {
+        return Err("Invalid web URL".into());
+    }
+    let url = tauri::Url::parse(value).map_err(|_| "Invalid web URL")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
+        || !url.username().is_empty() || url.password().is_some() {
+        return Err("Only HTTP(S) links without credentials are allowed".into());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let url = external_web_url(&url)?;
+    // Android's plugin bridge waits for the UI response; never wait on the UI thread.
+    tauri::async_runtime::spawn_blocking(move || app.opener().open_url(url.as_str(), None::<&str>)
+        .map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod external_link_tests {
+    use super::external_web_url;
+
+    #[test]
+    fn accepts_web_links_with_query_fragment_and_unicode() {
+        for value in ["https://example.com/a?q=1&b=2#part", "http://example.com", "https://пример.рф/путь"] {
+            assert!(external_web_url(value).is_ok());
+        }
+    }
+
+    #[test]
+    fn rejects_files_commands_credentials_and_control_characters() {
+        for value in ["javascript:alert(1)", "file:///C:/Windows", "shell:AppsFolder", "intent://test", "data:text/html,hi", "https://user:password@example.com", "https://example.com\n", "not a url"] {
+            assert!(external_web_url(value).is_err(), "{value}");
+        }
+        assert!(external_web_url(&format!("https://example.com/{}", "a".repeat(8192))).is_err());
+    }
+}
 
 #[cfg(target_os = "windows")]
 fn badge_glyph(character: char) -> [&'static str; 5] {
@@ -145,11 +187,13 @@ async fn show_native_notification(app: tauri::AppHandle, title: String, body: St
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .invoke_handler(tauri::generate_handler![
             set_unread_badge,
             native_notification_permission,
             request_native_notification_permission,
             show_native_notification,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");
