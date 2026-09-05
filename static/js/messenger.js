@@ -4245,13 +4245,16 @@
     card.rel = 'noopener noreferrer';
     const videoId = youtubeVideoId(url);
     if (videoId) {
+      card.classList.add('youtube-preview');
+      const play = make('span', 'youtube-preview-play');
+      play.setAttribute('aria-hidden', 'true');
       const image = make('img');
       image.src = `/api/link-preview/youtube/${videoId}`;
       image.alt = '';
       image.loading = 'lazy';
       image.decoding = 'async';
-      image.addEventListener('error', () => { image.remove(); card.classList.add('without-image'); }, { once: true });
-      card.append(image);
+      image.addEventListener('error', () => { image.remove(); play.remove(); card.classList.add('without-image'); }, { once: true });
+      card.append(image, play);
     } else {
       card.append(make('span', 'message-link-preview-icon', '↗'));
       card.classList.add('without-image');
