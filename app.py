@@ -90,9 +90,9 @@ except ImportError:  # Android FCM remains disabled until the production depende
 
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
-ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024
+ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
-UPLOAD_REQUEST_MAX_BYTES = VIDEO_MAX_BYTES + 1024 * 1024
+UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
 DATABASE_SCHEMA_VERSION = 23
@@ -1869,6 +1869,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=UPLOAD_REQUEST_MAX_BYTES,
+        ATTACHMENT_MAX_BYTES=ATTACHMENT_MAX_BYTES,
+        VIDEO_MAX_BYTES=VIDEO_MAX_BYTES,
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=env_flag("TAKT_COOKIE_SECURE", production_mode),
         PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
@@ -3482,11 +3484,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
         upload.save(target)
         stored_size = target.stat().st_size
-        upload_limit = VIDEO_MAX_BYTES if content_type.startswith("video/") else ATTACHMENT_MAX_BYTES
+        upload_limit = int(current_app.config["VIDEO_MAX_BYTES"] if content_type.startswith("video/") else current_app.config["ATTACHMENT_MAX_BYTES"])
         if stored_size > upload_limit:
             unlink_if_available(target)
-            label = "Видео больше 100 МБ" if content_type.startswith("video/") else "Файл больше 16 МБ"
-            return jsonify({"error": label}), 413
+            return jsonify({"error": "Файл больше 100 МБ"}), 413
         attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
         def media_dimension(name: str) -> int | None:
             try:
@@ -4509,7 +4510,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.errorhandler(413)
     def too_large(_: Exception) -> tuple[Response, int]:
-        return jsonify({"error": "Видео больше 100 МБ или файл больше 16 МБ"}), 413
+        return jsonify({"error": "Файл больше 100 МБ"}), 413
 
     return app
 

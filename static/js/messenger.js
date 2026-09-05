@@ -76,10 +76,10 @@
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
-    ['Фото или видео', 'Photo or video'], ['Фото до 16 МБ · видео до 100 МБ', 'Photos up to 16 MB · videos up to 100 MB'], ['До 16 МБ', 'Up to 16 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
+    ['Фото или видео', 'Photo or video'], ['До 100 МБ на файл', 'Up to 100 MB per file'], ['До 100 МБ', 'Up to 100 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
     ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
     ['Сжимать изображения', 'Compress images'], ['Быстрее отправка, оригинал не изменится', 'Faster uploads; the original stays unchanged'],
-    ['Отпустите файлы, чтобы отправить', 'Drop files to send'], ['Фото и документы до 16 МБ · видео до 100 МБ', 'Photos and documents up to 16 MB · videos up to 100 MB'],
+    ['Отпустите файлы, чтобы отправить', 'Drop files to send'],
     ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
@@ -6271,13 +6271,9 @@
       try { uploadFile = await compressImageForUpload(file); }
       catch { uploadFile = file; }
     }
-    const uploadLimit = kind === 'video' || String(uploadFile.type || '').toLowerCase().startsWith('video/')
-      ? 100 * 1024 * 1024
-      : 16 * 1024 * 1024;
+    const uploadLimit = 100 * 1024 * 1024;
     if (uploadFile.size > uploadLimit) {
-      showToast(uploadLimit > 16 * 1024 * 1024
-        ? tr('Видео больше 100 МБ', 'The video is larger than 100 MB')
-        : tr('Файл больше 16 МБ', 'The file is larger than 16 MB'));
+      showToast(tr('Файл больше 100 МБ', 'The file is larger than 100 MB'));
       return null;
     }
     if (uploadFile !== file) {
@@ -6398,9 +6394,9 @@
     const oversized = candidates.filter((file) => {
       const type = String(file.type || '').toLowerCase();
       if (!asFile && type.startsWith('image/')) return false; // Images can fit after compression.
-      return file.size > (type.startsWith('video/') ? 100 : 16) * 1024 * 1024;
+      return file.size > 100 * 1024 * 1024;
     });
-    if (oversized.length) showToast(`${tr('Не добавлены слишком большие файлы', 'Files exceed the size limit')}: ${oversized.map((file) => file.name).join(', ')}. ${tr('Видео — до 100 МБ, файлы — до 16 МБ.', 'Videos: 100 MB; files: 16 MB.')}`);
+    if (oversized.length) showToast(`${tr('Не добавлены слишком большие файлы', 'Files exceed the size limit')}: ${oversized.map((file) => file.name).join(', ')}. ${tr('До 100 МБ на файл.', 'Up to 100 MB per file.')}`);
     const eligible = candidates.filter((file) => !oversized.includes(file));
     const accepted = eligible.slice(0, available);
     if (!accepted.length) return false;

@@ -71,6 +71,6 @@ test('oversized original is rejected without discarding other draft files',()=>{
  const previous={id:'existing'};let result;const errors=[];
  const context=vm.createContext({File,activeChatId:1,messageInput:{disabled:false},composerDraftAttachments:()=>[previous],crypto:{randomUUID:()=> 'new'},composerAttachmentDrafts:{set:(_id,value)=>result=value},renderComposerAttachments(){},app:{querySelector:()=>null},persistDraft:async()=>{},mobileLayoutPreference:{matches:false},focusComposer(){},showToast:msg=>errors.push(msg),tr:ru=>ru});
  vm.runInContext(section('  const stageComposerFiles =','  const pasteClipboardFiles =')+'globalThis.stage=stageComposerFiles;',context);
- context.stage([new File('too-large.png',17*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
+ context.stage([new File('too-large.png',101*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
  assert.equal(result.length,2);assert.equal(result[0],previous);assert.equal(result[1].file.name,'keep.txt');assert.match(errors[0],/too-large.png/);
 });

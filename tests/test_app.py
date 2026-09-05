@@ -1241,7 +1241,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert large_video.status_code == 201
     assert large_video.get_json()["message"]["attachment"]["content_type"] == "video/mp4"
 
-    oversized_document = client.post(
+    large_document = client.post(
         "/api/chats/1/attachments",
         headers=auth_headers(token),
         data={
@@ -1250,7 +1250,20 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         },
         content_type="multipart/form-data",
     )
+    assert large_document.status_code == 201
+
+    client.application.config["ATTACHMENT_MAX_BYTES"] = 1024
+    oversized_document = client.post(
+        "/api/chats/1/attachments",
+        headers=auth_headers(token),
+        data={
+            "kind": "file", "client_id": "oversized-document-1",
+            "file": (io.BytesIO(b"0" * 1025), "oversized.bin", "application/octet-stream"),
+        },
+        content_type="multipart/form-data",
+    )
     assert oversized_document.status_code == 413
+    client.application.config["ATTACHMENT_MAX_BYTES"] = app_module.ATTACHMENT_MAX_BYTES
 
     image = client.post(
         "/api/chats/1/attachments",

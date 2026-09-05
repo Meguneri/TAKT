@@ -2009,10 +2009,11 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.doesNotMatch(css, /chat-open \.list-panel \{[^}]*transition-delay/);
 });
 
-test('video uploads have a practical limit while other attachments stay bounded', () => {
-  assert.match(script, /\? 100 \* 1024 \* 1024\s*: 16 \* 1024 \* 1024/);
-  assert.match(script, /Видео больше 100 МБ/);
-  assert.match(html, /Фото до 16 МБ · видео до 100 МБ/);
+test('all uploads share a practical 100 MB per-file limit', () => {
+  assert.match(script, /const uploadLimit = 100 \* 1024 \* 1024/);
+  assert.match(script, /return file\.size > 100 \* 1024 \* 1024/);
+  assert.match(script, /Файл больше 100 МБ/);
+  assert.match(html, /До 100 МБ на файл/);
 });
 
 test('message reactions and metadata share one compact footer', () => {

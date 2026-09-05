@@ -1764,9 +1764,9 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(candidateContentType)
     ? candidateContentType
     : 'application/octet-stream';
-  const uploadLimit = contentType.startsWith('video/') ? 100 * 1024 * 1024 : 16 * 1024 * 1024;
+  const uploadLimit = 100 * 1024 * 1024;
   if (file.size > uploadLimit) {
-    return json({ error: contentType.startsWith('video/') ? 'Видео больше 100 МБ' : 'Файл больше 16 МБ' }, 413);
+    return json({ error: 'Файл больше 100 МБ' }, 413);
   }
   const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
   const keySeed = clientId
