@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
+import vm from 'node:vm';
 
 import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, vapidAuthorization } from '../dist/server/index.js';
 
@@ -9,6 +11,62 @@ const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+
+test('shared Worker queries paginate mixed albums and authorize historical context on SQLite', async () => {
+  const sourceSection = (start, end) => workerSource.slice(workerSource.indexOf(start), workerSource.indexOf(end, workerSource.indexOf(start)));
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES (1, 'test', 'Test', '', '2026-09-05');
+      INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'group', '', '2026-09-05');
+      INSERT INTO chat_members (chat_id, user_id) VALUES (1, 1);`);
+    const insert = sqlite.prepare("INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES (?, 1, 1, ?, '2026-09-05')");
+    for (let id = 1; id <= 620; id += 1) insert.run(id, `https://example.com/${id}`);
+    sqlite.exec(`INSERT INTO attachments (id, chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at)
+      VALUES (1, 1, 1, 'file', 'notes.txt', 'text/plain', 10, 'file', '2026-09-05'),
+             (2, 1, 1, 'photo', 'photo.png', 'image/png', 10, 'file', '2026-09-05');
+      UPDATE messages SET attachment_id = 1 WHERE id = 620;
+      INSERT INTO message_attachments (message_id, attachment_id, position) VALUES (620, 1, 0), (620, 2, 1);
+      UPDATE messages SET deleted_at = '2026-09-05' WHERE id = 619;`);
+    const db = { prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return { args: [], bind(...args) { this.args = args; return this; },
+        async all() { return { results: statement.all(...this.args) }; },
+        async first() { return statement.get(...this.args) || null; } };
+    } };
+    const context = vm.createContext({
+      json: (data, status = 200) => ({ data, status }),
+      messageJson: (row) => ({ id: row.id, attachments: JSON.parse(row.attachments_json) }),
+      chatForUser: async (_db, row) => row,
+    });
+    vm.runInContext(`${sourceSection('const messageSql =', 'const messageJson =')}
+      ${sourceSection('async function isMember(', 'async function blockState(')}
+      ${sourceSection('async function sharedMessages(', 'async function sendMessage(')}
+      globalThis.api = { sharedMessages, messages };`, context);
+    const first = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('kind=links&limit=2'));
+    assert.deepEqual(Array.from(first.data.messages, (item) => item.id), [620, 618]);
+    const second = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams(`kind=links&limit=2&before=${first.data.next_before}`));
+    assert.deepEqual(Array.from(second.data.messages, (item) => item.id), [617, 616]);
+    for (const kind of ['media', 'files']) {
+      const result = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams(`kind=${kind}`));
+      assert.deepEqual(Array.from(result.data.messages, (item) => item.id), [620]);
+      assert.equal(result.data.messages[0].attachments.length, 2);
+    }
+    const latest = await context.api.messages(db, 1, { id: 1 });
+    assert.equal(latest.data.messages.length, 500);
+    assert.equal(latest.data.messages.at(-1).id, 620);
+    const history = await context.api.messages(db, 1, { id: 1 }, true, 50);
+    assert.equal(history.data.focus_message_id, 50);
+    assert.deepEqual(Array.from(history.data.messages, (item) => item.id), Array.from({ length: 61 }, (_, index) => index + 20));
+    assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 619)).status, 404);
+    assert.equal((await context.api.sharedMessages(db, 1, { id: 2 }, new URLSearchParams())).status, 404);
+    assert.equal((await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('limit=51'))).status, 400);
+    sqlite.exec("UPDATE chat_members SET removed_at = '2026-09-05' WHERE user_id = 1");
+    assert.equal((await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams())).status, 404);
+    assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 50)).status, 404);
+  } finally { sqlite.close(); }
+});
 
 
 class MemoryD1 {

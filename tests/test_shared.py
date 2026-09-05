@@ -1,0 +1,90 @@
+import sqlite3
+
+from test_app import demo_login, make_test_app
+
+
+def seed_history(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    demo_login(client)
+    user_id = client.get('/api/state').get_json()['current_user']['id']
+    db = sqlite3.connect(app.config['DATABASE'])
+    stamp = '2026-09-05T12:00:00+00:00'
+    ids = []
+    for index in range(620):
+        ids.append(db.execute(
+            'INSERT INTO messages (chat_id, sender_id, body, created_at) VALUES (1, ?, ?, ?)',
+            (user_id, f'History {index} https://example.com/{index}', stamp),
+        ).lastrowid)
+    db.commit()
+    return app, client, db, user_id, ids, stamp
+
+
+def test_shared_pagination_excludes_deleted_and_enforces_membership(tmp_path):
+    app, client, db, user_id, ids, stamp = seed_history(tmp_path)
+    db.execute('UPDATE messages SET deleted_at = ? WHERE id = ?', (stamp, ids[-2]))
+    db.commit()
+    first = client.get('/api/chats/1/shared?kind=links&limit=2').get_json()
+    assert [item['id'] for item in first['messages']] == [ids[-1], ids[-3]]
+    second = client.get(f"/api/chats/1/shared?kind=links&limit=2&before={first['next_before']}").get_json()
+    assert [item['id'] for item in second['messages']] == [ids[-4], ids[-5]]
+    for query in ('kind=invalid', 'limit=0', 'limit=51', 'before=-1', 'before=no'):
+        assert client.get(f'/api/chats/1/shared?{query}').status_code == 400
+    assert app.test_client().get('/api/chats/1/shared').status_code == 401
+    assert client.get('/api/chats/999999/shared').status_code == 404
+    for field in ('trashed_at', 'removed_at'):
+        db.execute(f'UPDATE chat_members SET {field} = ? WHERE chat_id = 1 AND user_id = ?', (stamp, user_id))
+        db.commit()
+        assert client.get('/api/chats/1/shared?kind=links').status_code == 404
+        assert client.get(f'/api/chats/1/messages?focus={ids[0]}').status_code == 404
+        db.execute(f'UPDATE chat_members SET {field} = NULL WHERE chat_id = 1 AND user_id = ?', (user_id,))
+        db.commit()
+    db.close()
+
+
+def test_shared_classifies_mixed_albums_legacy_files_and_provider_media(tmp_path):
+    app, client, db, user_id, ids, stamp = seed_history(tmp_path)
+    attachments = []
+    for name, mime in [('document.txt', 'text/plain'), ('photo.png', 'image/png'), ('clip.mp4', 'video/mp4'), ('voice.ogg', 'audio/ogg')]:
+        attachments.append(db.execute(
+            'INSERT INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at) VALUES (1, ?, ?, ?, ?, 100, ?, ?)',
+            (user_id, name, name, mime, 'file', stamp),
+        ).lastrowid)
+    db.execute('UPDATE messages SET attachment_id = ? WHERE id = ?', (attachments[0], ids[-1]))
+    for position, attachment in enumerate(attachments[:3]):
+        db.execute('INSERT INTO message_attachments (message_id, attachment_id, position) VALUES (?, ?, ?)', (ids[-1], attachment, position))
+    db.execute('UPDATE messages SET attachment_id = ? WHERE id = ?', (attachments[-1], ids[-2]))
+    db.execute('UPDATE messages SET body = ? WHERE id = ?', (
+        '__TAKT_GIPHY__:2:{"kind":"gif","id":"abc","url":"https://media.giphy.com/media/abc/giphy.gif"}', ids[-3]))
+    db.commit()
+    media = client.get('/api/chats/1/shared?kind=media').get_json()['messages']
+    files = client.get('/api/chats/1/shared?kind=files').get_json()['messages']
+    links = client.get('/api/chats/1/shared?kind=links').get_json()['messages']
+    assert {item['id'] for item in media} == {ids[-1], ids[-3]}
+    assert {item['id'] for item in files} == {ids[-1], ids[-2]}
+    assert ids[-3] not in {item['id'] for item in links}
+    assert len(media[0]['attachments']) == 3
+    assert next(item for item in files if item['id'] == ids[-2])['attachment']['content_type'] == 'audio/ogg'
+    db.close()
+
+
+def test_source_context_beyond_loaded_history_does_not_mark_chat_read(tmp_path):
+    app, client, db, user_id, ids, stamp = seed_history(tmp_path)
+    latest = client.get('/api/chats/1/messages?peek=1').get_json()
+    assert len(latest['messages']) == 500
+    assert latest['messages'][-1]['id'] == ids[-1]
+    assert ids[50] not in {item['id'] for item in latest['messages']}
+    before = db.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone()
+    context = client.get(f'/api/chats/1/messages?focus={ids[50]}&read=1').get_json()
+    assert context['focus_message_id'] == ids[50]
+    assert [item['id'] for item in context['messages']] == ids[20:81]
+    assert db.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone() == before
+    assert client.get('/api/chats/1/messages?focus=invalid').status_code == 400
+    assert client.get('/api/chats/1/messages?focus=999999').status_code == 404
+    db.execute('UPDATE messages SET deleted_at = ? WHERE id = ?', (stamp, ids[50]))
+    db.commit()
+    assert client.get(f'/api/chats/1/messages?focus={ids[50]}').status_code == 404
+    db.execute('UPDATE messages SET chat_id = 2 WHERE id = ?', (ids[51],))
+    db.commit()
+    assert client.get(f'/api/chats/1/messages?focus={ids[51]}').status_code == 404
+    db.close()

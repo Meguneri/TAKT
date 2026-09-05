@@ -3105,13 +3105,58 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         return jsonify({"ok": True})
 
+    @app.get("/api/chats/<int:chat_id>/shared")
+    @login_required
+    def api_shared(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        kind = request.args.get("kind", "media")
+        try:
+            before = int(request.args.get("before", "0"))
+            limit = int(request.args.get("limit", "30"))
+            if not 0 <= before <= 9007199254740991 or not 1 <= limit <= 50 or kind not in ("media", "files", "links"):
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "Некорректные параметры раздела"}), 400
+        if kind == "links":
+            category = "(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%')"
+        else:
+            visual = "(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%')"
+            category = f"""EXISTS (SELECT 1 FROM attachments shared WHERE
+                (shared.id = m.attachment_id OR shared.id IN
+                    (SELECT attachment_id FROM message_attachments WHERE message_id = m.id))
+                AND {'NOT ' if kind == 'files' else ''}{visual})"""
+        # Provider GIF/sticker bodies contain URLs, but are not ordinary shared links.
+        if kind == "media":
+            category = f"({category} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')"
+        elif kind == "links":
+            category += " AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'"
+        rows = connection.execute(
+            message_select(f"m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND {category}")
+            + " ORDER BY m.id DESC LIMIT ?", (chat_id, before, before, limit + 1),
+        ).fetchall()
+        page = rows[:limit]
+        return jsonify({"messages": [serialize_message(row, user_id) for row in page],
+                        "next_before": int(page[-1]["id"]) if len(rows) > limit else None})
+
     @app.get("/api/chats/<int:chat_id>/messages")
     @login_required
     def api_messages(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        if request.args.get("read") == "1":
+        try:
+            focus_id = int(request.args.get("focus", "0"))
+            if not 0 <= focus_id <= 9007199254740991:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "Некорректное сообщение"}), 400
+        if focus_id and not connection.execute(
+            "SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL", (focus_id, chat_id)
+        ).fetchone():
+            return jsonify({"error": "Сообщение больше недоступно"}), 404
+        if request.args.get("read") == "1" and not focus_id:
             read_at = utc_now()
             previous_read = connection.execute(
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
@@ -3147,8 +3192,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 }, user_id)
             connection.commit()
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
-        rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.created_at, m.id LIMIT 500", (chat_id,)).fetchall()
-        return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows]})
+        if focus_id:
+            rows = connection.execute(message_select("m.chat_id = ? AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
+            rows += connection.execute(message_select("m.chat_id = ? AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
+        else:
+            rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.id DESC LIMIT 500", (chat_id,)).fetchall()[::-1]
+        return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows], "focus_message_id": focus_id})
 
     @app.post("/api/chats/<int:chat_id>/typing")
     @login_required

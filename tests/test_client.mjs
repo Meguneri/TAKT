@@ -1356,9 +1356,10 @@ test('a late chat response cannot replace text typed while it was loading', asyn
   let finish;
   const input = { value: 'saved draft' };
   const context = vm.createContext({
-    activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, pendingConversationViewport: null,
+    activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, pendingConversationViewport: null,
+    conversationCache: new Map(),
     conversationCanMarkRead: () => false,
-    requestJson: () => new Promise((resolve) => { finish = resolve; }),
+    requestStartupJson: () => new Promise((resolve) => { finish = resolve; }),
     chatPanel: { classList: { remove: () => {} } }, messageArea: { removeAttribute: () => {} },
     rememberConversation: () => {}, syncOpenChatChrome: () => {}, renderMessages: () => {},
     syncActiveConversationCard: () => {}, applyDraft: () => { input.value = 'saved draft'; },

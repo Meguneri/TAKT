@@ -188,6 +188,15 @@
   const searchDialog = app.querySelector('[data-search-dialog]');
   const globalSearch = app.querySelector('[data-global-search]');
   const searchResults = app.querySelector('[data-search-results]');
+  const sharedDialog = app.querySelector('[data-shared-dialog]');
+  const sharedResults = app.querySelector('[data-shared-results]');
+  const sharedStatus = app.querySelector('[data-shared-status]');
+  const sharedMore = app.querySelector('[data-shared-more]');
+  let sharedChatId = null;
+  let sharedKind = 'media';
+  let sharedBefore = null;
+  let sharedRequestToken = 0;
+  let sharedController = null;
   const attachmentPopover = app.querySelector('[data-attachment-popover]');
   const attachmentDropZone = app.querySelector('[data-attachment-drop-zone]');
   const compressUploadsInput = app.querySelector('[data-compress-uploads]');
@@ -371,6 +380,7 @@
   let avatarCropDrag = null;
   let pendingProfileAvatarFile = null;
   let chatRequestToken = 0;
+  let chatNavigationToken = 0;
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
   const conversationViewCache = new Map();
@@ -722,6 +732,7 @@
   const presenceWindowActive = () => presenceSurfaceActive() && presenceRecentlyActive();
   const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
     chatId && Number(chatId) === Number(activeChatId) && presenceSurfaceActive()
+    && !conversationCache.get(Number(chatId))?.focus_message_id
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
   );
@@ -2273,6 +2284,9 @@
 
   const enqueueOutboxItem = async (item) => {
     await putOutboxItem(item); renderOutboxItem(item, true); scheduleOutboxFlush();
+    if (Number(activeChatId) === Number(item.chatId) && conversationCache.get(Number(item.chatId))?.focus_message_id) {
+      void openChat(item.chatId, false, true, true, 0);
+    }
   };
 
   const enqueueOutboxOperation = async ({ key, chatId, method, url, payload, operation, reply = null }) => {
@@ -4338,6 +4352,12 @@
       }
     }
     conversationRenderStart.set(chatId, windowStart);
+    const focusedIndex = payload.focus_message_id && combinedMessages.findIndex((message) => Number(message.id) === Number(payload.focus_message_id));
+    if (payload.focus_message_id && focusedIndex >= 0 && !preserveScroll) {
+      windowStart = Math.max(0, focusedIndex - 5);
+      conversationRenderStart.set(chatId, windowStart);
+    }
+    app.querySelector('[data-history-return]')?.toggleAttribute('hidden', !payload.focus_message_id);
     const visibleMessages = combinedMessages.slice(windowStart);
     const newRows = [];
     messagesById.clear();
@@ -4732,7 +4752,7 @@
       conversationCache.delete(staleChatId);
       discardConversationView(staleChatId);
     }
-    if (persist) void persistConversationSnapshot(payload).catch(() => {});
+    if (persist && !payload.focus_message_id) void persistConversationSnapshot(payload).catch(() => {});
   };
 
   const warmConversation = (chatId) => {
@@ -4743,6 +4763,7 @@
     const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1`)
       .then((payload) => {
         if (Number(serverState?.current_user?.id) !== userId) return null;
+        if (conversationCache.get(targetChatId)?.focus_message_id) return conversationCache.get(targetChatId);
         rememberConversation(payload);
         return payload;
       })
@@ -4856,12 +4877,15 @@
     setChatPanelOpen(false, { restoreFocus: false, userInitiated: true });
   };
 
-  const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false) => {
+  const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false, focusMessageId = undefined) => {
     if (!chatId) return;
+    if (!userInitiated && chatNavigationToken) return;
     chatId = Number(chatId);
+    focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const previousChatId = activeChatId;
     const chatChanged = Number(renderedChatId) !== chatId;
     const requestToken = ++chatRequestToken;
+    if (userInitiated) chatNavigationToken = requestToken;
     let displayedCachedConversation = false;
     if (chatChanged) {
       cancelInlineMessageEdit();
@@ -4874,11 +4898,11 @@
         writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
       }
       messageArea.setAttribute('aria-busy', 'true');
-      syncActiveConversationCard(chatId);
+      syncActiveConversationCard(chatId, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
       const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
       // Show the header/composer before measuring a cached conversation.
       chatPanel.classList.remove('has-no-chat');
-      if (stateChat) syncOpenChatChrome(stateChat);
+      if (stateChat) syncOpenChatChrome(stateChat, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
       const cached = conversationCache.get(chatId);
       if (cached) {
         const visiblePayload = stateChat ? { ...cached, chat: { ...cached.chat, ...stateChat } } : cached;
@@ -4893,25 +4917,35 @@
       }
     } else if (reveal) setChatPanelOpen(true, { userInitiated });
     try {
-      const markRead = conversationCanMarkRead(chatId);
+      const markRead = !focusMessageId && conversationCanMarkRead(chatId);
       if (markRead) manuallyUnreadChats.delete(chatId);
-      const payload = await requestJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}`);
+      const payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat, { markRead });
-      renderMessages(payload, displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
         pendingConversationViewport = null;
         scrollConversationToEnd(false);
       }
       syncActiveConversationCard(chatId, { markRead });
+      if (focusMessageId && !preserveScroll) {
+        const row = messageArea.querySelector(`[data-message-id="${Number(focusMessageId)}"]`);
+        releaseConversationEnd();
+        row?.scrollIntoView({ block: 'center', behavior: 'auto' });
+        playMotion(row?.querySelector('.message-bubble'), [
+          { boxShadow: '0 0 0 4px rgba(115,135,233,.5)' },
+          { boxShadow: '0 0 0 4px rgba(115,135,233,0)' },
+        ], { duration: 1200 });
+      }
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
       if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
       showToast(error.message);
     } finally {
+      if (chatNavigationToken === requestToken) chatNavigationToken = 0;
       if (requestToken === chatRequestToken) {
         messageArea.removeAttribute('aria-busy');
       }
@@ -5703,6 +5737,116 @@
     window.setTimeout(() => globalSearch.focus(), 30);
   };
 
+  const sharedAttachments = (message, kind) => (message.attachments || (message.attachment ? [message.attachment] : []))
+    .filter((attachment) => /^(image|video)\//i.test(attachment.content_type || '') === (kind === 'media'));
+
+  const renderSharedMessage = (message, kind, chatId) => {
+    const card = make('article', 'shared-card');
+    const attachments = sharedAttachments(message, kind);
+    if (kind === 'media') {
+      const preview = make('div', 'shared-preview');
+      const first = attachments[0];
+      const imageUrl = /^image\//i.test(first?.content_type || '') ? first.url : message.media?.preview_url;
+      if (imageUrl) {
+        const image = make('img'); image.src = imageUrl; image.alt = first?.name || message.body || '';
+        image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
+      } else preview.innerHTML = iconMarkup('file');
+      card.append(preview);
+    }
+    const label = kind === 'links' ? message.body : (attachments.map((item) => item.name).join(', ') || message.body);
+    card.append(make('strong', '', label.length > 180 ? `${label.slice(0, 180)}…` : label));
+    const date = new Date(message.created_at).toLocaleString(currentLocale === 'en' ? 'en-GB' : 'ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+    card.append(make('small', '', `${message.sender} · ${date}${attachments.length > 1 ? ` · ${attachments.length} ${tr('вложения', 'attachments')}` : ''}`));
+    if (kind === 'files') {
+      const links = make('div', 'shared-links');
+      attachments.forEach((attachment) => {
+        const link = make('a', '', `${attachment.name} · ${formatSize(attachment.size)}`);
+        link.href = attachmentDownloadUrl(attachment.url); link.download = attachment.name; links.append(link);
+      });
+      card.append(links);
+    }
+    if (kind === 'links') {
+      const links = make('div', 'shared-links');
+      const seen = new Set();
+      for (const match of String(message.body || '').matchAll(/https?:\/\/[^\s<>{}"']+/giu)) {
+        const url = safeMessageUrl(trimMessageUrl(match[0]).url);
+        if (!url || seen.has(url.href)) continue;
+        seen.add(url.href);
+        const link = make('a', '', url.href); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link);
+      }
+      card.append(links);
+    }
+    const source = make('button', 'shared-source', tr('К сообщению', 'Go to message'));
+    source.type = 'button'; source.dataset.sharedMessageId = message.id; source.dataset.sharedChatId = chatId;
+    card.append(source);
+    return card;
+  };
+
+  const loadShared = async (append = false) => {
+    const requestToken = ++sharedRequestToken;
+    sharedController?.abort();
+    const controller = new AbortController(); sharedController = controller;
+    const chatId = sharedChatId;
+    const kind = sharedKind;
+    const before = append ? sharedBefore : null;
+    if (!append) { sharedResults.replaceChildren(); sharedBefore = null; }
+    sharedResults.classList.toggle('is-media', kind === 'media');
+    sharedResults.setAttribute('aria-busy', 'true');
+    sharedMore.hidden = true; sharedMore.disabled = true;
+    sharedStatus.textContent = tr('Загружаем материалы…', 'Loading shared items…');
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      const payload = await requestJson(`/api/chats/${chatId}/shared?kind=${kind}${before ? `&before=${before}` : ''}`, { signal: controller.signal });
+      if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
+      payload.messages.forEach((message) => sharedResults.append(renderSharedMessage(message, kind, chatId)));
+      sharedBefore = payload.next_before;
+      sharedMore.dataset.append = 'true';
+      sharedMore.hidden = !sharedBefore;
+      sharedMore.textContent = tr('Показать ещё', 'Show more');
+      sharedStatus.textContent = sharedResults.childElementCount ? '' : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
+    } catch (error) {
+      if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
+      sharedStatus.textContent = tr('Не удалось загрузить материалы. Попробуйте ещё раз.', 'Could not load shared items. Please try again.');
+      sharedMore.dataset.append = String(append);
+      sharedMore.hidden = false; sharedMore.textContent = tr('Повторить', 'Retry');
+    } finally {
+      window.clearTimeout(timeout);
+      if (requestToken === sharedRequestToken) {
+        sharedMore.disabled = false; sharedResults.removeAttribute('aria-busy'); sharedController = null;
+      }
+    }
+  };
+
+  const openShared = () => {
+    if (!activeChatId) return;
+    closeFloatingMenus();
+    sharedChatId = Number(activeChatId); sharedKind = 'media';
+    app.querySelector('[data-shared-chat-name]').textContent = serverState?.chats.find((chat) => Number(chat.id) === sharedChatId)?.title || '';
+    sharedDialog.querySelectorAll('[data-shared-kind]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.sharedKind === sharedKind)));
+    openAppDialog(sharedDialog);
+    void loadShared();
+  };
+
+  sharedDialog.addEventListener('close', () => {
+    if (sharedDialog.open) return;
+    ++sharedRequestToken; sharedController?.abort(); sharedController = null;
+    sharedResults.replaceChildren();
+  });
+  sharedMore.addEventListener('click', () => { void loadShared(sharedMore.dataset.append === 'true'); });
+  sharedDialog.addEventListener('click', (event) => {
+    const tab = event.target.closest('[data-shared-kind]');
+    if (tab && tab.dataset.sharedKind !== sharedKind) {
+      sharedKind = tab.dataset.sharedKind;
+      sharedDialog.querySelectorAll('[data-shared-kind]').forEach((button) => button.setAttribute('aria-pressed', String(button === tab)));
+      void loadShared();
+    }
+    const source = event.target.closest('[data-shared-message-id]');
+    if (source) {
+      sharedDialog.close();
+      void openChat(Number(source.dataset.sharedChatId), false, true, true, Number(source.dataset.sharedMessageId));
+    }
+  });
+
   const renderSearch = async (query) => {
     const requestToken = ++searchRequestToken;
     if (query.trim().length < 2) {
@@ -6404,6 +6548,8 @@
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
     if (action === 'mobile-back') closeActiveConversation();
     if (action === 'search') openSearch();
+    if (action === 'shared-materials') openShared();
+    if (action === 'latest-messages') void openChat(activeChatId, false, true, true, 0);
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; openAppDialog(newChatDialog); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'set-theme') {

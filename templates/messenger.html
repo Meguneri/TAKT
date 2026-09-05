@@ -168,6 +168,7 @@
           </button>
         </div>
 
+        <button type="button" class="history-return" data-action="latest-messages" data-history-return hidden>Вернуться к последним сообщениям</button>
         <section class="message-area" aria-live="polite" aria-busy="true"></section>
 
         <footer class="composer">
@@ -222,6 +223,23 @@
           <div class="search-empty"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><p>Поиск всегда показывает исходные сообщения.</p></div>
         </section>
         <p class="dialog-privacy"><svg class="ui-icon"><use href="#icon-shield"/></svg> Поиск доступен только внутри ваших чатов</p>
+      </form>
+    </dialog>
+
+    <dialog class="shared-dialog" data-shared-dialog aria-labelledby="shared-title">
+      <form method="dialog" class="dialog-shell shared-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow" data-shared-chat-name></p><h2 id="shared-title">Материалы чата</h2></div>
+          <button type="submit" aria-label="Закрыть" autofocus><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <nav class="shared-tabs" aria-label="Тип материалов">
+          <button type="button" data-shared-kind="media" aria-pressed="true">Медиа</button>
+          <button type="button" data-shared-kind="files" aria-pressed="false">Файлы</button>
+          <button type="button" data-shared-kind="links" aria-pressed="false">Ссылки</button>
+        </nav>
+        <p class="shared-status" data-shared-status role="status"></p>
+        <div class="shared-results" data-shared-results></div>
+        <button type="button" class="shared-more" data-shared-more hidden>Показать ещё</button>
       </form>
     </dialog>
 
@@ -550,6 +568,7 @@
     </div>
 
     <div class="header-menu" hidden data-header-menu>
+      <button type="button" data-action="shared-materials">Медиа, файлы и ссылки</button>
       <button type="button" data-action="summary">Что я пропустил?</button>
       <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
       <button type="button" data-action="video-call">Видеозвонок</button>

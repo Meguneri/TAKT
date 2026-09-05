@@ -1049,9 +1049,35 @@ async function state(db, user) {
   });
 }
 
-async function messages(db, chatId, user, markRead = false) {
+async function sharedMessages(db, chatId, user, params) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  if (markRead) {
+  const kind = params.get('kind') || 'media';
+  const before = Number(params.get('before') || 0);
+  const limit = Number(params.get('limit') || 30);
+  if (!['media', 'files', 'links'].includes(kind) || !Number.isSafeInteger(before) || before < 0
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) return json({ error: 'Некорректные параметры раздела' }, 400);
+  let category;
+  if (kind === 'links') {
+    category = "(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'";
+  } else {
+    category = `EXISTS (SELECT 1 FROM attachments shared WHERE
+      (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id))
+      AND ${kind === 'files' ? 'NOT ' : ''}(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%'))`;
+    if (kind === 'media') category = `(${category} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')`;
+  }
+  const rows = await db.prepare(`${messageSql(`m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND ${category}`)} ORDER BY m.id DESC LIMIT ?`)
+    .bind(chatId, before, before, limit + 1).all();
+  const page = rows.results.slice(0, limit);
+  return json({ messages: page.map((row) => messageJson(row, user.id)), next_before: rows.results.length > limit ? page.at(-1).id : null });
+}
+
+async function messages(db, chatId, user, markRead = false, focusId = 0) {
+  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  if (!Number.isSafeInteger(focusId) || focusId < 0) return json({ error: 'Некорректное сообщение' }, 400);
+  if (focusId && !await db.prepare('SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL').bind(focusId, chatId).first()) {
+    return json({ error: 'Сообщение больше недоступно' }, 404);
+  }
+  if (markRead && !focusId) {
     const readAt = new Date().toISOString();
     const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
       .bind(user.id, chatId).first();
@@ -1082,8 +1108,16 @@ async function messages(db, chatId, user, markRead = false) {
     }
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
-  const rows = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.created_at, m.id LIMIT 500`).bind(chatId).all();
-  return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.results.map((row) => messageJson(row, user.id)) });
+  let rows;
+  if (focusId) {
+    const before = await db.prepare(`${messageSql('m.chat_id = ? AND m.id <= ?')} ORDER BY m.id DESC LIMIT 31`).bind(chatId, focusId).all();
+    const after = await db.prepare(`${messageSql('m.chat_id = ? AND m.id > ?')} ORDER BY m.id LIMIT 30`).bind(chatId, focusId).all();
+    rows = [...before.results.reverse(), ...after.results];
+  } else {
+    const latest = await db.prepare(`${messageSql('m.chat_id = ?')} ORDER BY m.id DESC LIMIT 500`).bind(chatId).all();
+    rows = latest.results.reverse();
+  }
+  return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.map((row) => messageJson(row, user.id)), focus_message_id: focusId });
 }
 
 async function sendMessage(request, db, chatId, user, runtime = null) {
@@ -2524,8 +2558,10 @@ async function handleRequest(request, env, context) {
       const postponeMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/later$/);
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
-      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1');
+      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0));
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
+      const sharedMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/shared$/);
+      if (sharedMatch && request.method === 'GET') return sharedMessages(env.DB, Number(sharedMatch[1]), user, url.searchParams);
       const typingMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/typing$/);
       if (typingMatch && request.method === 'POST') return updateTyping(request, env.DB, Number(typingMatch[1]), user);
       const mediaMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/media$/);

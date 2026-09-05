@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const script = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const section = (start, end) => script.slice(script.indexOf(start), script.indexOf(end, script.indexOf(start)));
+
+function sharedHarness() {
+  const requests = [];
+  const results = {
+    items: [], classList: { toggle() {} }, setAttribute() {}, removeAttribute() {},
+    replaceChildren() { this.items = []; }, append(item) { this.items.push(item); },
+    get childElementCount() { return this.items.length; },
+  };
+  const context = vm.createContext({
+    AbortController, sharedResults: results, sharedStatus: {}, sharedMore: { dataset: {} },
+    sharedDialog: { open: true }, sharedRequestToken: 0, sharedController: null,
+    sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
+    window: { setTimeout: () => 1, clearTimeout() {} }, tr: (ru) => ru,
+    renderSharedMessage: (message, kind, chatId) => ({ ...message, kind, chatId }),
+    requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
+  });
+  vm.runInContext(`${section('  const loadShared =', '  const openShared =')} globalThis.load = loadShared;`, context);
+  return { context, results, requests };
+}
+
+test('switching shared tabs aborts old requests and ignores late responses', async () => {
+  const { context, results, requests } = sharedHarness();
+  const old = context.load();
+  context.sharedKind = 'files';
+  const next = context.load();
+  assert.equal(requests[0].options.signal.aborted, true);
+  requests[1].resolve({ messages: [{ id: 20 }], next_before: null }); await next;
+  requests[0].resolve({ messages: [{ id: 10 }], next_before: 10 }); await old;
+  assert.deepEqual(results.items.map((item) => item.id), [20]);
+  assert.equal(results.items[0].kind, 'files');
+  assert.equal(context.sharedBefore, null);
+});
+
+test('failed next page retains results and retries the same cursor', async () => {
+  const { context, results, requests } = sharedHarness();
+  const first = context.load(); requests[0].resolve({ messages: [{ id: 40 }], next_before: 40 }); await first;
+  const second = context.load(true); requests[1].reject(new TypeError('offline')); await second;
+  assert.equal(context.sharedMore.dataset.append, 'true');
+  assert.equal(context.sharedMore.hidden, false);
+  assert.equal(context.sharedMore.disabled, false);
+  assert.deepEqual(results.items.map((item) => item.id), [40]);
+  const retry = context.load(true);
+  assert.equal(requests[1].url, requests[2].url);
+  assert.match(requests[2].url, /before=40$/);
+  requests[2].resolve({ messages: [{ id: 30 }], next_before: null }); await retry;
+  assert.deepEqual(results.items.map((item) => item.id), [40, 30]);
+});
+
+test('closing the shared dialog prevents a pending result from rendering', async () => {
+  const { context, results, requests } = sharedHarness();
+  const pending = context.load(); context.sharedDialog.open = false;
+  requests[0].resolve({ messages: [{ id: 1 }], next_before: null }); await pending;
+  assert.deepEqual(results.items, []);
+});
+
+test('mixed albums classify by MIME type including legacy attachment and audio', () => {
+  const context = vm.createContext({});
+  vm.runInContext(`${section('  const sharedAttachments =', '  const renderSharedMessage =')} globalThis.select = sharedAttachments;`, context);
+  const message = { attachments: [{ id: 1, content_type: 'text/plain' }, { id: 2, content_type: 'image/png' }, { id: 3, content_type: 'video/mp4' }, { id: 4, content_type: 'audio/ogg' }] };
+  assert.deepEqual(Array.from(context.select(message, 'media'), (item) => item.id), [2, 3]);
+  assert.deepEqual(Array.from(context.select(message, 'files'), (item) => item.id), [1, 4]);
+  assert.equal(context.select({ attachment: message.attachments[0] }, 'files').length, 1);
+});
+
+function focusedChatHarness() {
+  const requests = [], rendered = [], scrolls = [];
+  const cache = new Map();
+  const context = vm.createContext({
+    activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, pendingConversationViewport: null,
+    conversationCache: cache, conversationCanMarkRead: () => true, manuallyUnreadChats: new Set(),
+    requestStartupJson: (url) => new Promise((resolve) => requests.push({ url, resolve })),
+    chatPanel: { classList: { remove() {} } },
+    messageArea: { removeAttribute() {}, querySelector: () => ({ scrollIntoView: (value) => scrolls.push(value), querySelector() {} }) },
+    rememberConversation: (payload) => cache.set(7, payload), syncOpenChatChrome() {},
+    renderMessages: (payload) => rendered.push(payload), syncActiveConversationCard() {},
+    setChatPanelOpen() {}, releaseConversationEnd() {}, playMotion() {}, showToast() {},
+  });
+  vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')} globalThis.openChat = openChat;`, context);
+  return { context, requests, cache, rendered, scrolls };
+}
+
+test('source jump requests context without marking read and refresh preserves that context', async () => {
+  const { context, requests, scrolls } = focusedChatHarness();
+  const jump = context.openChat(7, false, true, true, 20);
+  assert.match(requests[0].url, /peek=1&focus=20$/);
+  requests[0].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20 }); await jump;
+  assert.equal(scrolls.length, 1);
+  const refresh = context.openChat(7, true, false);
+  assert.match(requests[1].url, /focus=20$/);
+  requests[1].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20 }); await refresh;
+  assert.equal(scrolls.length, 1);
+  const latest = context.openChat(7, false, true, true, 0);
+  assert.doesNotMatch(requests[2].url, /focus=/);
+  requests[2].resolve({ chat: { id: 7 }, messages: [{ id: 700 }], focus_message_id: 0 }); await latest;
+});
+
+test('a late source jump cannot replace a newer navigation', async () => {
+  const { context, requests, rendered, scrolls } = focusedChatHarness();
+  const jump = context.openChat(7, false, true, true, 20);
+  const latest = context.openChat(7, false, true, true, 0);
+  requests[1].resolve({ chat: { id: 7 }, messages: [{ id: 700 }] }); await latest;
+  requests[0].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20 }); await jump;
+  assert.equal(rendered.length, 1);
+  assert.equal(rendered[0].messages[0].id, 700);
+  assert.equal(scrolls.length, 0);
+});
+
+test('background refresh cannot supersede an in-flight source navigation', async () => {
+  const { context, requests, rendered, scrolls } = focusedChatHarness();
+  const jump = context.openChat(7, false, true, true, 20);
+  await context.openChat(7, true, false);
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20 }); await jump;
+  assert.equal(rendered[0].focus_message_id, 20);
+  assert.equal(scrolls.length, 1);
+  const refresh = context.openChat(7, true, false);
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20 }); await refresh;
+});
