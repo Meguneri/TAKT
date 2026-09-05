@@ -90,6 +90,11 @@
           <button class="rail-button mobile-settings-button" type="button" data-action="profile" aria-label="Настройки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-user"/></svg></span><small>Настройки</small></button>
         </nav>
         <div class="rail-bottom">
+          <div class="update-banner" data-update-banner hidden role="status" aria-live="polite" aria-atomic="true">
+            <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу" title="Доступно обновление">
+              <svg class="ui-icon update-refresh-icon" aria-hidden="true"><use href="#icon-download"/></svg>
+            </button>
+          </div>
           <div class="theme-control" data-theme-control>
             <button class="quiet-mode" type="button" data-action="theme" data-theme-toggle aria-label="Сменить тему" title="Тема: Тёмная" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use data-theme-icon href="#icon-moon"/></svg></button>
             <div class="theme-picker" data-theme-picker role="menu" aria-label="Оформление">
@@ -135,13 +140,7 @@
           <div>✓</div><strong>Новых входящих нет</strong><span>Можно спокойно вернуться к своим делам</span>
         </div>
 
-        <div data-mobile-update-slot>
-        <div class="update-banner" data-update-banner hidden role="status" aria-live="polite" aria-atomic="true">
-          <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу" title="Доступно обновление">
-            <svg class="ui-icon update-refresh-icon" aria-hidden="true"><use href="#icon-download"/></svg>
-          </button>
-        </div>
-        </div>
+        <div data-mobile-update-slot></div>
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
