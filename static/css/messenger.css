@@ -532,7 +532,7 @@ body.media-viewer-open { overscroll-behavior: none; }
 .dialog-shell { width: min(580px, calc(100vw - 28px)); max-height: min(720px, calc(100vh - 32px)); overflow: auto; padding: 23px; border: 1px solid rgba(255,255,255,.7); border-radius: 24px; background: var(--surface-solid); box-shadow: 0 30px 80px rgba(20,31,53,.25); }
 .dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; }
 .dialog-header h2 { margin: 0; font-size: 21px; letter-spacing: -.035em; }
-.dialog-header > button { width: 34px; height: 34px; border: 0; border-radius: 10px; color: var(--muted); background: var(--soft); cursor: pointer; font-size: 19px; }
+.dialog-header > button { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; color: var(--muted); background: var(--soft); cursor: pointer; font-size: 19px; line-height: 1; }
 .search-field { display: flex; align-items: center; gap: 10px; margin-top: 20px; padding: 13px 15px; border: 1px solid var(--line-strong); border-radius: 15px; background: var(--soft); }
 .search-field > span { color: var(--blue-dark); font-size: 20px; }
 .search-field input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 13px; }
@@ -1549,7 +1549,7 @@ dialog[open]::backdrop { animation: backdrop-enter var(--motion-ui) ease both; }
 dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: dialog-enter var(--motion-panel) var(--ease-out) both; }
 .media-viewer[open] > .media-viewer-shell { animation: media-viewer-enter var(--motion-long) var(--ease-enter) both; }
 .media-viewer-stage img { transition: transform var(--motion-long) var(--ease-standard), opacity var(--motion-fast) linear; }
-.dialog-header > button:hover { color: var(--text); transform: rotate(3deg) scale(1.03); }
+.dialog-header > button:hover { color: var(--text); }
 .search-field, .form-field input, .form-field textarea, .private-note textarea, .member-add input {
   transition: border-color var(--motion-ui) ease, background-color var(--motion-ui) ease, box-shadow var(--motion-ui) var(--ease-out);
 }
