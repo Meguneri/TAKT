@@ -92,7 +92,7 @@ await cp(onestLatinPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-latin.
 const headers = {
   'cache-control': 'no-store',
   'content-type': 'text/html; charset=utf-8',
-  'content-security-policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob: https://giphy.com https://*.giphy.com; media-src 'self' blob: https://giphy.com https://*.giphy.com; connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com",
+  'content-security-policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src https://www.youtube.com; img-src 'self' data: blob: https://giphy.com https://*.giphy.com; media-src 'self' blob: https://giphy.com https://*.giphy.com; connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com",
   'permissions-policy': 'geolocation=(), camera=(self), microphone=(self), payment=(), usb=()',
   'referrer-policy': 'no-referrer',
   'strict-transport-security': 'max-age=31536000',

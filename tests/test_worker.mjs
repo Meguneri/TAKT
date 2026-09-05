@@ -281,7 +281,8 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
-  assert.match(response.headers.get('content-security-policy'), /api\.giphy\.com/);
+    assert.match(response.headers.get('content-security-policy'), /api\.giphy\.com/);
+    assert.match(response.headers.get('content-security-policy'), /frame-src https:\/\/www\.youtube\.com;/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.match(response.headers.get('permissions-policy'), /camera=\(self\)/);
   assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');

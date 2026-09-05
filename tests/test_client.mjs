@@ -107,7 +107,8 @@ function mediaHarness() {
     ${section('  const mediaDimensionKey =', '  const persistConversationSnapshot =')}
     ${section('  const knownMediaDimensions =', '  const checkForUpdate =')}
     ${section('  const applyAdaptiveMediaSize =', '  const messageAttachment =')}
-    ${section('  const attachmentContentSignature =', '  const isCompactMessage =')}
+    ${section('  const attachmentContentSignature =', '  const youtubeDialog =')}
+    ${section('  const messageBodyElement =', '  const isCompactMessage =')}
     globalThis.api = { prepareAdaptiveMedia, discoverAdaptiveMedia, messageSignature };
   `, context);
   const figure = (kind = 'image') => {

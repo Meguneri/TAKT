@@ -51,6 +51,8 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert "<title>Такт</title>" in html
         assert 'data-auth-dialog' in html
         assert 'data-new-chat-dialog' in html
+        assert 'data-youtube-dialog' in html
+        assert "frame-src https://www.youtube.com;" in response.headers['Content-Security-Policy']
     version = client.get('/api/version')
     assert version.status_code == 200
     release = version.get_json()['release']

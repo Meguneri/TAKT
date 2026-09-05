@@ -3991,6 +3991,71 @@
     return /^[A-Za-z0-9_-]{6,15}$/.test(candidate) ? candidate : '';
   };
 
+  const youtubeDialog = app.querySelector('[data-youtube-dialog]');
+  const youtubePlayer = app.querySelector('[data-youtube-player]');
+  const youtubePlay = app.querySelector('[data-youtube-play]');
+  const youtubeExternal = app.querySelector('[data-youtube-external]');
+  const youtubeHint = app.querySelector('[data-youtube-hint]');
+  let selectedYoutubeUrl = null;
+
+  const youtubeEmbedUrl = (url) => {
+    const videoId = youtubeVideoId(url);
+    if (!videoId) return '';
+    const embed = new URL(`https://www.youtube.com/embed/${videoId}`);
+    embed.searchParams.set('playsinline', '1');
+    embed.searchParams.set('autoplay', '1');
+    embed.searchParams.set('origin', window.location.origin);
+    const time = url.searchParams.get('t') || url.searchParams.get('start') || url.hash.match(/^#t=(.+)$/)?.[1] || '';
+    const parts = time.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    const seconds = /^\d+$/.test(time) ? Number(time) : parts ? Number(parts[1] || 0) * 3600 + Number(parts[2] || 0) * 60 + Number(parts[3] || 0) : 0;
+    if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 2147483647) embed.searchParams.set('start', String(seconds));
+    return embed.href;
+  };
+
+  const clearYoutubePlayer = () => {
+    youtubePlayer.replaceChildren();
+    youtubePlayer.hidden = true;
+  };
+
+  const handleYoutubeMessageLink = (event) => {
+    if (event.defaultPrevented || (event.button !== undefined && event.button !== 0) || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
+    if (!link || link.hasAttribute('download') || link.hasAttribute('data-youtube-external')) return;
+    const url = safeMessageUrl(link.href);
+    if (!youtubeVideoId(url)) return;
+    event.preventDefault();
+    clearYoutubePlayer();
+    selectedYoutubeUrl = url;
+    youtubeExternal.href = url.href;
+    youtubeExternal.textContent = tr('Открыть в браузере', 'Open in browser');
+    youtubePlay.hidden = false;
+    youtubePlay.textContent = tr('Смотреть в Такте', 'Watch in Takt');
+    youtubeHint.textContent = tr('Выберите, где посмотреть видео.', 'Choose where to watch the video.');
+    openAppDialog(youtubeDialog);
+  };
+
+  youtubePlay.addEventListener('click', () => {
+    if (!youtubeDialog.open || !selectedYoutubeUrl || youtubePlayer.childElementCount) return;
+    const src = youtubeEmbedUrl(selectedYoutubeUrl);
+    if (!src) return;
+    const frame = make('iframe');
+    frame.title = tr('Видеоплеер YouTube', 'YouTube video player');
+    frame.referrerPolicy = 'strict-origin';
+    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    frame.allowFullscreen = true;
+    frame.src = src;
+    youtubePlayer.append(frame);
+    youtubePlayer.hidden = false;
+    youtubePlay.hidden = true;
+    youtubeHint.textContent = tr('Если видео недоступно здесь, откройте его в браузере.', 'If the video is unavailable here, open it in your browser.');
+  });
+  youtubeDialog.addEventListener('close', () => {
+    if (youtubeDialog.open) return;
+    clearYoutubePlayer();
+    selectedYoutubeUrl = null;
+    youtubeExternal.removeAttribute('href');
+  });
+
   const messageBodyElement = (body) => {
     const paragraph = make('p', 'message-body');
     const value = String(body || '');
@@ -7473,6 +7538,7 @@
     if (person) addPerson(person.dataset.personUsername);
   });
 
+  app.addEventListener('click', handleYoutubeMessageLink);
   app.addEventListener('click', handleExternalMessageLink);
   app.addEventListener('auxclick', handleExternalMessageLink);
   app.addEventListener('contextmenu', (event) => {

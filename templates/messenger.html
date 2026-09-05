@@ -241,6 +241,21 @@
       </form>
     </dialog>
 
+    <dialog class="youtube-dialog" data-youtube-dialog aria-labelledby="youtube-title">
+      <form method="dialog" class="dialog-shell youtube-shell">
+        <header class="dialog-header">
+          <h2 id="youtube-title">YouTube</h2>
+          <button type="submit" aria-label="Закрыть" autofocus><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <div class="youtube-player" data-youtube-player hidden></div>
+        <div class="youtube-options">
+          <button class="primary-button" type="button" data-youtube-play>Смотреть в Такте</button>
+          <a class="message-link" data-youtube-external target="_blank" rel="noopener noreferrer">Открыть в браузере</a>
+        </div>
+        <p class="youtube-hint" data-youtube-hint>Выберите, где посмотреть видео.</p>
+      </form>
+    </dialog>
+
     <dialog class="shared-dialog" data-shared-dialog aria-labelledby="shared-title">
       <form method="dialog" class="dialog-shell shared-shell">
         <header class="dialog-header">

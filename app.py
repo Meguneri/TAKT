@@ -2020,7 +2020,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
-            "form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
+            "form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src https://www.youtube.com; "
             "img-src 'self' data: blob: https://giphy.com https://*.giphy.com; "
             "media-src 'self' blob: https://giphy.com https://*.giphy.com; "
             "connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com"
