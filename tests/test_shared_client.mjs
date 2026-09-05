@@ -73,7 +73,7 @@ function focusedChatHarness() {
   const requests = [], rendered = [], scrolls = [];
   const cache = new Map();
   const context = vm.createContext({
-    activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, pendingConversationViewport: null,
+    activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, historyNavigationEpoch: 0, pendingConversationViewport: null,
     conversationCache: cache, conversationCanMarkRead: () => true, manuallyUnreadChats: new Set(),
     requestStartupJson: (url) => new Promise((resolve) => requests.push({ url, resolve })),
     chatPanel: { classList: { remove() {} } },

@@ -43,7 +43,8 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     vm.runInContext(`${sourceSection('const messageSql =', 'const messageJson =')}
       ${sourceSection('async function isMember(', 'async function blockState(')}
       ${sourceSection('async function sharedMessages(', 'async function sendMessage(')}
-      globalThis.api = { sharedMessages, messages };`, context);
+      ${sourceSection('async function search(', 'async function handleRequest(')}
+      globalThis.api = { sharedMessages, messages, search };`, context);
     const first = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('kind=links&limit=2'));
     assert.deepEqual(Array.from(first.data.messages, (item) => item.id), [620, 618]);
     const second = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams(`kind=links&limit=2&before=${first.data.next_before}`));
@@ -56,6 +57,24 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const latest = await context.api.messages(db, 1, { id: 1 });
     assert.equal(latest.data.messages.length, 500);
     assert.equal(latest.data.messages.at(-1).id, 620);
+    const previous = await context.api.messages(db, 1, { id: 1 }, true, 0, latest.data.next_before);
+    assert.equal(previous.data.next_before, null);
+    assert.equal(previous.data.messages.length + latest.data.messages.length, 620);
+    assert.equal(previous.data.messages.at(-1).id + 1, latest.data.messages[0].id);
+    assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 50, 40)).status, 400);
+    for (const kind of ['media', 'files']) {
+      const found = await context.api.search(db, 'notes', { id: 1 }, new URLSearchParams(`kind=${kind}&chat_id=1`));
+      assert.deepEqual(Array.from(found.data.results, (item) => item.id), [620]);
+    }
+    sqlite.exec("UPDATE messages SET body = 'Уникальный протокол' WHERE id = 1; UPDATE users SET display_name = 'ИвАн' WHERE id = 1");
+    const scanned = await context.api.search(db, 'уникальный', { id: 1 }, new URLSearchParams('sender=иван'));
+    assert.equal(scanned.data.results.length, 0);
+    assert.ok(scanned.data.next_before);
+    const foundOld = await context.api.search(db, 'уникальный', { id: 1 }, new URLSearchParams(`sender=иван&before=${scanned.data.next_before}`));
+    assert.deepEqual(Array.from(foundOld.data.results, (item) => item.id), [1]);
+    const dateFiltered = await context.api.search(db, '', { id: 1 }, new URLSearchParams('from=2026-09-05T00:00:00.000Z&until=2026-09-06T00:00:00.000Z'));
+    assert.equal(dateFiltered.data.results.length, 30);
+    assert.equal((await context.api.search(db, '', { id: 1 }, new URLSearchParams('from=2026-02-30T00:00:00.000Z'))).status, 400);
     const history = await context.api.messages(db, 1, { id: 1 }, true, 50);
     assert.equal(history.data.focus_message_id, 50);
     assert.deepEqual(Array.from(history.data.messages, (item) => item.id), Array.from({ length: 61 }, (_, index) => index + 20));
@@ -65,6 +84,8 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     sqlite.exec("UPDATE chat_members SET removed_at = '2026-09-05' WHERE user_id = 1");
     assert.equal((await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams())).status, 404);
     assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 50)).status, 404);
+    assert.equal((await context.api.search(db, 'notes', { id: 1 }, new URLSearchParams('chat_id=1'))).status, 404);
+    assert.equal((await context.api.search(db, 'notes', { id: 1 }, new URLSearchParams())).data.results.length, 0);
   } finally { sqlite.close(); }
 });
 

@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const payload = (ids, next_before = null, focus_message_id = 0) => ({ chat: { id: 7 }, messages: ids.map((id) => ({ id, created_at: String(id).padStart(8, '0') })), next_before, focus_message_id });
+
+function historyHarness() {
+  const requests = [], renders = [], restored = [];
+  const cache = new Map([[7, payload([10, 11], 10)]]);
+  const context = vm.createContext({
+    activeChatId: 7, historyNavigationEpoch: 1, conversationCache: cache,
+    conversationRenderStart: new Map([[7, 0]]), conversationRenderChunkSize: 18,
+    historyPageRequests: new Map(), historyLoadErrors: new Set(), loadingEarlierMessages: false,
+    syncEarlierMessagesControl() {}, requestStartupJson: (url) => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),
+    compareMessagesChronologically: (a, b) => a.id - b.id,
+    anchorPosition: 1, messageArea: { scrollTop: 20 },
+    captureReadingAnchor: () => ({ position: context.anchorPosition }),
+    restoreReadingAnchor: (anchor) => restored.push(anchor),
+    rememberConversation: (value) => cache.set(7, value), renderMessages: (value) => renders.push(value),
+    tr: (ru) => ru, showToast() {},
+  });
+  vm.runInContext(`${section('  const mergeHistoryPage =', '  const revealEarlierMessages =')} globalThis.api = { mergeHistoryPage, loadEarlierHistory };`, context);
+  return { context, cache, requests, renders, restored };
+}
+
+test('older page preserves the reading position at response time and prevents duplicate requests', async () => {
+  const { context, cache, requests, restored } = historyHarness();
+  const load = context.api.loadEarlierHistory(7);
+  await context.api.loadEarlierHistory(7);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /peek=1&before=10$/);
+  context.anchorPosition = 42;
+  requests[0].resolve(payload([8, 9])); await load;
+  assert.deepEqual(Array.from(cache.get(7).messages, (message) => message.id), [8, 9, 10, 11]);
+  assert.equal(cache.get(7).next_before, null);
+  assert.equal(restored[0].position, 42);
+  assert.equal(context.historyPageRequests.size, 0);
+});
+
+test('history retry retains the cursor and loaded conversation after a network failure', async () => {
+  const { context, cache, requests } = historyHarness();
+  const load = context.api.loadEarlierHistory(7);
+  requests[0].reject(new TypeError('offline')); await load;
+  assert.equal(cache.get(7).next_before, 10);
+  assert.equal(context.historyLoadErrors.has(7), true);
+  const retry = context.api.loadEarlierHistory(7);
+  assert.equal(requests[1].url, requests[0].url);
+  requests[1].resolve(payload([8, 9])); await retry;
+  assert.equal(context.historyLoadErrors.has(7), false);
+});
+
+test('a history page arriving after navigation cannot change the conversation', async () => {
+  const { context, cache, requests, renders } = historyHarness();
+  const load = context.api.loadEarlierHistory(7);
+  context.historyNavigationEpoch += 1;
+  requests[0].resolve(payload([8, 9])); await load;
+  assert.equal(renders.length, 0);
+  assert.deepEqual(cache.get(7).messages.map((message) => message.id), [10, 11]);
+});
+
+test('background refresh keeps loaded history, updates overlapping messages and retains its cursor', () => {
+  const { context } = historyHarness();
+  const current = payload([1, 2, 3, 4], 1);
+  const latest = payload([3, 4, 5], 3);
+  latest.messages[0].body = 'edited';
+  const merged = context.api.mergeHistoryPage(current, latest);
+  assert.deepEqual(Array.from(merged.messages, (message) => message.id), [1, 2, 3, 4, 5]);
+  assert.equal(merged.messages[2].body, 'edited');
+  assert.equal(merged.next_before, 1);
+  assert.equal(context.api.mergeHistoryPage(current, payload([30], null, 30)).messages.length, 1);
+});
+
+function node() {
+  return { children: [], dataset: {}, textContent: '',
+    classList: { add() {}, remove() {} },
+    append(...items) { this.children.push(...items); }, replaceChildren() { this.children = []; },
+    get childElementCount() { return this.children.length; } };
+}
+function searchHarness() {
+  const requests = [];
+  const fields = Object.entries({ chat_id: '', sender: '', from: '', to: '', kind: 'all' }).map(([name, value]) => ({ dataset: { searchFilter: name }, value }));
+  const results = node();
+  const context = vm.createContext({
+    AbortController, URLSearchParams, searchFilters: fields, searchResults: results,
+    searchStatus: node(), searchMore: node(), searchController: null, searchCursor: null, searchSpecKey: '', searchRequestToken: 0,
+    searchDialog: { open: true }, tr: (ru) => ru, currentLocale: 'ru',
+    make: (_tag, _class, text) => ({ ...node(), textContent: text }), makeAvatar: node,
+    waitForClientOperation: (promise) => promise,
+    requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
+  });
+  vm.runInContext(`${section('  const searchParameters =', '  const scheduleSearch =')} globalThis.api = { searchParameters, renderSearch };`, context);
+  return { context, fields, results, requests };
+}
+
+test('date filters include the entire selected local day and reject reversed ranges', () => {
+  const { context, fields } = searchHarness();
+  fields.find((field) => field.dataset.searchFilter === 'from').value = '2026-01-31';
+  fields.find((field) => field.dataset.searchFilter === 'to').value = '2026-01-31';
+  const params = context.api.searchParameters('');
+  assert.equal(params.get('from'), new Date('2026-01-31T00:00:00').toISOString());
+  assert.equal(params.get('until'), new Date('2026-02-01T00:00:00').toISOString());
+  fields.find((field) => field.dataset.searchFilter === 'from').value = '2026-02-02';
+  assert.throws(() => context.api.searchParameters(''), /дата/);
+});
+
+test('changing search filters aborts and ignores the previous response', async () => {
+  const { context, fields, results, requests } = searchHarness();
+  const old = context.api.renderSearch('смета');
+  fields.find((field) => field.dataset.searchFilter === 'kind').value = 'files';
+  const latest = context.api.renderSearch('смета');
+  assert.equal(requests[0].options.signal.aborted, true);
+  assert.equal(new URL(requests[1].url, 'https://takt.test').searchParams.get('kind'), 'files');
+  requests[1].resolve({ results: [{ id: 20, chat_id: 7, created_at: '2026-09-05' }], next_before: null }); await latest;
+  requests[0].resolve({ results: [{ id: 10, chat_id: 7 }], next_before: 10 }); await old;
+  assert.equal(results.children.length, 1);
+  assert.equal(results.children[0].dataset.searchMessageId, 20);
+});
+
+test('search advances empty scan pages and exposes a continuation without a false no-results state', async () => {
+  const { context, requests, results } = searchHarness();
+  const search = context.api.renderSearch('редкость');
+  for (let i = 0; i < 3; i += 1) {
+    requests[i].resolve({ results: [], next_before: 1000 - i }); await tick();
+  }
+  await search;
+  assert.equal(requests.length, 3);
+  assert.equal(context.searchMore.hidden, false);
+  assert.match(context.searchStatus.textContent, /продолжить/);
+  const next = context.api.renderSearch('редкость', true);
+  assert.match(requests[3].url, /before=998/);
+  requests[3].resolve({ results: [{ id: 900, chat_id: 7, created_at: '2026-09-05' }], next_before: null }); await next;
+  assert.equal(results.childElementCount, 1);
+});
+
+test('search pagination retry preserves results and uses the same cursor', async () => {
+  const { context, requests, results } = searchHarness();
+  const first = context.api.renderSearch('смета');
+  requests[0].resolve({ results: [{ id: 500, chat_id: 7, created_at: '2026-09-05' }], next_before: 500 }); await first;
+  const failed = context.api.renderSearch('смета', true); requests[1].reject(new Error('offline')); await failed;
+  assert.equal(results.childElementCount, 1);
+  assert.equal(context.searchMore.disabled, false);
+  const retry = context.api.renderSearch('смета', true);
+  assert.equal(requests[2].url, requests[1].url);
+  requests[2].resolve({ results: [], next_before: null }); await retry;
+  assert.equal(results.childElementCount, 1);
+});

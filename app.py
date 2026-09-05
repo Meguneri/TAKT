@@ -3148,7 +3148,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Диалог не найден"}), 404
         try:
             focus_id = int(request.args.get("focus", "0"))
-            if not 0 <= focus_id <= 9007199254740991:
+            before_id = int(request.args.get("before", "0"))
+            if not 0 <= focus_id <= 9007199254740991 or not 0 <= before_id <= 9007199254740991 or (focus_id and before_id):
                 raise ValueError
         except ValueError:
             return jsonify({"error": "Некорректное сообщение"}), 400
@@ -3156,7 +3157,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL", (focus_id, chat_id)
         ).fetchone():
             return jsonify({"error": "Сообщение больше недоступно"}), 404
-        if request.args.get("read") == "1" and not focus_id:
+        if request.args.get("read") == "1" and not focus_id and not before_id:
             read_at = utc_now()
             previous_read = connection.execute(
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
@@ -3196,8 +3197,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             rows = connection.execute(message_select("m.chat_id = ? AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
             rows += connection.execute(message_select("m.chat_id = ? AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
         else:
-            rows = connection.execute(message_select("m.chat_id = ?") + " ORDER BY m.id DESC LIMIT 500", (chat_id,)).fetchall()[::-1]
-        return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows], "focus_message_id": focus_id})
+            rows = connection.execute(message_select("m.chat_id = ? AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT 500", (chat_id, before_id, before_id)).fetchall()[::-1]
+        next_before = int(rows[0]["id"]) if rows and connection.execute(
+            "SELECT 1 FROM messages WHERE chat_id = ? AND id < ? LIMIT 1", (chat_id, rows[0]["id"])
+        ).fetchone() else None
+        return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows], "focus_message_id": focus_id, "next_before": next_before})
 
     @app.post("/api/chats/<int:chat_id>/typing")
     @login_required
@@ -4379,33 +4383,73 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.get("/api/search")
     @login_required
-    def api_search() -> Response:
+    def api_search() -> Response | tuple[Response, int]:
         user_id, query, connection = int(current_user_id()), request.args.get("q", "").strip(), get_db()
-        if len(query) < 2:
-            return jsonify({"query": query, "results": []})
+        sender = request.args.get("sender", "").strip().lstrip("@").casefold()
+        kind = request.args.get("kind", "all")
+        try:
+            chat_id, before = int(request.args.get("chat_id", "0")), int(request.args.get("before", "0"))
+            if any(not 0 <= value <= 9007199254740991 for value in (chat_id, before)) or len(query) > 200 or len(sender) > 80:
+                raise ValueError
+            if kind not in ("all", "media", "files", "audio", "links"):
+                raise ValueError
+            dates = []
+            for key in ("from", "until"):
+                value = request.args.get(key, "")
+                if value and (not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", value) or not datetime.fromisoformat(value).tzinfo):
+                    raise ValueError
+                dates.append(value)
+            if all(dates) and dates[0] >= dates[1]:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "Проверьте фильтры поиска"}), 400
+        if chat_id and not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        if len(query) < 2 and not (sender or chat_id or any(dates) or kind != "all"):
+            return jsonify({"query": query, "results": [], "next_before": None})
         normalized = " ".join(re.findall(r"[\w]+", query.casefold(), re.UNICODE))
         tokens = [token for token in normalized.split() if len(token) > 2][:8]
+        where = ["m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND trashed_at IS NULL AND removed_at IS NULL)", "m.deleted_at IS NULL"]
+        parameters: list[Any] = [user_id]
+        for condition, value in (("m.chat_id = ?", chat_id), ("m.id < ?", before), ("julianday(m.created_at) >= julianday(?)", dates[0]), ("julianday(m.created_at) < julianday(?)", dates[1])):
+            if value:
+                where.append(condition)
+                parameters.append(value)
+        if kind in ("media", "files", "audio"):
+            media_type = "(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%')"
+            if kind == "files":
+                media_type = f"NOT {media_type}"
+            elif kind == "audio":
+                media_type = "shared.content_type LIKE 'audio/%'"
+            condition = f"EXISTS (SELECT 1 FROM attachments shared WHERE (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id)) AND {media_type})"
+            if kind == "media":
+                condition = f"({condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')"
+            where.append(condition)
+        elif kind == "links":
+            where.append("(lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'")
         rows = connection.execute(
-            message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND m.deleted_at IS NULL") + " ORDER BY m.created_at DESC, m.id DESC LIMIT 400",
-            (user_id,),
+            message_select(" AND ".join(where)) + " ORDER BY m.id DESC LIMIT 501", parameters,
         ).fetchall()
-        ranked = []
-        for row in rows:
-            haystack = f"{row['body'] or ''} {row['transcript'] or ''} {row['original_name'] or ''} {row['display_name'] or ''}".casefold()
-            score = 10 if normalized and normalized in haystack else 0
+        results = []
+        examined = 0
+        for row in rows[:500]:
+            examined += 1
+            if sender and sender not in f"{row['username']} {row['display_name']}".casefold():
+                continue
+            attachment_names = " ".join(str(item.get("name", "")) for item in json.loads(row["attachments_json"] or "[]"))
+            haystack = f"{row['body'] or ''} {row['transcript'] or ''} {row['original_name'] or ''} {attachment_names} {row['display_name'] or ''}".casefold()
+            score = (10 if normalized in haystack else 0) if normalized else (0 if query else 1)
             for token in tokens:
                 if token in haystack:
                     score += 3
                 elif len(token) >= 5 and token[:4] in haystack:
                     score += 1
             if score:
-                ranked.append((score, row))
-        ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
-        results = []
-        for score, row in ranked[:30]:
-            chat = connection.execute("SELECT * FROM chats WHERE id = ?", (row["chat_id"],)).fetchone()
-            results.append(serialize_message(row, user_id) | {"score": score, "chat_title": chat_for_user(connection, chat, user_id)["title"]})
-        return jsonify({"query": query, "results": results})
+                chat = connection.execute("SELECT * FROM chats WHERE id = ?", (row["chat_id"],)).fetchone()
+                results.append(serialize_message(row, user_id) | {"score": score, "chat_title": chat_for_user(connection, chat, user_id)["title"]})
+                if len(results) >= 30:
+                    break
+        return jsonify({"query": query, "results": results, "next_before": int(rows[examined - 1]["id"]) if examined and examined < len(rows) else None})
 
     @app.errorhandler(413)
     def too_large(_: Exception) -> tuple[Response, int]:

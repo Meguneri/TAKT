@@ -214,6 +214,17 @@
           <button type="submit" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
         <label class="search-field"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><input type="search" placeholder="Например: где Антон присылал таблицу?" autocomplete="off" data-global-search></label>
+        <details class="search-filters">
+          <summary>Фильтры поиска</summary>
+          <div class="search-filter-fields">
+            <label>Чат<select data-search-filter="chat_id"><option value="">Все чаты</option></select></label>
+            <label>Отправитель<input type="text" maxlength="80" placeholder="Имя или @логин" data-search-filter="sender"></label>
+            <label>С даты<input type="date" data-search-filter="from"></label>
+            <label>По дату включительно<input type="date" data-search-filter="to"></label>
+            <label>Тип<select data-search-filter="kind"><option value="all">Все сообщения</option><option value="media">Фото, видео и GIF</option><option value="files">Файлы</option><option value="audio">Аудио</option><option value="links">Ссылки</option></select></label>
+            <button type="button" class="search-filter-reset" data-search-reset>Сбросить фильтры</button>
+          </div>
+        </details>
         <div class="search-hints" data-search-hints>
           <button type="button" data-search-query="Файлы по проекту">Файлы по проекту</button>
           <button type="button" data-search-query="Когда перенесли встречу?">Когда перенесли встречу?</button>
@@ -222,6 +233,8 @@
         <section class="search-results" data-search-results>
           <div class="search-empty"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><p>Поиск всегда показывает исходные сообщения.</p></div>
         </section>
+        <p class="shared-status" data-search-status role="status"></p>
+        <button type="button" class="shared-more" data-search-more hidden>Показать ещё</button>
         <p class="dialog-privacy"><svg class="ui-icon"><use href="#icon-shield"/></svg> Поиск доступен только внутри ваших чатов</p>
       </form>
     </dialog>
@@ -569,6 +582,7 @@
 
     <div class="header-menu" hidden data-header-menu>
       <button type="button" data-action="shared-materials">Медиа, файлы и ссылки</button>
+      <button type="button" data-action="search-chat">Поиск в этом чате</button>
       <button type="button" data-action="summary">Что я пропустил?</button>
       <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
       <button type="button" data-action="video-call">Видеозвонок</button>

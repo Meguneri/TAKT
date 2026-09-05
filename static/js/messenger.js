@@ -188,6 +188,12 @@
   const searchDialog = app.querySelector('[data-search-dialog]');
   const globalSearch = app.querySelector('[data-global-search]');
   const searchResults = app.querySelector('[data-search-results]');
+  const searchFilters = [...app.querySelectorAll('[data-search-filter]')];
+  const searchStatus = app.querySelector('[data-search-status]');
+  const searchMore = app.querySelector('[data-search-more]');
+  let searchController = null;
+  let searchCursor = null;
+  let searchSpecKey = '';
   const sharedDialog = app.querySelector('[data-shared-dialog]');
   const sharedResults = app.querySelector('[data-shared-results]');
   const sharedStatus = app.querySelector('[data-shared-status]');
@@ -381,6 +387,9 @@
   let pendingProfileAvatarFile = null;
   let chatRequestToken = 0;
   let chatNavigationToken = 0;
+  let historyNavigationEpoch = 0;
+  const historyPageRequests = new Map();
+  const historyLoadErrors = new Set();
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
   const conversationViewCache = new Map();
@@ -1804,6 +1813,10 @@
     const userId = Number(serverState?.current_user?.id);
     const chatId = Number(payload?.chat?.id);
     if (!userId || !chatId) return;
+    if (payload.messages.length > 500) {
+      const messages = payload.messages.slice(-500);
+      payload = { ...payload, messages, next_before: messages[0].id };
+    }
     const database = await openConversationDatabase();
     if (!database) return;
     const transaction = database.transaction('snapshots', 'readwrite');
@@ -4289,9 +4302,9 @@
     return row;
   };
 
-  const syncEarlierMessagesControl = (chatId, hiddenCount) => {
+  const syncEarlierMessagesControl = (chatId, hiddenCount, nextBefore = null) => {
     const existing = messageArea.querySelector('.earlier-messages');
-    if (!(hiddenCount > 0)) {
+    if (!(hiddenCount > 0) && !nextBefore) {
       existing?.remove();
       return null;
     }
@@ -4299,10 +4312,15 @@
     control.type = 'button';
     control.dataset.action = 'load-earlier-messages';
     control.dataset.chatId = String(chatId);
-    control.textContent = tr(
+    const pending = nextBefore && historyPageRequests.get(Number(chatId))?.epoch === historyNavigationEpoch;
+    control.disabled = Boolean(pending && !hiddenCount);
+    control.dataset.loadFailed = String(Boolean(!hiddenCount && nextBefore && historyLoadErrors.has(Number(chatId))));
+    control.textContent = hiddenCount > 0 ? tr(
       `Показать предыдущие сообщения · ${hiddenCount}`,
       `Show earlier messages · ${hiddenCount}`,
-    );
+    ) : pending ? tr('Загружаем историю…', 'Loading history…')
+      : historyLoadErrors.has(Number(chatId)) ? tr('Повторить загрузку истории', 'Retry loading history')
+        : tr('Загрузить предыдущие сообщения', 'Load earlier messages');
     if (!existing) messageArea.prepend(control);
     return control;
   };
@@ -4365,7 +4383,7 @@
     if (!sameConversation) {
       releaseObservedMedia(messageArea);
       messageArea.replaceChildren();
-      syncEarlierMessagesControl(chatId, windowStart);
+      syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
       visibleMessages.forEach((message, index) => {
         const sourceIndex = windowStart + index;
         messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[sourceIndex - 1])));
@@ -4374,7 +4392,7 @@
       messageArea.querySelector('.empty-conversation')?.remove();
       messageArea.querySelector('.date-divider')?.remove();
       messageArea.querySelector('.conversation-placeholder')?.remove();
-      const earlierControl = syncEarlierMessagesControl(chatId, windowStart);
+      const earlierControl = syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
       const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
       const existingByClientId = new Map([...messageArea.querySelectorAll('.message-row[data-outbox-client-id]')]
         .map((row) => [row.dataset.outboxClientId, row]));
@@ -4430,11 +4448,57 @@
     newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
   };
 
+  const mergeHistoryPage = (current, incoming) => {
+    if (!current || Number(current.chat.id) !== Number(incoming.chat.id)
+        || (current.focus_message_id || 0) !== (incoming.focus_message_id || 0)) return incoming;
+    const messages = new Map(current.messages.map((message) => [Number(message.id), message]));
+    incoming.messages.forEach((message) => messages.set(Number(message.id), message));
+    const keepsEarlierCursor = current.messages.length && incoming.messages.length
+      && Number(current.messages[0].id) < Number(incoming.messages[0].id);
+    return { ...incoming, messages: [...messages.values()].sort(compareMessagesChronologically),
+      next_before: keepsEarlierCursor ? current.next_before : incoming.next_before };
+  };
+
+  const loadEarlierHistory = async (chatId) => {
+    const initial = conversationCache.get(chatId);
+    const epoch = historyNavigationEpoch;
+    if (!initial?.next_before || historyPageRequests.get(chatId)?.epoch === epoch) return;
+    const pending = { epoch }; historyPageRequests.set(chatId, pending); historyLoadErrors.delete(chatId);
+    syncEarlierMessagesControl(chatId, conversationRenderStart.get(chatId), initial.next_before);
+    try {
+      const page = await requestStartupJson(`/api/chats/${chatId}/messages?peek=1&before=${initial.next_before}`);
+      if (Number(activeChatId) !== chatId || epoch !== historyNavigationEpoch) return;
+      const current = conversationCache.get(chatId);
+      if (!current || current.focus_message_id !== initial.focus_message_id) return;
+      const oldStart = conversationRenderStart.get(chatId) || 0;
+      const startId = current.messages[oldStart]?.id;
+      const merged = mergeHistoryPage(current, { ...page, focus_message_id: current.focus_message_id });
+      // Capture the reading position after the request: the user may have scrolled meanwhile.
+      const anchor = captureReadingAnchor(), top = messageArea.scrollTop;
+      const startIndex = merged.messages.findIndex((message) => message.id === startId);
+      conversationRenderStart.set(chatId, Math.max(0, startIndex - conversationRenderChunkSize));
+      rememberConversation(merged, { persist: false });
+      loadingEarlierMessages = true;
+      try { renderMessages(merged, true); restoreReadingAnchor(anchor, top); }
+      finally { loadingEarlierMessages = false; }
+    } catch (error) {
+      if (Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
+        historyLoadErrors.add(chatId); showToast(tr('Не удалось загрузить историю. Нажмите «Повторить».', 'Could not load history. Press Retry.'));
+      }
+    } finally {
+      if (historyPageRequests.get(chatId) === pending) historyPageRequests.delete(chatId);
+      if (Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
+        syncEarlierMessagesControl(chatId, conversationRenderStart.get(chatId), conversationCache.get(chatId)?.next_before);
+      }
+    }
+  };
+
   const revealEarlierMessages = () => {
     const chatId = Number(activeChatId);
     const payload = conversationCache.get(chatId);
     const currentStart = conversationRenderStart.get(chatId);
-    if (!payload || !Number.isInteger(currentStart) || currentStart <= 0 || loadingEarlierMessages) return;
+    if (!payload || !Number.isInteger(currentStart) || loadingEarlierMessages) return;
+    if (currentStart <= 0) { void loadEarlierHistory(chatId); return; }
     releaseConversationEnd();
     loadingEarlierMessages = true;
     const anchor = captureReadingAnchor();
@@ -4764,8 +4828,9 @@
       .then((payload) => {
         if (Number(serverState?.current_user?.id) !== userId) return null;
         if (conversationCache.get(targetChatId)?.focus_message_id) return conversationCache.get(targetChatId);
-        rememberConversation(payload);
-        return payload;
+        const merged = mergeHistoryPage(conversationCache.get(targetChatId), payload);
+        rememberConversation(merged);
+        return merged;
       })
       .catch(() => null)
       .finally(() => {
@@ -4846,6 +4911,7 @@
 
   const renderNoActiveChat = () => {
     ++chatRequestToken;
+    ++historyNavigationEpoch;
     clearConversationViewCache();
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
@@ -4886,6 +4952,7 @@
     const chatChanged = Number(renderedChatId) !== chatId;
     const requestToken = ++chatRequestToken;
     if (userInitiated) chatNavigationToken = requestToken;
+    if (userInitiated || chatChanged) ++historyNavigationEpoch;
     let displayedCachedConversation = false;
     if (chatChanged) {
       cancelInlineMessageEdit();
@@ -4919,10 +4986,16 @@
     try {
       const markRead = !focusMessageId && conversationCanMarkRead(chatId);
       if (markRead) manuallyUnreadChats.delete(chatId);
-      const payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
+      let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
+      if (preserveScroll && !userInitiated) {
+        const current = conversationCache.get(chatId);
+        if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
+          payload = mergeHistoryPage(current, payload);
+        }
+      }
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat, { markRead });
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
@@ -5732,8 +5805,15 @@
     catch (error) { card?.classList.remove('is-resolving'); showToast(error.message); }
   };
 
-  const openSearch = () => {
+  const openSearch = (chatId = null) => {
+    closeFloatingMenus();
+    const chatFilter = searchFilters.find((field) => field.dataset.searchFilter === 'chat_id');
+    const selected = chatId === null ? chatFilter.value : String(chatId);
+    chatFilter.replaceChildren(new Option(tr('Все чаты', 'All chats'), ''));
+    (serverState?.chats || []).forEach((chat) => chatFilter.append(new Option(chat.title, String(chat.id))));
+    chatFilter.value = [...chatFilter.options].some((option) => option.value === selected) ? selected : '';
     openAppDialog(searchDialog);
+    void renderSearch(globalSearch.value);
     window.setTimeout(() => globalSearch.focus(), 30);
   };
 
@@ -5847,36 +5927,99 @@
     }
   });
 
-  const renderSearch = async (query) => {
-    const requestToken = ++searchRequestToken;
-    if (query.trim().length < 2) {
-      searchResults.classList.remove('is-loading');
-      searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>${tr('Введите хотя бы два символа.', 'Enter at least two characters.')}</p></div>`; return;
+  const searchParameters = (query) => {
+    if (query.trim().length === 1) throw new Error(tr('Введите хотя бы два символа или очистите текст для поиска по фильтрам.', 'Enter two characters or clear the text to search by filters.'));
+    const values = Object.fromEntries(searchFilters.map((field) => [field.dataset.searchFilter, field.value.trim()]));
+    if (values.from && values.to && values.from > values.to) throw new Error(tr('Начальная дата должна быть раньше конечной.', 'The start date must not be after the end date.'));
+    const params = new URLSearchParams();
+    for (const key of ['chat_id', 'sender', 'kind']) {
+      if (values[key] && values[key] !== 'all') params.set(key, values[key]);
     }
-    searchResults.classList.add('is-loading');
+    for (const key of ['from', 'to']) {
+      if (!values[key]) continue;
+      const date = new Date(`${values[key]}T00:00:00`);
+      if (!Number.isFinite(date.getTime())) throw new Error(tr('Проверьте даты поиска.', 'Check the search dates.'));
+      if (key === 'to') date.setDate(date.getDate() + 1);
+      params.set(key === 'to' ? 'until' : 'from', date.toISOString());
+    }
+    if (query.trim().length >= 2) params.set('q', query.trim().slice(0, 200));
+    return params;
+  };
+
+  const renderSearch = async (query, append = false) => {
+    const requestToken = ++searchRequestToken;
+    searchController?.abort();
+    const controller = new AbortController(); searchController = controller;
+    searchMore.hidden = true; searchMore.disabled = true;
+    if (!append) { searchResults.replaceChildren(); searchCursor = null; }
     try {
-      const data = await requestJson(`/api/search?q=${encodeURIComponent(query)}`);
-      if (requestToken !== searchRequestToken) return;
-      searchResults.replaceChildren();
-      if (!data.results.length) {
-        searchResults.innerHTML = `<div class="search-empty"><span>${iconMarkup('search')}</span><p>${tr('В доступных вам чатах ничего не найдено.', 'Nothing was found in your chats.')}</p></div>`; return;
+      const params = searchParameters(query);
+      if (params.toString() !== searchSpecKey) append = false;
+      searchSpecKey = params.toString();
+      if (!append) { searchResults.replaceChildren(); searchCursor = null; }
+      if (!params.size) {
+        searchStatus.textContent = tr('Введите хотя бы два символа или выберите фильтры.', 'Enter at least two characters or choose filters.'); return;
       }
-      data.results.forEach((result) => {
-        const card = make('button', 'search-source');
-        card.type = 'button'; card.dataset.chatId = result.chat_id;
-        const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
-        const copy = make('div');
-        copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', result.body));
-        card.append(avatar, copy, make('time', '', formatTime(result.created_at)));
-        searchResults.append(card);
-      });
-      animateCollection(searchResults);
+      searchResults.classList.add('is-loading');
+      searchStatus.textContent = tr('Ищем в истории…', 'Searching history…');
+      // Empty scan pages are advanced automatically, with a bounded amount of work per click.
+      for (let batch = 0; batch < 3; batch += 1) {
+        if (searchCursor) params.set('before', searchCursor); else params.delete('before');
+        const data = await waitForClientOperation(requestJson(`/api/search?${params}`, { signal: controller.signal }), 12000, () => controller.abort());
+        if (requestToken !== searchRequestToken || !searchDialog.open) return;
+        data.results.forEach((result) => {
+          const card = make('button', 'search-source');
+          card.type = 'button'; card.dataset.searchMessageId = result.id; card.dataset.searchChatId = result.chat_id;
+          const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
+          const copy = make('div');
+          copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', result.body));
+          card.append(avatar, copy, make('time', '', new Date(result.created_at).toLocaleDateString(currentLocale === 'en' ? 'en-GB' : 'ru-RU')));
+          searchResults.append(card);
+        });
+        searchCursor = data.next_before;
+        if (data.results.length || !searchCursor) break;
+      }
+      searchMore.dataset.append = 'true'; searchMore.hidden = !searchCursor;
+      searchMore.textContent = searchResults.childElementCount ? tr('Показать ещё', 'Show more') : tr('Продолжить поиск', 'Keep searching');
+      searchStatus.textContent = searchResults.childElementCount ? tr('Сначала новые сообщения.', 'Newest messages first.')
+        : searchCursor ? tr('В этой части истории совпадений нет. Можно продолжить поиск.', 'No matches in this part of history. You can keep searching.')
+          : tr('По заданным условиям ничего не найдено.', 'No messages match these filters.');
     } catch (error) {
-      if (requestToken === searchRequestToken) showToast(error.message);
+      if (requestToken !== searchRequestToken || !searchDialog.open) return;
+      searchStatus.textContent = error.message || tr('Поиск недоступен. Попробуйте ещё раз.', 'Search is unavailable. Please retry.');
+      searchMore.hidden = false; searchMore.textContent = tr('Повторить', 'Retry');
+      searchMore.dataset.append = String(append || Boolean(searchCursor));
     } finally {
-      if (requestToken === searchRequestToken) searchResults.classList.remove('is-loading');
+      if (requestToken === searchRequestToken) {
+        searchResults.classList.remove('is-loading'); searchMore.disabled = false; searchController = null;
+      }
     }
   };
+
+  const scheduleSearch = () => {
+    ++searchRequestToken; searchController?.abort();
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
+  };
+  searchFilters.forEach((field) => field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', scheduleSearch));
+  searchMore.addEventListener('click', () => void renderSearch(globalSearch.value, searchMore.dataset.append === 'true'));
+  searchDialog.addEventListener('close', () => {
+    if (searchDialog.open) return;
+    ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer);
+  });
+  searchDialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); window.clearTimeout(searchTimer); void renderSearch(globalSearch.value); }
+  });
+  app.querySelector('[data-search-reset]').addEventListener('click', () => {
+    searchFilters.forEach((field) => { field.value = field.dataset.searchFilter === 'kind' ? 'all' : ''; });
+    void renderSearch(globalSearch.value);
+  });
+  searchResults.addEventListener('click', (event) => {
+    const source = event.target.closest('[data-search-message-id]');
+    if (!source) return;
+    searchDialog.close();
+    void openChat(Number(source.dataset.searchChatId), false, true, true, Number(source.dataset.searchMessageId));
+  });
 
   const renderPeople = async () => {
     const requestToken = ++peopleRequestToken;
@@ -6548,6 +6691,7 @@
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
     if (action === 'mobile-back') closeActiveConversation();
     if (action === 'search') openSearch();
+    if (action === 'search-chat') openSearch(activeChatId);
     if (action === 'shared-materials') openShared();
     if (action === 'latest-messages') void openChat(activeChatId, false, true, true, 0);
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; openAppDialog(newChatDialog); window.setTimeout(() => peopleInput.focus(), 30); }
@@ -7183,10 +7327,7 @@
     window.clearTimeout(peopleTimer);
     peopleTimer = window.setTimeout(() => void renderPeople(), 180);
   });
-  globalSearch.addEventListener('input', () => {
-    window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
-  });
+  globalSearch.addEventListener('input', scheduleSearch);
   mediaSearch.addEventListener('input', () => {
     window.clearTimeout(mediaSearchTimer);
     mediaSearchTimer = window.setTimeout(() => {
@@ -7277,7 +7418,8 @@
   messageArea.addEventListener('scroll', () => {
     if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
     scheduleConversationViewportCapture();
-    if (conversationFollowsEnd || messageArea.scrollTop > 140 || !messageArea.querySelector('.earlier-messages')) return;
+    const earlierControl = messageArea.querySelector('.earlier-messages');
+    if (conversationFollowsEnd || messageArea.scrollTop > 140 || !earlierControl || earlierControl.disabled || earlierControl.dataset?.loadFailed === 'true') return;
     window.cancelAnimationFrame(earlierMessagesFrame);
     earlierMessagesFrame = window.requestAnimationFrame(revealEarlierMessages);
   }, { passive: true });

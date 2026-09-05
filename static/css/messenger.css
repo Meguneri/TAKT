@@ -544,6 +544,13 @@ body.media-viewer-open { overscroll-behavior: none; }
 .search-source strong { font-size: 11px; }
 .search-source span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .search-source time { color: var(--faint); font-size: 9px; }
+.search-filters { margin: 12px 0; font-size: 13px; color: var(--muted); }
+.search-filters summary { min-height: 44px; padding: 12px 0; cursor: pointer; }
+.search-filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.search-filter-fields label { display: grid; gap: 5px; min-width: 0; }
+.search-filter-fields input, .search-filter-fields select, .search-filter-reset { min-width: 0; width: 100%; min-height: 44px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--text); }
+.search-filter-reset { align-self: end; }
+@media (max-width: 380px) { .search-filter-fields { grid-template-columns: minmax(0, 1fr); } }
 .shared-shell .dialog-header { margin-bottom: 14px; }
 .shared-shell .eyebrow { overflow-wrap: anywhere; }
 .shared-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
