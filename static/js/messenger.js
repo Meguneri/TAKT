@@ -6,13 +6,13 @@
   // must not compete with our initial positioning at its newest message.
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
 
-  const themeSequence = ['dark', 'cosmos', 'light'];
-  const themeMetaColors = { dark: '#0d1525', cosmos: '#10051f', light: '#f4f6fb' };
-  const themeIcons = { dark: 'moon', cosmos: 'stars', light: 'sun' };
+  const themeSequence = ['dark', 'graphite', 'cosmos', 'light'];
+  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', light: '#f4f6fb' };
+  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
   const applyThemeAttributes = (theme) => {
-    document.documentElement.dataset.theme = theme === 'cosmos' ? 'dark' : theme;
-    if (theme === 'cosmos') document.documentElement.dataset.themeVariant = 'cosmos';
+    document.documentElement.dataset.theme = ['cosmos', 'graphite'].includes(theme) ? 'dark' : theme;
+    if (['cosmos', 'graphite'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
     else delete document.documentElement.dataset.themeVariant;
   };
   const initialTheme = (() => {
@@ -99,7 +99,7 @@
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
-    ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
+    ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Графит', 'Graphite'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
     ['Иконка приложения', 'App icon'], ['Фирменная', 'Brand'], ['Глубокая', 'Deep'], ['Воздушная', 'Airy'],
     ['Иконка изменена', 'App icon changed'], ['Не удалось изменить иконку', 'Could not change the app icon'],
     ['Иконка на главном экране может обновиться через несколько секунд.', 'The home screen icon may take a few seconds to update.'],
@@ -7429,12 +7429,13 @@
     }, realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
-  const currentTheme = () => document.documentElement.dataset.themeVariant === 'cosmos'
-    ? 'cosmos'
+  const currentTheme = () => ['cosmos', 'graphite'].includes(document.documentElement.dataset.themeVariant)
+    ? document.documentElement.dataset.themeVariant
     : normalizeTheme(document.documentElement.dataset.theme);
 
   const themeLabel = (theme) => ({
     dark: tr('Тёмная', 'Dark'),
+    graphite: tr('Графит', 'Graphite'),
     cosmos: tr('Космос', 'Cosmos'),
     light: tr('Светлая', 'Light'),
   })[normalizeTheme(theme)];

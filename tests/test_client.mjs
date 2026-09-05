@@ -1914,7 +1914,7 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   assert.match(html, /class="rail-button mobile-settings-button"[^>]*data-action="profile"[^>]*aria-label="Настройки"/);
   assert.match(html, /class="header-menu"[\s\S]*data-action="profile">Настройки<\/button>/);
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
-  for (const theme of ['dark', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
+  for (const theme of ['dark', 'graphite', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
   assert.match(css, /\.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ env\(safe-area-inset-top, 0px\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?max-height: none;/);
   assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ var\(--takt-native-safe-top\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ var\(--takt-native-safe-bottom\)\);/);
@@ -1925,6 +1925,19 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   for (const icon of ['default', 'deep', 'airy']) assert.match(html, new RegExp(`data-launcher-icon-choice="${icon}"`));
   assert.match(script, /window\.TaktLauncherIcons/);
   assert.match(script, /bridge\.setCurrent\(icon\)/);
+});
+
+test('graphite is a complete persisted theme on desktop and mobile', () => {
+  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'light'\]/);
+  assert.match(script, /graphite: tr\('Графит', 'Graphite'\)/);
+  assert.match(script, /\['cosmos', 'graphite'\]\.includes\(theme\)/);
+  assert.match(html, /data-theme-choice="graphite"/);
+  assert.match(html, /data-mobile-theme-choice="graphite"/);
+  assert.match(css, /data-theme-variant="graphite"\] \{[\s\S]*?--bg: #090a0c;[\s\S]*?--surface-solid: #171a1f;/);
+  for (const surface of ['app-shell', 'nav-rail', 'list-panel', 'chat-panel', 'message-area', 'composer-row', 'dialog-shell', 'auth-shell', 'profile-popover', 'chat-card-menu', 'header-menu', 'message-menu', 'media-picker']) {
+    assert.match(css, new RegExp(`data-theme-variant="graphite"[^}]+\\.${surface}`));
+  }
+  assert.match(css, /mobile-theme-options > div \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
 });
 
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {

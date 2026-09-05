@@ -1470,6 +1470,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-toggle' in page.data
     assert b'data-theme-label' in page.data
     assert b'data-theme-picker' in page.data
+    assert b'data-theme-choice="graphite"' in page.data
     assert b'data-theme-choice="cosmos"' in page.data
     assert b'data-cosmos-parallax' in page.data
     assert b'data-cosmos-panorama' in page.data
@@ -1646,7 +1647,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "var(--motion-panel)" in css
     assert "theme-gradient-transition" in script
     assert "document.startViewTransition" in script
-    assert "const themeSequence = ['dark', 'cosmos', 'light']" in script
+    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
     assert "theme enabled" not in script

@@ -3,7 +3,7 @@
   try {
     const theme = localStorage.getItem('takt.theme');
     root.dataset.theme = theme === 'light' ? 'light' : 'dark';
-    if (theme === 'cosmos') root.dataset.themeVariant = 'cosmos';
+    if (theme === 'cosmos' || theme === 'graphite') root.dataset.themeVariant = theme;
   } catch { /* The default theme remains usable when storage is blocked. */ }
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('.boot-retry')) {

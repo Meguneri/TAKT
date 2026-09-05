@@ -598,7 +598,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /const state =/);
   assert.doesNotMatch(script, /Messages, important items, and files/);
   assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
-  assert.match(script, /const themeSequence = \['dark', 'cosmos', 'light'\]/);
+  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'light'\]/);
   assert.match(script, /setThemePickerOpen/);
   assert.match(script, /chat\.kind === 'group' \? 'is-group' : 'is-person'/);
   assert.match(script, /action === 'set-theme'/);
