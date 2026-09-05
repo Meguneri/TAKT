@@ -159,7 +159,7 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .launcher-icon-options > small { color: var(--faint); font-size: 9px; line-height: 1.35; }
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 /* One update action in the list panel, which is hidden while a mobile chat is open. */
-.update-banner { position: static; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; margin: 0 .5rem .25rem; padding: 0; --update-accent: #176d57; --update-fill: #ffffffb8; --update-border: #78b7a58c; }
+.update-banner { position: static; flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; margin: 0 .5rem .25rem; padding: 0; --update-accent: #176d57; --update-fill: #ffffffb8; --update-border: #78b7a58c; }
 .update-banner[hidden] { display: none; }
 .update-banner button { position: relative; isolation: isolate; display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 14px; color: var(--update-accent); background: transparent; cursor: pointer; }
 .update-banner button::before { content: ""; position: absolute; z-index: -1; inset: 4px; border: 1px solid var(--update-border); border-radius: 11px; background: linear-gradient(145deg, var(--update-fill), color-mix(in srgb, var(--update-fill) 38%, transparent)); backdrop-filter: blur(10px) saturate(1.3); -webkit-backdrop-filter: blur(10px) saturate(1.3); box-shadow: inset 0 1px 0 #ffffff55, 0 3px 12px color-mix(in srgb, var(--update-accent) 16%, transparent); transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease; }
@@ -169,7 +169,7 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .update-banner button:focus-visible { outline: 2px solid var(--update-accent); outline-offset: -1px; }
 .update-refresh-icon { width: 18px; height: 18px; stroke-width: 2; }
 html[data-theme="dark"] .update-banner { --update-accent: #9aefd0; --update-fill: #86dbc025; --update-border: #a6f4d956; }
-html[data-theme="dark"][data-theme-variant="cosmos"] .update-banner { --update-accent: #cebcff; --update-fill: #c2a3ff25; --update-border: #cfbdff66; }
+html[data-theme="dark"][data-theme-variant="cosmos"] .update-banner { --update-accent: #9aefd0; --update-fill: #86dbc025; --update-border: #a6f4d956; }
 @media (prefers-reduced-motion: reduce) { .update-banner button::before { transition: none; } }
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
 .quiet-mode { position: relative; display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-radius: 10px; color: #52698f; background: rgba(38,59,98,.08); }
