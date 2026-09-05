@@ -879,11 +879,15 @@ test('desktop app badges follow unread messages and clear after reading', async 
   `, context);
   await context.syncAppBadge();
   await context.syncAppBadge(0);
-  assert.deepEqual(browserBadges, [5, 0]);
+  assert.deepEqual(browserBadges, []);
   assert.deepEqual(nativeBadges, [
     { command: 'set_unread_badge', count: 5 },
     { command: 'set_unread_badge', count: 0 },
   ]);
+  context.window.__TAURI__ = undefined;
+  await context.syncAppBadge();
+  await context.syncAppBadge(0);
+  assert.deepEqual(browserBadges, [5, 0]);
   assert.match(section('  const syncOpenChatChrome =', '  const renderNoActiveChat ='), /void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
   assert.match(script, /action === 'mark-chat-unread'[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
 });
@@ -1712,8 +1716,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
-  assert.match(nativeLib, /window\.set_overlay_icon\(None\)/);
-  assert.match(nativeLib, /window\.set_icon\(unread_badge_icon\(count\)\)/);
+  assert.match(nativeLib, /window\.set_overlay_icon\(\(count > 0\)\.then/);
   assert.match(nativeLib, /window\.set_badge_count\(badge\)/);
   assert.match(nativeLib, /"9\+"\.to_string\(\)/);
   assert.match(nativeLib, /tauri_plugin_notification::init\(\)/);

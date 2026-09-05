@@ -2666,14 +2666,15 @@
       ? (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0)
       : Math.max(0, Number(explicitCount || 0));
     const count = Math.min(999, Math.max(0, Math.trunc(rawCount)));
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke === 'function') {
+      try { await invoke('set_unread_badge', { count }); } catch { /* Older shells may lack the badge command. */ }
+      return;
+    }
     try {
       if (count > 0 && typeof navigator.setAppBadge === 'function') await navigator.setAppBadge(count);
       else if (count === 0 && typeof navigator.clearAppBadge === 'function') await navigator.clearAppBadge();
     } catch { /* Badge API is optional and can be blocked by the platform. */ }
-    try {
-      const invoke = window.__TAURI__?.core?.invoke;
-      if (typeof invoke === 'function') await invoke('set_unread_badge', { count });
-    } catch { /* Native badge bridge is available only in the packaged desktop app. */ }
   };
 
   const renderNotificationDeviceState = (state) => {
