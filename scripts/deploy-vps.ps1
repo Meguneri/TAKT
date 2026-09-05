@@ -12,7 +12,6 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $gitSshRoot = 'C:\Program Files\Git\usr\bin'
-$agentPath = Join-Path $gitSshRoot 'ssh-agent.exe'
 $addPath = Join-Path $gitSshRoot 'ssh-add.exe'
 $sshPath = Join-Path $gitSshRoot 'ssh.exe'
 $scpPath = Join-Path $gitSshRoot 'scp.exe'
@@ -45,26 +44,7 @@ if (Test-Path -LiteralPath $agentStatePath) {
     }
 }
 
-if (-not $agentReady) {
-    $agentOutput = & $agentPath -s
-    $socketMatch = [regex]::Match(($agentOutput -join "`n"), 'SSH_AUTH_SOCK=([^;]+)')
-    $pidMatch = [regex]::Match(($agentOutput -join "`n"), 'SSH_AGENT_PID=([0-9]+)')
-    if (-not $socketMatch.Success -or -not $pidMatch.Success) { throw 'Could not start the SSH agent' }
-    $env:SSH_AUTH_SOCK = $socketMatch.Groups[1].Value
-    $env:SSH_AGENT_PID = $pidMatch.Groups[1].Value
-    [pscustomobject]@{
-        socket = $env:SSH_AUTH_SOCK
-        pid = [int]$env:SSH_AGENT_PID
-    } | ConvertTo-Json | Set-Content -LiteralPath $agentStatePath -Encoding ASCII
-
-    Write-Host 'Enter the passphrase for the local Takt deployment key.'
-    & $addPath $keyPath
-    if ($LASTEXITCODE -ne 0) { throw 'Could not load the Takt deployment key' }
-}
-
-# This public key contains no secret. Installing it during the same authenticated
-# connection makes later deployments independent from the VPS account password.
-$deployPublicKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJuTd0Yf+O4WgMdEpLCCDjYRCzgz56UKhLi1mtyFF6vf codex-takt-deploy'
+if (-not $agentReady) { throw 'An existing authenticated SSH agent is required; server access is never modified by this script.' }
 
 $remoteScript = @'
 set -euo pipefail
@@ -72,18 +52,8 @@ trap 'printf "TAKT_DEPLOY_ERROR line=%s\n" "$LINENO" >&2' ERR
 
 container=takt-messenger
 expected_commit='__COMMIT__'
-deploy_public_key='__DEPLOY_PUBLIC_KEY__'
 archive_path='__REMOTE_ARCHIVE__'
 trap 'rm -f -- "$archive_path"' EXIT
-
-# Repair the key installation first. StrictModes rejects permissive ownership or
-# modes, so set all of them explicitly instead of relying on the current state.
-install -d -o root -g root -m 700 /root/.ssh
-touch /root/.ssh/authorized_keys
-chown root:root /root/.ssh/authorized_keys
-chmod 600 /root/.ssh/authorized_keys
-grep -qxF "$deploy_public_key" /root/.ssh/authorized_keys || printf '%s\n' "$deploy_public_key" >> /root/.ssh/authorized_keys
-printf 'TAKT_DEPLOY_STEP key-installed\n'
 
 current="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$container")"
 project="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$container")"
@@ -158,7 +128,6 @@ $remoteArchive = "/tmp/takt-source-$shortCommit-$deploymentId.tar"
 
 $remoteScript = $remoteScript.Replace('__COMMIT__', $Commit)
 $remoteScript = $remoteScript.Replace('__SHORT_COMMIT__', $shortCommit)
-$remoteScript = $remoteScript.Replace('__DEPLOY_PUBLIC_KEY__', $deployPublicKey)
 $remoteScript = $remoteScript.Replace('__REMOTE_ARCHIVE__', $remoteArchive)
 $sourceBytes = [Text.Encoding]::UTF8.GetBytes($remoteScript)
 $compressedStream = New-Object IO.MemoryStream
@@ -176,11 +145,11 @@ try {
 
     $previousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    & $scpPath -i $keyPath -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -q $localArchive "${Target}:$remoteArchive"
+    & $scpPath -O -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -i $keyPath -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -q $localArchive "${Target}:$remoteArchive"
     $scpExitCode = $LASTEXITCODE
     if ($scpExitCode -ne 0) { throw 'Could not upload the deployment archive' }
 
-    & $sshPath -T -i $keyPath -o IdentitiesOnly=yes -o PreferredAuthentications=publickey $Target $remoteCommand 2>&1 | Tee-Object -FilePath $StatusPath
+    & $sshPath -T -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -i $keyPath -o IdentitiesOnly=yes -o PreferredAuthentications=publickey $Target $remoteCommand 2>&1 | Tee-Object -FilePath $StatusPath
     $sshExitCode = $LASTEXITCODE
     $ErrorActionPreference = $previousErrorActionPreference
 }
@@ -190,3 +159,4 @@ finally {
     }
 }
 exit $sshExitCode
+
