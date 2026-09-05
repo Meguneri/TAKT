@@ -1991,24 +1991,23 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
   assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(script, /list\.addEventListener\(['"](?:wheel|touchmove)/);
-  const chatPanel = html.slice(html.indexOf('<main class="chat-panel'));
-  assert.match(chatPanel, /<\/header>[\s\S]*?class="update-banner update-banner-chat"[^>]*data-update-banner hidden[\s\S]*?<section class="message-area"/);
-  assert.match(css, /\.update-banner-chat \{ display: none; \}/);
-  assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[^}]*\}[\s\S]*?\.update-banner-chat:not\(\[hidden\]\) \{ display: flex; \}/);
+  const chatPanel = html.slice(html.indexOf('<main class="chat-panel'), html.indexOf('</main>'));
+  assert.doesNotMatch(chatPanel, /data-update-banner/);
+  assert.doesNotMatch(css, /update-banner-chat/);
 });
 
-test('the update is a compact green check-and-label row without an app-wide glow', () => {
+test('the update remains a single accessible action styled for light and dark themes', () => {
   const banners = [...html.matchAll(/<div class="update-banner[^\"]*"[^>]*>[\s\S]*?<\/div>/g)].map(([markup]) => markup);
-  assert.equal(banners.length, 2);
+  assert.equal(banners.length, 1);
   for (const banner of banners) {
     assert.match(banner, /aria-label="Доступно обновление — обновить страницу"/);
-    assert.match(banner, /<svg[^>]*aria-hidden="true"[^>]*><use href="#icon-check"\/>/);
+    assert.match(banner, /<svg[^>]*aria-hidden="true"[^>]*><use href="#icon-stars"\/>/);
     assert.equal(banner.replace(/<[^>]+>/g, '').trim(), 'Обновить');
     assert.doesNotMatch(banner, /<strong>|update-banner-copy/);
   }
-  assert.match(css, /--update-accent: #18733d/);
-  assert.match(css, /html\[data-theme="dark"\] \.update-banner \{ --update-accent: #80dfa3/);
-  assert.match(css, /\.update-banner button::before \{[^}]*inset: 6px 0/);
+  assert.match(css, /--update-accent: #155d40/);
+  assert.match(css, /html\[data-theme="dark"\] \.update-banner \{ --update-accent: #a5f2c6/);
+  assert.match(css, /\.update-banner button::before \{[^}]*inset: 0/);
   assert.match(css, /\.update-banner button:focus-visible \{ outline: 2px solid var\(--update-accent\)/);
   assert.doesNotMatch(css, /has-update|update-ready-frame|update-banner-copy/);
   assert.doesNotMatch(script, /classList\.add\('has-update'\)/);

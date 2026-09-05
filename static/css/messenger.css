@@ -158,17 +158,17 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .launcher-icon-options img { width: 30px; height: 30px; border-radius: 9px; }
 .launcher-icon-options > small { color: var(--faint); font-size: 9px; line-height: 1.35; }
 .rail-bottom { margin-top: auto; display: grid; place-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
-/* Release notifications stay in these compact rows; the application frame does not change. */
-.update-banner { position: static; flex: 0 0 auto; display: flex; align-items: center; margin: 0 .5rem .25rem; padding: 0; --update-accent: #18733d; --update-fill: #e9f7ee; --update-hover: #d9f0e2; }
+/* One update action in the list panel, which is hidden while a mobile chat is open. */
+.update-banner { position: static; flex: 0 0 auto; display: flex; align-items: center; margin: .25rem .625rem .625rem; padding: 0; --update-accent: #155d40; --update-fill: #e7fff0; --update-end: #d4eff1; --update-border: #a4d5bd; }
 .update-banner[hidden] { display: none; }
-.update-banner-chat { display: none; }
-.update-banner button { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: .375rem; width: 100%; min-width: 0; min-height: 44px; max-width: 100%; padding: .25rem .625rem; border: 0; border-radius: 8px; color: var(--update-accent); background: transparent; font-size: var(--font-supporting); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; cursor: pointer; }
-/* Keep a comfortable hit area while the visible green strip stays slim. */
-.update-banner button::before { content: ""; position: absolute; z-index: -1; inset: 6px 0; border-radius: 8px; background: var(--update-fill); transition: background-color var(--motion-fast) ease; }
-.update-banner button:hover::before, .update-banner button:focus-visible::before { background: var(--update-hover); }
-.update-banner button:focus-visible { outline: 2px solid var(--update-accent); outline-offset: 1px; }
-.update-refresh-icon { flex: 0 0 auto; width: 1rem; height: 1rem; stroke-width: 2.4; }
-html[data-theme="dark"] .update-banner { --update-accent: #80dfa3; --update-fill: #19352a; --update-hover: #224735; }
+.update-banner button { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: .625rem; width: 100%; min-width: 0; min-height: 44px; max-width: 100%; padding: .5rem .875rem; border: 1px solid var(--update-border); border-radius: 14px; color: var(--update-accent); background: linear-gradient(115deg, var(--update-fill), var(--update-end)); box-shadow: inset 0 1px 0 #ffffff50, 0 3px 10px #163f2e12; font-size: var(--font-supporting); font-weight: 750; line-height: 1.25; overflow-wrap: anywhere; cursor: pointer; transition: transform var(--motion-fast) ease, box-shadow var(--motion-fast) ease; }
+.update-banner button::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: linear-gradient(115deg, #ffffff30, transparent 55%); pointer-events: none; }
+.update-banner button:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 #ffffff50, 0 5px 14px #163f2e24; }
+.update-banner button:active { transform: translateY(0) scale(.99); }
+.update-banner button:focus-visible { outline: 2px solid var(--update-accent); outline-offset: 3px; }
+.update-refresh-icon { flex: 0 0 auto; width: 28px; height: 28px; padding: 5px; border-radius: 9px; background: color-mix(in srgb, var(--update-accent) 10%, transparent); stroke-width: 1.8; }
+html[data-theme="dark"] .update-banner { --update-accent: #a5f2c6; --update-fill: #1b4235; --update-end: #203e50; --update-border: #3e7163; }
+@media (prefers-reduced-motion: reduce) { .update-banner button { transition: none; } }
 .quiet-mode, .user-avatar { border: 0; cursor: pointer; }
 .quiet-mode { position: relative; display: grid; place-items: center; width: 31px; height: 31px; padding: 0; border-radius: 10px; color: #52698f; background: rgba(38,59,98,.08); }
 .theme-control { position: relative; z-index: 30; display: grid; place-items: center; }
@@ -1049,7 +1049,6 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .online-dot { border-color:
   .messenger-app.chat-open .list-panel { visibility: hidden; opacity: 0; pointer-events: none; transform: translate3d(-4%, 0, 0); transition: transform var(--motion-panel) var(--ease-out), opacity var(--motion-short) ease, visibility 0s var(--motion-panel); }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active { border-color: transparent; background: transparent; box-shadow: none; transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active::before { opacity: 0; transition: none; }
-  .update-banner-chat:not([hidden]) { display: flex; }
   .mobile-back { display: grid; place-items: center; width: 36px; height: 36px; margin-right: 8px; border: 0; border-radius: 11px; background: var(--soft); cursor: pointer; }
 }
 
