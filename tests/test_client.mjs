@@ -1984,7 +1984,7 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.ok(listPanel);
   assert.match(listPanel, /data-inbox-list[^>]*><\/div>[\s\S]*data-update-banner hidden/);
   assert.match(listPanel, /role="status" aria-live="polite" aria-atomic="true"/);
-  assert.match(listPanel, /<button[^>]+data-action="reload-app"[^>]*>[\s\S]*?<span>Обновить<\/span>\s*<\/button>/);
+  assert.match(listPanel, /<button[^>]+data-action="reload-app"[^>]*title="Доступно обновление"[^>]*>[\s\S]*?<\/button>/);
   assert.doesNotMatch(html, /data-update-indicator/);
   assert.match(css, /\.update-banner \{ position: static; flex: 0 0 auto;[^}]*padding: 0/);
   assert.match(css, /\.update-banner\[hidden\] \{ display: none/);
@@ -2001,13 +2001,13 @@ test('the update remains a single accessible action styled for light and dark th
   assert.equal(banners.length, 1);
   for (const banner of banners) {
     assert.match(banner, /aria-label="Доступно обновление — обновить страницу"/);
-    assert.match(banner, /<svg[^>]*aria-hidden="true"[^>]*><use href="#icon-stars"\/>/);
-    assert.equal(banner.replace(/<[^>]+>/g, '').trim(), 'Обновить');
+    assert.match(banner, /<svg[^>]*aria-hidden="true"[^>]*><use href="#icon-download"\/>/);
+    assert.equal(banner.replace(/<[^>]+>/g, '').trim(), '');
     assert.doesNotMatch(banner, /<strong>|update-banner-copy/);
   }
-  assert.match(css, /--update-accent: #155d40/);
-  assert.match(css, /html\[data-theme="dark"\] \.update-banner \{ --update-accent: #a5f2c6/);
-  assert.match(css, /\.update-banner button::before \{[^}]*inset: 0/);
+  assert.match(css, /--update-accent: #176d57/);
+  assert.match(css, /html\[data-theme="dark"\] \.update-banner \{ --update-accent: #9aefd0/);
+  assert.match(css, /\.update-banner button::before \{[^}]*inset: 4px/);
   assert.match(css, /\.update-banner button:focus-visible \{ outline: 2px solid var\(--update-accent\)/);
   assert.doesNotMatch(css, /has-update|update-ready-frame|update-banner-copy/);
   assert.doesNotMatch(script, /classList\.add\('has-update'\)/);

@@ -546,7 +546,7 @@
       const button = banner.querySelector('button');
       button.dataset.action = view.offered ? 'native-update' : 'reload-app';
       button.setAttribute('aria-label', view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
-      button.querySelector('span').textContent = view.offered ? tr('Обновить', 'Update') : tr('Обновить', 'Refresh');
+      button.title = tr('Доступно обновление', 'Update available');
     }
   };
   const checkNativeAppUpdate = (force = false) => {
