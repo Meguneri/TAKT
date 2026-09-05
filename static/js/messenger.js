@@ -2777,6 +2777,14 @@
     const elapsed = Date.now() - seen.getTime();
     if (elapsed < 90000) return tr('был(а) в сети только что', 'last seen just now');
     if (elapsed < 3600000) return tr('был(а) в сети', 'last seen') + ' ' + Math.max(1, Math.round(elapsed / 60000)) + ' ' + tr('мин назад', 'min ago');
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    if (seen < today) {
+      const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+      const day = seen >= yesterday ? tr('вчера', 'yesterday') : new Intl.DateTimeFormat(currentLocale, {
+        day: 'numeric', month: 'short', ...(seen.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
+      }).format(seen);
+      return `${tr('был(а) в сети', 'last seen')} ${day} ${tr('в', 'at')} ${formatTime(chat.last_seen)}`;
+    }
     return tr('был(а) в сети', 'last seen') + ' ' + formatTime(chat.last_seen);
   };
 
@@ -4065,21 +4073,25 @@
   };
 
   let stopInlineYoutube = null;
-  const playYoutubeCard = (card, url) => {
+  const playYoutubeCard = (card, url, nativeVideo = false) => {
     stopInlineYoutube?.();
     releaseConversationEnd();
     const chatId = activeChatId;
     const bubble = card.closest('.message-bubble');
     const player = make('div', 'message-youtube-player');
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
-    const frame = make('iframe');
-    frame.title = tr('Видеоплеер YouTube', 'YouTube video player');
+    const frame = make(nativeVideo ? 'video' : 'iframe');
+    frame.title = nativeVideo ? tr('Видеоплеер', 'Video player') : tr('Видеоплеер YouTube', 'YouTube video player');
     frame.referrerPolicy = 'strict-origin';
     frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     frame.allowFullscreen = true;
-    frame.src = youtubeEmbedUrl(url);
+    frame.src = nativeVideo ? url.href : youtubeEmbedUrl(url);
+    if (nativeVideo) {
+      frame.controls = true; frame.playsInline = true; frame.preload = 'metadata';
+      frame.addEventListener('loadedmetadata', () => player.classList.toggle('is-short', frame.videoHeight > frame.videoWidth));
+    }
     const actions = make('div', 'message-youtube-actions');
-    const external = make('a', 'message-link', 'YouTube ↗');
+    const external = make('a', 'message-link', nativeVideo ? tr('Открыть ↗', 'Open ↗') : 'YouTube ↗');
     external.href = url.href;
     external.target = '_blank';
     external.rel = 'noopener noreferrer';
@@ -4097,11 +4109,19 @@
     });
     actions.append(external, fullscreen, close);
     player.append(frame, actions);
+    if (nativeVideo) {
+      const error = make('p', 'inline-video-error', tr('Видео не удалось воспроизвести. Попробуйте открыть его снаружи.', 'Unable to play this video. Try opening it externally.'));
+      error.hidden = true; error.setAttribute('role', 'status');
+      player.append(error);
+      frame.addEventListener('error', () => { error.hidden = false; });
+    }
     card.hidden = true;
     card.after(player);
+    if (nativeVideo) void frame.play().catch(() => { /* Native controls and the error handler remain available. */ });
     bubble?.classList.add('has-youtube-player');
     const stop = () => {
       observer.disconnect();
+      if (nativeVideo) { frame.pause(); frame.removeAttribute('src'); frame.load(); }
       player.remove();
       card.hidden = false;
       bubble?.classList.remove('has-youtube-player');
@@ -4120,6 +4140,12 @@
     const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
     if (!link || link.hasAttribute('download') || link.hasAttribute('data-youtube-external')) return;
     const url = safeMessageUrl(link.href);
+    if (url && /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname) && link.closest?.('.message-row')) {
+      event.preventDefault(); clearYoutubePlayer();
+      const card = link.matches?.('.message-link-preview') ? link : link.closest('.message-bubble')?.querySelector('.message-link-preview') || link;
+      playYoutubeCard(card, url, true);
+      return;
+    }
     if (!youtubeVideoId(url)) return;
     if (readYoutubeChoice() === 'external') return;
     event.preventDefault();
@@ -4244,6 +4270,7 @@
     card.target = '_blank';
     card.rel = 'noopener noreferrer';
     const videoId = youtubeVideoId(url);
+    const directVideo = /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname);
     if (videoId) {
       card.classList.add('youtube-preview');
       const play = make('span', 'youtube-preview-play');
@@ -4255,6 +4282,13 @@
       image.decoding = 'async';
       image.addEventListener('error', () => { image.remove(); play.remove(); card.classList.add('without-image'); }, { once: true });
       card.append(image, play);
+    } else if (directVideo) {
+      card.classList.add('youtube-preview');
+      const preview = make('span', 'direct-video-preview');
+      preview.setAttribute('aria-hidden', 'true');
+      const play = make('span', 'youtube-preview-play');
+      play.setAttribute('aria-hidden', 'true');
+      card.append(preview, play);
     } else {
       card.append(make('span', 'message-link-preview-icon', '↗'));
       card.classList.add('without-image');
@@ -4262,7 +4296,7 @@
     const copy = make('span', 'message-link-preview-copy');
     const isShort = videoId && url.pathname.startsWith('/shorts/');
     copy.append(
-      make('strong', '', videoId ? (isShort ? 'YouTube Shorts' : 'YouTube') : url.hostname.replace(/^www\./, '')),
+      make('strong', '', videoId ? (isShort ? 'YouTube Shorts' : 'YouTube') : directVideo ? tr('Видео', 'Video') : url.hostname.replace(/^www\./, '')),
       make('small', '', `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`),
     );
     card.append(copy);
@@ -7586,7 +7620,13 @@
       return;
     }
     const mediaTrigger = event.target.closest('[data-open-media]');
-    if (mediaTrigger) { openMediaViewer(mediaTrigger); return; }
+    if (mediaTrigger) {
+      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row')) {
+        const url = safeMessageUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
+        if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
+      } else openMediaViewer(mediaTrigger);
+      return;
+    }
     const summarySource = event.target.closest('[data-summary-message-id]');
     if (summarySource) {
       const chatId = Number(summarySource.dataset.chatId); const messageId = summarySource.dataset.summaryMessageId;

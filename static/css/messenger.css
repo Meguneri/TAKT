@@ -2298,3 +2298,9 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 .message-youtube-actions > :is(a, button) { white-space: nowrap; }
 .message-youtube-actions > :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 4px; border: 0; color: var(--text); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
 .message-youtube-actions > :is(a, button):focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+.message-youtube-player > video { display: block; width: 100%; max-height: min(520px, 65dvh); min-height: 200px; aspect-ratio: 16 / 9; object-fit: contain; background: #080808; }
+.message-youtube-player.is-short > video { aspect-ratio: 9 / 16; height: min(520px, 65dvh); }
+.message-media-album > .message-youtube-player { grid-column: 1 / -1; }
+.inline-video-error { padding: 12px; color: #fff; font-size: 12px; }
+.direct-video-preview { grid-area: 1 / 1; display: block; width: 100%; aspect-ratio: 16 / 9; background: linear-gradient(145deg, #243443, #111723); }
