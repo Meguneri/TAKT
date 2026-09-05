@@ -570,6 +570,8 @@
   const outboxOperationsByChat = new Map();
   const outboxObjectUrls = new Map();
   const activeUploadRequests = new Map();
+  let outboxSessionPaused = false;
+  let outboxStorageErrorShown = false;
   const cancelledUploadIds = new Set();
   const outboxMemory = new Map();
   const composerAttachmentDrafts = new Map();
@@ -2253,6 +2255,11 @@
     return waitForClientOperation(requestJson(url, { ...options, signal: controller.signal }), 20000, () => controller.abort());
   };
   const sendOutboxItem = async (item) => {
+    const ownsSession = () => !outboxSessionPaused && Number(item.userId) === Number(serverState?.current_user?.id);
+    const requireOwner = () => {
+      if (!ownsSession()) { const error = new Error('Outbox session changed'); error.cancelled = true; throw error; }
+    };
+    requireOwner();
     if (item.type === 'operation') {
       return requestOutboxJson(item.url, {
         method: item.method,
@@ -2260,18 +2267,19 @@
       });
     }
     if (item.type === 'attachment') {
-      let lastProgressWrite = 0;
       return uploadOutboxAttachment(item, (progress) => {
+        if (!ownsSession()) return;
         item.progress = progress; renderOutboxItem(item);
-        if (Date.now() - lastProgressWrite > 250) { lastProgressWrite = Date.now(); void putOutboxItem(item, false); }
       });
     }
     if (item.type === 'album') {
       let response = null;
       const total = item.attachments.length;
       for (const [position, attachment] of item.attachments.entries()) {
+        requireOwner();
         item.uploadIndex = position + 1;
         response = await uploadOutboxAttachment(item, (progress) => {
+          if (!ownsSession()) return;
           item.progress = Math.min(99, Math.round(((position * 100) + progress) / total));
           renderOutboxItem(item);
         }, attachment, position, total);
@@ -2292,7 +2300,11 @@
     outboxRetryTimer = window.setTimeout(() => {
       outboxRetryAt = 0;
       if (outboxFlushPromise) { outboxFlushRequested = true; return; }
-      void flushOutbox();
+      void flushOutbox().then(() => { outboxStorageErrorShown = false; }).catch(() => {
+        if (!outboxStorageErrorShown) showToast(tr('Очередь отправки временно недоступна. Сообщения сохранены; повторим попытку.', 'The outbox is temporarily unavailable. Saved messages will be retried.'));
+        outboxStorageErrorShown = true;
+        scheduleOutboxFlush(30000);
+      });
     }, Math.max(0, delay));
   };
 
@@ -2317,24 +2329,30 @@
   };
 
   async function flushOutbox() {
-    if (outboxFlushPromise || !serverState?.current_user?.id || !navigator.onLine) return outboxFlushPromise;
+    if (outboxFlushPromise || outboxSessionPaused || !serverState?.current_user?.id || !navigator.onLine) return outboxFlushPromise;
     const userId = Number(serverState.current_user.id);
+    const ownsSession = () => !outboxSessionPaused && Number(serverState?.current_user?.id) === userId;
     outboxFlushPromise = withOutboxLock(async () => {
       const items = (await listOutboxItems(userId)).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
       let changed = false;
       const blockedChats = new Set();
       for (const item of items) {
+        if (!ownsSession()) return;
         if (cancelledUploadIds.has(item.clientId)) continue;
         if (blockedChats.has(item.chatId) || item.status === 'failed' || Number(item.nextAttemptAt || 0) > Date.now()) continue;
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
-        await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
+        await putOutboxItem(item, false);
+        if (!ownsSession()) return;
+        if (item.type !== 'operation') renderOutboxItem(item);
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
         try {
           await sendOutboxItem(item);
+          if (!ownsSession()) return;
           markComposerDraftSynced(item);
           if (item.type !== 'operation') playSound('sent');
           await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
         } catch (error) {
+          if (!ownsSession()) return;
           if (error.cancelled) continue;
           if (['attachment', 'album'].includes(item.type)) {
             recordOperationalMetric('upload_error', uploadErrorDimension(error));
@@ -2356,7 +2374,7 @@
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
         }
       }
-      if (changed) {
+      if (changed && ownsSession()) {
         outboxChannel?.postMessage({ type: 'settled', userId, source: outboxTabId });
         await loadState(true).catch(() => {});
         if (activeChatId) await openChat(activeChatId, true).catch(() => {});
@@ -3268,6 +3286,7 @@
   };
 
   const showAuth = () => {
+    outboxSessionPaused = true;
     app.classList.add('is-locked');
     if (!authDialog.open) openAppDialog(authDialog);
     completeInitialBoot();
@@ -5154,16 +5173,19 @@
     if (callSignal && currentCall) void pollCallSignals();
   };
 
+  let realtimeGeneration = 0;
   const startRealtime = () => {
     if (realtimeRunning) return;
+    const generation = ++realtimeGeneration;
     realtimeRunning = true;
     void (async () => {
-      while (realtimeRunning && serverState) {
+      while (generation === realtimeGeneration && realtimeRunning && serverState) {
         realtimeAbort = new AbortController();
         try {
           const payload = await requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
             signal: realtimeAbort.signal,
           });
+          if (generation !== realtimeGeneration || !realtimeRunning) break;
           if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
           realtimeReconnectPending = false;
           realtimeEverConnected = true;
@@ -5172,15 +5194,18 @@
           realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
           await handleRealtimeEvents(payload.events || []);
         } catch (error) {
-          if (!realtimeRunning || error?.name === 'AbortError') break;
+          if (generation !== realtimeGeneration || !realtimeRunning || error?.name === 'AbortError') break;
           realtimeConnected = false;
           if (realtimeEverConnected) realtimeReconnectPending = true;
           await wait(realtimeRetryMs + Math.round(Math.random() * 250));
           realtimeRetryMs = Math.min(10000, realtimeRetryMs * 2);
         }
       }
-      realtimeConnected = false;
-      realtimeAbort = null;
+      if (generation === realtimeGeneration) {
+        realtimeConnected = false;
+        realtimeAbort = null;
+        realtimeRunning = false;
+      }
     })();
   };
 
@@ -6036,6 +6061,7 @@
     }
     completeInitialBoot();
     focusComposer({ force: true });
+    outboxSessionPaused = false;
     scheduleOutboxFlush();
   };
 
@@ -6441,6 +6467,13 @@
   };
 
   let retainedSearch = null;
+  let searchScrollTop = 0;
+  searchDialog.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'closed') searchScrollTop = searchDialog.querySelector('.dialog-shell').scrollTop;
+  });
+  searchDialog.querySelector('.dialog-shell').addEventListener('scroll', (event) => {
+    if (searchDialog.open) searchScrollTop = event.target.scrollTop;
+  }, { passive: true });
   const searchContextKey = () => JSON.stringify([Number(serverState?.current_user?.id), globalSearch.value, ...searchFilters.map(field => field.value)]);
   const openSearch = (chatId = null) => {
     closeFloatingMenus();
@@ -6453,7 +6486,7 @@
     if (retainedSearch?.key === searchContextKey()) {
       searchDialog.querySelector('.dialog-shell').scrollTop = retainedSearch.scroll; searchMore.disabled = false;
     } else void renderSearch(globalSearch.value);
-    window.setTimeout(() => globalSearch.focus(), 30);
+    window.setTimeout(() => { if (searchDialog.open) globalSearch.focus({ preventScroll: true }); }, 30);
   };
 
   const sharedAttachments = (message, kind) => (message.attachments || (message.attachment ? [message.attachment] : []))
@@ -6543,6 +6576,13 @@
   };
 
   let retainedShared = null;
+  let sharedScrollTop = 0;
+  sharedDialog.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'closed') sharedScrollTop = sharedDialog.querySelector('.dialog-shell').scrollTop;
+  });
+  sharedDialog.querySelector('.dialog-shell').addEventListener('scroll', (event) => {
+    if (sharedDialog.open) sharedScrollTop = event.target.scrollTop;
+  }, { passive: true });
   const openShared = () => {
     if (!activeChatId) return;
     closeFloatingMenus();
@@ -6557,7 +6597,7 @@
 
   sharedDialog.addEventListener('close', () => {
     if (sharedDialog.open) return;
-    retainedShared = !sharedController ? { chatId: sharedChatId, userId: Number(serverState?.current_user?.id), scroll: sharedDialog.querySelector('.dialog-shell').scrollTop } : null;
+    retainedShared = !sharedController ? { chatId: sharedChatId, userId: Number(serverState?.current_user?.id), scroll: sharedScrollTop } : null;
     ++sharedRequestToken; sharedController?.abort(); sharedController = null;
   });
   sharedMore.addEventListener('click', () => { void loadShared(sharedMore.dataset.append === 'true'); });
@@ -6647,17 +6687,17 @@
   const scheduleSearch = () => {
     ++searchRequestToken; searchController?.abort();
     window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => void renderSearch(globalSearch.value), 220);
+    searchTimer = window.setTimeout(() => { searchTimer = 0; void renderSearch(globalSearch.value); }, 220);
   };
   searchFilters.forEach((field) => field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', scheduleSearch));
   searchMore.addEventListener('click', () => void renderSearch(globalSearch.value, searchMore.dataset.append === 'true'));
   searchDialog.addEventListener('close', () => {
     if (searchDialog.open) return;
-    retainedSearch = !searchController ? { key: searchContextKey(), scroll: searchDialog.querySelector('.dialog-shell').scrollTop } : null;
-    ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer);
+    retainedSearch = !searchController && !searchTimer ? { key: searchContextKey(), scroll: searchScrollTop } : null;
+    ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer); searchTimer = 0;
   });
   searchDialog.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); window.clearTimeout(searchTimer); void renderSearch(globalSearch.value); }
+    if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); window.clearTimeout(searchTimer); searchTimer = 0; void renderSearch(globalSearch.value); }
   });
   app.querySelector('[data-search-reset]').addEventListener('click', () => {
     searchFilters.forEach((field) => { field.value = field.dataset.searchFilter === 'kind' ? 'all' : ''; });
@@ -7613,22 +7653,30 @@
         .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
     }
     if (action === 'logout') {
+      if (outboxSessionPaused) return;
+      outboxSessionPaused = true;
+      activeUploadRequests.forEach(request => request.abort());
       if (currentCall) void endCurrentCall();
-      if (hostedAuth) window.location.href = '/signout-with-chatgpt?return_to=/';
-      else void requestJson('/api/auth/logout', { method: 'POST' }).then(() => {
+      void waitForClientOperation(persistDraft()).then(async () => {
+        if (hostedAuth) { window.location.href = '/signout-with-chatgpt?return_to=/'; return; }
+        await requestOutboxJson('/api/auth/logout', { method: 'POST' });
         if (nativeFcmSupported()) {
           nativeFcmBridge()?.clearRegistration?.();
           setStoredNativeFcmToken('');
         }
+        ++searchRequestToken; searchController?.abort(); searchController = null; window.clearTimeout(searchTimer); searchTimer = 0;
+        ++sharedRequestToken; sharedController?.abort(); sharedController = null;
+        searchDialog.close(); sharedDialog.close(); mediaViewer.close(); suspendYoutubePlayback();
         retainedSearch = retainedShared = null; searchResults.replaceChildren(); sharedResults.replaceChildren();
+        realtimeRunning = false; realtimeAbort?.abort();
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
-        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null;
+        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
         localComposerDrafts.clear(); composerHydratedUserId = null; ++composerRestoreToken;
         profilePopover.hidden = true; showAuth();
-      });
+      }).catch((error) => { outboxSessionPaused = false; scheduleOutboxFlush(); showToast(error.message); });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
     if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });

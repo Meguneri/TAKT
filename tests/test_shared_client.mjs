@@ -15,7 +15,7 @@ function sharedHarness() {
   };
   const context = vm.createContext({
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: { dataset: {} },
-    sharedDialog: { open: true }, sharedRequestToken: 0, sharedController: null,
+    sharedDialog: { open: true, addEventListener() {}, querySelector: () => ({ addEventListener() {} }) }, sharedRequestToken: 0, sharedController: null,
     sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
     window: { setTimeout: () => 1, clearTimeout() {} }, tr: (ru) => ru,
     renderSharedMessage: (message, kind, chatId) => ({ ...message, kind, chatId }),

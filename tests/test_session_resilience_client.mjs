@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+test('album stops before its next file when the signed-in account changes',async()=>{
+ let finish;let uploads=0;
+ const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,uploadOutboxAttachment:()=>{uploads++;return uploads===1?new Promise(resolve=>finish=resolve):Promise.resolve({});},renderOutboxItem(){}});
+ vm.runInContext(section('  const sendOutboxItem =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
+ const sending=context.send({type:'album',userId:1,attachments:[{},{}]});context.serverState={current_user:{id:2}};finish({});await assert.rejects(sending,e=>e.cancelled===true);assert.equal(uploads,1);
+});
+test('closing search during debounce cannot retain old results under the new query',()=>{
+ let close;const context=vm.createContext({searchDialog:{open:false,addEventListener:(_name,fn)=>close=fn,querySelector:()=>({scrollTop:25})},retainedSearch:null,searchController:null,searchTimer:42,searchRequestToken:1,searchContextKey:()=> 'new query',window:{clearTimeout(){}}});
+ vm.runInContext(section("  searchDialog.addEventListener('close',", "  searchDialog.addEventListener('keydown',"),context);close();assert.equal(context.retainedSearch,null);
+});
+test('an old realtime loop cannot clear the controller of its replacement',async()=>{
+ const requests=[];const context=vm.createContext({AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:0,realtimeAbort:null,realtimeConnected:false,requestJson:()=>new Promise((_resolve,reject)=>requests.push(reject))});
+ vm.runInContext(section('  const startRealtime =','  const composerKey =')+'globalThis.start=startRealtime;',context);
+ context.start();context.realtimeRunning=false;context.start();const replacement=context.realtimeAbort;const error=Error('aborted');error.name='AbortError';requests[0](error);await new Promise(setImmediate);assert.equal(context.realtimeAbort,replacement);context.realtimeRunning=false;requests[1](error);await new Promise(setImmediate);
+});
