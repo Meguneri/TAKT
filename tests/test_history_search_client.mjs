@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const stylesheet = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const payload = (ids, next_before = null, focus_message_id = 0) => ({ chat: { id: 7 }, messages: ids.map((id) => ({ id, created_at: String(id).padStart(8, '0') })), next_before, focus_message_id });
@@ -19,6 +20,11 @@ test('conversation dates use compact relative labels and stable local calendar k
   assert.match(context.dates.calendarDateKey(today), /^\d{4}-\d{2}-\d{2}$/);
   assert.match(context.dates.formatConversationDate(old), /\d{4}/);
   assert.equal(context.dates.calendarDateKey('broken'), '');
+});
+
+test('conversation date separators stay in the message flow and cannot overlap while scrolling', () => {
+  assert.match(stylesheet, /\.date-divider\s*\{[^}]*position:\s*relative/);
+  assert.doesNotMatch(stylesheet, /\.date-divider\s*\{[^}]*position:\s*sticky/);
 });
 
 function historyHarness() {
