@@ -385,6 +385,7 @@
   const messageTextLimit = 4000;
   let composerIsComposing = false;
   let composerCompositionEndedAt = 0;
+  let composerPreparationState = null;
   let messagePointerGesture = null;
   let messageSelectionContextRow = null;
   let themeTimer = 0;
@@ -2170,6 +2171,7 @@
       upload_progress: Number(item.progress || 0),
       upload_index: Number(item.uploadIndex || 1),
       upload_total: item.attachments?.length || 1,
+      send_error: item.error || '',
       reply_to_id: item.reply?.id || null,
       reply: item.reply || null,
       transcript: item.transcript || '',
@@ -2183,6 +2185,8 @@
         size: item.fileSize,
         width: item.width || null,
         height: item.height || null,
+        upload_state: item.uploadState || (item.status === 'failed' ? 'failed' : item.status === 'queued' ? 'queued' : 'uploading'),
+        upload_progress: Number(item.uploadProgress || item.progress || 0),
       };
       message.attachments = [message.attachment];
     }
@@ -2195,6 +2199,8 @@
         size: attachment.fileSize,
         width: attachment.width || null,
         height: attachment.height || null,
+        upload_state: attachment.uploadState || (item.status === 'failed' ? 'failed' : item.status === 'queued' ? 'queued' : 'uploading'),
+        upload_progress: Number(attachment.uploadProgress || 0),
       }));
       message.attachment = message.attachments[0] || null;
     }
@@ -2304,9 +2310,11 @@
       });
     }
     if (item.type === 'attachment') {
+      item.uploadState = 'uploading';
+      renderOutboxItem(item);
       return uploadOutboxAttachment(item, (progress) => {
         if (!ownsSession()) return;
-        item.progress = progress; renderOutboxItem(item);
+        item.progress = progress; item.uploadProgress = progress; renderOutboxItem(item);
       });
     }
     if (item.type === 'album') {
@@ -2315,11 +2323,18 @@
       for (const [position, attachment] of item.attachments.entries()) {
         requireOwner();
         item.uploadIndex = position + 1;
+        item.attachments.forEach((candidate, index) => {
+          candidate.uploadState = index < position ? 'sent' : index === position ? 'uploading' : 'queued';
+          if (index < position) candidate.uploadProgress = 100;
+        });
+        renderOutboxItem(item);
         response = await uploadOutboxAttachment(item, (progress) => {
           if (!ownsSession()) return;
+          attachment.uploadProgress = progress;
           item.progress = Math.min(99, Math.round(((position * 100) + progress) / total));
           renderOutboxItem(item);
         }, attachment, position, total);
+        attachment.uploadState = 'sent'; attachment.uploadProgress = 100; renderOutboxItem(item);
       }
       return response;
     }
@@ -2402,6 +2417,11 @@
           }
           item.status = retryable && item.attempts < 4 ? 'queued' : 'failed';
           if (item.type === 'operation' && retryable) item.status = 'queued';
+          if (item.type === 'attachment') item.uploadState = item.status;
+          if (item.type === 'album' && item.attachments?.length) {
+            const currentAttachment = item.attachments[Math.max(0, Number(item.uploadIndex || 1) - 1)];
+            if (currentAttachment) currentAttachment.uploadState = item.status;
+          }
           item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + retryDelay(item.attempts) : 0;
           await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
           blockedChats.add(item.chatId);
@@ -2470,10 +2490,28 @@
     const item = (await listOutboxItems(Number(serverState?.current_user?.id || 0))).find((candidate) => candidate.clientId === clientId);
     if (!item) return;
     item.status = 'queued'; item.attempts = 0; item.nextAttemptAt = 0; item.error = ''; item.progress = 0;
+    item.uploadState = 'queued'; item.uploadProgress = 0;
+    item.attachments?.forEach((attachment) => { attachment.uploadState = 'queued'; attachment.uploadProgress = 0; });
     await putOutboxItem(item); renderOutboxItem(item); scheduleOutboxFlush();
   };
 
   const cancelOutboxItem = async (clientId) => {
+    const items = await listOutboxItems(Number(serverState?.current_user?.id || 0));
+    const item = items.find((candidate) => candidate.clientId === clientId);
+    if (!item) return;
+    cancelledUploadIds.add(clientId);
+    activeUploadRequests.get(clientId)?.abort();
+    item.status = 'failed'; item.error = tr('Отменено — можно повторить', 'Cancelled — ready to retry'); item.nextAttemptAt = 0;
+    item.uploadState = 'failed';
+    if (item.attachments?.length) {
+      const current = item.attachments[Math.max(0, Number(item.uploadIndex || 1) - 1)];
+      if (current) current.uploadState = 'failed';
+    }
+    await putOutboxItem(item); renderOutboxItem(item);
+    void (outboxFlushPromise || Promise.resolve()).finally(() => cancelledUploadIds.delete(clientId)).catch(() => {});
+  };
+
+  const discardOutboxItem = async (clientId) => {
     const items = await listOutboxItems(Number(serverState?.current_user?.id || 0));
     const item = items.find((candidate) => candidate.clientId === clientId);
     if (!item) return;
@@ -3680,6 +3718,26 @@
     return url.href;
   };
 
+  const attachmentUploadState = (attachment) => {
+    const state = String(attachment?.upload_state || '');
+    if (!['queued', 'uploading', 'sent', 'failed'].includes(state)) return null;
+    const progress = Math.max(0, Math.min(99, Number(attachment.upload_progress || 0)));
+    const label = state === 'sent' ? tr('Загружено', 'Uploaded')
+      : state === 'failed' ? tr('Ошибка загрузки', 'Upload failed')
+        : state === 'queued' ? tr('Ожидает загрузки', 'Waiting to upload')
+          : `${tr('Загрузка', 'Uploading')} · ${progress}%`;
+    const badge = make('span', `message-attachment-upload-state is-${state}`, state === 'sent' ? '✓' : state === 'failed' ? '!' : state === 'queued' ? '…' : `${progress}%`);
+    badge.dataset.attachmentUploadState = '';
+    badge.setAttribute('aria-label', label); badge.title = label;
+    return badge;
+  };
+
+  const appendAttachmentUploadState = (element, attachment) => {
+    const badge = attachmentUploadState(attachment);
+    if (badge) element.append(badge);
+    return element;
+  };
+
   const messageAttachment = (message) => {
     if (message.deleted || !message.attachment) return null;
     if (message.attachment.kind === 'voice') {
@@ -3689,7 +3747,7 @@
       audio.preload = 'metadata';
       audio.src = message.attachment.url;
       player.append(audio);
-      return player;
+      return appendAttachmentUploadState(player, message.attachment);
     }
     const previewKind = previewableAttachmentKind(message.attachment.content_type);
     if (previewKind === 'image') {
@@ -3713,7 +3771,7 @@
       }, { once: true });
       prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
-      return figure;
+      return appendAttachmentUploadState(figure, message.attachment);
     }
     if (previewKind === 'video') {
       const figure = make('figure', 'message-media attachment-video is-loading');
@@ -3743,7 +3801,7 @@
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
       open.append(video, play); figure.append(open, caption);
-      return figure;
+      return appendAttachmentUploadState(figure, message.attachment);
     }
     const link = make('a', 'file-card');
     link.href = attachmentDownloadUrl(message.attachment.url);
@@ -3752,7 +3810,7 @@
     const copy = make('div');
     copy.append(make('strong', '', message.attachment.name), make('small', '', formatSize(message.attachment.size)));
     link.append(copy);
-    return link;
+    return appendAttachmentUploadState(link, message.attachment);
   };
 
   const messageAttachmentAlbum = (message) => {
@@ -4519,7 +4577,7 @@
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
     edited_at: message.edited_at, deleted_at: message.deleted_at,
-    deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed,
+    deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed, send_error: message.send_error,
     attachment: attachmentContentSignature(message.attachment),
     attachments: message.attachments?.map(attachmentContentSignature),
     media: message.media ? {
@@ -4592,6 +4650,22 @@
     bubble.append(actions);
   };
 
+  const syncAttachmentUploadStates = (row, message) => {
+    if (!row?.querySelectorAll) return;
+    const attachments = message.attachments?.length ? message.attachments : [message.attachment].filter(Boolean);
+    const badges = [...row.querySelectorAll('[data-attachment-upload-state]')];
+    badges.forEach((badge, index) => {
+      const next = attachmentUploadState(attachments[index]);
+      if (next) badge.replaceWith(next); else badge.remove();
+    });
+  };
+
+  const messageUploadStatusLabel = (message) => {
+    if (message.queued) return typeof navigator === 'undefined' || navigator.onLine ? tr('В очереди', 'Queued') : tr('Ждёт сети', 'Waiting for network');
+    const value = Math.max(0, Math.min(99, Number(message.upload_progress || 0)));
+    return (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${value}%`;
+  };
+
   const syncMessageRowState = (row, message, chatKind = 'direct') => {
     if (!row) return;
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
@@ -4611,6 +4685,7 @@
     const oldReactions = row.querySelector('.message-reactions');
     const nextReactions = messageReactions(message);
     syncMessageQuickActions(bubble, message);
+    syncAttachmentUploadStates(row, message);
     if (nextReactions) {
       const footer = oldFooter || make('div', 'message-footer');
       oldReactions?.remove();
@@ -4630,7 +4705,7 @@
       const fill = progress.querySelector('i');
       const label = progress.querySelector('small');
       if (fill) fill.style.width = `${Math.max(3, value)}%`;
-      if (label) label.textContent = message.queued ? tr('Ждёт сети', 'Waiting for network') : (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${value}%`;
+      if (label) label.textContent = messageUploadStatusLabel(message);
     }
     const receipt = row.querySelector('.message-receipt');
     if (receipt && message.mine) {
@@ -4761,8 +4836,13 @@
     if (message.pending && message.attachment) {
       const progress = make('div', 'message-upload-progress');
       const track = make('span'); const fill = make('i'); fill.style.width = `${Math.max(3, Number(message.upload_progress || 0))}%`; track.append(fill);
-      progress.append(track, make('small', '', message.queued ? tr('Ждёт сети', 'Waiting for network') : (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${Math.max(0, Number(message.upload_progress || 0))}%`));
+      progress.append(track, make('small', '', messageUploadStatusLabel(message)));
       bubble.append(progress);
+    }
+    if (message.failed && message.send_error) {
+      const error = make('small', 'message-send-error', message.send_error);
+      error.setAttribute('role', 'status');
+      bubble.append(error);
     }
     if (message.transcript) {
       const toggle = make('button', 'transcript-toggle', tr('Показать расшифровку', 'Show transcript'));
@@ -6119,12 +6199,18 @@
     scheduleOutboxFlush();
   };
 
-  const prepareComposerItems = async (snapshot) => {
+  const prepareComposerItems = async (snapshot, preparation = null) => {
     const prepared = [];
-    for (const attachment of snapshot.attachments) {
-      const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind), 12000);
+    for (const [index, attachment] of snapshot.attachments.entries()) {
+      if (preparation?.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
+      if (preparation) {
+        preparation.index = index + 1; preparation.completed = index; preparation.phase = 'preparing';
+        if (Number(activeChatId) === snapshot.chatId) renderComposerAttachments(snapshot.chatId);
+      }
+      const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind), 30000);
       if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
       prepared.push(item);
+      if (preparation) preparation.completed = index + 1;
     }
     const visual = prepared.filter((item) => ['image', 'video'].includes(item.kind));
     const groups = visual.length > 1 ? [{ clientId: crypto.randomUUID(), type: 'album', attachments: visual }]
@@ -6178,7 +6264,10 @@
     try {
       await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
       if (!snapshot.pendingItems) {
-        const items = await prepareComposerItems(snapshot);
+        composerPreparationState = { key: snapshot.key, chatId, index: 0, completed: 0, total: snapshot.attachments.length, phase: 'preparing', cancelled: false };
+        if (Number(activeChatId) === chatId) renderComposerAttachments(chatId);
+        const items = await prepareComposerItems(snapshot, composerPreparationState);
+        if (composerPreparationState.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
         const clearRevision = crypto.randomUUID();
         items.push({ clientId: crypto.randomUUID(), userId, chatId, type: 'operation', operation: 'draft',
           method: 'DELETE', url: `/api/chats/${chatId}/draft`, draftRevision: clearRevision,
@@ -6195,10 +6284,14 @@
         app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
         if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
       }
-    } catch (error) { showComposerSaveError(); showToast(error.message); }
+    } catch (error) {
+      if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
+      else { showComposerSaveError(); showToast(error.message); }
+    }
     finally {
+      composerPreparationState = null;
       composerSendLocks.delete(snapshot.key); syncComposerState();
-      if (Number(activeChatId) === chatId) focusComposer();
+      if (Number(activeChatId) === chatId) { renderComposerAttachments(chatId); focusComposer(); }
     }
   };
 
@@ -6349,14 +6442,31 @@
   const renderComposerAttachments = (chatId = activeChatId) => {
     const attachments = chatId ? composerDraftAttachments(chatId) : [];
     composerAttachments.hidden = !attachments.length;
-    composerAttachments.replaceChildren(...attachments.map((attachment, index) => {
+    const totalSize = attachments.reduce((sum, attachment) => sum + Number(attachment.file?.size || 0), 0);
+    const preparation = composerPreparationState?.chatId === Number(chatId) ? composerPreparationState : null;
+    const summary = make('div', 'composer-attachments-summary');
+    summary.append(
+      make('strong', '', currentLocale === 'en' ? `${attachments.length} file${attachments.length === 1 ? '' : 's'}` : `Файлов: ${attachments.length}`),
+      make('small', '', preparation
+        ? `${tr('Подготовка', 'Preparing')} ${Math.max(1, preparation.index)}/${preparation.total}`
+        : `${formatSize(totalSize)} · ${tr('Порядок отправки', 'Sending order')}`),
+    );
+    if (preparation) {
+      const cancel = make('button', '', tr('Отменить', 'Cancel'));
+      cancel.type = 'button'; cancel.dataset.cancelComposerPreparation = '';
+      cancel.disabled = preparation.cancelled;
+      summary.append(cancel);
+    }
+    const previews = attachments.map((attachment, index) => {
       const preview = make('figure', `composer-attachment${attachment.previewUrl ? '' : ' composer-attachment-file'}`);
+      preview.classList.toggle('is-preparing', Boolean(preparation && preparation.index === index + 1));
+      preview.classList.toggle('is-prepared', Boolean(preparation && preparation.completed > index));
       if (attachment.previewUrl) {
         const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
         visual.src = attachment.previewUrl;
         if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
         else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
-        preview.append(visual);
+        preview.append(visual, make('figcaption', 'composer-attachment-caption', attachment.file.name || tr('Медиа', 'Media')));
       } else {
         preview.innerHTML = `${iconMarkup('file')}<small></small>`;
         preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
@@ -6373,7 +6483,8 @@
       preview.title = attachment.file.name;
       preview.append(remove, order);
       return preview;
-    }));
+    });
+    composerAttachments.replaceChildren(summary, ...previews);
     syncComposerState();
   };
 
@@ -7847,7 +7958,7 @@
     }
     if (action === 'discard-failed-message') {
       const row = target.closest('.message-row');
-      if (row?.dataset.outboxClientId) { void cancelOutboxItem(row.dataset.outboxClientId); return; }
+      if (row?.dataset.outboxClientId) { void discardOutboxItem(row.dataset.outboxClientId); return; }
       const chatId = Number(row?.dataset.chatId || activeChatId);
       failedSendsByChat.set(chatId, (failedSendsByChat.get(chatId) || []).filter((message) => String(message.id) !== row?.dataset.messageId));
       row?.remove();
@@ -7931,6 +8042,15 @@
   };
 
   app.addEventListener('click', (event) => {
+    const cancelPreparation = event.target.closest('[data-cancel-composer-preparation]');
+    if (cancelPreparation) {
+      if (composerPreparationState) {
+        composerPreparationState.cancelled = true;
+        cancelPreparation.disabled = true;
+        cancelPreparation.textContent = tr('Отменяем…', 'Cancelling…');
+      }
+      return;
+    }
     const moveAttachment = event.target.closest('[data-move-composer-attachment]');
     if (moveAttachment) {
       if (messageInput.disabled) return;

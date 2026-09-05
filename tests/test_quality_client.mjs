@@ -74,3 +74,19 @@ test('oversized original is rejected without discarding other draft files',()=>{
  context.stage([new File('too-large.png',101*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
  assert.equal(result.length,2);assert.equal(result[0],previous);assert.equal(result[1].file.name,'keep.txt');assert.match(errors[0],/too-large.png/);
 });
+
+test('cancelling an active upload keeps the durable item ready for retry',async()=>{
+ const item={clientId:'media-1',chatId:4,status:'sending',attachments:[{uploadState:'uploading'}],uploadIndex:1};let saved=null,rendered=null,aborted=0;
+ const context=vm.createContext({serverState:{current_user:{id:7}},listOutboxItems:async()=>[item],cancelledUploadIds:new Set(),activeUploadRequests:new Map([['media-1',{abort:()=>aborted++}]]),putOutboxItem:async value=>saved=value,renderOutboxItem:value=>rendered=value,outboxFlushPromise:Promise.resolve(),tr:ru=>ru});
+ vm.runInContext(section('  const cancelOutboxItem =','  const waitForNotification =')+'globalThis.cancel=cancelOutboxItem;',context);
+ await context.cancel('media-1');
+ assert.equal(aborted,1);assert.equal(saved,item);assert.equal(rendered,item);assert.equal(item.status,'failed');assert.equal(item.attachments[0].uploadState,'failed');assert.match(item.error,/можно повторить/);
+});
+
+test('upload status distinguishes queue, offline wait and album progress',()=>{
+ const context=vm.createContext({navigator:{onLine:true},tr:(ru,en)=>ru});
+ vm.runInContext(section('  const messageUploadStatusLabel =','  const syncMessageRowState =')+'globalThis.label=messageUploadStatusLabel;',context);
+ assert.equal(context.label({queued:true}),'В очереди');
+ context.navigator.onLine=false;assert.equal(context.label({queued:true}),'Ждёт сети');
+ assert.equal(context.label({upload_progress:42,upload_index:2,upload_total:3}),'Файл 2/3 · 42%');
+});

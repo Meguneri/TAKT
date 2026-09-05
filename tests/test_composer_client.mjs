@@ -157,6 +157,15 @@ test('preparation produces one captioned album without a duplicate text message'
   assert.equal(items[0].attachments.length, 2);
 });
 
+test('cancelled preparation stops before enqueue and keeps the draft untouched', async () => {
+  const { context } = harness();
+  const snapshot = { userId: 1, chatId: 7, body: 'draft', reply: null, attachments: [{ id: 'a', file: new File(['a'], 'a.txt'), kind: 'file' }] };
+  const preparation = { cancelled: true, index: 0, completed: 0, total: 1 };
+  await assert.rejects(context.api.prepareComposerItems(snapshot, preparation), error => error.cancelled === true);
+  assert.equal(snapshot.body, 'draft');
+  assert.equal(snapshot.attachments.length, 1);
+});
+
 test('failure preparing any attachment retains the entire composer and queues nothing', async () => {
   const { context, db } = harness();
   context.messageInput.value = 'caption';

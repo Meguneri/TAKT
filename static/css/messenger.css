@@ -400,6 +400,7 @@ h1, h2, h3, p { margin-top: 0; }
 .message-upload-progress > span { height: 3px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); }
 .message-upload-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), #54c4bd); transition: width 180ms ease; }
 .message-upload-progress small { min-width: 36px; color: var(--muted); font-size: 9px; text-align: right; }
+.message-send-error { display: block; max-width: 100%; margin: 7px 6px 1px; overflow-wrap: anywhere; color: #c53a50; font-size: 10px; font-weight: 700; line-height: 1.35; }
 @keyframes receipt-spin { to { transform: rotate(360deg); } }
 .transcript-toggle { margin: 8px 0 0 43px; padding: 0; border: 0; color: var(--blue-dark); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; }
 .transcript { margin: 10px 0 2px 43px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -425,8 +426,15 @@ h1, h2, h3, p { margin-top: 0; }
 .replying button { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .composer-attachments { display: flex; align-items: center; justify-content: flex-start; gap: 6px; max-width: 100%; overflow-x: auto; padding: 2px 2px 7px; scrollbar-width: thin; scroll-snap-type: x proximity; }
 .composer-attachments[hidden] { display: none; }
+.composer-attachments-summary { flex: 0 0 112px; display: grid; align-content: center; gap: 5px; width: 112px; height: 120px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 13px; color: var(--text); background: color-mix(in srgb, var(--soft-blue) 72%, var(--surface-solid)); scroll-snap-align: start; }
+.composer-attachments-summary strong { font-size: 12px; }
+.composer-attachments-summary small { color: var(--muted); font-size: 9px; line-height: 1.35; }
+.composer-attachments-summary button { min-height: 30px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--text); background: var(--surface-solid); cursor: pointer; font: inherit; font-size: 10px; font-weight: 750; }
 .composer-attachment { position: relative; flex: 0 0 70px; width: 70px; height: 70px; margin: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 13px; color: var(--text); background: var(--soft); box-shadow: 0 5px 15px rgba(25, 40, 70, .08); scroll-snap-align: start; }
 .composer-attachment > :where(img, video) { width: 100%; height: 100%; display: block; object-fit: cover; }
+.composer-attachment-caption { position: absolute; right: 0; bottom: 44px; left: 0; overflow: hidden; padding: 4px 6px; color: #fff; background: linear-gradient(transparent, rgba(8,12,22,.82)); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.composer-attachment.is-preparing::after, .composer-attachment.is-prepared::after { position: absolute; top: 7px; left: 7px; z-index: 3; display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid rgba(255,255,255,.45); border-radius: 50%; color: #fff; background: rgba(18,29,46,.78); box-shadow: 0 3px 9px rgba(0,0,0,.2); content: '…'; font-size: 12px; font-weight: 850; }
+.composer-attachment.is-prepared::after { color: #caffef; background: rgba(20,112,83,.86); content: '✓'; }
 .composer-attachment-file { display: grid; place-items: center; align-content: center; gap: 4px; padding: 8px; }
 .composer-attachment-file .ui-icon { width: 22px; height: 22px; color: var(--blue-dark); }
 .composer-attachment-file small { width: 100%; overflow: hidden; color: var(--muted); font-size: 8px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
@@ -1461,13 +1469,21 @@ body { font-size: var(--font-ui); }
   margin: auto;
   min-height: 0;
 }
+.native-voice { position: relative; }
 .native-voice audio { width: min(310px, 66vw); height: 42px; }
-.file-card { min-width: min(230px, 100%); max-width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--soft-blue) 78%, transparent); text-decoration: none; }
+.file-card { position: relative; min-width: min(230px, 100%); max-width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px; border-radius: 12px; color: inherit; background: color-mix(in srgb, var(--soft-blue) 78%, transparent); text-decoration: none; }
 .file-card > span { flex: 0 0 38px; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; color: white; background: var(--blue); }
+.file-card > .message-attachment-upload-state { right: 7px; left: auto; flex: 0 0 auto; width: auto; min-width: 28px; height: 28px; border-radius: 999px; background: rgba(13,20,32,.78); }
 .file-card div { min-width: 0; display: grid; gap: 3px; }
 .file-card strong { max-width: 260px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .file-card small { color: var(--muted); font-size: 11px; }
 .message-media { position: relative; width: min(var(--media-preview-width, 420px), 100%); max-width: 100%; margin: 0; overflow: hidden; border-radius: 12px; background: var(--soft); }
+.message-attachment-upload-state { position: absolute; top: 7px; left: 7px; z-index: 5; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid rgba(255,255,255,.42); border-radius: 999px; color: #fff; background: rgba(13,20,32,.78); box-shadow: 0 4px 12px rgba(0,0,0,.24); backdrop-filter: blur(8px); font-size: 10px; font-weight: 800; line-height: 1; pointer-events: none; }
+.message-attachment-upload-state.is-sent { color: #caffef; background: rgba(20,112,83,.84); }
+.message-attachment-upload-state.is-failed { color: #fff; background: rgba(178,45,65,.9); }
+.message-attachment-upload-state.is-queued { color: #f3edff; }
+.file-card > .message-attachment-upload-state.is-sent { background: rgba(20,112,83,.84); }
+.file-card > .message-attachment-upload-state.is-failed { background: rgba(178,45,65,.9); }
 .message-media-open { all: unset; position: relative; width: 100%; display: block; overflow: hidden; border-radius: inherit; cursor: zoom-in; }
 .message-media-open:focus-visible { outline: 3px solid color-mix(in srgb, var(--blue) 42%, transparent); outline-offset: -3px; }
 .message-media img, .message-media video { display: block; object-fit: contain; }
