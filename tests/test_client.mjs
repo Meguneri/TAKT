@@ -1034,8 +1034,7 @@ test('background tabs neither stay online nor mark a preloaded mobile chat as re
   assert.match(script, /const presenceSurfaceActive = \(\) => !document\.hidden && nativeAppIsForeground\(\)[\s\S]*hasNativeAppStateBridge\(\) \|\| document\.hasFocus\(\)/);
   assert.match(script, /const presenceRecentlyActive = \(now = Date\.now\(\)\) => now - lastPresenceActivityAt < presenceIdleMs/);
   assert.match(script, /const presenceWindowActive = \(\) => presenceSurfaceActive\(\) && presenceRecentlyActive\(\)/);
-  assert.match(script, /const conversationCanMarkRead[\s\S]*presenceSurfaceActive\(\)[\s\S]*!document\.querySelector\('dialog\[open\]'\)/);
-  assert.doesNotMatch(section('  const conversationCanMarkRead =', '  const syncMobilePanelAccessibility ='), /presenceWindowActive/);
+  assert.match(section('  const conversationCanMarkRead =', '  const syncMobilePanelAccessibility ='), /presenceWindowActive\(\) && conversationFollowsEnd/);
   assert.match(script, /body: JSON\.stringify\(\{ active, presence_id: presenceId \}\)/);
   assert.match(script, /\['pointerdown', 'keydown', 'wheel'\]/);
   assert.match(script, /takt-native-app-state/);
@@ -1713,13 +1712,14 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
-  assert.match(nativeLib, /window\.set_overlay_icon\(icon\)/);
+  assert.match(nativeLib, /window\.set_overlay_icon\(None\)/);
+  assert.match(nativeLib, /window\.set_icon\(unread_badge_icon\(count\)\)/);
   assert.match(nativeLib, /window\.set_badge_count\(badge\)/);
-  assert.match(nativeLib, /"99\+"\.to_string\(\)/);
+  assert.match(nativeLib, /"9\+"\.to_string\(\)/);
   assert.match(nativeLib, /tauri_plugin_notification::init\(\)/);
   assert.match(nativeLib, /fn request_native_notification_permission/);
   assert.match(nativeLib, /fn show_native_notification/);
-  assert.match(iconGenerator, /nativeIconOptions = \{ artScale: 1\.12 \}/);
+  assert.match(iconGenerator, /nativeIconOptions = \{ artScale: 1\.16 \}/);
   assert.equal(tauriConfig.bundle.windows.nsis.installMode, 'currentUser');
   assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);

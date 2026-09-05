@@ -750,7 +750,7 @@
   const presenceRecentlyActive = (now = Date.now()) => now - lastPresenceActivityAt < presenceIdleMs;
   const presenceWindowActive = () => presenceSurfaceActive() && presenceRecentlyActive();
   const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
-    chatId && Number(chatId) === Number(activeChatId) && presenceSurfaceActive()
+    chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive() && conversationFollowsEnd
     && !conversationCache.get(Number(chatId))?.focus_message_id
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
@@ -3665,6 +3665,7 @@
       open.dataset.mediaPreviewUrl = ''; open.dataset.mediaKind = 'video';
       open.dataset.mediaTitle = message.attachment.name || tr('Видео', 'Video');
       open.dataset.mediaDownload = message.attachment.name || 'takt-video';
+      open.dataset.mediaMime = message.attachment.content_type || '';
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
       const video = document.createElement('video');
       video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
@@ -3767,6 +3768,7 @@
     width: Number(trigger.dataset.mediaWidth) || null,
     height: Number(trigger.dataset.mediaHeight) || null,
     download: trigger.dataset.mediaDownload || '',
+    mime: trigger.dataset.mediaMime || '',
   })).filter((item) => item.url);
 
   const viewerFavoriteItem = () => {
@@ -3919,10 +3921,10 @@
     }
   };
 
-  const downloadViewerMedia = async () => {
-    const item = viewerItems[viewerIndex];
-    if (!item?.url || mediaViewerDownload.disabled) return;
-    mediaViewerDownload.disabled = true;
+  const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
+    const item = providedItem || viewerItems[viewerIndex];
+    if (!item?.url || downloadButton.disabled) return;
+    downloadButton.disabled = true;
     try {
       const sourceUrl = new URL(item.url, location.href);
       const extensionByMime = {
@@ -3930,7 +3932,7 @@
         'video/mp4': 'mp4', 'video/webm': 'webm',
       };
       const guessedExtension = item.kind === 'video' ? 'mp4' : item.kind === 'gif' ? 'gif' : 'jpg';
-      const guessedMime = item.kind === 'video' ? 'video/mp4' : item.kind === 'gif' ? 'image/gif' : 'image/jpeg';
+      const guessedMime = item.mime || (item.kind === 'video' ? 'video/mp4' : item.kind === 'gif' ? 'image/gif' : 'image/jpeg');
       const rawName = String(item.download || item.title || `takt-${item.kind}`);
       const safeBaseName = rawName.replace(/\.[a-z0-9]{2,5}$/i, '')
         .replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
@@ -3938,6 +3940,18 @@
       const nativeFileName = `${safeBaseName}.${existingExtension || guessedExtension}`;
       const nativeUrl = new URL(sourceUrl);
       if (nativeUrl.origin === location.origin) nativeUrl.searchParams.set('download', '1');
+      if (nativeUrl.origin === location.origin && /^\/api\/attachments\/\d+$/.test(nativeUrl.pathname)) {
+        const controller = new AbortController();
+        const metadata = await waitForClientOperation(fetch(nativeUrl, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal: controller.signal }), 15000, () => controller.abort());
+        if (!metadata.ok || /(?:json|text\/html)/i.test(metadata.headers.get('content-type') || '')) throw new Error('Attachment unavailable');
+        const mime = metadata.headers.get('content-type')?.split(';')[0] || guessedMime;
+        if (!window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, mime)) {
+          const link = document.createElement('a'); link.href = nativeUrl.href; link.download = nativeFileName;
+          document.body.append(link); link.click(); link.remove();
+        }
+        showToast(tr('Файл передан системному загрузчику', 'File handed to the system download manager'));
+        return;
+      }
       if (window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, guessedMime)) {
         showToast(tr('Скачивание началось', 'Download started'));
         return;
@@ -3968,7 +3982,7 @@
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch {
       showToast(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
-    } finally { mediaViewerDownload.disabled = false; }
+    } finally { downloadButton.disabled = false; }
   };
 
   const openMediaViewer = (trigger) => {
@@ -4197,7 +4211,13 @@
       void frame.requestFullscreen().catch(() => showToast(tr('Полный экран недоступен. Используйте кнопку в плеере.', 'Fullscreen unavailable. Use the player button.')));
     });
     actions.append(external, fullscreen, close);
-    const status = make('p', 'inline-video-error', tr('Загружаем видео…', 'Loading video…'));
+    if (nativeVideo) {
+      frame.setAttribute('controlslist', 'nodownload');
+      const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
+      download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, kind: 'video', download: card.dataset.mediaDownload || '', title: card.dataset.mediaTitle || 'takt-video', mime: card.dataset.mediaMime || '' }, download); });
+      actions.insertBefore(download, fullscreen);
+    }
+    const status = make('p', 'inline-video-error'); status.hidden = true;
     status.setAttribute('role', 'status');
     const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
     retry.type = 'button'; retry.hidden = true;
@@ -4208,10 +4228,10 @@
     const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true; };
     const waiting = () => {
       if (disposed) return;
-      window.clearTimeout(loadingTimer); status.hidden = false;
-      status.textContent = tr('Загружаем видео…', 'Loading video…');
+      window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true;
       loadingTimer = window.setTimeout(() => {
         status.textContent = tr('Видео долго не отвечает. Можно повторить или открыть снаружи.', 'Video is taking too long. Retry or open externally.');
+        status.hidden = false;
         retry.hidden = retryCount >= 2;
       }, 12000);
     };
@@ -8212,9 +8232,17 @@
   messageInput.addEventListener('input', () => {
     window.cancelAnimationFrame(textareaFrame);
     textareaFrame = window.requestAnimationFrame(() => {
-      messageInput.style.height = 'auto';
-      messageInput.style.height = `${Math.min(120, messageInput.scrollHeight)}px`;
-      messageInput.style.overflowY = messageInput.scrollHeight > 120 ? 'auto' : 'hidden';
+      const probe = messageInput.cloneNode();
+      probe.removeAttribute('data-message-input'); probe.removeAttribute('id');
+      probe.setAttribute('aria-hidden', 'true'); probe.tabIndex = -1;
+      probe.value = messageInput.value;
+      Object.assign(probe.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', height: '0', minHeight: '0', maxHeight: 'none', width: `${messageInput.getBoundingClientRect().width}px` });
+      messageInput.parentElement.append(probe);
+      const height = probe.scrollHeight;
+      probe.remove();
+      const nextHeight = `${Math.min(120, height)}px`;
+      if (messageInput.style.height !== nextHeight) messageInput.style.height = nextHeight;
+      messageInput.style.overflowY = height > 120 ? 'auto' : 'hidden';
     });
     syncComposerState();
     if (applyingComposerDraft) return;

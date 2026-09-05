@@ -63,17 +63,18 @@ fn badge_glyph(character: char) -> [&'static str; 5] {
 #[cfg(target_os = "windows")]
 fn unread_badge_icon(count: u32) -> tauri::image::Image<'static> {
     const SIZE: u32 = 32;
-    let mut pixels = vec![0_u8; (SIZE * SIZE * 4) as usize];
+    let mut pixels = include_bytes!("../icons/taskbar.rgba").to_vec();
+    if count == 0 { return tauri::image::Image::new_owned(pixels, SIZE, SIZE); }
     for y in 0..SIZE {
         for x in 0..SIZE {
-            let dx = x as f32 - 15.5;
-            let dy = y as f32 - 15.5;
+            let dx = x as f32 - 25.0;
+            let dy = y as f32 - 25.0;
             let distance = (dx * dx + dy * dy).sqrt();
-            if distance > 15.5 {
+            if distance > 6.0 {
                 continue;
             }
             let offset = ((y * SIZE + x) * 4) as usize;
-            let color = if distance > 13.8 {
+            let color = if distance > 5.0 {
                 [190, 38, 45, 255]
             } else {
                 [242, 58, 66, 255]
@@ -82,22 +83,18 @@ fn unread_badge_icon(count: u32) -> tauri::image::Image<'static> {
         }
     }
 
-    let label = if count > 99 {
-        "99+".to_string()
+    let label = if count > 9 {
+        "9+".to_string()
     } else {
         count.max(1).to_string()
     };
     let characters: Vec<char> = label.chars().collect();
-    let scale = match characters.len() {
-        1 => 5,
-        2 => 4,
-        _ => 2,
-    };
+    let scale = 1;
     let glyph_width = 3 * scale;
     let gap = scale;
     let label_width = characters.len() as u32 * glyph_width + (characters.len() as u32 - 1) * gap;
-    let start_x = (SIZE - label_width) / 2;
-    let start_y = (SIZE - 5 * scale) / 2;
+    let start_x = 25 - label_width / 2;
+    let start_y = 23;
     for (glyph_index, character) in characters.into_iter().enumerate() {
         for (row, pattern) in badge_glyph(character).into_iter().enumerate() {
             for (column, pixel) in pattern.bytes().enumerate() {
@@ -123,8 +120,8 @@ fn set_unread_badge(window: tauri::Window, count: u32) -> Result<(), String> {
     let count = count.min(999);
     #[cfg(target_os = "windows")]
     {
-        let icon = (count > 0).then(|| unread_badge_icon(count));
-        return window.set_overlay_icon(icon).map_err(|error| error.to_string());
+        window.set_overlay_icon(None).map_err(|error| error.to_string())?;
+        return window.set_icon(unread_badge_icon(count)).map_err(|error| error.to_string());
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
