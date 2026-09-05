@@ -570,6 +570,7 @@
   const outboxOperationsByChat = new Map();
   const outboxObjectUrls = new Map();
   const activeUploadRequests = new Map();
+  const cancelledUploadIds = new Set();
   const outboxMemory = new Map();
   const composerAttachmentDrafts = new Map();
   const localComposerDrafts = new Map();
@@ -1733,6 +1734,54 @@
     if (focus) { messageInput.focus(); scheduleDraftSave(); }
   };
 
+  let connectionState = 'connecting';
+  let connectionProbe = null;
+  let connectionGeneration = 0;
+  const renderConnectionState = (state) => {
+    connectionState = state;
+    app.classList.toggle('is-offline', state === 'offline');
+    const labels = {
+      offline: tr('Нет сети. Сообщения останутся в очереди.', 'Offline. Messages will stay queued.'),
+      unavailable: tr('Нет связи с сервером. Пробуем подключиться.', 'Server unavailable. Reconnecting.'),
+      connecting: tr('Подключаемся…', 'Connecting…'),
+    };
+    app.querySelectorAll('[data-connection-notice]').forEach((notice) => {
+      notice.hidden = state === 'connected';
+      notice.querySelector('[data-connection-copy]').textContent = labels[state] || '';
+      const retry = notice.querySelector('button');
+      retry.disabled = state === 'connecting';
+      retry.textContent = tr('Повторить', 'Retry');
+    });
+  };
+  const checkConnection = async () => {
+    if (navigator.onLine === false) {
+      ++connectionGeneration; connectionProbe?.abort(); connectionProbe = null;
+      renderConnectionState('offline'); return;
+    }
+    if (connectionProbe) return;
+    const generation = ++connectionGeneration;
+    const controller = new AbortController(); connectionProbe = controller;
+    const wasDisconnected = connectionState !== 'connected';
+    if (wasDisconnected) renderConnectionState('connecting');
+    try {
+      const response = await waitForClientOperation((async () => {
+        const result = await fetch(`/api/version?connection=${Date.now()}`, { cache: 'no-store', signal: controller.signal, credentials: 'same-origin' });
+        if (!result.ok) throw new Error('Server unavailable');
+        const data = await result.json();
+        if (typeof data.release !== 'string' || !data.release) throw new Error('Invalid server response');
+        return data;
+      })(), 8000, () => controller.abort());
+      if (generation !== connectionGeneration || !response) return;
+      renderConnectionState('connected');
+      if (wasDisconnected && serverState?.current_user) {
+        scheduleOutboxFlush(); void poll();
+        if (!realtimeRunning) startRealtime();
+      }
+    } catch {
+      if (generation === connectionGeneration) renderConnectionState(navigator.onLine === false ? 'offline' : 'unavailable');
+    } finally { if (connectionProbe === controller) connectionProbe = null; }
+  };
+
   const requestJson = async (url, options = {}) => {
     const headers = new Headers(options.headers || {});
     const method = String(options.method || 'GET').toUpperCase();
@@ -1743,7 +1792,12 @@
     headers.set('X-Takt-Device-Id', deviceId);
     headers.set('X-Takt-Device-Label', deviceLabel);
     if (devicePublicKey) headers.set('X-Takt-Device-Key', devicePublicKey);
-    const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
+    let response;
+    try { response = await fetch(url, { ...options, headers, credentials: 'same-origin' }); }
+    catch (error) {
+      if (error.name === 'AbortError') throw error;
+      throw new Error(tr('Не удалось связаться с сервером. Проверьте соединение и повторите попытку.', 'Could not reach the server. Check your connection and retry.'));
+    }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401 && data.code === 'SESSION_REVOKED') {
@@ -2075,6 +2129,8 @@
       queued: item.status === 'queued',
       failed: item.status === 'failed',
       upload_progress: Number(item.progress || 0),
+      upload_index: Number(item.uploadIndex || 1),
+      upload_total: item.attachments?.length || 1,
       reply_to_id: item.reply?.id || null,
       reply: item.reply || null,
       transcript: item.transcript || '',
@@ -2143,6 +2199,7 @@
   const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
 
   const uploadOutboxAttachment = (item, onProgress, attachment = item, position = 0, total = 1) => new Promise((resolve, reject) => {
+    if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; reject(error); return; }
     const request = new XMLHttpRequest();
     let stalled = false;
     let idleTimer;
@@ -2213,6 +2270,7 @@
       let response = null;
       const total = item.attachments.length;
       for (const [position, attachment] of item.attachments.entries()) {
+        item.uploadIndex = position + 1;
         response = await uploadOutboxAttachment(item, (progress) => {
           item.progress = Math.min(99, Math.round(((position * 100) + progress) / total));
           renderOutboxItem(item);
@@ -2266,6 +2324,7 @@
       let changed = false;
       const blockedChats = new Set();
       for (const item of items) {
+        if (cancelledUploadIds.has(item.clientId)) continue;
         if (blockedChats.has(item.chatId) || item.status === 'failed' || Number(item.nextAttemptAt || 0) > Date.now()) continue;
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
@@ -2352,6 +2411,7 @@
   };
 
   const retryOutboxItem = async (clientId) => {
+    cancelledUploadIds.delete(clientId);
     const item = (await listOutboxItems(Number(serverState?.current_user?.id || 0))).find((candidate) => candidate.clientId === clientId);
     if (!item) return;
     item.status = 'queued'; item.attempts = 0; item.nextAttemptAt = 0; item.error = ''; item.progress = 0;
@@ -2362,8 +2422,10 @@
     const items = await listOutboxItems(Number(serverState?.current_user?.id || 0));
     const item = items.find((candidate) => candidate.clientId === clientId);
     if (!item) return;
+    cancelledUploadIds.add(clientId);
     activeUploadRequests.get(clientId)?.abort();
     await deleteOutboxItem(item); removeOutboxVisual(item); releaseOutboxPreview(clientId);
+    void (outboxFlushPromise || Promise.resolve()).finally(() => cancelledUploadIds.delete(clientId)).catch(() => {});
     messageArea.querySelector(`[data-message-id="pending-${clientId}"]`)?.remove();
     if (Number(activeChatId) === Number(item.chatId)) await openChat(item.chatId, true, false).catch(() => {});
   };
@@ -2603,7 +2665,8 @@
           ? tr('FCM доставит сообщение, даже когда Android выгрузил приложение.', 'FCM can deliver messages after Android removes the app from memory.')
         : tr('Сообщения придут, даже когда вкладка Такта закрыта.', 'Messages can arrive even when the Takt tab is closed.')],
       disabled: [tr('Выключены в Такте', 'Disabled in Takt'), tr('Браузер готов — включение займёт одно нажатие.', 'The browser is ready — enabling takes one click.')],
-      denied: [tr('Заблокированы браузером', 'Blocked by the browser'), tr('Разрешите уведомления для этого сайта в настройках браузера.', 'Allow notifications for this site in your browser settings.')],
+      denied: [tr('Заблокированы системой', 'Blocked by the system'), tr('Разрешите уведомления в настройках приложения или сайта в системе.', 'Allow notifications in the system settings for this app or site.')],
+      error: [tr('Не удалось проверить уведомления', 'Could not check notifications'), tr('Проверьте соединение и повторите проверку.', 'Check your connection and retry.')],
       unsupported: [tr('Не поддерживаются', 'Not supported'), tr('Этот браузер не умеет принимать фоновые push-уведомления.', 'This browser cannot receive background push notifications.')],
       unavailable: [tr('Сервер ещё не подключён', 'Server is not configured yet'), tr('Откройте опубликованную версию Такта или настройте Web Push.', 'Open the published Takt site or configure Web Push.')],
     }[state] || [];
@@ -2612,6 +2675,8 @@
     notificationToggle.textContent = state === 'enabled' ? tr('Выключить', 'Disable') : tr('Включить', 'Enable');
     notificationToggle.disabled = !['enabled', 'disabled'].includes(state);
     notificationTest.disabled = state !== 'enabled';
+    const retry = app.querySelector('[data-action="retry-notification-device"]');
+    if (retry) retry.hidden = !['error', 'denied', 'unavailable'].includes(state);
   };
 
   const renderNotificationPreferences = (payload) => {
@@ -2641,6 +2706,7 @@
   const toggleDeviceNotifications = async () => {
     if (notificationToggleBusy || !['enabled', 'disabled'].includes(notificationDeviceState)) return;
     const previousState = notificationDeviceState;
+    ++notificationDeviceRequest;
     notificationToggleBusy = true;
     renderNotificationDeviceState('loading');
     notificationToggle.textContent = previousState === 'enabled' ? tr('Выключаем…', 'Disabling…') : tr('Включаем…', 'Enabling…');
@@ -2738,9 +2804,20 @@
       await refreshNotificationDeviceState(null, () => generation === notificationDeviceRequest);
     } catch (error) {
       if (generation !== notificationDeviceRequest) return;
-      renderNotificationDeviceState('unavailable');
+      renderNotificationDeviceState('error');
       notificationStatusCopy.textContent = error.message;
     }
+  };
+
+  let notificationRefreshPending = false;
+  const refreshOpenNotificationStatus = async () => {
+    if (!notificationsDialog.open || notificationToggleBusy || notificationRefreshPending) return;
+    notificationRefreshPending = true;
+    const generation = ++notificationDeviceRequest;
+    const current = () => generation === notificationDeviceRequest && notificationsDialog.open && !notificationToggleBusy;
+    try { await runNotificationOperation(() => refreshNotificationDeviceState(null, current)); }
+    catch (error) { if (current()) { renderNotificationDeviceState('error'); notificationStatusCopy.textContent = error.message; } }
+    finally { notificationRefreshPending = false; }
   };
 
   if ('serviceWorker' in navigator) {
@@ -3855,9 +3932,12 @@
         showToast(tr('Скачивание началось', 'Download started'));
         return;
       }
-      const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store' });
-      if (!response.ok) throw new Error('download');
-      const blob = await response.blob();
+      const controller = new AbortController();
+      const blob = await waitForClientOperation((async () => {
+        const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('download');
+        return response.blob();
+      })(), 60000, () => controller.abort());
       const extension = extensionByMime[blob.type] || existingExtension || guessedExtension;
       const fileName = `${safeBaseName}.${extension}`;
       if (typeof File === 'function' && navigator.share && navigator.canShare) {
@@ -3877,9 +3957,7 @@
       document.body.append(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch {
-      const link = document.createElement('a');
-      link.href = attachmentDownloadUrl(item.url); link.target = '_blank'; link.rel = 'noopener'; link.click();
-      showToast(tr('Браузер открыл оригинал: источник запретил прямое скачивание', 'The original was opened because the source blocked direct download'));
+      showToast(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
     } finally { mediaViewerDownload.disabled = false; }
   };
 
@@ -3887,6 +3965,7 @@
     viewerItems = mediaItemsInConversation();
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
+    stopInlineYoutube?.();
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
     document.body.classList.add('media-viewer-open');
@@ -4108,18 +4187,51 @@
       void frame.requestFullscreen().catch(() => showToast(tr('Полный экран недоступен. Используйте кнопку в плеере.', 'Fullscreen unavailable. Use the player button.')));
     });
     actions.append(external, fullscreen, close);
-    player.append(frame, actions);
+    const status = make('p', 'inline-video-error', tr('Загружаем видео…', 'Loading video…'));
+    status.setAttribute('role', 'status');
+    const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
+    retry.type = 'button'; retry.hidden = true;
+    player.append(frame, actions, status, retry);
+    let retryCount = 0;
+    let loadingTimer;
+    let disposed = false;
+    const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true; };
+    const waiting = () => {
+      if (disposed) return;
+      window.clearTimeout(loadingTimer); status.hidden = false;
+      status.textContent = tr('Загружаем видео…', 'Loading video…');
+      loadingTimer = window.setTimeout(() => {
+        status.textContent = tr('Видео долго не отвечает. Можно повторить или открыть снаружи.', 'Video is taking too long. Retry or open externally.');
+        retry.hidden = retryCount >= 2;
+      }, 12000);
+    };
+    waiting();
     if (nativeVideo) {
-      const error = make('p', 'inline-video-error', tr('Видео не удалось воспроизвести. Попробуйте открыть его снаружи.', 'Unable to play this video. Try opening it externally.'));
-      error.hidden = true; error.setAttribute('role', 'status');
-      player.append(error);
-      frame.addEventListener('error', () => { error.hidden = false; });
-    }
+      frame.addEventListener('loadeddata', loaded); frame.addEventListener('playing', loaded);
+      frame.addEventListener('waiting', waiting);
+      frame.addEventListener('error', () => {
+        if (disposed) return;
+        window.clearTimeout(loadingTimer); status.hidden = false;
+        status.textContent = frame.error?.code === 4
+          ? tr('Этот формат не поддерживается плеером. Откройте видео снаружи.', 'This format is unsupported. Open the video externally.')
+          : tr('Не удалось загрузить видео. Проверьте соединение.', 'Could not load video. Check your connection.');
+        retry.hidden = retryCount >= 2 || frame.error?.code === 4;
+      });
+    } else frame.addEventListener('load', loaded);
+    retry.addEventListener('click', () => {
+      if (retryCount >= 2) return;
+      retryCount++; retry.hidden = true; waiting();
+      if (nativeVideo) { frame.load(); void frame.play().catch(() => {}); }
+      else frame.src = youtubeEmbedUrl(url);
+    });
     card.hidden = true;
     card.after(player);
     if (nativeVideo) void frame.play().catch(() => { /* Native controls and the error handler remain available. */ });
     bubble?.classList.add('has-youtube-player');
     const stop = () => {
+      if (disposed) return;
+      disposed = true;
+      window.clearTimeout(loadingTimer);
       observer.disconnect();
       if (nativeVideo) { frame.pause(); frame.removeAttribute('src'); frame.load(); }
       player.remove();
@@ -4418,7 +4530,7 @@
       const fill = progress.querySelector('i');
       const label = progress.querySelector('small');
       if (fill) fill.style.width = `${Math.max(3, value)}%`;
-      if (label) label.textContent = message.queued ? tr('Ждёт сети', 'Waiting for network') : `${value}%`;
+      if (label) label.textContent = message.queued ? tr('Ждёт сети', 'Waiting for network') : (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${value}%`;
     }
     const receipt = row.querySelector('.message-receipt');
     if (receipt && message.mine) {
@@ -4549,7 +4661,7 @@
     if (message.pending && message.attachment) {
       const progress = make('div', 'message-upload-progress');
       const track = make('span'); const fill = make('i'); fill.style.width = `${Math.max(3, Number(message.upload_progress || 0))}%`; track.append(fill);
-      progress.append(track, make('small', '', message.queued ? tr('Ждёт сети', 'Waiting for network') : `${Math.max(0, Number(message.upload_progress || 0))}%`));
+      progress.append(track, make('small', '', message.queued ? tr('Ждёт сети', 'Waiting for network') : (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${Math.max(0, Number(message.upload_progress || 0))}%`));
       bubble.append(progress);
     }
     if (message.transcript) {
@@ -5316,6 +5428,15 @@
     const placeholder = make('div', `conversation-placeholder${error ? ' has-error' : ''}`);
     if (error) {
       placeholder.append(make('strong', '', tr('История пока недоступна', 'Conversation is unavailable')), make('span', '', error));
+      const retry = make('button', 'shared-more', tr('Повторить загрузку', 'Retry loading'));
+      retry.type = 'button';
+      retry.addEventListener('click', async () => {
+        if (Number(activeChatId) !== Number(chatId)) return;
+        retry.disabled = true;
+        try { await openChat(chatId, false, false, true); }
+        finally { retry.disabled = false; }
+      });
+      placeholder.append(retry);
     } else {
       placeholder.setAttribute('aria-label', tr('Обновляем сообщения', 'Refreshing messages'));
       placeholder.append(make('i'), make('i'), make('i'));
@@ -6030,7 +6151,7 @@
   const prepareAttachmentForUpload = async (file, kind = 'file', transcript = '') => {
     if (!file) return null;
     let uploadFile = file;
-    if (kind !== 'voice') {
+    if (kind === 'image') {
       try { uploadFile = await compressImageForUpload(file); }
       catch { uploadFile = file; }
     }
@@ -6116,7 +6237,7 @@
   const renderComposerAttachments = (chatId = activeChatId) => {
     const attachments = chatId ? composerDraftAttachments(chatId) : [];
     composerAttachments.hidden = !attachments.length;
-    composerAttachments.replaceChildren(...attachments.map((attachment) => {
+    composerAttachments.replaceChildren(...attachments.map((attachment, index) => {
       const preview = make('figure', `composer-attachment${attachment.previewUrl ? '' : ' composer-attachment-file'}`);
       if (attachment.previewUrl) {
         const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
@@ -6131,7 +6252,14 @@
       const remove = make('button', 'composer-attachment-remove', '×');
       remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
       remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
-      preview.append(remove);
+      const order = make('div', 'composer-attachment-order');
+      const earlier = make('button', '', '‹'); earlier.type = 'button'; earlier.dataset.moveComposerAttachment = attachment.id; earlier.dataset.direction = '-1';
+      earlier.setAttribute('aria-label', tr('Переместить раньше', 'Move earlier')); earlier.disabled = index === 0;
+      const later = make('button', '', '›'); later.type = 'button'; later.dataset.moveComposerAttachment = attachment.id; later.dataset.direction = '1';
+      later.setAttribute('aria-label', tr('Переместить позже', 'Move later')); later.disabled = index === attachments.length - 1;
+      order.append(earlier, make('span', '', String(index + 1)), later); order.hidden = attachments.length < 2;
+      preview.title = attachment.file.name;
+      preview.append(remove, order);
       return preview;
     }));
     syncComposerState();
@@ -6145,16 +6273,24 @@
     if (key === Number(activeChatId)) renderComposerAttachments(key);
   };
 
-  const stageComposerFiles = (files) => {
+  const stageComposerFiles = (files, { asFile = false } = {}) => {
     const chatId = Number(activeChatId);
     if (!chatId || messageInput.disabled) return false;
     const current = composerDraftAttachments(chatId);
     const available = Math.max(0, 8 - current.length);
-    const accepted = [...files].filter((file) => file instanceof File && file.size > 0).slice(0, available);
+    const candidates = [...files].filter((file) => file instanceof File && file.size > 0);
+    const oversized = candidates.filter((file) => {
+      const type = String(file.type || '').toLowerCase();
+      if (!asFile && type.startsWith('image/')) return false; // Images can fit after compression.
+      return file.size > (type.startsWith('video/') ? 100 : 16) * 1024 * 1024;
+    });
+    if (oversized.length) showToast(`${tr('Не добавлены слишком большие файлы', 'Files exceed the size limit')}: ${oversized.map((file) => file.name).join(', ')}. ${tr('Видео — до 100 МБ, файлы — до 16 МБ.', 'Videos: 100 MB; files: 16 MB.')}`);
+    const eligible = candidates.filter((file) => !oversized.includes(file));
+    const accepted = eligible.slice(0, available);
     if (!accepted.length) return false;
     const additions = accepted.map((file) => {
       const type = String(file.type || '').toLowerCase();
-      const kind = type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
+      const kind = asFile ? 'file' : type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
       return {
         id: crypto.randomUUID(), file, kind,
         previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
@@ -6167,7 +6303,7 @@
     void persistDraft(chatId).catch(() => {});
     if (mobileLayoutPreference.matches) dismissMobileKeyboard();
     else focusComposer({ force: true, immediate: true });
-    if (files.length > accepted.length) showToast(tr('К сообщению можно прикрепить до 8 файлов', 'You can attach up to 8 files to a message'));
+    if (eligible.length > accepted.length) showToast(tr('К сообщению можно прикрепить до 8 файлов', 'You can attach up to 8 files to a message'));
     return true;
   };
 
@@ -6274,6 +6410,8 @@
     catch (error) { card?.classList.remove('is-resolving'); showToast(error.message); }
   };
 
+  let retainedSearch = null;
+  const searchContextKey = () => JSON.stringify([Number(serverState?.current_user?.id), globalSearch.value, ...searchFilters.map(field => field.value)]);
   const openSearch = (chatId = null) => {
     closeFloatingMenus();
     const chatFilter = searchFilters.find((field) => field.dataset.searchFilter === 'chat_id');
@@ -6282,7 +6420,9 @@
     (serverState?.chats || []).forEach((chat) => chatFilter.append(new Option(chat.title, String(chat.id))));
     chatFilter.value = [...chatFilter.options].some((option) => option.value === selected) ? selected : '';
     openAppDialog(searchDialog);
-    void renderSearch(globalSearch.value);
+    if (retainedSearch?.key === searchContextKey()) {
+      searchDialog.querySelector('.dialog-shell').scrollTop = retainedSearch.scroll; searchMore.disabled = false;
+    } else void renderSearch(globalSearch.value);
     window.setTimeout(() => globalSearch.focus(), 30);
   };
 
@@ -6372,20 +6512,23 @@
     }
   };
 
+  let retainedShared = null;
   const openShared = () => {
     if (!activeChatId) return;
     closeFloatingMenus();
-    sharedChatId = Number(activeChatId); sharedKind = 'media';
+    const reuse = retainedShared?.chatId === Number(activeChatId) && retainedShared?.userId === Number(serverState?.current_user?.id);
+    sharedChatId = Number(activeChatId); if (!reuse) sharedKind = 'media';
     app.querySelector('[data-shared-chat-name]').textContent = serverState?.chats.find((chat) => Number(chat.id) === sharedChatId)?.title || '';
     sharedDialog.querySelectorAll('[data-shared-kind]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.sharedKind === sharedKind)));
     openAppDialog(sharedDialog);
-    void loadShared();
+    if (reuse) { sharedDialog.querySelector('.dialog-shell').scrollTop = retainedShared.scroll; sharedMore.disabled = false; }
+    else void loadShared();
   };
 
   sharedDialog.addEventListener('close', () => {
     if (sharedDialog.open) return;
+    retainedShared = !sharedController ? { chatId: sharedChatId, userId: Number(serverState?.current_user?.id), scroll: sharedDialog.querySelector('.dialog-shell').scrollTop } : null;
     ++sharedRequestToken; sharedController?.abort(); sharedController = null;
-    sharedResults.replaceChildren();
   });
   sharedMore.addEventListener('click', () => { void loadShared(sharedMore.dataset.append === 'true'); });
   sharedDialog.addEventListener('click', (event) => {
@@ -6480,6 +6623,7 @@
   searchMore.addEventListener('click', () => void renderSearch(globalSearch.value, searchMore.dataset.append === 'true'));
   searchDialog.addEventListener('close', () => {
     if (searchDialog.open) return;
+    retainedSearch = !searchController ? { key: searchContextKey(), scroll: searchDialog.querySelector('.dialog-shell').scrollTop } : null;
     ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer);
   });
   searchDialog.addEventListener('keydown', (event) => {
@@ -7367,12 +7511,18 @@
     if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
     if (action === 'export') void exportData();
     if (action === 'notifications') void openNotificationSettings();
+    if (action === 'retry-notification-device') void refreshOpenNotificationStatus();
     if (action === 'retry-notification-settings') void loadNotificationPreferences();
     if (action === 'sounds') {
       soundsEnabled = !soundsEnabled;
       try { localStorage.setItem('takt.sounds', soundsEnabled ? 'on' : 'off'); } catch {}
       syncSoundControl(); unlockSounds();
       if (soundsEnabled) playSound('incoming');
+    }
+    if (action === 'retry-connection') void checkConnection();
+    if (action === 'copy-diagnostics') {
+      const info = JSON.stringify({ web: app.dataset.release, shell: nativeUpdateState()?.installed_version || (document.documentElement.dataset.appShell === 'native' ? 'unknown' : 'browser'), platform: navigator.userAgentData?.platform || navigator.platform, connection: connectionState, viewport: `${window.innerWidth}×${window.innerHeight}` }, null, 2);
+      void Promise.resolve().then(() => navigator.clipboard.writeText(info)).then(() => showToast(tr('Техническая информация скопирована', 'Technical information copied'))).catch(() => showToast(tr('Не удалось скопировать информацию', 'Could not copy information')));
     }
     if (action === 'retry-startup') {
       clientDatabases.forEach((database) => database.close());
@@ -7436,6 +7586,7 @@
           nativeFcmBridge()?.clearRegistration?.();
           setStoredNativeFcmToken('');
         }
+        retainedSearch = retainedShared = null; searchResults.replaceChildren(); sharedResults.replaceChildren();
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
@@ -7598,6 +7749,21 @@
   };
 
   app.addEventListener('click', (event) => {
+    const moveAttachment = event.target.closest('[data-move-composer-attachment]');
+    if (moveAttachment) {
+      if (messageInput.disabled) return;
+      const attachments = [...composerDraftAttachments()];
+      const from = attachments.findIndex(item => item.id === moveAttachment.dataset.moveComposerAttachment);
+      const to = from + Number(moveAttachment.dataset.direction);
+      if (from >= 0 && to >= 0 && to < attachments.length) {
+        [attachments[from], attachments[to]] = [attachments[to], attachments[from]];
+        composerAttachmentDrafts.set(Number(activeChatId), attachments);
+        renderComposerAttachments(); void persistDraft().catch(() => {});
+        const moved = [...app.querySelectorAll('[data-move-composer-attachment]')].find(button => button.dataset.moveComposerAttachment === moveAttachment.dataset.moveComposerAttachment && !button.disabled);
+        moved?.focus({ preventScroll: true });
+      }
+      return;
+    }
     const removeComposerAttachment = event.target.closest('[data-remove-composer-attachment]');
     if (removeComposerAttachment) {
       if (messageInput.disabled) return;
@@ -7735,6 +7901,7 @@
       if (attachment.dataset.attachment === 'voice') void startRecording();
       else {
         dismissMobileKeyboard();
+        fileInput.dataset.asFile = String(attachment.dataset.attachment === 'file');
         fileInput.accept = attachment.dataset.attachment === 'photo' ? 'image/*,video/*' : '';
         fileInput.click();
       }
@@ -8043,6 +8210,7 @@
   messageInput.addEventListener('blur', () => stopTyping());
   messageInput.addEventListener('paste', (event) => { pasteClipboardFiles(event); });
   messageInput.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowUp' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !messageInput.value && !replyTarget && !composerDraftAttachments().length
       && window.matchMedia('(pointer: fine)').matches) {
@@ -8054,7 +8222,7 @@
   });
   fileInput.addEventListener('change', () => {
     const files = [...(fileInput.files || [])];
-    if (files.length) stageComposerFiles(files);
+    if (files.length) stageComposerFiles(files, { asFile: fileInput.dataset.asFile === 'true' });
     fileInput.value = '';
   });
   compressUploadsInput?.addEventListener('change', () => {
@@ -8462,6 +8630,7 @@
     schedulePoll();
   });
   window.addEventListener('focus', () => {
+    void refreshOpenNotificationStatus();
     if (!serverState) return;
     notePresenceActivity();
     void heartbeatPresence();
@@ -8473,6 +8642,7 @@
   }
   window.addEventListener('takt-native-app-state', (event) => {
     nativeAppForeground = event.detail?.active !== false;
+    if (nativeAppForeground) void refreshOpenNotificationStatus();
     if (!nativeAppForeground) {
       suspendYoutubePlayback();
       void persistDraft().catch(() => {});
@@ -8492,8 +8662,19 @@
     const chatId = Number(event.detail?.chatId || pendingChatId);
     if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
   });
-  window.addEventListener('online', () => { app.classList.remove('is-offline'); scheduleOutboxFlush(); void flushOperationalMetrics(); });
-  window.addEventListener('offline', () => app.classList.add('is-offline'));
+  window.addEventListener('online', () => { void checkConnection(); void flushOperationalMetrics(); });
+  window.addEventListener('offline', () => { void checkConnection(); });
+  window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 10000);
+  const refreshVisiblePresence = () => {
+    if (document.hidden) return;
+    serverState?.chats.forEach((chat) => syncChatCardStatus(chat.id));
+    refreshHeaderStatus();
+  };
+  window.setInterval(refreshVisiblePresence, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { void checkConnection(); void refreshOpenNotificationStatus(); refreshVisiblePresence(); }
+  });
+  void checkConnection();
   outboxChannel?.addEventListener('message', (event) => {
     if (event.data?.source === outboxTabId || Number(event.data?.userId) !== Number(serverState?.current_user?.id || 0)) return;
     void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());

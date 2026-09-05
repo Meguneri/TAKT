@@ -1428,7 +1428,7 @@ test('notification toggle always unlocks after failure, prevents duplicate click
   const states = [];
   const errors = [];
   const context = vm.createContext({
-    notificationToggle: {},
+    notificationToggle: {}, notificationDeviceRequest: 0,
     notificationStatusTitle: {},
     notificationStatusCopy: {},
     disablePushSubscription: () => { calls++; return new Promise((resolve, reject) => { finish = { resolve, reject }; }); },

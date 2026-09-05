@@ -8,7 +8,7 @@ function uploadHarness(){
  const timers=new Map();let id=0;let request;
  class Target{listeners={};addEventListener(n,f){this.listeners[n]=f;}emit(n,e={}){this.listeners[n]?.(e);}}
  class Xhr extends Target{upload=new Target();constructor(){super();request=this;}open(){}setRequestHeader(){}send(){}abort(){this.emit('abort');this.emit('loadend');}}
- const active=new Map();const context=vm.createContext({XMLHttpRequest:Xhr,FormData:class{append(){}},activeUploadRequests:active,csrfToken:'',deviceId:'device',deviceLabel:'test',devicePublicKey:'',tr:ru=>ru,window:{setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(i){timers.delete(i);}}});
+ const active=new Map();const context=vm.createContext({XMLHttpRequest:Xhr,FormData:class{append(){}},activeUploadRequests:active,cancelledUploadIds:new Set(),csrfToken:'',deviceId:'device',deviceLabel:'test',devicePublicKey:'',tr:ru=>ru,window:{setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(i){timers.delete(i);}}});
  vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
  const progress=[];const promise=context.upload({clientId:'one',chatId:1,fileName:'file'},p=>progress.push(p));
  return {request,promise,timers,active,progress,expire(){const fn=[...timers.values()][0];timers.clear();fn();}};

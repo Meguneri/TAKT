@@ -108,6 +108,9 @@
       </aside>
 
       <section class="list-panel" aria-label="Чаты">
+        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite">
+          <span data-connection-copy></span><button type="button" data-action="retry-connection">Повторить</button>
+        </div>
         <header class="list-header" data-list-view="chats">
           <div>
             <p class="eyebrow" data-view-eyebrow>Все разговоры</p>
@@ -144,6 +147,9 @@
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
+        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite">
+          <span data-connection-copy></span><button type="button" data-action="retry-connection">Повторить</button>
+        </div>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
           <span><svg class="ui-icon"><use href="#icon-paperclip"/></svg></span>
           <strong>Отпустите файлы, чтобы отправить</strong>
@@ -470,6 +476,7 @@
           <span class="notification-status-icon"><svg class="ui-icon"><use href="#icon-bell"/></svg></span>
           <div><strong data-notification-status-title>Проверяем это устройство…</strong><small data-notification-status-copy>Сверяем разрешение браузера и подписку Такта.</small></div>
           <button type="button" data-action="notification-toggle" data-notification-toggle disabled>Включить</button>
+          <button type="button" data-action="retry-notification-device" hidden>Проверить снова</button>
         </div>
         <div class="notification-test-row">
           <div><strong>Проверка доставки</strong><small>Такт отправит одно системное уведомление на это устройство.</small></div>
@@ -617,6 +624,7 @@
         </div>
         <small>Иконка на главном экране может обновиться через несколько секунд.</small>
       </div>
+      <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
       <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>

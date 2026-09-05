@@ -2304,3 +2304,21 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 .message-media-album > .message-youtube-player { grid-column: 1 / -1; }
 .inline-video-error { padding: 12px; color: #fff; font-size: 12px; }
 .direct-video-preview { grid-area: 1 / 1; display: block; width: 100%; aspect-ratio: 16 / 9; background: linear-gradient(145deg, #243443, #111723); }
+
+.connection-notice { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--text); background: color-mix(in srgb, #dca943 15%, var(--surface-solid)); font-size: 12px; line-height: 1.4; }
+.connection-notice > span { min-width: 0; overflow-wrap: anywhere; }
+.connection-notice button { flex: 0 0 auto; min-height: 44px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--surface); cursor: pointer; font: inherit; }
+.chat-panel > .connection-notice { display: none; }
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  .messenger-app.chat-open .chat-panel > .connection-notice:not([hidden]) { display: flex; }
+  .messenger-app.chat-open .list-panel > .connection-notice { display: none; }
+}
+
+.composer-attachment { flex-basis: 112px; width: 112px; height: 120px; padding-bottom: 44px; }
+.composer-attachment-order { position: absolute; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; height: 44px; background: var(--surface-solid); font-size: 11px; }
+.composer-attachment-order button { min-width: 44px; height: 44px; border: 0; color: var(--text); background: transparent; cursor: pointer; font-size: 22px; }
+.composer-attachment-order button:disabled { opacity: .25; }
+.composer-attachment-remove { width: 44px; height: 44px; }
+
+.inline-video-retry { min-height: 44px; margin: 0 12px 10px; padding: 8px 12px; border: 1px solid #ffffff50; border-radius: 10px; background: #ffffff18; color: white; cursor: pointer; }
+.notification-status > [data-action="retry-notification-device"] { grid-column: 1 / -1; min-height: 44px; }
