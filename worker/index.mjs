@@ -2,6 +2,7 @@ const page = __PAGE_JSON__;
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
+const bootScript = __BOOT_SCRIPT_JSON__;
 const serviceWorker = __SERVICE_WORKER_JSON__;
 const favicon = __FAVICON_JSON__;
 const manifest = __MANIFEST_JSON__;
@@ -2510,7 +2511,7 @@ async function handleRequest(request, env, context) {
       'cache-control': assetCache,
       'x-content-type-options': 'nosniff',
     } });
-    if (url.pathname === '/assets/messenger.js') return new Response(clientScript, { headers: {
+    if (url.pathname === '/assets/boot.js' || url.pathname === '/assets/messenger.js') return new Response(url.pathname === '/assets/boot.js' ? bootScript : clientScript, { headers: {
       'content-type': 'application/javascript; charset=utf-8',
       'cache-control': assetCache,
       'x-content-type-options': 'nosniff',

@@ -39,6 +39,7 @@ html = html
   .replaceAll('__RELEASE_VERSION__', releaseVersion)
   .replaceAll('__APP_SHELL_ATTRIBUTE__', '')
   .replaceAll("{{ url_for('messenger') }}", '/')
+  .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1')
@@ -73,6 +74,7 @@ const stylesheet = rawStylesheet
 
 await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
+await cp(resolve(root, 'static', 'js', 'boot.js'), resolve(dist, 'assets', 'boot.js'));
 await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
 await cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
 await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
@@ -105,6 +107,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
+  .replace('__BOOT_SCRIPT_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'js', 'boot.js'), 'utf8')))
   .replace('__SERVICE_WORKER_JSON__', JSON.stringify(serviceWorker))
   .replace('__FAVICON_JSON__', JSON.stringify(favicon))
   .replace('__MANIFEST_JSON__', JSON.stringify(manifest))

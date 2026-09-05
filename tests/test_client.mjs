@@ -1063,7 +1063,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(realtimeSource, /incomingNotification = event\.payload/);
   assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !nativeFcmSupported\(\) && !presenceSurfaceActive\(\)/);
   assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body\)/);
-  assert.match(script, /syncPushSubscription\(nativeNotificationsSupported\(\) && nativeNotificationPromptNeeded\(\)\)/);
+  assert.match(script, /runNotificationOperation\(\(\) => syncPushSubscription\(false\)\)/);
   assert.match(script, /consumePendingChatId/);
   assert.match(script, /takt-open-chat/);
 });

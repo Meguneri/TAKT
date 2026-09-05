@@ -2564,6 +2564,10 @@
   };
 
   const syncPushSubscription = async (interactive = false) => {
+    if (!nativeNotificationsSupported() && document.documentElement.dataset.appShell === 'native') {
+      if (interactive) throw new Error(tr('Для уведомлений Windows установите новую версию приложения со страницы загрузки.', 'Install the latest app from Downloads to use Windows notifications.'));
+      return false;
+    }
     if (nativeNotificationsSupported()) {
       if (!interactive && nativeNotificationsOptedOut()) return false;
       const permission = await nativeNotificationPermission(interactive);
@@ -2744,6 +2748,12 @@
       const enabled = permission === 'granted' && !nativeNotificationsOptedOut() && registered;
       backgroundPushEnabled = enabled;
       renderNotificationDeviceState(enabled ? 'enabled' : 'disabled');
+      return;
+    }
+    if (document.documentElement.dataset.appShell === 'native') {
+      backgroundPushEnabled = false;
+      renderNotificationDeviceState('unsupported');
+      notificationStatusCopy.textContent = tr('Эта оболочка не предоставляет системные уведомления. Установите новую версию приложения со страницы загрузки.', 'This shell has no native notification bridge. Install the latest app from Downloads.');
       return;
     }
     notificationDeviceChannel = 'web';
@@ -6002,7 +6012,7 @@
     startRealtime();
     void heartbeatPresence();
     if (nativeNotificationsSupported() || ('Notification' in window && Notification.permission === 'granted')) {
-      void runNotificationOperation(() => syncPushSubscription(nativeNotificationsSupported() && nativeNotificationPromptNeeded())).catch(() => {});
+      void runNotificationOperation(() => syncPushSubscription(false)).catch(() => {});
     }
     completeInitialBoot();
     focusComposer({ force: true });
@@ -7529,12 +7539,16 @@
       window.location.reload();
     }
     if (action === 'reload-app') {
-      void waitForClientOperation(persistDraft()).then(() => {
+      if (app.classList.contains('is-updating')) return;
+      app.classList.add('is-updating');
+      const updateButtons = [...app.querySelectorAll('[data-action="reload-app"]')];
+      updateButtons.forEach(button => { button.disabled = true; button.setAttribute('aria-label', tr('Сохраняем и обновляем…', 'Saving and updating…')); });
+      showToast(tr('Сохраняем черновик и обновляем приложение…', 'Saving your draft and updating…'));
+      void new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))).then(() => waitForClientOperation(persistDraft())).then(() => {
         realtimeRunning = false;
         realtimeAbort?.abort();
-        clientDatabases.forEach((database) => database.close());
         window.location.reload();
-      }).catch(() => { showComposerSaveError(); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
+      }).catch(() => { app.classList.remove('is-updating'); updateButtons.forEach(button => { button.disabled = false; }); syncNativeUpdateUI(); showComposerSaveError(); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
     }
     if (action === 'native-update') openNativeUpdate();
     if (action === 'close-native-update') nativeUpdateDialog.close();
@@ -8679,11 +8693,13 @@
     if (event.data?.source === outboxTabId || Number(event.data?.userId) !== Number(serverState?.current_user?.id || 0)) return;
     void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
     suspendYoutubePlayback();
     if (currentCall) cleanupCall('', false);
     captureLocalComposer();
-    clientDatabases.forEach((database) => database.close());
+    // A normal navigation closes connections after pending transactions settle.
+    // Closing here races with the outbox/draft writes started before navigation.
+    if (event.persisted) clientDatabases.forEach((database) => database.close());
     clientDatabases.clear();
     conversationDatabasePromise = null;
     outboxDatabasePromise = null;

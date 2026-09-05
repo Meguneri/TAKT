@@ -26,11 +26,26 @@ self.addEventListener('fetch', (event) => {
     if (response.ok && response.type === 'basic') return cache.put(cacheKey, response.clone());
     return null;
   }).catch(() => {}));
-  event.respondWith(networkPromise.catch(async (error) => {
-    const cached = await (await cachePromise).match(cacheKey);
+  event.respondWith((async () => {
+    // A release-specific script/style cannot become fresher under the same URL.
+    // Avoid holding startup behind another network round trip on every reload.
+    if (url.searchParams.has('v') && /\.(js|css)$/.test(url.pathname)) {
+      const cached = await Promise.race([
+        cachePromise.then(cache => cache.match(cacheKey)).catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(null), 500)),
+      ]);
+      if (cached) return cached;
+    }
+    return networkPromise.catch(async (error) => {
+    if (url.searchParams.has('v') && /\.(js|css)$/.test(url.pathname)) throw error;
+    const cached = await Promise.race([
+      cachePromise.then(cache => cache.match(cacheKey)).catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 500)),
+    ]);
     if (cached) return cached;
     throw error;
-  }));
+    });
+  })());
 });
 
 self.addEventListener('push', (event) => {
