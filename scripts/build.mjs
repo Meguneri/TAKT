@@ -83,6 +83,7 @@ await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
 await cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
 await cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
 await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
+await cp(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), resolve(dist, 'assets', 'images', 'cosmos-mobile.svg'));
 await cp(socialPreviewPath, resolve(dist, 'assets', 'images', 'og.png'));
 await cp(gaiaStarsPath, resolve(dist, 'assets', 'data', 'gaia-nearby-stars.csv'));
 await cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
@@ -113,6 +114,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_DEEP_192_JSON__', JSON.stringify(appIconDeep192.toString('base64')))
   .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
+  .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
   .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))
   .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))
   .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))

@@ -11,6 +11,7 @@ const appIcon512 = __APP_ICON_512_JSON__;
 const appIconDeep192 = __APP_ICON_DEEP_192_JSON__;
 const appIconAiry192 = __APP_ICON_AIRY_192_JSON__;
 const cosmosSky = __COSMOS_SKY_JSON__;
+const cosmosMobile = __COSMOS_MOBILE_JSON__;
 const socialPreview = __SOCIAL_PREVIEW_JSON__;
 const gaiaStars = __GAIA_STARS_JSON__;
 const onestCyrillicExt = __ONEST_CYRILLIC_EXT_FONT_JSON__;
@@ -2536,6 +2537,7 @@ async function handleRequest(request, env, context) {
     if (url.pathname === '/assets/icons/app-icon-deep-192.png') return png(appIconDeep192);
     if (url.pathname === '/assets/icons/app-icon-airy-192.png') return png(appIconAiry192);
     if (url.pathname === '/assets/images/cosmos-real-sky-fast.jpg') return jpeg(cosmosSky);
+    if (url.pathname === '/assets/images/cosmos-mobile.svg') return new Response(cosmosMobile, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' } });
     if (url.pathname === '/assets/images/og.png') return png(socialPreview);
     if (url.pathname === '/assets/data/gaia-nearby-stars.csv') return new Response(gaiaStars, { headers: {
       'content-type': 'text/csv; charset=utf-8',

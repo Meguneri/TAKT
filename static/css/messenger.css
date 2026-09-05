@@ -1717,15 +1717,25 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-panorama { display: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax {
-    background:
-      radial-gradient(circle at 16% 12%, rgba(104, 121, 255, .2), transparent 34%),
-      radial-gradient(circle at 88% 78%, rgba(47, 192, 181, .12), transparent 32%),
-      linear-gradient(158deg, #080e1b 0%, #10182b 54%, #091321 100%);
+    background: #080814 url('../images/cosmos-mobile.svg') center / cover no-repeat;
   }
-  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax::after {
-    background: linear-gradient(180deg, rgba(5, 11, 24, .08), rgba(5, 12, 24, .3));
+  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax::after { background: none; }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-starfield { opacity: .32; }
+  /* An opaque moving surface prevents list highlights bleeding through the chat. */
+  html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel {
+    background: #080814 url('../images/cosmos-mobile.svg') center / cover no-repeat;
   }
-  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-starfield { opacity: .18; }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .message-area { background: transparent; }
+  html .messenger-app .list-panel :is(.inbox-card, .view-card) {
+    -webkit-tap-highlight-color: transparent;
+  }
+  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(:hover, :active, .is-active) {
+    background: transparent; border-color: transparent; box-shadow: none; transform: none; transition: none;
+  }
+  html .messenger-app .list-panel :is(.inbox-card, .view-card).is-active::before { display: none; }
+  html .messenger-app .list-panel :is(.inbox-card, .view-card):focus-visible {
+    outline: 2px solid var(--primary); outline-offset: -2px;
+  }
 }
 
 @media (hover: none) {

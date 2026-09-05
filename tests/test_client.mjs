@@ -1923,10 +1923,10 @@ test('phone navigation exposes complete settings and an inline theme picker', ()
   assert.match(script, /bridge\.setCurrent\(icon\)/);
 });
 
-test('phone Cosmos uses a calm aurora background instead of the desktop panorama', () => {
+test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
-  assert.match(css, /radial-gradient\(circle at 16% 12%, rgba\(104, 121, 255, \.2\), transparent 34%\)/);
-  assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.18; \}/);
+  assert.match(css, /background: #080814 url\('\.\.\/images\/cosmos-mobile\.svg'\) center \/ cover no-repeat/);
+  assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.32; \}/);
   assert.match(script, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
 });
 
