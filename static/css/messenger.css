@@ -1721,7 +1721,8 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax::after { background: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-starfield { opacity: .32; }
-  /* An opaque moving surface prevents list highlights bleeding through the chat. */
+  /* Both mobile panels draw the same crisp sky without translucent layers above it. */
+  html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
   html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel {
     background: #080814 url('../images/cosmos-mobile.svg') center / cover no-repeat;
   }
