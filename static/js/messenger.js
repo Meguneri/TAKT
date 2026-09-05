@@ -196,6 +196,7 @@
   const messageArea = app.querySelector('.message-area');
   const messageInput = app.querySelector('[data-message-input]');
   const composerRow = app.querySelector('.composer-row');
+  const composerCharacterCount = app.querySelector('[data-composer-character-count]');
   const composerAttachments = app.querySelector('[data-composer-attachments]');
   const sendButton = app.querySelector('.send-button');
   const replying = app.querySelector('[data-replying]');
@@ -381,6 +382,11 @@
   let searchTimer = 0;
   let peopleTimer = 0;
   let textareaFrame = 0;
+  const messageTextLimit = 4000;
+  let composerIsComposing = false;
+  let composerCompositionEndedAt = 0;
+  let messagePointerGesture = null;
+  let messageSelectionContextRow = null;
   let themeTimer = 0;
   let themeTransitionToken = 0;
   let searchRequestToken = 0;
@@ -1559,8 +1565,22 @@
 
   const composerDraftAttachments = (chatId = activeChatId) => composerAttachmentDrafts.get(Number(chatId)) || [];
 
+  const messageTextLength = (value) => Array.from(String(value || '')).length;
+
+  const syncComposerCharacterCount = () => {
+    const count = messageTextLength(messageInput.value);
+    const visible = count >= messageTextLimit - 400;
+    composerCharacterCount.hidden = !visible;
+    composerCharacterCount.textContent = visible ? `${count}/${messageTextLimit}` : '';
+    composerCharacterCount.classList.toggle('is-over-limit', count > messageTextLimit);
+    composerRow.classList.toggle('has-character-count', visible);
+    messageInput.setAttribute('aria-invalid', String(count > messageTextLimit));
+    return count;
+  };
+
   const syncComposerState = () => {
     const hasContent = Boolean(messageInput.value.trim()) || composerDraftAttachments().length > 0;
+    const textTooLong = syncComposerCharacterCount() > messageTextLimit;
     const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
     const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
     composerRow.classList.toggle('has-content', hasContent);
@@ -1571,7 +1591,7 @@
     messageInput.placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
-    sendButton.disabled = !hasContent || contactBlocked || preparing;
+    sendButton.disabled = !hasContent || textTooLong || contactBlocked || preparing;
     sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
     sendButton.setAttribute('aria-busy', String(preparing));
     for (const selector of ['.attach-button', '.emoji-button']) {
@@ -4132,10 +4152,22 @@
 
   const firstMessageUrl = (body) => safeMessageUrl(extractMessageLinks(body)[0]?.href);
 
+  const hasSelectedTextWithin = (element) => {
+    const selection = window.getSelection?.();
+    if (!element || !selection || selection.isCollapsed || !selection.toString()) return false;
+    for (let index = 0; index < selection.rangeCount; index += 1) {
+      const range = selection.getRangeAt(index);
+      if (element.contains(range.commonAncestorContainer)
+        || range.intersectsNode?.(element)) return true;
+    }
+    return false;
+  };
+
   const handleExternalMessageLink = (event) => {
     if (event.defaultPrevented || (event.button !== undefined && ![0, 1].includes(event.button))) return;
     const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
     if (!link || link.hasAttribute('download')) return;
+    if (typeof hasSelectedTextWithin === 'function' && hasSelectedTextWithin(link.closest?.('.message-row') || link)) return;
     const invoke = window.__TAURI__?.core?.invoke;
     if (typeof invoke !== 'function') return; // Browser links retain normal navigation and modifiers.
     event.preventDefault();
@@ -4318,6 +4350,7 @@
     if (event.defaultPrevented || (event.button !== undefined && event.button !== 0) || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
     if (!link || link.hasAttribute('download') || link.hasAttribute('data-youtube-external')) return;
+    if (typeof hasSelectedTextWithin === 'function' && hasSelectedTextWithin(link.closest?.('.message-row') || link)) return;
     const url = safeMessageUrl(link.href);
     if (url && /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname) && link.closest?.('.message-row')) {
       event.preventDefault(); clearYoutubePlayer();
@@ -5343,6 +5376,9 @@
     if (!snapshot || snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
     try {
       await writeComposerRecord(snapshot);
+      // Keep an oversized draft durable on this device without letting a
+      // server-side validation error replace or truncate the local text.
+      if (Array.from(String(snapshot.body || '')).length > 4000) return;
       const previous = draftSyncChains.get(snapshot.key) || Promise.resolve();
       const sync = previous.catch(() => {}).then(async () => {
         if (Number(serverState?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
@@ -6132,6 +6168,12 @@
     let snapshot = localComposerDrafts.get(composerKey(chatId));
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
     if (!snapshot || (!snapshot.body.trim() && !snapshot.attachments.length)) return;
+    if (Array.from(String(snapshot.body || '')).length > 4000) {
+      syncComposerCharacterCount();
+      showToast(tr('Сообщение длиннее 4000 символов', 'The message is longer than 4000 characters'));
+      messageInput.focus({ preventScroll: true });
+      return;
+    }
     composerSendLocks.add(snapshot.key); syncComposerState(); closeFloatingMenus(); stopTyping(chatId);
     try {
       await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
@@ -6401,6 +6443,17 @@
 
   const copyMessageToClipboard = async (message) => {
     if (!message) return;
+    const body = String(message.body || '');
+    if (body) {
+      try {
+        await navigator.clipboard.writeText(body);
+      } catch {
+        const helper = document.createElement('textarea'); helper.value = body; helper.style.position = 'fixed'; helper.style.opacity = '0';
+        document.body.append(helper); helper.select(); document.execCommand('copy'); helper.remove();
+      }
+      showToast(tr('Текст скопирован', 'Text copied'));
+      return;
+    }
     const mediaUrl = message.media?.url || (previewableAttachmentKind(message.attachment?.content_type) === 'image' ? message.attachment.url : '');
     if (mediaUrl && navigator.clipboard?.write && window.ClipboardItem) {
       try {
@@ -6411,7 +6464,7 @@
         return;
       } catch { /* fall through to a text copy */ }
     }
-    const text = message.body || message.attachment?.name || mediaUrl;
+    const text = message.attachment?.name || mediaUrl;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -6902,7 +6955,7 @@
     const input = form.querySelector('textarea');
     const errorBox = form.querySelector('[data-inline-message-error]');
     const body = input.value.trim();
-    if (!body || body.length > 4000) {
+    if (!body || Array.from(body).length > 4000) {
       errorBox.textContent = tr('Текст должен содержать от 1 до 4000 символов', 'Text must contain 1 to 4000 characters');
       errorBox.hidden = false;
       input.focus();
@@ -6943,14 +6996,15 @@
     form.setAttribute('aria-label', tr('Изменить текст', 'Edit text'));
     const input = make('textarea', 'inline-message-edit-input');
     input.value = message.body || '';
-    input.maxLength = 4000;
     input.rows = 2;
     input.setAttribute('aria-label', tr('Текст', 'Text'));
     const error = make('small', 'inline-message-edit-error');
     error.dataset.inlineMessageError = '';
     error.hidden = true;
     const footer = make('div', 'inline-message-edit-footer');
-    footer.append(make('span', 'inline-message-edit-hint', tr('Enter — сохранить · Shift+Enter — новая строка', 'Enter to save · Shift+Enter for a new line')));
+    footer.append(make('span', 'inline-message-edit-hint', mobileLayoutPreference.matches
+      ? tr('Сохраните кнопкой справа', 'Use the button on the right to save')
+      : tr('Enter — сохранить · Shift+Enter — новая строка', 'Enter to save · Shift+Enter for a new line')));
     const actions = make('span', 'inline-message-edit-actions');
     const cancel = make('button', 'inline-message-edit-cancel');
     cancel.type = 'button'; cancel.dataset.action = 'inline-edit-cancel'; cancel.innerHTML = iconMarkup('close');
@@ -6963,10 +7017,21 @@
     actions.append(cancel, save); footer.append(actions);
     form.append(input, error, footer);
     form.addEventListener('submit', (event) => { event.preventDefault(); saveInlineMessageEdit(form); });
-    input.addEventListener('input', () => { error.hidden = true; resizeInlineMessageEditor(input); });
+    let inlineIsComposing = false;
+    let inlineCompositionEndedAt = 0;
+    input.addEventListener('compositionstart', () => { inlineIsComposing = true; });
+    input.addEventListener('compositionend', () => { inlineIsComposing = false; inlineCompositionEndedAt = Date.now(); });
+    input.addEventListener('input', () => {
+      const count = Array.from(input.value).length;
+      error.textContent = count > 4000 ? tr('Сообщение длиннее 4000 символов', 'The message is longer than 4000 characters') : '';
+      error.hidden = count <= 4000;
+      resizeInlineMessageEditor(input);
+    });
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineMessageEdit({ restoreFocus: true }); return; }
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      const compositionJustEnded = Date.now() - inlineCompositionEndedAt < 80;
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing
+        && !mobileLayoutPreference.matches && !inlineIsComposing && event.keyCode !== 229 && !compositionJustEnded) {
         event.preventDefault(); event.stopPropagation(); form.requestSubmit();
       }
     });
@@ -7738,7 +7803,9 @@
         source.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
         source.classList.remove('is-reply-focus'); void source.offsetWidth; source.classList.add('is-reply-focus');
         window.setTimeout(() => source.classList.remove('is-reply-focus'), 900);
-      } else showToast(tr('Исходное сообщение находится выше в истории', 'The original message is earlier in the history'));
+      } else if (replyId && activeChatId) {
+        void openChat(activeChatId, false, true, true, Number(replyId));
+      }
     }
     if (action === 'cancel-reply') { clearReply(); scheduleDraftSave(); }
     if (action === 'later') openLater(target);
@@ -7938,7 +8005,9 @@
     const messageControl = event.target.closest('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
     if (mobileLayoutPreference.matches && tappedMessage
       && !tappedMessage.matches('.is-system, .is-deleted, .is-pending, .is-failed')
-      && !messageControl && !window.getSelection()?.toString()) {
+      && !messageControl && !hasSelectedTextWithin(tappedMessage)
+      && (!messagePointerGesture || (messagePointerGesture.row === tappedMessage && !messagePointerGesture.moved
+        && Date.now() - messagePointerGesture.startedAt < 500))) {
       event.preventDefault();
       event.stopPropagation();
       openMessageMenu(tappedMessage, { x: event.clientX, y: event.clientY });
@@ -8074,6 +8143,10 @@
   app.addEventListener('contextmenu', (event) => {
     const message = event.target.closest('.message-row[data-message-id]');
     if (message && !event.target.closest('button, a, input, textarea, video, audio')) {
+      if (hasSelectedTextWithin(message) || messageSelectionContextRow === message) {
+        messageSelectionContextRow = null;
+        return;
+      }
       event.preventDefault();
       openMessageMenu(message, { x: event.clientX, y: event.clientY });
       return;
@@ -8345,8 +8418,11 @@
   });
   messageInput.addEventListener('blur', () => stopTyping());
   messageInput.addEventListener('paste', (event) => { pasteClipboardFiles(event); });
+  messageInput.addEventListener('compositionstart', () => { composerIsComposing = true; });
+  messageInput.addEventListener('compositionend', () => { composerIsComposing = false; composerCompositionEndedAt = Date.now(); });
   messageInput.addEventListener('keydown', (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
+    const compositionJustEnded = typeof composerCompositionEndedAt !== 'undefined' && Date.now() - composerCompositionEndedAt < 80;
+    if ((typeof composerIsComposing !== 'undefined' && composerIsComposing) || event.isComposing || event.keyCode === 229 || compositionJustEnded) return;
     if (event.key === 'ArrowUp' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !messageInput.value && !replyTarget && !composerDraftAttachments().length
       && window.matchMedia('(pointer: fine)').matches) {
@@ -8354,7 +8430,8 @@
       if (latest) { event.preventDefault(); startInlineMessageEdit(latest); }
       return;
     }
-    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
+    if (event.key === 'Enter' && !event.shiftKey
+      && !(typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches)) { event.preventDefault(); void sendMessage(); }
   });
   fileInput.addEventListener('change', () => {
     const files = [...(fileInput.files || [])];
@@ -8405,7 +8482,18 @@
   messageArea.addEventListener('pointerdown', (event) => {
     // Native scrollbar gestures target the scrollport, not its message rows.
     if (event.target === messageArea) releaseConversationEnd();
+    const row = event.target.closest?.('.message-row[data-message-id]');
+    messageSelectionContextRow = event.button === 2 && hasSelectedTextWithin(row) ? row : null;
+    if (typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches && row && event.isPrimary && event.button === 0) {
+      messagePointerGesture = { row, x: event.clientX, y: event.clientY, startedAt: Date.now(), moved: false };
+    }
   });
+  messageArea.addEventListener('pointermove', (event) => {
+    if (messagePointerGesture && Math.hypot(event.clientX - messagePointerGesture.x, event.clientY - messagePointerGesture.y) > 8) {
+      messagePointerGesture.moved = true;
+    }
+  }, { passive: true });
+  messageArea.addEventListener('pointercancel', () => { messagePointerGesture = null; }, { passive: true });
   messageArea.addEventListener('keydown', (event) => {
     if (event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) releaseConversationEnd();

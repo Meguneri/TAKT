@@ -1947,6 +1947,10 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     stored = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
     assert stored["body"] == "Синхронизируемый черновик"
     assert stored["reply"]["id"] == 1
+    oversized = client.put("/api/chats/1/draft", headers=headers, json={"body": "🙂" * 4001})
+    assert oversized.status_code == 400
+    preserved = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
+    assert preserved["body"] == "Синхронизируемый черновик"
 
     deleted = client.delete(f"/api/messages/{message_id}", headers=headers)
     assert deleted.status_code == 200

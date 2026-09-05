@@ -3795,7 +3795,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
         payload = request.get_json(silent=True) or {}
-        body = str(payload.get("body", ""))[:4000]
+        body = str(payload.get("body", ""))
+        if len(body) > 4000:
+            return jsonify({"error": "Черновик длиннее 4000 символов"}), 400
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id:
             reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()

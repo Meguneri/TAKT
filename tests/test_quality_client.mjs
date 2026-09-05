@@ -14,7 +14,43 @@ test('offline state is immediate and makes no request',async()=>{const h=harness
 test('server failure is distinct from browser offline and retry recovers',async()=>{const h=harness();const p=h.probe();assert.equal(h.get(),'connecting');h.pending().reject(Error('network'));await p;assert.equal(h.get(),'unavailable');assert.equal(h.retry.disabled,false);const r=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await r;assert.equal(h.get(),'connected');assert.equal(h.notice.hidden,true);});
 test('late success cannot erase a newer offline event',async()=>{const h=harness();const p=h.probe();const old=h.pending();h.context.navigator.onLine=false;await h.probe();old.resolve({ok:true,json:async()=>({release:'test'})});await p;assert.equal(h.get(),'offline');assert.equal(old.signal.aborted,true);});
 test('connection probes coalesce and reject invalid captive portal responses',async()=>{const h=harness();const p=h.probe();const first=h.pending();await h.probe();assert.equal(h.pending(),first);first.resolve({ok:true,json:async()=>({html:'login'})});await p;assert.equal(h.get(),'unavailable');});
-test('IME confirmation does not send a message',()=>{let handler,sent=0,prevented=0;const context=vm.createContext({messageInput:{addEventListener:(_n,fn)=>handler=fn},sendMessage:()=>sent++});vm.runInContext(section("  messageInput.addEventListener('keydown', (event) => {","  fileInput.addEventListener('change'"),context);handler({key:'Enter',isComposing:true,preventDefault:()=>prevented++});handler({key:'Enter',keyCode:229,preventDefault:()=>prevented++});assert.equal(sent,0);assert.equal(prevented,0);handler({key:'Enter',preventDefault:()=>prevented++});assert.equal(sent,1);});
+test('IME confirmation and mobile Enter do not send a message',()=>{
+ const handlers={};let sent=0,prevented=0;
+ const context=vm.createContext({Date,messageInput:{value:'',addEventListener:(name,fn)=>handlers[name]=fn},sendMessage:()=>sent++,mobileLayoutPreference:{matches:false},composerIsComposing:false,composerCompositionEndedAt:0,replyTarget:null,composerDraftAttachments:()=>[],window:{matchMedia:()=>({matches:true})},latestEditableOwnMessage:()=>null});
+ vm.runInContext(section("  messageInput.addEventListener('compositionstart'", "  fileInput.addEventListener('change'"),context);
+ handlers.keydown({key:'Enter',isComposing:true,preventDefault:()=>prevented++});
+ handlers.keydown({key:'Enter',keyCode:229,preventDefault:()=>prevented++});
+ handlers.compositionstart(); handlers.keydown({key:'Enter',preventDefault:()=>prevented++});
+ handlers.compositionend(); handlers.keydown({key:'Enter',preventDefault:()=>prevented++});
+ assert.equal(sent,0); assert.equal(prevented,0);
+ context.composerCompositionEndedAt=0; context.mobileLayoutPreference.matches=true;
+ handlers.keydown({key:'Enter',preventDefault:()=>prevented++});
+ assert.equal(sent,0); assert.equal(prevented,0);
+ context.mobileLayoutPreference.matches=false;
+ handlers.keydown({key:'Enter',preventDefault:()=>prevented++});
+ assert.equal(sent,1); assert.equal(prevented,1);
+});
+
+test('selection inside a message suppresses app actions while unrelated selection does not',()=>{
+ const row={contains:(node)=>node==='inside'};
+ let selection={isCollapsed:false,toString:()=> 'selected',rangeCount:1,getRangeAt:()=>({commonAncestorContainer:'inside',intersectsNode:()=>true})};
+ const context=vm.createContext({window:{getSelection:()=>selection}});
+ vm.runInContext(section('  const hasSelectedTextWithin =', '  const handleExternalMessageLink =')+'globalThis.selected=hasSelectedTextWithin;',context);
+ assert.equal(context.selected(row),true);
+ selection={...selection,getRangeAt:()=>({commonAncestorContainer:'outside',intersectsNode:()=>false})};
+ assert.equal(context.selected(row),false);
+ selection={...selection,isCollapsed:true}; assert.equal(context.selected(row),false);
+});
+
+test('text interaction keeps the 4000-character limit, long quotes and source loading coherent',()=>{
+ assert.match(source,/const messageTextLimit = 4000/);
+ assert.doesNotMatch(readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8'),/data-message-input[^>]*maxlength=/);
+ assert.match(source,/Array\.from\(String\(snapshot\.body \|\| ''\)\)\.length > 4000/);
+ assert.match(source,/openChat\(activeChatId, false, true, true, Number\(replyId\)\)/);
+ const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+ assert.match(css,/\.replying small \{[^}]*-webkit-line-clamp: 2/);
+ assert.match(css,/\.message-body \{[^}]*overflow-wrap: anywhere[^}]*white-space: pre-wrap/);
+});
 test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=vm.createContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 
 test('cancellation between album files prevents the next network upload',async()=>{

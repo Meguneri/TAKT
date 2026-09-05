@@ -202,7 +202,8 @@
           <div class="replying" hidden data-replying><span></span><div><strong>Ответ</strong><small></small></div><button type="button" data-action="cancel-reply">×</button></div>
           <div class="composer-row">
             <button class="attach-button" type="button" data-action="attach" aria-label="Вложение"><svg class="ui-icon"><use href="#icon-paperclip"/></svg></button>
-            <textarea rows="1" maxlength="3000" placeholder="Напишите сообщение…" aria-label="Сообщение" data-message-input></textarea>
+            <textarea rows="1" placeholder="Напишите сообщение…" aria-label="Сообщение" enterkeyhint="enter" autocapitalize="sentences" spellcheck="true" data-message-input></textarea>
+            <output class="composer-character-count" aria-live="polite" hidden data-composer-character-count></output>
             <button class="emoji-button" type="button" data-action="emoji" aria-label="Эмодзи"><svg class="ui-icon"><use href="#icon-smile"/></svg></button>
             <button class="send-button" type="button" data-action="send" aria-label="Отправить" aria-disabled="true" disabled><svg class="ui-icon"><use href="#icon-send"/></svg></button>
           </div>
