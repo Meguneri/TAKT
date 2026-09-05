@@ -5,16 +5,20 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
-function harness() {
+function harness(saved = null, storageFails = false) {
+  const storage = new Map(saved ? [['takt-youtube-opening', saved]] : []);
+  const opened = [];
   const elements = new Map();
   const element = (key) => {
-    if (!elements.has(key)) elements.set(key, { open: false, children: [], listeners: {},
+    if (!elements.has(key)) elements.set(key, { open: false, children: [], listeners: {}, classList: { add() {}, remove() {}, toggle() {} },
       addEventListener(name, callback) { this.listeners[name] = callback; },
       replaceChildren() { this.children = []; }, append(child) { this.children.push(child); },
       removeAttribute(name) { delete this[name]; }, get childElementCount() { return this.children.length; } });
     return elements.get(key);
   };
-  const context = vm.createContext({ URL, app: { querySelector: element }, window: { location: { origin: 'https://takt.example' } },
+  const context = vm.createContext({ URL, app: { querySelector: element }, window: { location: { origin: 'https://takt.example' }, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => { if (storageFails) throw Error('quota'); storage.set(key, value); } },
+    waitForClientOperation: promise => promise,
     make: (tag) => ({ tag }), tr: (ru) => ru, openAppDialog: (dialog) => { dialog.open = true; } });
   vm.runInContext(`${section('  const safeMessageUrl =', '  const extractMessageLinks =')}
     ${section('  const youtubeVideoId =', '  const messageBodyElement =')}
@@ -25,7 +29,7 @@ function harness() {
     context.api.handleYoutubeMessageLink(event);
     return event;
   };
-  return { context, element: (name) => element(`[data-youtube-${name}]`), click };
+  return { context, storage, opened, element: (name) => element(`[data-youtube-${name}]`), click };
 }
 
 test('YouTube choice does not load the player until requested and close releases it', () => {
@@ -79,4 +83,59 @@ test('embed copies only a validated video ID and numeric start time', () => {
     assert.equal(result.searchParams.get('origin'), 'https://takt.example');
     assert.equal(result.searchParams.get('autoplay'), '1');
   }
+});
+
+
+test('remembered inline choice survives a fresh client; settings can restore asking', () => {
+  const h = harness();
+  h.click('https://youtu.be/M7lc1UVf-VE');
+  h.element('remember').checked = true;
+  h.element('play').listeners.click();
+  assert.equal(h.storage.get('takt-youtube-opening'), 'inline');
+  const restored = harness(h.storage.get('takt-youtube-opening'));
+  restored.click('https://youtu.be/M7lc1UVf-VE');
+  assert.equal(restored.element('player').childElementCount, 1);
+  restored.element('setting').value = 'ask';
+  restored.element('setting').listeners.change();
+  restored.click('https://youtu.be/abcdefghijk');
+  assert.equal(restored.element('player').childElementCount, 0);
+});
+
+test('external preference leaves navigation to the normal browser/native handler', () => {
+  const h = harness('external');
+  assert.equal(h.click('https://youtu.be/M7lc1UVf-VE').defaultPrevented, false);
+  assert.equal(h.element('dialog').open, false);
+});
+
+test('dialog external action invokes native opener once and remembers choice', async () => {
+  const h = harness();
+  h.click('https://youtu.be/M7lc1UVf-VE');
+  h.element('remember').checked = true;
+  let prevented = false;
+  h.element('external').listeners.click({currentTarget: h.element('external'), preventDefault() { prevented = true; }});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(prevented, true);
+  assert.equal(h.opened.length, 1);
+  assert.equal(h.opened[0].command, 'open_external_url');
+  assert.equal(h.opened[0].args.url, 'https://youtu.be/M7lc1UVf-VE');
+  assert.equal(h.storage.get('takt-youtube-opening'), 'external');
+});
+
+test('storage denial does not block playback or falsely retain preference', () => {
+  const h = harness(null, true);
+  h.click('https://youtu.be/M7lc1UVf-VE');
+  h.element('remember').checked = true;
+  h.element('play').listeners.click();
+  assert.equal(h.element('player').childElementCount, 1);
+  assert.match(h.element('hint').textContent, /Не удалось запомнить/);
+  assert.equal(h.storage.size, 0);
+});
+
+test('native opener failure is visible inside the modal', async () => {
+  const h = harness();
+  h.context.window.__TAURI__.core.invoke = async () => { throw Error('unknown command'); };
+  h.click('https://youtu.be/M7lc1UVf-VE');
+  h.element('external').listeners.click({currentTarget: h.element('external'), preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.element('hint').textContent, /0.8.6/);
 });

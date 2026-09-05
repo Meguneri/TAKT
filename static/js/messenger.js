@@ -3996,6 +3996,25 @@
   const youtubePlay = app.querySelector('[data-youtube-play]');
   const youtubeExternal = app.querySelector('[data-youtube-external]');
   const youtubeHint = app.querySelector('[data-youtube-hint]');
+  const youtubeRemember = app.querySelector('[data-youtube-remember]');
+  const youtubePreference = app.querySelector('[data-youtube-preference]');
+  const youtubeTools = app.querySelector('[data-youtube-tools]');
+  const youtubeComments = app.querySelector('[data-youtube-comments]');
+  const youtubeSettings = app.querySelector('[data-youtube-settings-dialog]');
+  const youtubeSetting = app.querySelector('[data-youtube-setting]');
+  const youtubeSettingsStatus = app.querySelector('[data-youtube-settings-status]');
+  const readYoutubeChoice = () => {
+    try { const value = localStorage.getItem('takt-youtube-opening'); return ['inline', 'external'].includes(value) ? value : 'ask'; }
+    catch { return 'ask'; }
+  };
+  const saveYoutubeChoice = (value, status = youtubeHint) => {
+    try { localStorage.setItem('takt-youtube-opening', value); return true; }
+    catch { status.textContent = tr('Не удалось запомнить выбор на этом устройстве.', 'Could not save the preference on this device.'); return false; }
+  };
+  youtubeSetting.addEventListener('change', () => {
+    youtubeSettingsStatus.textContent = '';
+    if (!saveYoutubeChoice(youtubeSetting.value, youtubeSettingsStatus)) youtubeSetting.value = readYoutubeChoice();
+  });
   let selectedYoutubeUrl = null;
 
   const youtubeEmbedUrl = (url) => {
@@ -4004,6 +4023,8 @@
     const embed = new URL(`https://www.youtube.com/embed/${videoId}`);
     embed.searchParams.set('playsinline', '1');
     embed.searchParams.set('autoplay', '1');
+    embed.searchParams.set('controls', '1');
+    embed.searchParams.set('fs', '1');
     embed.searchParams.set('origin', window.location.origin);
     const time = url.searchParams.get('t') || url.searchParams.get('start') || url.hash.match(/^#t=(.+)$/)?.[1] || '';
     const parts = time.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
@@ -4015,6 +4036,8 @@
   const clearYoutubePlayer = () => {
     youtubePlayer.replaceChildren();
     youtubePlayer.hidden = true;
+    youtubeTools.hidden = true;
+    youtubeDialog.classList.remove('is-playing', 'is-short', 'has-open-error');
   };
 
   const handleYoutubeMessageLink = (event) => {
@@ -4023,18 +4046,21 @@
     if (!link || link.hasAttribute('download') || link.hasAttribute('data-youtube-external')) return;
     const url = safeMessageUrl(link.href);
     if (!youtubeVideoId(url)) return;
+    if (readYoutubeChoice() === 'external') return;
     event.preventDefault();
     clearYoutubePlayer();
     selectedYoutubeUrl = url;
     youtubeExternal.href = url.href;
-    youtubeExternal.textContent = tr('Открыть в браузере', 'Open in browser');
+    youtubeComments.href = `https://www.youtube.com/watch?v=${youtubeVideoId(url)}`;
     youtubePlay.hidden = false;
-    youtubePlay.textContent = tr('Смотреть в Такте', 'Watch in Takt');
-    youtubeHint.textContent = tr('Выберите, где посмотреть видео.', 'Choose where to watch the video.');
+    youtubeRemember.checked = false;
+    youtubePreference.hidden = false;
+    youtubeHint.textContent = '';
     openAppDialog(youtubeDialog);
+    if (readYoutubeChoice() === 'inline') playYoutube();
   };
 
-  youtubePlay.addEventListener('click', () => {
+  const playYoutube = () => {
     if (!youtubeDialog.open || !selectedYoutubeUrl || youtubePlayer.childElementCount) return;
     const src = youtubeEmbedUrl(selectedYoutubeUrl);
     if (!src) return;
@@ -4047,13 +4073,62 @@
     youtubePlayer.append(frame);
     youtubePlayer.hidden = false;
     youtubePlay.hidden = true;
-    youtubeHint.textContent = tr('Если видео недоступно здесь, откройте его в браузере.', 'If the video is unavailable here, open it in your browser.');
+    youtubeTools.hidden = false;
+    youtubePreference.hidden = true;
+    youtubeDialog.classList.add('is-playing');
+    youtubeDialog.classList.toggle('is-short', selectedYoutubeUrl.pathname.startsWith('/shorts/'));
+    youtubeHint.textContent = tr('Управление воспроизведением — в плеере. Комментарии и канал — на YouTube.', 'Playback controls are in the player. Comments and the channel are on YouTube.');
+    if (youtubeRemember.checked) saveYoutubeChoice('inline');
+  };
+  youtubePlay.addEventListener('click', playYoutube);
+  const openYoutubeExternal = (event) => {
+    if (event.defaultPrevented || (event.button !== undefined && ![0, 1].includes(event.button))) return;
+    const link = event.currentTarget;
+    const url = safeMessageUrl(link.href);
+    if (!url) { event.preventDefault(); return; }
+    youtubeHint.textContent = '';
+    const remember = !youtubePreference.hidden && youtubeRemember.checked;
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') {
+      if (remember) saveYoutubeChoice('external');
+      return; // Keep the browser's synchronous link activation.
+    }
+    event.preventDefault();
+    const failure = (error) => {
+      if (!youtubeDialog.open || selectedYoutubeUrl?.href !== activeUrl) return;
+      youtubeDialog.classList.add('has-open-error');
+      youtubeTools.hidden = false;
+      youtubeHint.textContent = /not found|unknown command|not allowed|not permitted/i.test(String(error?.message || error))
+        ? tr('Открытие браузера требует оболочки Такта 0.8.6 или новее. Пока можно скопировать ссылку.', 'Opening a browser requires Takt 0.8.6 or newer. You can copy the link instead.')
+        : tr('Браузер не открылся. Повторите попытку или скопируйте ссылку.', 'The browser did not open. Retry or copy the link.');
+    };
+    const activeUrl = selectedYoutubeUrl?.href;
+    // Handle this dialog directly; report errors inside the modal, above its backdrop.
+    void waitForClientOperation(Promise.resolve().then(() => invoke('open_external_url', { url: url.href })), 8000)
+      .then(() => { if (remember) saveYoutubeChoice('external'); }).catch(failure);
+  };
+  youtubeExternal.addEventListener('click', openYoutubeExternal);
+  youtubeExternal.addEventListener('auxclick', openYoutubeExternal);
+  youtubeComments.addEventListener('click', openYoutubeExternal);
+  youtubeComments.addEventListener('auxclick', openYoutubeExternal);
+  app.querySelector('[data-youtube-copy]').addEventListener('click', () => {
+    if (!selectedYoutubeUrl) return;
+    void navigator.clipboard.writeText(selectedYoutubeUrl.href).then(() => {
+      youtubeHint.textContent = tr('Ссылка скопирована', 'Link copied');
+    }).catch(() => { youtubeHint.textContent = tr('Не удалось скопировать ссылку.', 'Could not copy the link.'); });
+  });
+  app.querySelector('[data-youtube-fullscreen]').addEventListener('click', () => {
+    const frame = youtubePlayer.querySelector('iframe');
+    if (!frame) return;
+    if (!frame.requestFullscreen) { youtubeHint.textContent = tr('Используйте полноэкранную кнопку самого плеера.', 'Use the player’s fullscreen button.'); return; }
+    void frame.requestFullscreen().catch(() => { youtubeHint.textContent = tr('Полноэкранный режим недоступен. Используйте кнопку в плеере.', 'Fullscreen is unavailable. Use the player button.'); });
   });
   youtubeDialog.addEventListener('close', () => {
     if (youtubeDialog.open) return;
     clearYoutubePlayer();
     selectedYoutubeUrl = null;
     youtubeExternal.removeAttribute('href');
+    youtubeComments.removeAttribute('href');
   });
 
   const messageBodyElement = (body) => {
@@ -7368,6 +7443,12 @@
     if (action === 'close-summary') summaryDialog.close();
     if (action === 'close-group') groupDialog.close();
     if (action === 'close-report') { reportingMessage = null; reportDialog.close(); }
+    if (action === 'youtube-settings') {
+      closeFloatingMenus();
+      youtubeSetting.value = readYoutubeChoice();
+      youtubeSettingsStatus.textContent = '';
+      openAppDialog(youtubeSettings);
+    }
     if (action === 'close-sessions') sessionsDialog.close();
     if (action === 'close-media-viewer') closeMediaViewer();
     if (action === 'viewer-previous') navigateMediaViewer(-1);

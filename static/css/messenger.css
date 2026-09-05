@@ -553,13 +553,38 @@ body.media-viewer-open { overscroll-behavior: none; }
 .search-filter-fields input, .search-filter-fields select, .search-filter-reset { min-width: 0; width: 100%; min-height: 44px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--text); }
 .search-filter-reset { align-self: end; }
 @media (max-width: 380px) { .search-filter-fields { grid-template-columns: minmax(0, 1fr); } }
-.youtube-dialog .youtube-shell { width: min(880px, calc(100vw - 20px)); max-height: calc(100dvh - 24px); padding: 16px; }
-.youtube-player { width: 100%; aspect-ratio: 16 / 9; min-height: 200px; background: #000; border-radius: 12px; overflow: hidden; }
-.youtube-player iframe { display: block; width: 100%; height: 100%; min-height: 200px; border: 0; }
-.youtube-options { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 16px; }
-.youtube-options button { min-height: 44px; padding: 10px 16px; border: 0; border-radius: 12px; background: var(--primary); color: #fff; cursor: pointer; }
-.youtube-options a { display: inline-flex; align-items: center; min-height: 44px; }
-.youtube-hint { color: var(--muted); font-size: 12px; line-height: 1.5; margin-bottom: 0; }
+/* The choice and the player have different sizes; no empty player space before consent. */
+.youtube-dialog .youtube-shell { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 24px; }
+.youtube-dialog .dialog-header { margin: 0 0 16px; align-items: center; }
+.youtube-intro { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+.youtube-options { display: grid; gap: 10px; }
+.youtube-options > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text); text-align: left; text-decoration: none; cursor: pointer; font: inherit; font-weight: 600; }
+.youtube-options > button { background: color-mix(in srgb, var(--primary) 16%, var(--surface-solid)); border-color: color-mix(in srgb, var(--primary) 45%, var(--line)); }
+.youtube-options .ui-icon { width: 24px; height: 24px; flex: 0 0 24px; color: var(--primary); }
+.youtube-options small { display: block; margin-top: 5px; font-size: 12px; line-height: 1.5; font-weight: 400; color: var(--muted); }
+.youtube-options > :is(button, a):hover, .youtube-tools > :is(button, a):hover { border-color: var(--primary); }
+.youtube-dialog :is(button, a, input):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.youtube-preference { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 12px; }
+.youtube-preference label { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.youtube-preference input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.youtube-preference p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.youtube-dialog.is-playing .youtube-shell { width: min(900px, calc(100vw - 24px)); padding: 18px; }
+.youtube-dialog.is-playing .youtube-intro, .youtube-dialog.is-playing .youtube-options small { display: none; }
+.youtube-dialog.is-playing .youtube-options { margin-top: 12px; }
+.youtube-dialog.is-playing .youtube-options > a { min-height: 44px; padding: 10px 14px; font-size: 13px; }
+.youtube-player { width: 100%; aspect-ratio: 16 / 9; min-height: 200px; max-height: max(200px, calc(var(--takt-viewport-height, 100dvh) - var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) - var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px)) - 340px)); background: #000; border-radius: 12px; overflow: hidden; }
+.youtube-player iframe { display: block; width: 100%; height: 100%; border: 0; }
+.youtube-dialog.is-short .youtube-shell { width: min(420px, calc(100vw - 24px)); }
+.youtube-dialog.is-short .youtube-player { aspect-ratio: 9 / 16; }
+.youtube-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.youtube-dialog:not(.is-playing) .youtube-tools > :not([data-youtube-copy]) { display: none; }
+.youtube-tools > :is(button, a) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--surface); text-decoration: none; font: inherit; font-size: 12px; cursor: pointer; flex: 1 1 auto; }
+.youtube-hint { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 12px 0 0; overflow-wrap: anywhere; }
+.youtube-hint:empty { display: none; }
+.youtube-setting { display: grid; gap: 12px; font-size: 14px; }
+.youtube-setting select { width: 100%; min-height: 44px; padding: 10px; color: var(--text); background: var(--surface-solid); border: 1px solid var(--line); border-radius: 12px; }
+.youtube-settings-dialog .dialog-shell { width: min(440px, calc(100vw - 24px)); }
+@media (max-width: 480px) { .youtube-dialog .youtube-shell { padding: 18px; } }
 .shared-shell .dialog-header { margin-bottom: 14px; }
 .shared-shell .eyebrow { overflow-wrap: anywhere; }
 .shared-tabs { display: flex; gap: 6px; margin-bottom: 14px; }

@@ -239,12 +239,33 @@
           <h2 id="youtube-title">YouTube</h2>
           <button type="submit" aria-label="Закрыть" autofocus><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
+        <p class="youtube-intro">Где посмотреть видео?</p>
         <div class="youtube-player" data-youtube-player hidden></div>
         <div class="youtube-options">
-          <button class="primary-button" type="button" data-youtube-play>Смотреть в Такте</button>
-          <a class="message-link" data-youtube-external target="_blank" rel="noopener noreferrer">Открыть в браузере</a>
+          <button type="button" data-youtube-play><svg class="ui-icon"><use href="#icon-play"/></svg><span>Смотреть в Такте<small>Видео внутри переписки</small></span></button>
+          <a data-youtube-external target="_blank" rel="noopener noreferrer"><svg class="ui-icon"><use href="#icon-expand"/></svg><span>Открыть в браузере<small>Комментарии, канал и все функции YouTube</small></span></a>
         </div>
-        <p class="youtube-hint" data-youtube-hint>Выберите, где посмотреть видео.</p>
+        <div class="youtube-tools" data-youtube-tools hidden>
+          <button type="button" data-youtube-fullscreen>На весь экран</button>
+          <button type="button" data-youtube-copy>Копировать ссылку</button>
+          <a data-youtube-comments data-youtube-external target="_blank" rel="noopener noreferrer">Комментарии на YouTube ↗</a>
+        </div>
+        <footer class="youtube-preference" data-youtube-preference>
+          <label><input type="checkbox" data-youtube-remember> Запомнить выбор</label>
+          <p>Можно изменить в настройках → Видео YouTube.</p>
+        </footer>
+        <p class="youtube-hint" data-youtube-hint role="status" aria-live="polite"></p>
+      </form>
+    </dialog>
+
+    <dialog class="youtube-settings-dialog" data-youtube-settings-dialog aria-labelledby="youtube-settings-title">
+      <form method="dialog" class="dialog-shell">
+        <header class="dialog-header"><h2 id="youtube-settings-title">Видео YouTube</h2><button type="submit" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
+        <label class="youtube-setting">Открывать видео
+          <select data-youtube-setting><option value="ask">Всегда спрашивать</option><option value="inline">В Такте</option><option value="external">В браузере</option></select>
+        </label>
+        <p class="youtube-hint">Выбор сохраняется на этом устройстве. Комментарии и страница канала доступны на YouTube.</p>
+        <p class="youtube-hint" data-youtube-settings-status role="status"></p>
       </form>
     </dialog>
 
@@ -573,6 +594,7 @@
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
       <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Обновление приложения <b data-native-update-version></b></button>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
+      <button type="button" data-action="youtube-settings"><span><svg class="ui-icon"><use href="#icon-play"/></svg></span>Видео YouTube</button>
       <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
