@@ -47,14 +47,13 @@ finally {
     Pop-Location
 }
 
-$installer = Get-ChildItem -LiteralPath (Join-Path $tauriRoot "target\release\bundle\nsis") -Filter "*-setup.exe" -File |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-if (-not $installer) {
-    throw "Tauri did not produce an NSIS installer."
+$config = Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw | ConvertFrom-Json
+$version = $config.version
+$installerPath = Join-Path $tauriRoot "target\release\bundle\nsis\$($config.productName)_$($version)_x64-setup.exe"
+$installer = Get-Item -LiteralPath $installerPath -ErrorAction Stop
+if ($installer.VersionInfo.FileVersion -ne $version) {
+    throw "Installer metadata does not match requested version $version."
 }
-
-$version = (Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw | ConvertFrom-Json).version
 $appsDirectory = Join-Path $repoRoot "artifacts\apps"
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $output = Join-Path $appsDirectory "Takt-$version-windows-x64-setup.exe"

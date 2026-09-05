@@ -100,7 +100,9 @@ for (const size of [192, 512]) await writeFile(resolve(iconDirectory, `app-icon-
 const nativeIconDirectory = resolve(root, 'src-tauri', 'icons');
 await mkdir(nativeIconDirectory, { recursive: true });
 const nativeIconOptions = { artScale: 1.16 };
-const nativeIcons = [16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, data: png(size, nativeIconOptions) }));
+// Tauri codegen decodes entries()[0] for the running window. Smallest-first
+// silently upscales 16px on the taskbar; keep the full-resolution entry first.
+const nativeIcons = [256, 128, 64, 48, 32, 24, 16].map((size) => ({ size, data: png(size, nativeIconOptions) }));
 await writeFile(resolve(nativeIconDirectory, 'taskbar.rgba'), renderIcon(32, nativeIconOptions));
 for (const { size, data } of nativeIcons) {
   const name = size === 256 ? '128x128@2x.png' : `${size}x${size}.png`;
