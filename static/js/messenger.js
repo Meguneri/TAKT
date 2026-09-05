@@ -4040,6 +4040,44 @@
     youtubeDialog.classList.remove('is-playing', 'is-short', 'has-open-error');
   };
 
+  let stopInlineYoutube = null;
+  const playYoutubeCard = (card, url) => {
+    stopInlineYoutube?.();
+    const bubble = card.closest('.message-bubble');
+    const player = make('div', 'message-youtube-player');
+    player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
+    const frame = make('iframe');
+    frame.title = tr('Видеоплеер YouTube', 'YouTube video player');
+    frame.referrerPolicy = 'strict-origin';
+    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    frame.allowFullscreen = true;
+    frame.src = youtubeEmbedUrl(url);
+    const actions = make('div', 'message-youtube-actions');
+    const external = make('a', 'message-link', tr('На YouTube ↗', 'On YouTube ↗'));
+    external.href = url.href;
+    external.target = '_blank';
+    external.rel = 'noopener noreferrer';
+    external.setAttribute('data-youtube-external', '');
+    const close = make('button', '', tr('Свернуть', 'Collapse'));
+    close.type = 'button';
+    actions.append(external, close);
+    player.append(frame, actions);
+    card.hidden = true;
+    card.after(player);
+    bubble?.classList.add('has-youtube-player');
+    const stop = () => {
+      observer.disconnect();
+      player.remove();
+      card.hidden = false;
+      bubble?.classList.remove('has-youtube-player');
+      if (stopInlineYoutube === stop) stopInlineYoutube = null;
+    };
+    const observer = new MutationObserver(() => { if (!player.isConnected) stop(); });
+    observer.observe(messageArea, { childList: true, subtree: true });
+    stopInlineYoutube = stop;
+    close.addEventListener('click', () => { stop(); card.focus({ preventScroll: true }); });
+  };
+
   const handleYoutubeMessageLink = (event) => {
     if (event.defaultPrevented || (event.button !== undefined && event.button !== 0) || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
@@ -4049,6 +4087,11 @@
     if (readYoutubeChoice() === 'external') return;
     event.preventDefault();
     clearYoutubePlayer();
+    if (link.matches?.('.message-link-preview') && link.closest('.message-row')) {
+      playYoutubeCard(link, url);
+      return;
+    }
+    stopInlineYoutube?.();
     selectedYoutubeUrl = url;
     youtubeExternal.href = url.href;
     youtubeComments.href = `https://www.youtube.com/watch?v=${youtubeVideoId(url)}`;

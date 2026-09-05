@@ -2283,3 +2283,12 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
     left: calc(10px + var(--takt-native-safe-left)) !important;
   }
 }
+
+/* Playing a preview expands only its message, within the conversation width. */
+.message-bubble-line > .message-bubble-stack:has(.has-youtube-player) { width: 520px; max-width: calc(100% - 8px); }
+.message-youtube-player { margin-top: 8px; overflow: hidden; border-radius: 12px; background: #080808; }
+.message-youtube-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
+.message-youtube-player.is-short iframe { aspect-ratio: 9 / 16; height: min(520px, 65dvh); width: 100%; }
+.message-youtube-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 10px; background: var(--surface-solid); }
+.message-youtube-actions > :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 4px; border: 0; color: var(--text); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+.message-youtube-actions > :is(a, button):focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
