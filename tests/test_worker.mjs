@@ -375,7 +375,6 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /form\.append\('message_client_id', item\.clientId\)/);
   assert.match(messengerSource, /form\.append\('body', item\.body\)/);
   assert.match(messengerSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
-  assert.match(messengerSource, /if \(body && !stagedAttachments\.length\)/);
   assert.match(workerSource, /const messageBody = String\(form\.get\('body'\)/);
   assert.match(workerSource, /reply_to_id, client_id, created_at/);
   assert.match(messengerCss, /\.message-media-album/);

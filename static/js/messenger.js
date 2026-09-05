@@ -572,6 +572,14 @@
   const activeUploadRequests = new Map();
   const outboxMemory = new Map();
   const composerAttachmentDrafts = new Map();
+  const localComposerDrafts = new Map();
+  const composerWriteChains = new Map();
+  const composerSendLocks = new Set();
+  let composerDatabasePromise = null;
+  let composerHydratedUserId = null;
+  let composerRestoreToken = 0;
+  let applyingComposerDraft = false;
+  const draftSyncChains = new Map();
   const outboxTabId = crypto.randomUUID();
   const outboxChannel = 'BroadcastChannel' in window ? new BroadcastChannel('takt-outbox-v1') : null;
   let outboxDatabasePromise = null;
@@ -1536,12 +1544,18 @@
     const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
     composerRow.classList.toggle('has-content', hasContent);
     composerRow.classList.toggle('is-blocked', contactBlocked);
-    messageInput.disabled = contactBlocked;
+    const preparing = composerSendLocks.has(composerKey(activeChatId));
+    const pending = localComposerDrafts.get(`${serverState?.current_user?.id}:${Number(activeChatId)}`)?.pendingItems;
+    messageInput.disabled = contactBlocked || preparing || Boolean(pending);
     messageInput.placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
-    sendButton.disabled = !hasContent || contactBlocked;
-    sendButton.setAttribute('aria-disabled', String(!hasContent || contactBlocked));
+    sendButton.disabled = !hasContent || contactBlocked || preparing;
+    sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
+    sendButton.setAttribute('aria-busy', String(preparing));
+    for (const selector of ['.attach-button', '.emoji-button']) {
+      app.querySelector(selector)?.toggleAttribute('disabled', messageInput.disabled);
+    }
   };
 
   const focusComposer = ({ force = false, immediate = false } = {}) => {
@@ -1709,13 +1723,13 @@
     replying.hidden = true;
   };
 
-  const showReplyTarget = (message) => {
+  const showReplyTarget = (message, focus = true) => {
     if (!message?.id) return;
     replyTarget = { id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || tr('сообщение', 'message')) };
     replying.querySelector('strong').textContent = `${tr('Ответ', 'Reply')}: ${replyTarget.sender}`;
     replying.querySelector('small').textContent = replyTarget.body || tr('Вложение', 'Attachment');
     replying.hidden = false;
-    messageInput.focus();
+    if (focus) { messageInput.focus(); scheduleDraftSave(); }
   };
 
   const requestJson = async (url, options = {}) => {
@@ -1952,27 +1966,28 @@
   const outboxStoreOperation = async (mode, operation) => {
     const database = await openOutboxDatabase();
     if (!database) return operation(null);
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction('items', mode);
+    const transaction = database.transaction('items', mode);
+    const complete = new Promise((resolve, reject) => {
       let result;
       try { result = operation(transaction.objectStore('items')); }
-      catch (error) { reject(error); return; }
+      catch (error) { transaction.abort(); reject(error); return; }
       transaction.addEventListener('complete', () => resolve(result));
       transaction.addEventListener('error', () => reject(transaction.error));
       transaction.addEventListener('abort', () => reject(transaction.error || new Error('Outbox transaction aborted')));
     });
+    return waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
   };
 
   const putOutboxItem = async (item, announce = true) => {
-    outboxMemory.set(item.clientId, item);
     await outboxStoreOperation('readwrite', (store) => store?.put(item));
+    outboxMemory.set(item.clientId, item);
     if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
     return item;
   };
 
   const deleteOutboxItem = async (item, announce = true) => {
-    outboxMemory.delete(item.clientId);
     await outboxStoreOperation('readwrite', (store) => store?.delete(item.clientId));
+    outboxMemory.delete(item.clientId);
     if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
   };
 
@@ -2238,6 +2253,7 @@
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
         try {
           await sendOutboxItem(item);
+          markComposerDraftSynced(item);
           if (item.type !== 'operation') playSound('sent');
           await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
         } catch (error) {
@@ -2302,7 +2318,7 @@
     }
   };
 
-  const enqueueOutboxOperation = async ({ key, chatId, method, url, payload, operation, reply = null }) => {
+  const enqueueOutboxOperation = async ({ key, chatId, method, url, payload, operation, reply = null, draftRevision = null }) => {
     const userId = Number(serverState.current_user.id);
     if (key) {
       const superseded = (await listOutboxItems(userId)).filter((item) => item.coalesceKey === key && item.status !== 'sending');
@@ -2310,7 +2326,7 @@
     }
     await putOutboxItem({
       clientId: crypto.randomUUID(), coalesceKey: key || '', userId, chatId: Number(chatId || 0),
-      type: 'operation', operation, method, url, payload, reply, createdAt: new Date().toISOString(),
+      type: 'operation', operation, method, url, payload, reply, draftRevision, createdAt: new Date().toISOString(),
       status: 'queued', attempts: 0, nextAttemptAt: 0,
     }).then(registerOutboxOperation);
     scheduleOutboxFlush();
@@ -4728,37 +4744,160 @@
     })();
   };
 
-  const persistDraft = async (chatId = activeChatId) => {
-    if (!chatId || !serverState) return;
-    const body = chatId === activeChatId ? messageInput.value : (serverState.drafts || []).find((draft) => draft.chat_id === chatId)?.body || '';
-    const reply = chatId === activeChatId ? replyTarget : (serverState.drafts || []).find((draft) => draft.chat_id === chatId)?.reply || null;
-    const drafts = serverState.drafts || (serverState.drafts = []);
-    const existingIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
-    if (!body.trim() && !reply?.id) {
-      if (existingIndex >= 0) drafts.splice(existingIndex, 1);
-      await enqueueOutboxOperation({ key: `draft-${serverState.current_user.id}-${chatId}`, chatId, method: 'DELETE', url: `/api/chats/${chatId}/draft`, operation: 'draft' });
-      return;
-    }
-    const snapshot = { chat_id: chatId, body, reply_to_id: reply?.id || null, reply, updated_at: new Date().toISOString() };
-    if (existingIndex >= 0) drafts[existingIndex] = snapshot; else drafts.push(snapshot);
-    await enqueueOutboxOperation({
-      key: `draft-${serverState.current_user.id}-${chatId}`, chatId, method: 'PUT', url: `/api/chats/${chatId}/draft`,
-      payload: { body, reply_to_id: reply?.id || null }, operation: 'draft', reply,
+  const composerKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
+  const composerJournalKey = (key) => `takt.composer.text.${key}`;
+  const showComposerSaveError = () => {
+    const status = app.querySelector('[data-composer-save-status]');
+    if (status) { status.hidden = false; status.textContent = tr('Черновик не сохранён на устройстве. Освободите место и нажмите «Повторить».', 'Draft not saved on this device. Free some space and press Retry.'); }
+    app.querySelector('[data-composer-retry]')?.removeAttribute('hidden');
+  };
+  const writeComposerJournal = (snapshot) => {
+    try {
+      const previous = JSON.parse(localStorage.getItem(composerJournalKey(snapshot.key)) || 'null');
+      if (previous?.updatedAt > snapshot.updatedAt) return;
+      const { attachments, pendingItems, ...text } = snapshot;
+      localStorage.setItem(composerJournalKey(snapshot.key), JSON.stringify({ ...text, attachmentIds: (attachments || []).map((attachment) => attachment.id) }));
+    } catch { showComposerSaveError(); }
+  };
+  const captureLocalComposer = (chatId = activeChatId) => {
+    const userId = Number(serverState?.current_user?.id);
+    chatId = Number(chatId);
+    if (!userId || !chatId) return null;
+    const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
+    if (previous?.pendingItems || composerSendLocks.has(key)) return previous || null;
+    if (chatId !== Number(activeChatId)) return previous || null;
+    const attachments = composerDraftAttachments(chatId).map(({ id, file, kind }) => ({ id, file, kind }));
+    if (previous && previous.body === messageInput.value && JSON.stringify(previous.reply) === JSON.stringify(replyTarget)
+        && previous.attachments.length === attachments.length && previous.attachments.every((attachment, index) => attachment.id === attachments[index].id)) return previous;
+    const snapshot = {
+      key, userId, chatId, body: messageInput.value, reply: replyTarget ? { ...replyTarget } : null,
+      attachments,
+      revision: crypto.randomUUID(), updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), dirty: true,
+    };
+    localComposerDrafts.set(key, snapshot); writeComposerJournal(snapshot);
+    return snapshot;
+  };
+  const openComposerDatabase = () => {
+    if (!composerDatabasePromise) composerDatabasePromise = openClientDatabase('takt-composer', (database) => {
+      database.createObjectStore('drafts', { keyPath: 'key' }).createIndex('userId', 'userId');
+    }).catch((error) => { composerDatabasePromise = null; throw error; });
+    return composerDatabasePromise;
+  };
+  const writeComposerRecord = (snapshot) => {
+    const previous = composerWriteChains.get(snapshot.key) || Promise.resolve();
+    const pending = previous.catch(() => {}).then(async () => {
+      const database = await openComposerDatabase();
+      if (!database) throw new Error('Local draft storage unavailable');
+      const transaction = database.transaction('drafts', 'readwrite');
+      const complete = new Promise((resolve, reject) => {
+        transaction.addEventListener('complete', resolve, { once: true });
+        transaction.addEventListener('abort', () => reject(transaction.error || new Error('Draft write aborted')), { once: true });
+        transaction.addEventListener('error', () => reject(transaction.error), { once: true });
+        const store = transaction.objectStore('drafts');
+        const read = store.get(snapshot.key);
+        read.addEventListener('success', () => {
+          try { if (!read.result || snapshot.updatedAt >= read.result.updatedAt) store.put(snapshot); }
+          catch (error) { transaction.abort(); reject(error); }
+        });
+      });
+      await waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
     });
+    composerWriteChains.set(snapshot.key, pending);
+    void pending.finally(() => { if (composerWriteChains.get(snapshot.key) === pending) composerWriteChains.delete(snapshot.key); }).catch(() => {});
+    return pending;
+  };
+  const restoreComposerDrafts = async () => {
+    const userId = Number(serverState?.current_user?.id);
+    if (!userId || composerHydratedUserId === userId) return;
+    const token = ++composerRestoreToken;
+    const database = await openComposerDatabase();
+    if (!database) throw new Error('Local draft storage unavailable');
+    const records = await waitForClientOperation(indexedRequest(database.transaction('drafts').objectStore('drafts').index('userId').getAll(userId)));
+    if (Number(serverState?.current_user?.id) !== userId || token !== composerRestoreToken) return;
+    const merged = new Map(records.map((record) => [record.key, record]));
+    try {
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const journalKey = localStorage.key(index);
+        if (!journalKey?.startsWith(`takt.composer.text.${userId}:`)) continue;
+        let journal;
+        try { journal = JSON.parse(localStorage.getItem(journalKey)); } catch { continue; }
+        if (!journal || journal.userId !== userId || !Number.isSafeInteger(journal.chatId) || journal.key !== composerKey(journal.chatId, userId)) continue;
+        const stored = merged.get(journal.key);
+        const attachments = (stored?.attachments || []).filter((attachment) => !Array.isArray(journal.attachmentIds) || journal.attachmentIds.includes(attachment.id));
+        if (stored?.pendingItems && journal.updatedAt > stored.updatedAt) merged.set(journal.key, { ...stored, recoveredDraft: { ...journal, attachments } });
+        else if (!stored?.pendingItems && (!stored || journal.updatedAt >= stored.updatedAt)) merged.set(journal.key, { ...stored, ...journal, attachments });
+      }
+    } catch { /* IndexedDB remains authoritative for files and pending sends. */ }
+    composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment));
+    composerAttachmentDrafts.clear(); localComposerDrafts.clear();
+    for (const record of merged.values()) {
+      if (Number(serverState?.current_user?.id) !== userId || token !== composerRestoreToken) return;
+      if (!serverState.chats.some((chat) => Number(chat.id) === record.chatId)) continue;
+      localComposerDrafts.set(record.key, record);
+      if (record.pendingItems) await finishComposerTransfer(record);
+      const restored = localComposerDrafts.get(record.key);
+      if (restored?.attachments?.length) composerAttachmentDrafts.set(record.chatId, restored.attachments.map((attachment) => ({
+        ...attachment, previewUrl: ['image', 'video'].includes(attachment.kind) ? URL.createObjectURL(attachment.file) : '',
+      })));
+    }
+    if (token === composerRestoreToken) composerHydratedUserId = userId;
+  };
+  const markComposerDraftSynced = (item) => {
+    if (item.operation !== 'draft' || !item.draftRevision) return;
+    const key = composerKey(item.chatId, item.userId), current = localComposerDrafts.get(key);
+    if (!current || current.revision !== item.draftRevision || current.pendingItems) return;
+    const synced = { ...current, dirty: false };
+    if (Number(serverState?.current_user?.id) === item.userId) {
+      const drafts = (serverState.drafts || []).filter((draft) => Number(draft.chat_id) !== item.chatId);
+      if (item.method !== 'DELETE') drafts.push({ chat_id: item.chatId, body: current.body, reply: current.reply, updated_at: new Date(current.updatedAt).toISOString() });
+      serverState.drafts = drafts;
+    }
+    localComposerDrafts.set(key, synced); writeComposerJournal(synced);
+    void writeComposerRecord(synced).catch(showComposerSaveError);
+  };
+  const persistDraft = async (chatId = activeChatId) => {
+    const snapshot = captureLocalComposer(chatId);
+    if (!snapshot || snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
+    try {
+      await writeComposerRecord(snapshot);
+      const previous = draftSyncChains.get(snapshot.key) || Promise.resolve();
+      const sync = previous.catch(() => {}).then(async () => {
+        if (Number(serverState?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
+            || localComposerDrafts.get(snapshot.key)?.pendingItems || composerSendLocks.has(snapshot.key)) return;
+        const empty = !snapshot.body.trim() && !snapshot.reply?.id;
+        await enqueueOutboxOperation({ key: `draft-${snapshot.userId}-${snapshot.chatId}`, chatId: snapshot.chatId,
+          method: empty ? 'DELETE' : 'PUT', url: `/api/chats/${snapshot.chatId}/draft`, operation: 'draft',
+          payload: empty ? undefined : { body: snapshot.body, reply_to_id: snapshot.reply?.id || null }, reply: snapshot.reply, draftRevision: snapshot.revision });
+      });
+      draftSyncChains.set(snapshot.key, sync);
+      void sync.finally(() => { if (draftSyncChains.get(snapshot.key) === sync) draftSyncChains.delete(snapshot.key); }).catch(() => {});
+      await sync;
+      if (Number(serverState?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(activeChatId) === snapshot.chatId) {
+        app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
+      }
+    } catch (error) { showComposerSaveError(); throw error; }
   };
 
   const scheduleDraftSave = () => {
+    if (applyingComposerDraft) return;
+    captureLocalComposer();
     window.clearTimeout(draftTimer);
     const chatId = activeChatId;
     draftTimer = window.setTimeout(() => void persistDraft(chatId).catch(() => {}), 500);
   };
 
   const applyDraft = (chatId) => {
-    const draft = (serverState?.drafts || []).find((item) => item.chat_id === chatId);
-    messageInput.value = draft?.body || '';
-    messageInput.dispatchEvent(new Event('input'));
-    if (draft?.reply) showReplyTarget(draft.reply); else clearReply();
-    renderComposerAttachments(chatId);
+    const local = localComposerDrafts.get(composerKey(chatId));
+    const remote = (serverState?.drafts || []).find((item) => item.chat_id === chatId);
+    const draft = local && (local.dirty || (remote && local.updatedAt >= Date.parse(remote.updated_at))) ? local : remote;
+    applyingComposerDraft = true;
+    try {
+      messageInput.value = draft?.body || '';
+      if (draft?.reply) showReplyTarget(draft.reply, false); else clearReply();
+      messageInput.dispatchEvent(new Event('input'));
+      renderComposerAttachments(chatId);
+    } finally { applyingComposerDraft = false; }
+    if (local?.dirty && !local.pendingItems) scheduleDraftSave();
   };
 
   const discardConversationView = (chatId) => {
@@ -5430,6 +5569,7 @@
     await waitForClientOperation(Promise.all([
       hydrateConversationCache(state.current_user.id, state.chats),
       restoreOutbox(),
+      restoreComposerDrafts(),
     ]));
     void loadFavoriteMedia().catch(() => {});
     if (activeChatId) {
@@ -5448,55 +5588,81 @@
     scheduleOutboxFlush();
   };
 
+  const prepareComposerItems = async (snapshot) => {
+    const prepared = [];
+    for (const attachment of snapshot.attachments) {
+      const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind), 12000);
+      if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
+      prepared.push(item);
+    }
+    const visual = prepared.filter((item) => ['image', 'video'].includes(item.kind));
+    const groups = visual.length > 1 ? [{ clientId: crypto.randomUUID(), type: 'album', attachments: visual }]
+      : [];
+    prepared.filter((item) => visual.length < 2 || !visual.includes(item)).forEach((item) => groups.push({ ...item, type: 'attachment' }));
+    if (!groups.length) groups.push({ clientId: crypto.randomUUID(), type: 'text' });
+    return groups.map((item, index) => ({
+      ...item, userId: snapshot.userId, chatId: snapshot.chatId,
+      body: index === 0 && snapshot.body.trim() ? snapshot.body.trim() : item.fileName || tr('Медиа', 'Media'),
+      reply: index === 0 ? snapshot.reply : null, createdAt: new Date(Date.now() + index).toISOString(),
+      status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
+    }));
+  };
+  const finishComposerTransfer = async (snapshot) => {
+    const items = snapshot.pendingItems;
+    if (!items?.length) return;
+    const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
+    const additions = items.filter((item) => !existing.has(item.clientId));
+    await outboxStoreOperation('readwrite', (store) => {
+      if (!store) throw new Error('Persistent outbox unavailable');
+      additions.forEach((item) => store.put(item));
+    });
+    additions.forEach((item) => outboxMemory.set(item.clientId, item));
+    const cleared = snapshot.recoveredDraft ? { ...snapshot.recoveredDraft, pendingItems: null }
+      : { ...snapshot, body: '', reply: null, attachments: [], pendingItems: null,
+          revision: snapshot.clearRevision, dirty: true, updatedAt: snapshot.updatedAt };
+    const current = localComposerDrafts.get(snapshot.key);
+    if (Number(serverState?.current_user?.id) === snapshot.userId && current?.clearRevision === snapshot.clearRevision && current?.pendingItems) localComposerDrafts.set(snapshot.key, cleared);
+    writeComposerJournal(cleared);
+    // The send intent survives a failed cleanup; recovery reuses every client_id.
+    await writeComposerRecord(cleared).catch(showComposerSaveError);
+    if (Number(serverState?.current_user?.id) === snapshot.userId) {
+      additions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
+      outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
+      scheduleOutboxFlush();
+    }
+  };
   const sendMessage = async () => {
-    const body = String(messageInput.value).trim();
-    const chatId = Number(activeChatId);
-    const stagedAttachments = [...composerDraftAttachments(chatId)];
-    if ((!body && !stagedAttachments.length) || !chatId) return;
-    stopTyping(chatId);
-    const replySnapshot = replyTarget ? { ...replyTarget } : null;
-    messageInput.value = ''; messageInput.style.height = 'auto'; clearReply(); clearComposerAttachments(chatId); syncComposerState();
-    if (body && !stagedAttachments.length) {
-      await enqueueOutboxItem({
-        clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
-        reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
-      });
-    }
-    let pendingAttachmentContext = { body, reply: replySnapshot };
-    const enqueueAttachmentMessage = async (operation) => {
-      const sent = await operation(pendingAttachmentContext);
-      if (sent) pendingAttachmentContext = { body: '', reply: null };
-      return sent;
-    };
-    const visualAttachments = stagedAttachments.filter((attachment) => ['image', 'video'].includes(attachment.kind));
-    const albumAttachments = visualAttachments.length > 1 ? new Set(visualAttachments) : new Set();
-    if (albumAttachments.size) {
-      const batches = [];
-      for (let offset = 0; offset < visualAttachments.length; offset += 8) batches.push(visualAttachments.slice(offset, offset + 8));
-      if (batches.length > 1 && batches.at(-1).length === 1) batches.at(-2).push(...batches.pop());
-      for (const batch of batches) {
-        if (batch.length > 8) {
-          await enqueueAttachmentMessage((context) => uploadAttachmentAlbum(batch.slice(0, 8), chatId, context));
-          await enqueueAttachmentMessage((context) => uploadAttachment(batch[8].file, batch[8].kind, '', chatId, context));
-        } else await enqueueAttachmentMessage((context) => uploadAttachmentAlbum(batch, chatId, context));
+    const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id);
+    if (!chatId || !userId || composerSendLocks.has(composerKey(chatId))) return;
+    let snapshot = localComposerDrafts.get(composerKey(chatId));
+    if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
+    if (!snapshot || (!snapshot.body.trim() && !snapshot.attachments.length)) return;
+    composerSendLocks.add(snapshot.key); syncComposerState(); closeFloatingMenus(); stopTyping(chatId);
+    try {
+      await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
+      if (!snapshot.pendingItems) {
+        const items = await prepareComposerItems(snapshot);
+        const clearRevision = crypto.randomUUID();
+        items.push({ clientId: crypto.randomUUID(), userId, chatId, type: 'operation', operation: 'draft',
+          method: 'DELETE', url: `/api/chats/${chatId}/draft`, draftRevision: clearRevision,
+          coalesceKey: `draft-${userId}-${chatId}`, createdAt: new Date(Date.now() + items.length).toISOString(),
+          status: 'queued', attempts: 0, nextAttemptAt: 0 });
+        snapshot = { ...snapshot, pendingItems: items, clearRevision, updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1) };
+        await writeComposerRecord(snapshot);
+        if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
       }
-    }
-    for (const attachment of stagedAttachments) {
-      if (!albumAttachments.has(attachment)) {
-        await enqueueAttachmentMessage((context) => uploadAttachment(attachment.file, attachment.kind, '', chatId, context));
+      await finishComposerTransfer(snapshot);
+      if (Number(serverState?.current_user?.id) === userId) clearComposerAttachments(chatId);
+      if (Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId) {
+        messageInput.value = ''; messageInput.style.height = 'auto'; clearReply();
+        app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
+        if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
       }
+    } catch (error) { showComposerSaveError(); showToast(error.message); }
+    finally {
+      composerSendLocks.delete(snapshot.key); syncComposerState();
+      if (Number(activeChatId) === chatId) focusComposer();
     }
-    if (stagedAttachments.length && body && pendingAttachmentContext.body) {
-      await enqueueOutboxItem({
-        clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'text', body,
-        reply: replySnapshot, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
-      });
-    }
-    const drafts = serverState?.drafts || [];
-    const draftIndex = drafts.findIndex((draft) => draft.chat_id === chatId);
-    if (draftIndex >= 0) drafts.splice(draftIndex, 1);
-    void enqueueOutboxOperation({ key: `draft-${serverState.current_user.id}-${chatId}`, chatId, method: 'DELETE', url: `/api/chats/${chatId}/draft`, operation: 'draft' });
-    messageInput.focus();
   };
 
   const compressImageForUpload = async (file) => {
@@ -5696,6 +5862,9 @@
     });
     composerAttachmentDrafts.set(chatId, [...current, ...additions]);
     renderComposerAttachments(chatId);
+    const status = app.querySelector('[data-composer-save-status]');
+    if (status) { status.hidden = false; status.textContent = tr('Сохраняем вложения на устройстве…', 'Saving attachments on this device…'); }
+    void persistDraft(chatId).catch(() => {});
     if (mobileLayoutPreference.matches) dismissMobileKeyboard();
     else focusComposer({ force: true, immediate: true });
     if (files.length > accepted.length) showToast(tr('К сообщению можно прикрепить до 8 файлов', 'You can attach up to 8 files to a message'));
@@ -6688,6 +6857,12 @@
 
   const handleAction = (action, target) => {
     if (!action) return;
+    if (['reply', 'reply-message', 'menu-reply', 'cancel-reply'].includes(action) && messageInput.disabled) return;
+    if (action === 'retry-composer-save') {
+      if (localComposerDrafts.get(composerKey(activeChatId))?.pendingItems) void sendMessage();
+      else void persistDraft().catch(() => {});
+      return;
+    }
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
     if (action === 'mobile-back') closeActiveConversation();
     if (action === 'search') openSearch();
@@ -6737,10 +6912,12 @@
       if (soundsEnabled) playSound('incoming');
     }
     if (action === 'reload-app') {
-      realtimeRunning = false;
-      realtimeAbort?.abort();
-      clientDatabases.forEach((database) => database.close());
-      window.location.reload();
+      void waitForClientOperation(persistDraft()).then(() => {
+        realtimeRunning = false;
+        realtimeAbort?.abort();
+        clientDatabases.forEach((database) => database.close());
+        window.location.reload();
+      }).catch(() => { showComposerSaveError(); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
     }
     if (action === 'native-update') openNativeUpdate();
     if (action === 'close-native-update') nativeUpdateDialog.close();
@@ -6796,6 +6973,7 @@
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
+        localComposerDrafts.clear(); composerHydratedUserId = null; ++composerRestoreToken;
         profilePopover.hidden = true; showAuth();
       });
     }
@@ -6946,6 +7124,7 @@
   app.addEventListener('click', (event) => {
     const removeComposerAttachment = event.target.closest('[data-remove-composer-attachment]');
     if (removeComposerAttachment) {
+      if (messageInput.disabled) return;
       const chatId = Number(activeChatId);
       const attachments = composerDraftAttachments(chatId);
       const removed = attachments.find((attachment) => attachment.id === removeComposerAttachment.dataset.removeComposerAttachment);
@@ -6953,6 +7132,7 @@
       const remaining = attachments.filter((attachment) => attachment !== removed);
       if (remaining.length) composerAttachmentDrafts.set(chatId, remaining); else composerAttachmentDrafts.delete(chatId);
       renderComposerAttachments(chatId);
+      void persistDraft(chatId).catch(() => {});
       return;
     }
     const forwardTarget = event.target.closest('[data-forward-chat-id]');
@@ -7344,6 +7524,7 @@
       messageInput.style.overflowY = messageInput.scrollHeight > 120 ? 'auto' : 'hidden';
     });
     syncComposerState();
+    if (applyingComposerDraft) return;
     scheduleDraftSave();
     scheduleTyping();
   });
@@ -7424,6 +7605,7 @@
     earlierMessagesFrame = window.requestAnimationFrame(revealEarlierMessages);
   }, { passive: true });
   document.addEventListener('paste', (event) => {
+    if (messageInput.disabled) return;
     if (topAppDialog()) return;
     if (event.target === messageInput || event.target.closest?.('input, textarea, [contenteditable="true"]') || !activeChatId) return;
     if (pasteClipboardFiles(event)) return;
@@ -7751,6 +7933,7 @@
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) void persistDraft().catch(() => {});
     if (presenceSurfaceActive()) {
       notePresenceActivity();
       void poll();
@@ -7774,6 +7957,7 @@
   window.addEventListener('takt-native-app-state', (event) => {
     nativeAppForeground = event.detail?.active !== false;
     if (!nativeAppForeground) {
+      void persistDraft().catch(() => {});
       stopTyping();
       suspendPresence(true);
       return;
@@ -7797,10 +7981,12 @@
     void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', () => {
+    captureLocalComposer();
     clientDatabases.forEach((database) => database.close());
     clientDatabases.clear();
     conversationDatabasePromise = null;
     outboxDatabasePromise = null;
+    composerDatabasePromise = null;
     captureConversationViewport();
     void flushOperationalMetrics(true);
     stopTyping();

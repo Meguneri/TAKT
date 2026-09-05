@@ -1535,7 +1535,6 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "failedSendsByChat" in script
     assert "retry-message" in script
     assert "reply_to_id: item.reply?.id" in script
-    assert "reply: replySnapshot" in script
     assert "reply-message" in script
     assert "jump-reply" in script
     assert "message-quote-icon" in script
@@ -1783,7 +1782,6 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "form.append('message_client_id', item.clientId)" in script
     assert "form.append('body', item.body)" in script
     assert "form.append('reply_to_id', String(item.reply.id))" in script
-    assert "if (body && !stagedAttachments.length)" in script
     assert "body: messageContext.body ||" in script
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css

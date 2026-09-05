@@ -1378,7 +1378,7 @@ test('delayed draft save remains attached to the chat where typing happened', as
   let callback;
   const saved = [];
   const context = vm.createContext({
-    draftTimer: 0, activeChatId: 7,
+    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer() {},
     window: { clearTimeout: () => {}, setTimeout: (fn) => { callback = fn; return 1; } },
     persistDraft: async (chatId) => saved.push(chatId),
   });
@@ -1903,7 +1903,6 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-media-album \{ --media-inset: 3px; padding-bottom: 5px; \}/);
   assert.match(script, /media-count-\$\{Math\.min\(8, message\.attachments\.length\)\}/);
   assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
-  assert.match(script, /if \(body && !stagedAttachments\.length\)/);
   assert.match(script, /body: messageContext\.body \|\|/);
   assert.match(script, /reply: messageContext\.reply \|\| null/);
   assert.match(script, /`Медиа · \$\{attachmentCount\}`/);

@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { File } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const section = (start, end) => {
+  const from = source.indexOf(start), to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from);
+  return source.slice(from, to);
+};
+const clone = (value) => value instanceof File ? new File([value], value.name, { type: value.type, lastModified: value.lastModified })
+  : Array.isArray(value) ? value.map(clone) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)])) : value;
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+// Transactions buffer writes until complete; injected aborts publish no partial batch.
+function storage() {
+  return { drafts: new Map(), items: new Map(), journal: new Map(), failures: {}, commits: [],
+    transaction(name) {
+      const owner = this, listeners = {}, reads = [], writes = [];
+      let aborted = false;
+      const request = (read) => {
+        const handlers = {};
+        const result = { addEventListener(event, callback) { handlers[event] = callback; } };
+        reads.push(() => { result.result = clone(read()); handlers.success?.(); });
+        return result;
+      };
+      const store = {
+        get: (key) => request(() => owner[name].get(key)),
+        put: (value) => { writes.push(['put', clone(value)]); },
+        delete: (key) => { writes.push(['delete', key]); },
+        index: () => ({ getAll: (userId) => request(() => [...owner[name].values()].filter((value) => value.userId === userId)) }),
+      };
+      const transaction = {
+        error: null, objectStore: () => store,
+        addEventListener(event, callback) { listeners[event] = callback; },
+        abort() { if (aborted) return; aborted = true; this.error = new Error('Transaction aborted'); listeners.abort?.(); },
+      };
+      setImmediate(() => {
+        if (aborted) return;
+        for (const read of reads) read();
+        if (writes.length && owner.failures[name]) {
+          owner.failures[name] -= 1; transaction.abort(); return;
+        }
+        if (aborted) return;
+        for (const [operation, value] of writes) {
+          if (operation === 'put') owner[name].set(value.key || value.clientId, value);
+          else owner[name].delete(value);
+        }
+        owner.commits.push({ name, writes }); owner.onCommit?.(name, writes);
+        listeners.complete?.();
+      });
+      return transaction;
+    },
+  };
+}
+
+function harness(db = storage(), userId = 1) {
+  const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
+  const context = vm.createContext({
+    File, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
+    messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
+    localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
+    composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
+    outboxMemory: new Map(), outboxChannel: { postMessage() {} }, outboxTabId: 'test',
+    app: { querySelector: () => status }, tr: (ru) => ru, showToast() {},
+    window: { clearTimeout() {}, setTimeout: () => 1 },
+    localStorage: { setItem: (key, value) => db.journal.set(key, value), getItem: (key) => db.journal.get(key),
+      key: (index) => [...db.journal.keys()][index], get length() { return db.journal.size; } },
+    URL: { createObjectURL: (file) => `blob:restored-${file.name}` },
+    openClientDatabase: async () => db, openOutboxDatabase: async () => db,
+    waitForClientOperation: (promise) => promise,
+    indexedRequest: (request) => new Promise((resolve, reject) => { request.addEventListener('success', () => resolve(request.result)); request.addEventListener('error', reject); }),
+    composerDraftAttachments: (chatId) => context.composerAttachmentDrafts.get(chatId) || [],
+    releaseComposerAttachment() {}, syncComposerState() {}, renderComposerAttachments() {},
+    clearComposerAttachments: (chatId) => context.composerAttachmentDrafts.delete(chatId),
+    clearReply: () => { context.replyTarget = null; }, showReplyTarget: (reply) => { context.replyTarget = reply; }, Event: class {},
+    enqueueOutboxOperation: async (item) => { context.lastDraftOperation = item; },
+    renderOutboxItem() {}, scheduleOutboxFlush() {}, closeFloatingMenus() {}, stopTyping() {}, focusComposer() {},
+    conversationCache: new Map(), openChat() {},
+    prepareAttachmentForUpload: async (file, kind) => ({ clientId: randomUUID(), file, fileName: file.name, kind }),
+  });
+  vm.runInContext(`${section('  const outboxStoreOperation =', '  const outboxPreviewUrl =')}
+    ${section('  const composerKey =', '  const discardConversationView =')}
+    ${section('  const prepareComposerItems =', '  const compressImageForUpload =')}
+    globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
+      prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation, putOutboxItem };`, context);
+  return { context, db, status };
+}
+
+test('restart restores last keystrokes, reply and saved files with fresh preview URLs', async () => {
+  const { context, db } = harness();
+  const file = new File(['image'], 'photo.png', { type: 'image/png' });
+  context.messageInput.value = 'old'; context.replyTarget = { id: 22, body: 'quote', sender: 'Peer' };
+  context.composerAttachmentDrafts.set(7, [{ id: 'file-1', file, kind: 'image', previewUrl: 'blob:old' }]);
+  await context.api.persistDraft();
+  context.messageInput.value = 'last keystroke'; context.api.captureLocalComposer();
+  const restarted = harness(db).context;
+  await restarted.api.restoreComposerDrafts(); restarted.api.applyDraft(7);
+  assert.equal(restarted.messageInput.value, 'last keystroke');
+  assert.equal(restarted.replyTarget.id, 22);
+  const restored = restarted.composerAttachmentDrafts.get(7)[0];
+  assert.equal(await restored.file.text(), 'image');
+  assert.equal(restored.file.name, 'photo.png');
+  assert.equal(restored.previewUrl, 'blob:restored-photo.png');
+  assert.equal(db.drafts.get('1:7').attachments[0].previewUrl, undefined);
+});
+
+test('removed files do not reappear from an older database snapshot', async () => {
+  const { context, db } = harness();
+  context.composerAttachmentDrafts.set(7, [{ id: 'file-1', file: new File(['a'], 'a.txt'), kind: 'file' }]);
+  await context.api.persistDraft();
+  context.composerAttachmentDrafts.delete(7); context.api.captureLocalComposer();
+  const restarted = harness(db).context;
+  await restarted.api.restoreComposerDrafts();
+  assert.equal(restarted.composerAttachmentDrafts.has(7), false);
+});
+
+test('draft restoration is scoped to the signed-in account', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'private account one'; await context.api.persistDraft();
+  const other = harness(db, 2).context;
+  await other.api.restoreComposerDrafts(); other.api.applyDraft(7);
+  assert.equal(other.messageInput.value, '');
+  assert.equal(other.localComposerDrafts.size, 0);
+});
+
+test('late server acknowledgement cannot mark a newer local draft clean', async () => {
+  const { context } = harness();
+  context.messageInput.value = 'first'; await context.api.persistDraft();
+  const old = { ...context.lastDraftOperation, userId: 1 };
+  context.messageInput.value = 'new text'; context.api.captureLocalComposer();
+  context.api.markComposerDraftSynced(old);
+  assert.equal(context.localComposerDrafts.get('1:7').dirty, true);
+  context.serverState.drafts = [{ chat_id: 7, body: 'stale server text' }];
+  context.api.applyDraft(7); assert.equal(context.messageInput.value, 'new text');
+});
+
+test('unchanged input does not make an acknowledged draft dirty again', async () => {
+  const { context } = harness();
+  context.messageInput.value = 'text'; await context.api.persistDraft();
+  context.api.markComposerDraftSynced({ ...context.lastDraftOperation, userId: 1 });
+  const old = context.localComposerDrafts.get('1:7');
+  assert.equal(old.dirty, false);
+  assert.equal(context.api.captureLocalComposer(), old);
+  await tick();
+});
+
+test('preparation produces one captioned album without a duplicate text message', async () => {
+  const { context } = harness();
+  const attachments = [1, 2].map((id) => ({ id, file: new File(['x'], `${id}.png`, { type: 'image/png' }), kind: 'image' }));
+  const items = await context.api.prepareComposerItems({ userId: 1, chatId: 7, body: 'caption', reply: { id: 22 }, attachments });
+  assert.equal(items.length, 1); assert.equal(items[0].type, 'album');
+  assert.equal(items[0].body, 'caption'); assert.equal(items[0].reply.id, 22);
+  assert.equal(items[0].attachments.length, 2);
+});
+
+test('failure preparing any attachment retains the entire composer and queues nothing', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'caption';
+  context.composerAttachmentDrafts.set(7, [1, 2].map((id) => ({ id, file: new File(['x'], `${id}.txt`), kind: 'file' })));
+  context.prepareAttachmentForUpload = async (file, kind) => file.name === '2.txt' ? null : { clientId: randomUUID(), file, fileName: file.name, kind };
+  await context.api.sendMessage();
+  assert.equal(context.messageInput.value, 'caption');
+  assert.equal(context.composerAttachmentDrafts.get(7).length, 2);
+  assert.equal(db.items.size, 0);
+  assert.equal(context.composerSendLocks.size, 0);
+});
+
+test('outbox abort retains input and durable intent; retry reuses every message ID', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'send once'; db.failures.items = 1;
+  await context.api.sendMessage();
+  assert.equal(context.messageInput.value, 'send once'); assert.equal(db.items.size, 0);
+  const ids = Array.from(db.drafts.get('1:7').pendingItems, (item) => item.clientId);
+  await context.api.sendMessage();
+  assert.deepEqual([...db.items.keys()], ids);
+  assert.equal(context.messageInput.value, '');
+  assert.equal(db.drafts.get('1:7').pendingItems, null);
+});
+
+test('restart after queue commit but before cleanup reuses IDs and preserves queue statuses', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'recover once';
+  db.onCommit = (name) => { if (name === 'items') db.failures.drafts = 1; };
+  await context.api.sendMessage();
+  const ids = [...db.items.keys()];
+  assert.ok(db.drafts.get('1:7').pendingItems);
+  db.items.get(ids[0]).status = 'sending'; db.onCommit = null;
+  const restarted = harness(db).context;
+  await restarted.api.restoreComposerDrafts(); restarted.api.applyDraft(7);
+  assert.deepEqual([...db.items.keys()], ids);
+  assert.equal(db.items.get(ids[0]).status, 'sending');
+  assert.equal(restarted.messageInput.value, '');
+  assert.equal(db.drafts.get('1:7').pendingItems, null);
+});
+
+test('sending cannot clear a different chat opened during preparation', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'old chat text';
+  let resume;
+  context.composerAttachmentDrafts.set(7, [{ id: 'x', file: new File(['x'], 'x.txt'), kind: 'file' }]);
+  context.prepareAttachmentForUpload = (file, kind) => new Promise((resolve) => { resume = () => resolve({ clientId: randomUUID(), file, fileName: file.name, kind }); });
+  const send = context.api.sendMessage(); await tick();
+  context.activeChatId = 8; context.messageInput.value = 'new chat text'; resume(); await send;
+  assert.equal(context.messageInput.value, 'new chat text');
+  assert.ok([...db.items.values()].every((item) => item.chatId === 7));
+});
+
+test('synchronous batch failure aborts all writes and failed puts never enter outbox memory', async () => {
+  const { context, db } = harness();
+  await assert.rejects(context.api.outboxStoreOperation('readwrite', (store) => { store.put({ clientId: 'one' }); throw new Error('clone failed'); }));
+  await tick(); assert.equal(db.items.size, 0);
+  db.failures.items = 1;
+  await assert.rejects(context.api.putOutboxItem({ clientId: 'two', userId: 1 }));
+  assert.equal(context.outboxMemory.size, 0);
+});
+
+test('cleanup of an older send intent cannot erase a newer draft', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'old send'; db.failures.items = 1;
+  await context.api.sendMessage();
+  const intent = db.drafts.get('1:7');
+  const newer = { key: '1:7', userId: 1, chatId: 7, body: 'new draft', reply: null, attachments: [], revision: 'newer', updatedAt: intent.updatedAt + 10, dirty: true };
+  context.localComposerDrafts.set('1:7', newer);
+  await context.api.writeComposerRecord(newer);
+  db.journal.set('takt.composer.text.1:7', JSON.stringify({ ...newer, attachmentIds: [] }));
+  await context.api.finishComposerTransfer(intent);
+  assert.equal(context.localComposerDrafts.get('1:7').body, 'new draft');
+  assert.equal(db.drafts.get('1:7').body, 'new draft');
+  assert.equal(JSON.parse(db.journal.get('takt.composer.text.1:7')).body, 'new draft');
+});
+
+test('account switch during send preparation preserves the new account composer', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'account one';
+  context.composerAttachmentDrafts.set(7, [{ id: 'one', file: new File(['one'], 'one.txt'), kind: 'file' }]);
+  let resume;
+  context.prepareAttachmentForUpload = (file, kind) => new Promise((resolve) => { resume = () => resolve({ clientId: randomUUID(), file, fileName: file.name, kind }); });
+  const send = context.api.sendMessage(); await tick();
+  context.serverState.current_user.id = 2; context.messageInput.value = 'account two';
+  context.composerAttachmentDrafts.set(7, [{ id: 'two', file: new File(['two'], 'two.txt'), kind: 'file' }]);
+  resume(); await send;
+  assert.equal(context.messageInput.value, 'account two');
+  assert.equal(context.composerAttachmentDrafts.get(7)[0].id, 'two');
+  assert.ok([...db.items.values()].every((item) => item.userId === 1));
+});
+
+test('a late restore cannot replace drafts after a newer startup has finished', async () => {
+  const { context } = harness();
+  const reads = [];
+  context.indexedRequest = () => new Promise((resolve) => reads.push(resolve));
+  const old = context.api.restoreComposerDrafts(); await tick();
+  const latest = context.api.restoreComposerDrafts(); await tick();
+  reads[1]([]); await latest;
+  context.messageInput.value = 'fresh typing'; context.api.captureLocalComposer();
+  reads[0]([{ key: '1:7', chatId: 7, userId: 1, body: 'stale', attachments: [], dirty: true }]); await old;
+  assert.equal(context.localComposerDrafts.get('1:7').body, 'fresh typing');
+});
+
+test('new typing survives restart when cleanup of the previous send failed', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'old message';
+  db.onCommit = (name) => { if (name === 'items') db.failures.drafts = 1; };
+  await context.api.sendMessage();
+  const ids = [...db.items.keys()];
+  assert.ok(db.drafts.get('1:7').pendingItems);
+  context.messageInput.value = 'next message last keystroke';
+  context.api.captureLocalComposer(); db.onCommit = null;
+  const restarted = harness(db).context;
+  await restarted.api.restoreComposerDrafts(); restarted.api.applyDraft(7);
+  assert.equal(restarted.messageInput.value, 'next message last keystroke');
+  assert.equal(db.drafts.get('1:7').body, 'next message last keystroke');
+  assert.equal(db.drafts.get('1:7').pendingItems, null);
+  assert.deepEqual([...db.items.keys()], ids);
+});

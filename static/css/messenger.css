@@ -574,6 +574,9 @@ body.media-viewer-open { overscroll-behavior: none; }
 .shared-more { width: 100%; margin-top: 14px; }
 .history-return { flex-shrink: 0; margin: 8px 14px 0; }
 .chat-panel.has-no-chat .history-return { display: none; }
+.composer-save-status { margin: 4px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.composer-save-retry { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--text); }
+.send-button[aria-busy="true"] { opacity: .55; }
 .dialog-privacy { margin: 14px 0 0; display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--faint); text-align: center; font-size: 9px; }
 .dialog-privacy .ui-icon { width: 14px; height: 14px; }
 .later-shell { width: min(430px, calc(100vw - 28px)); }
