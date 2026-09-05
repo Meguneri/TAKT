@@ -1,14 +1,14 @@
 // Canonical geometry of the approved "Встреча" mark. Coordinates are in a 64px square.
 export const brandPaths = [
-  'M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20c0 1-.8 1.1-2.2 1.65L15.1 35.25C11.3 36.55 7 34.75 7 30.5V20Z',
-  'M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44c0-1 .8-1.1 2.2-1.65l39.7-13.6C52.7 27.45 57 29.25 57 33.5V44Z',
+  'M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z',
+  'M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z',
 ];
 export const brandPalettes = {
   default: [['#B8ACFF','#8F7FFF','#6255DC'],['#8BE9E5','#54BCCD','#4B8DD2']],
   deep: [['#9584F1','#7562DA','#5043AF'],['#66C9D0','#3897AF','#326EAA']],
   airy: [['#D1C8FF','#B09BF5','#947FE0'],['#B3F1E8','#80D7D8','#61AFCB']],
 };
-export const brandSvg = (prefix = 'takt-meeting', attributes = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" data-takt-icon="meeting" ${attributes}><defs>${brandPalettes.default.map((colors,i)=>`<linearGradient id="${prefix}-${i}" x1="0" y1="0" x2="1" y2="1">${colors.map((color,j)=>`<stop offset="${j/2}" stop-color="${color}"/>`).join('')}</linearGradient>`).join('')}</defs>${brandPaths.map((d,i)=>`<path class="takt-brand-part takt-brand-${i}" d="${d}" fill="url(#${prefix}-${i})"/>`).join('')}</svg>`;
+export const brandSvg = (prefix = 'takt-meeting', attributes = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" ${attributes}><defs>${brandPalettes.default.map((colors,i)=>`<linearGradient id="${prefix}-${i}" x1="0" y1="0" x2="1" y2="1">${colors.map((color,j)=>`<stop offset="${j/2}" stop-color="${color}"/>`).join('')}</linearGradient>`).join('')}</defs>${brandPaths.map((d,i)=>`<path class="takt-brand-part takt-brand-${i}" d="${d}" fill="url(#${prefix}-${i})"/>`).join('')}</svg>`;
 
 // Flatten the limited SVG vocabulary used above once, then sample each output size
 // directly. No resized master bitmap or platform-specific graphics dependency.

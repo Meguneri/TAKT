@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const iconDirectory = resolve(root, 'static', 'icons');
 const iconPalettes = brandPalettes;
-const samples = 4;
+// Eight samples per axis keep the diagonal edges clean at taskbar and launcher
+// sizes, where the approved mark otherwise exposes visible stair steps.
+const samples = 8;
 
 const crcTable = new Uint32Array(256);
 for (let index = 0; index < 256; index += 1) {

@@ -2330,7 +2330,7 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 @media (prefers-reduced-motion: reduce) { .messenger-app.is-updating [data-action="reload-app"] .ui-icon { animation: none; } }
 
 /* Встреча: transform-only motion preserves the surrounding layout. */
-.takt-brand { display: block; flex-shrink: 0; overflow: visible; }
+.takt-brand { display: block; flex-shrink: 0; overflow: visible; shape-rendering: geometricPrecision; }
 .takt-brand-part { transform-box: fill-box; transform-origin: center; }
 @keyframes takt-meeting-ask { 0%,100% { transform: translate(0,0); } 40% { transform: translate(1.2px,-2px) rotate(-3deg); } }
 @keyframes takt-meeting-answer { 0%,100% { transform: translate(0,0); } 40% { transform: translate(-1.2px,2px) rotate(-3deg); } }
