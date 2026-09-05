@@ -7638,6 +7638,14 @@
   document.addEventListener('pointerup', clearPressedChatCard, { passive: true });
   document.addEventListener('pointercancel', clearPressedChatCard, { passive: true });
 
+  const placeUpdateIndicator = () => {
+    const indicator = app.querySelector('[data-update-banner]');
+    const destination = app.querySelector(mobileLayoutPreference.matches ? '[data-mobile-update-slot]' : '.rail-bottom');
+    if (indicator && destination && indicator.parentElement !== destination) destination.prepend(indicator);
+  };
+  placeUpdateIndicator();
+  mobileLayoutPreference.addEventListener('change', placeUpdateIndicator);
+
   app.addEventListener('click', handleYoutubeMessageLink);
   app.addEventListener('click', handleExternalMessageLink);
   app.addEventListener('auxclick', handleExternalMessageLink);
