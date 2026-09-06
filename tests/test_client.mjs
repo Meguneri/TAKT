@@ -1975,6 +1975,16 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-row:not\(\.is-editing\)[\s\S]*?-webkit-user-select: none;[\s\S]*?-webkit-touch-callout: none;/);
 });
 
+test('outgoing delivery receipts stay legible on every chosen message color', () => {
+  assert.match(css, /\.message-receipt \.ui-icon \{[^}]*width: 15px;[^}]*height: 15px;[^}]*stroke-width: 2\.25;[^}]*drop-shadow/);
+  assert.match(css, /\.message-receipt\[data-status="sent"\] \{ color: #dbe4ff; opacity: \.94; \}/);
+  assert.match(css, /\.message-receipt\[data-status="delivered"\] \{ color: #8fc5ff; \}/);
+  assert.match(css, /\.message-receipt\[data-status="read"\] \{ color: #65ead6; \}/);
+  assert.doesNotMatch(css, /\.message-receipt\[data-status="sent"\][^}]*opacity: \.72/);
+  assert.match(script, /receiptStatus === 'sent' \|\| receiptStatus === 'delivered'[^;]*iconMarkup\('mail'\)/);
+  assert.match(script, /receiptStatus === 'read'[^;]*iconMarkup\('mail-open'\)/);
+});
+
 test('unread badges remain vivid without changing their established geometry', () => {
   for (const selector of ['.rail-button b', '.view-card-count', '.important-shortcut b']) {
     const rule = css.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] || '';
