@@ -2116,6 +2116,17 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.equal(context.document.documentElement.dataset.messageColor, undefined);
 });
 
+test('media favorites update in place without confirmation noise or closing the picker', () => {
+  const favoriteMutation = section('  const toggleMediaFavorite = async', '  const loadGiphyResults = async');
+  const outsideClick = section("  document.addEventListener('click', (event) => {", "  document.addEventListener('keydown', (event) => {");
+  assert.doesNotMatch(favoriteMutation, /Убрано из избранного|Сохранено в избранное|Removed from favorites|Added to favorites/);
+  assert.match(favoriteMutation, /if \(mediaTab === 'favorite' && mediaPicker && !mediaPicker\.hidden\) renderFavoriteResults\(\)/);
+  assert.match(outsideClick, /const path = typeof event\.composedPath === 'function' \? event\.composedPath\(\) : \[\]/);
+  assert.match(outsideClick, /clickedWithin\('\[data-media-picker\], \[data-action="emoji"\], \[data-action="media-picker"\]'\)/);
+  assert.match(css, /grid-template-columns: minmax\(0, \.9fr\) minmax\(0, \.55fr\) minmax\(0, 1\.1fr\) minmax\(0, 1\.45fr\)/);
+  assert.match(css, /\.media-picker-tabs button \{[^}]*padding: 0 4px;[^}]*text-overflow: clip;/);
+});
+
 test('video thumbnails capture a bounded frame and release the native preview player', () => {
   const listeners = {}, replacements = [], removed = [];
   const video = { src: '/video.mp4', style: {}, readyState: 2, videoWidth: 1920, videoHeight: 1080,

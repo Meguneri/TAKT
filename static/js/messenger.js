@@ -3416,7 +3416,6 @@
         favoriteMedia.set(id, favoriteItem(payload.favorite));
       }
       syncFavoriteButtons(id);
-      showToast(previous ? tr('Убрано из избранного', 'Removed from favorites') : tr('Сохранено в избранное', 'Added to favorites'));
     } catch (error) {
       if (previous) favoriteMedia.set(id, previous); else favoriteMedia.delete(id);
       syncFavoriteButtons(id);
@@ -9505,13 +9504,18 @@
   cosmosThemeChoice?.addEventListener('pointerenter', () => { void loadCosmosPanorama(); }, { once: true });
   cosmosThemeChoice?.addEventListener('focus', () => { void loadCosmosPanorama(); }, { once: true });
   document.addEventListener('click', (event) => {
-    if (!event.target.closest('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
-    if (!event.target.closest('[data-media-picker], [data-action="emoji"], [data-action="media-picker"]')) hidePopover(mediaPicker);
-    if (!event.target.closest('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
-    if (!event.target.closest('[data-message-menu], [data-action="message-menu"]')) closeMessageMenu();
-    if (!event.target.closest('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
-    if (!event.target.closest('[data-chat-card-menu], [data-action="chat-card-menu"]')) closeChatCardMenu();
-    if (!event.target.closest('[data-theme-control], [data-action="theme"]')) setThemePickerOpen(false);
+    // A click keeps its original composed path even when an optimistic update
+    // replaces the pressed tile before this document-level handler runs.
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const clickedWithin = (selector) => path.some((node) => node?.matches?.(selector))
+      || Boolean(event.target.closest?.(selector));
+    if (!clickedWithin('[data-attachment-popover], [data-action="attach"]')) hidePopover(attachmentPopover);
+    if (!clickedWithin('[data-media-picker], [data-action="emoji"], [data-action="media-picker"]')) hidePopover(mediaPicker);
+    if (!clickedWithin('[data-profile-popover], [data-action="profile"]')) hidePopover(profilePopover);
+    if (!clickedWithin('[data-message-menu], [data-action="message-menu"]')) closeMessageMenu();
+    if (!clickedWithin('[data-header-menu], [data-action="chat-menu"]')) hidePopover(headerMenu);
+    if (!clickedWithin('[data-chat-card-menu], [data-action="chat-card-menu"]')) closeChatCardMenu();
+    if (!clickedWithin('[data-theme-control], [data-action="theme"]')) setThemePickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
     if (topAppDialog() === mediaViewer) {
