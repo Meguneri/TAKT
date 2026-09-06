@@ -510,6 +510,11 @@ h1, h2, h3, p { margin-top: 0; }
 .giphy-grid.is-stickers .giphy-option img, .giphy-tile.is-sticker .giphy-option img { object-fit: contain; }
 .giphy-option:hover { transform: translateY(-1px); box-shadow: 0 7px 18px rgba(30,47,80,.14); }
 .giphy-favorite { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.48); border-radius: 13px; color: white; background: rgba(17,27,45,.55); box-shadow: 0 4px 12px rgba(6,14,28,.18); backdrop-filter: blur(8px); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+  .giphy-favorite { opacity: 0; pointer-events: none; transform: translateY(-2px) scale(.96); }
+  .giphy-tile:hover .giphy-favorite,
+  .giphy-tile:focus-within .giphy-favorite { opacity: 1; pointer-events: auto; transform: none; }
+}
 .giphy-favorite .ui-icon { width: 17px; height: 17px; fill: transparent; stroke-width: 2; }
 .giphy-favorite.is-favorite { color: #ffd567; background: rgba(26,36,57,.78); }
 .giphy-favorite.is-favorite .ui-icon { fill: currentColor; }

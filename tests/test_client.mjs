@@ -2127,6 +2127,12 @@ test('media favorites update in place without confirmation noise or closing the 
   assert.match(css, /\.media-picker-tabs button \{[^}]*padding: 0 4px;[^}]*text-overflow: clip;/);
 });
 
+test('GIF favorite action appears on tile hover while remaining available on touch', () => {
+  assert.match(css, /@media \(hover: hover\) and \(pointer: fine\) \{[^}]*\.giphy-favorite \{[^}]*opacity: 0;[^}]*pointer-events: none;/s);
+  assert.match(css, /\.giphy-tile:hover \.giphy-favorite,[\s\S]*\.giphy-tile:focus-within \.giphy-favorite \{[^}]*opacity: 1;[^}]*pointer-events: auto;/);
+  assert.doesNotMatch(css, /@media \(hover: none\)[\s\S]{0,500}\.giphy-favorite\s*\{[^}]*opacity:\s*0/);
+});
+
 test('video thumbnails capture a bounded frame and release the native preview player', () => {
   const listeners = {}, replacements = [], removed = [];
   const video = { src: '/video.mp4', style: {}, readyState: 2, videoWidth: 1920, videoHeight: 1080,
