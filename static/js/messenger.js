@@ -8916,7 +8916,13 @@
   });
   window.addEventListener('resize', stabilizeConversationEnd, { passive: true });
   window.addEventListener('pageshow', stabilizeConversationEnd);
+  let conversationDateHideTimer = 0;
   messageArea.addEventListener('scroll', () => {
+    messageArea.classList.add('is-scrolling');
+    window.clearTimeout(conversationDateHideTimer);
+    conversationDateHideTimer = window.setTimeout(() => {
+      messageArea.classList.remove('is-scrolling');
+    }, 650);
     if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
     scheduleConversationViewportCapture();
     const earlierControl = messageArea.querySelector('.earlier-messages');
