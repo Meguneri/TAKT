@@ -15,6 +15,7 @@
     "allow-private-mls-add-member",
     "allow-private-mls-join-group",
     "allow-private-mls-encrypt",
-    "allow-private-mls-process"
+    "allow-private-mls-process",
+    "allow-private-mls-acknowledge"
   ]
 }

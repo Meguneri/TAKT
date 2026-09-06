@@ -1679,11 +1679,13 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const manifest = JSON.parse(readFileSync(new URL('../static/manifest.webmanifest', import.meta.url), 'utf8'));
   const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
   const shell = readFileSync(new URL('../native-shell/native-transport.js', import.meta.url), 'utf8');
+  const privateMessaging = readFileSync(new URL('../native-shell/private-messaging.js', import.meta.url), 'utf8');
   const nativeBuildScript = readFileSync(new URL('../scripts/build-native-client.mjs', import.meta.url), 'utf8');
   const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
   const badgeCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/remote-unread-badge.json', import.meta.url), 'utf8'));
   const privateVaultCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-vault.json', import.meta.url), 'utf8'));
   const nativeTransportCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-native-transport.json', import.meta.url), 'utf8'));
+  const privateRelayCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-relay.json', import.meta.url), 'utf8'));
   const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
   const nativeBuild = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
@@ -1720,6 +1722,13 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(shell, /takt-api\.localhost/);
   assert.match(shell, /X-Takt-Native-Token/);
   assert.match(shell, /__takt_native_token/);
+  assert.match(shell, /await loadScript\('private-messaging\.js'\)/);
+  assert.match(privateMessaging, /invoke\('private_mls_encrypt'/);
+  assert.match(privateMessaging, /invoke\('private_relay_put'/);
+  assert.match(privateMessaging, /invoke\('private_mls_process'/);
+  assert.match(privateMessaging, /invoke\('private_mls_acknowledge'/);
+  assert.match(privateMessaging, /invoke\('private_relay_delete'/);
+  assert.match(privateMessaging, /paddingClasses = Object\.freeze\(\[1024, 4096, 16384, 65536, 262144, 1048576\]\)/);
   assert.match(nativeBuildScript, /templates\/messenger\.html/);
   assert.match(nativeBuildScript, /data-app-shell=\"native\"/);
   assert.equal(tauriConfig.build.frontendDist, '../native-client-dist');
@@ -1749,6 +1758,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
     'allow-private-mls-join-group',
     'allow-private-mls-encrypt',
     'allow-private-mls-process',
+    'allow-private-mls-acknowledge',
   ]);
   for (const privateCommand of privateVaultCapability.permissions) {
     assert.equal(badgeCapability.permissions.includes(privateCommand), false);
@@ -1757,13 +1767,28 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.equal(nativeTransportCapability.remote, undefined);
   assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token']);
   assert.equal(badgeCapability.permissions.includes('allow-native-transport-token'), false);
+  assert.equal(privateRelayCapability.local, true);
+  assert.equal(privateRelayCapability.remote, undefined);
+  assert.deepEqual(privateRelayCapability.platforms, ['android', 'windows']);
+  assert.deepEqual(privateRelayCapability.permissions, [
+    'allow-private-relay-create-mailbox',
+    'allow-private-relay-put',
+    'allow-private-relay-get',
+    'allow-private-relay-delete',
+  ]);
+  for (const privateCommand of privateRelayCapability.permissions) {
+    assert.equal(badgeCapability.permissions.includes(privateCommand), false);
+  }
   assert.match(nativeBuild, /"unlock_private_vault"/);
   assert.doesNotMatch(nativeBuild, /"(?:read|write)_private_state"/);
   assert.doesNotMatch(nativeLib, /(?:read|write)_private_state/);
   assert.match(nativeBuild, /"private_mls_encrypt"/);
   assert.match(nativeBuild, /"private_mls_process"/);
+  assert.match(nativeBuild, /"private_mls_acknowledge"/);
   assert.match(nativeLib, /\.manage\(PrivateMls::default\(\)\)/);
   assert.match(nativeLib, /\.manage\(PrivateVault::default\(\)\)/);
+  assert.match(nativeLib, /\.manage\(private_relay\)/);
+  assert.match(nativeBuild, /"private_relay_put"/);
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);

@@ -9,7 +9,7 @@ use openmls::{
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::{types::Ciphersuite, OpenMlsProvider};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use tls_codec::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -22,12 +22,34 @@ const CLIENT_MAGIC: &[u8; 8] = b"TAKTCLI\x01";
 const APPLICATION_MAGIC: &[u8; 8] = b"TAKTAPP\x01";
 const MAX_DEVICE_CREDENTIAL_BYTES: usize = 1024;
 const RELAY_PADDING_CLASSES: &[usize] = &[1024, 4096, 16_384, 65_536, 262_144, 1_048_576];
+const ENVELOPE_ID_BYTES: usize = 16;
+const MAX_PROCESSED_ENVELOPES: usize = 4096;
+const MAX_PENDING_ENVELOPES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddMemberMessages {
     pub commit: Vec<u8>,
     pub welcome: Vec<u8>,
     pub ratchet_tree: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayProcessResult {
+    Duplicate,
+    Protocol,
+    Application(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingRelayPayload {
+    Protocol,
+    Application(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingRelayEnvelope {
+    envelope_id: [u8; ENVELOPE_ID_BYTES],
+    payload: PendingRelayPayload,
 }
 
 /// Persistent MLS client used by the signed native shell.  The provider owns
@@ -37,6 +59,8 @@ pub struct PersistentMlsClient {
     provider: OpenMlsRustCrypto,
     device_credential: Vec<u8>,
     signer_public: Vec<u8>,
+    processed_envelopes: VecDeque<[u8; ENVELOPE_ID_BYTES]>,
+    pending_envelopes: VecDeque<PendingRelayEnvelope>,
 }
 
 fn storage_snapshot(provider: &OpenMlsRustCrypto) -> Result<Vec<u8>, String> {
@@ -167,6 +191,8 @@ impl PersistentMlsClient {
             provider,
             device_credential: device_credential.to_vec(),
             signer_public: owner.signer.to_public_vec(),
+            processed_envelopes: VecDeque::new(),
+            pending_envelopes: VecDeque::new(),
         })
     }
 
@@ -180,6 +206,70 @@ impl PersistentMlsClient {
         let device_credential = read_sized(snapshot, &mut cursor)?.to_vec();
         let signer_public = read_sized(snapshot, &mut cursor)?.to_vec();
         let provider_bytes = read_sized(snapshot, &mut cursor)?;
+        let mut processed_envelopes = VecDeque::new();
+        let mut pending_envelopes = VecDeque::new();
+        if cursor < snapshot.len() {
+            let count = read_snapshot_u32(snapshot, &mut cursor)?;
+            if count > MAX_PROCESSED_ENVELOPES {
+                return Err("MLS client snapshot has too many replay markers".to_owned());
+            }
+            for _ in 0..count {
+                let end = cursor
+                    .checked_add(ENVELOPE_ID_BYTES)
+                    .ok_or_else(|| "Invalid MLS client replay marker".to_owned())?;
+                let marker: [u8; ENVELOPE_ID_BYTES] = snapshot
+                    .get(cursor..end)
+                    .ok_or_else(|| "Truncated MLS client replay marker".to_owned())?
+                    .try_into()
+                    .map_err(|_| "Invalid MLS client replay marker".to_owned())?;
+                cursor = end;
+                if processed_envelopes.contains(&marker) {
+                    return Err("Duplicate MLS client replay marker".to_owned());
+                }
+                processed_envelopes.push_back(marker);
+            }
+            if cursor < snapshot.len() {
+                let count = read_snapshot_u32(snapshot, &mut cursor)?;
+                if count > MAX_PENDING_ENVELOPES {
+                    return Err("MLS client snapshot has too many pending envelopes".to_owned());
+                }
+                for _ in 0..count {
+                    let end = cursor
+                        .checked_add(ENVELOPE_ID_BYTES)
+                        .ok_or_else(|| "Invalid pending MLS envelope".to_owned())?;
+                    let envelope_id: [u8; ENVELOPE_ID_BYTES] = snapshot
+                        .get(cursor..end)
+                        .ok_or_else(|| "Truncated pending MLS envelope".to_owned())?
+                        .try_into()
+                        .map_err(|_| "Invalid pending MLS envelope".to_owned())?;
+                    cursor = end;
+                    if processed_envelopes.contains(&envelope_id)
+                        || pending_envelopes
+                            .iter()
+                            .any(|pending: &PendingRelayEnvelope| {
+                                pending.envelope_id == envelope_id
+                            })
+                    {
+                        return Err("Duplicate pending MLS envelope".to_owned());
+                    }
+                    let kind = *snapshot
+                        .get(cursor)
+                        .ok_or_else(|| "Truncated pending MLS envelope".to_owned())?;
+                    cursor += 1;
+                    let payload = match kind {
+                        0 => PendingRelayPayload::Protocol,
+                        1 => PendingRelayPayload::Application(
+                            read_sized(snapshot, &mut cursor)?.to_vec(),
+                        ),
+                        _ => return Err("Invalid pending MLS envelope kind".to_owned()),
+                    };
+                    pending_envelopes.push_back(PendingRelayEnvelope {
+                        envelope_id,
+                        payload,
+                    });
+                }
+            }
+        }
         if cursor != snapshot.len()
             || device_credential.is_empty()
             || device_credential.len() > MAX_DEVICE_CREDENTIAL_BYTES
@@ -194,6 +284,8 @@ impl PersistentMlsClient {
             provider,
             device_credential,
             signer_public,
+            processed_envelopes,
+            pending_envelopes,
         })
     }
 
@@ -203,7 +295,21 @@ impl PersistentMlsClient {
             + 12
             + self.device_credential.len()
             + self.signer_public.len()
-            + provider.len();
+            + provider.len()
+            + 4
+            + self.processed_envelopes.len() * ENVELOPE_ID_BYTES
+            + 4
+            + self
+                .pending_envelopes
+                .iter()
+                .try_fold(0usize, |total, pending| {
+                    let payload_size = match &pending.payload {
+                        PendingRelayPayload::Protocol => 0,
+                        PendingRelayPayload::Application(plaintext) => 4 + plaintext.len(),
+                    };
+                    total.checked_add(ENVELOPE_ID_BYTES + 1 + payload_size)
+                })
+                .ok_or_else(|| "MLS client snapshot is too large".to_owned())?;
         if total > MAX_SNAPSHOT_BYTES {
             return Err("MLS client snapshot is too large".to_owned());
         }
@@ -212,6 +318,21 @@ impl PersistentMlsClient {
         append_sized(&mut output, &self.device_credential)?;
         append_sized(&mut output, &self.signer_public)?;
         append_sized(&mut output, &provider)?;
+        output.extend_from_slice(&(self.processed_envelopes.len() as u32).to_be_bytes());
+        for envelope_id in &self.processed_envelopes {
+            output.extend_from_slice(envelope_id);
+        }
+        output.extend_from_slice(&(self.pending_envelopes.len() as u32).to_be_bytes());
+        for pending in &self.pending_envelopes {
+            output.extend_from_slice(&pending.envelope_id);
+            match &pending.payload {
+                PendingRelayPayload::Protocol => output.push(0),
+                PendingRelayPayload::Application(plaintext) => {
+                    output.push(1);
+                    append_sized(&mut output, plaintext)?;
+                }
+            }
+        }
         Ok(output)
     }
 
@@ -466,6 +587,72 @@ impl PersistentMlsClient {
             .filter(|end| *end <= application.len())
             .ok_or_else(|| "Invalid private application length".to_owned())?;
         Ok(Some(application[header_size..end].to_vec()))
+    }
+
+    pub fn process_relay_envelope(
+        &mut self,
+        group_id: &[u8],
+        envelope_id: &[u8],
+        message: &[u8],
+    ) -> Result<RelayProcessResult, String> {
+        let envelope_id: [u8; ENVELOPE_ID_BYTES] = envelope_id
+            .try_into()
+            .map_err(|_| "Invalid private envelope id".to_owned())?;
+        if self.processed_envelopes.contains(&envelope_id) {
+            return Ok(RelayProcessResult::Duplicate);
+        }
+        if let Some(pending) = self
+            .pending_envelopes
+            .iter()
+            .find(|pending| pending.envelope_id == envelope_id)
+        {
+            return Ok(match &pending.payload {
+                PendingRelayPayload::Protocol => RelayProcessResult::Protocol,
+                PendingRelayPayload::Application(plaintext) => {
+                    RelayProcessResult::Application(plaintext.clone())
+                }
+            });
+        }
+        if self.pending_envelopes.len() == MAX_PENDING_ENVELOPES {
+            return Err("Too many unacknowledged private envelopes".to_owned());
+        }
+        let payload = match self.process_padded(group_id, message)? {
+            Some(plaintext) => PendingRelayPayload::Application(plaintext),
+            None => PendingRelayPayload::Protocol,
+        };
+        let result = match &payload {
+            PendingRelayPayload::Protocol => RelayProcessResult::Protocol,
+            PendingRelayPayload::Application(plaintext) => {
+                RelayProcessResult::Application(plaintext.clone())
+            }
+        };
+        self.pending_envelopes.push_back(PendingRelayEnvelope {
+            envelope_id,
+            payload,
+        });
+        Ok(result)
+    }
+
+    pub fn acknowledge_relay_envelope(&mut self, envelope_id: &[u8]) -> Result<(), String> {
+        let envelope_id: [u8; ENVELOPE_ID_BYTES] = envelope_id
+            .try_into()
+            .map_err(|_| "Invalid private envelope id".to_owned())?;
+        if self.processed_envelopes.contains(&envelope_id) {
+            return Ok(());
+        }
+        let Some(position) = self
+            .pending_envelopes
+            .iter()
+            .position(|pending| pending.envelope_id == envelope_id)
+        else {
+            return Err("Private envelope is not pending".to_owned());
+        };
+        self.pending_envelopes.remove(position);
+        if self.processed_envelopes.len() == MAX_PROCESSED_ENVELOPES {
+            self.processed_envelopes.pop_front();
+        }
+        self.processed_envelopes.push_back(envelope_id);
+        Ok(())
     }
 }
 
@@ -764,15 +951,35 @@ mod tests {
         let mut bob = PersistentMlsClient::from_snapshot(&bob_snapshot).unwrap();
         bob.join_group(&add.welcome, &add.ratchet_tree).unwrap();
 
-        for (plaintext, class) in [
+        for (index, (plaintext, class)) in [
             (b"short".as_slice(), 1024usize),
             (&vec![7; 3000], 4096usize),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let ciphertext = alice.encrypt_padded(group_id, plaintext, class).unwrap();
             assert_eq!(ciphertext.len(), class);
+            let envelope_id = [index as u8; ENVELOPE_ID_BYTES];
             assert_eq!(
-                bob.process_padded(group_id, &ciphertext).unwrap(),
-                Some(plaintext.to_vec())
+                bob.process_relay_envelope(group_id, &envelope_id, &ciphertext)
+                    .unwrap(),
+                RelayProcessResult::Application(plaintext.to_vec())
+            );
+            let bob_snapshot = bob.snapshot().unwrap();
+            bob = PersistentMlsClient::from_snapshot(&bob_snapshot).unwrap();
+            assert_eq!(
+                bob.process_relay_envelope(group_id, &envelope_id, &ciphertext)
+                    .unwrap(),
+                RelayProcessResult::Application(plaintext.to_vec())
+            );
+            bob.acknowledge_relay_envelope(&envelope_id).unwrap();
+            let bob_snapshot = bob.snapshot().unwrap();
+            bob = PersistentMlsClient::from_snapshot(&bob_snapshot).unwrap();
+            assert_eq!(
+                bob.process_relay_envelope(group_id, &envelope_id, &ciphertext)
+                    .unwrap(),
+                RelayProcessResult::Duplicate
             );
         }
         assert!(alice.encrypt_padded(group_id, b"x", 1000).is_err());

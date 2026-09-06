@@ -16,6 +16,11 @@ fn main() {
             "private_mls_join_group",
             "private_mls_encrypt",
             "private_mls_process",
+            "private_mls_acknowledge",
+            "private_relay_create_mailbox",
+            "private_relay_put",
+            "private_relay_get",
+            "private_relay_delete",
             "native_transport_token",
         ]),
     ))

@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Serialize;
 use std::sync::Mutex;
-use takt_mls::{AddMemberMessages, PersistentMlsClient};
+use takt_mls::{AddMemberMessages, PersistentMlsClient, RelayProcessResult};
 use tauri::State;
 
 use crate::private_vault::PrivateVault;
@@ -250,24 +250,41 @@ pub fn private_mls_process(
     vault: State<'_, PrivateVault>,
     mls: State<'_, PrivateMls>,
     group_id: String,
+    envelope_id: String,
     message: String,
 ) -> Result<PrivateMlsProcessed, String> {
     let group_id = decode(&group_id, MAX_GROUP_ID_BYTES, "MLS group id")?;
+    let envelope_id = decode(&envelope_id, 16, "private envelope id")?;
     let message = decode(&message, MAX_MLS_MESSAGE_BYTES, "MLS message")?;
     mls.mutate(&vault, |client| {
-        client.process_padded(&group_id, &message).map(|plaintext| {
-            if let Some(plaintext) = plaintext {
-                PrivateMlsProcessed {
+        client
+            .process_relay_envelope(&group_id, &envelope_id, &message)
+            .map(|result| match result {
+                RelayProcessResult::Application(plaintext) => PrivateMlsProcessed {
                     kind: "application",
                     plaintext: Some(encode(&plaintext)),
-                }
-            } else {
-                PrivateMlsProcessed {
+                },
+                RelayProcessResult::Protocol => PrivateMlsProcessed {
                     kind: "protocol",
                     plaintext: None,
-                }
-            }
-        })
+                },
+                RelayProcessResult::Duplicate => PrivateMlsProcessed {
+                    kind: "duplicate",
+                    plaintext: None,
+                },
+            })
+    })
+}
+
+#[tauri::command]
+pub fn private_mls_acknowledge(
+    vault: State<'_, PrivateVault>,
+    mls: State<'_, PrivateMls>,
+    envelope_id: String,
+) -> Result<(), String> {
+    let envelope_id = decode(&envelope_id, 16, "private envelope id")?;
+    mls.mutate(&vault, |client| {
+        client.acknowledge_relay_envelope(&envelope_id)
     })
 }
 

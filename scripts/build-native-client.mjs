@@ -33,4 +33,5 @@ mkdirSync(output, {recursive: true});
 cpSync(resolve(root, 'static'), resolve(output, 'static'), {recursive: true});
 cpSync(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-worker.js'));
 cpSync(resolve(root, 'native-shell/native-transport.js'), resolve(output, 'native-transport.js'));
+cpSync(resolve(root, 'native-shell/private-messaging.js'), resolve(output, 'private-messaging.js'));
 writeFileSync(resolve(output, 'index.html'), html);

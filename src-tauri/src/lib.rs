@@ -4,12 +4,17 @@ use tauri_plugin_opener::OpenerExt;
 
 mod native_api;
 mod private_mls;
+mod private_relay;
 mod private_vault;
 use native_api::{native_transport_token, NativeApi};
 use private_mls::{
-    initialize_private_mls, private_mls_add_member, private_mls_create_group, private_mls_encrypt,
-    private_mls_identity, private_mls_join_group, private_mls_process, private_mls_public_bundle,
-    PrivateMls,
+    initialize_private_mls, private_mls_acknowledge, private_mls_add_member,
+    private_mls_create_group, private_mls_encrypt, private_mls_identity, private_mls_join_group,
+    private_mls_process, private_mls_public_bundle, PrivateMls,
+};
+use private_relay::{
+    private_relay_create_mailbox, private_relay_delete, private_relay_get, private_relay_put,
+    PrivateRelay,
 };
 use private_vault::{lock_private_vault, unlock_private_vault, PrivateVault};
 
@@ -242,6 +247,7 @@ async fn show_native_notification(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let native_api = NativeApi::new().expect("failed to initialize native API transport");
+    let private_relay = PrivateRelay::new().expect("failed to initialize private relay");
     let protocol_api = native_api.clone();
     let setup_api = native_api.clone();
     tauri::Builder::default()
@@ -253,6 +259,7 @@ pub fn run() {
             },
         )
         .manage(native_api)
+        .manage(private_relay)
         .manage(PrivateMls::default())
         .manage(PrivateVault::default())
         .setup(move |app| {
@@ -284,6 +291,11 @@ pub fn run() {
             private_mls_join_group,
             private_mls_encrypt,
             private_mls_process,
+            private_mls_acknowledge,
+            private_relay_create_mailbox,
+            private_relay_put,
+            private_relay_get,
+            private_relay_delete,
             native_transport_token,
         ])
         .run(tauri::generate_context!())

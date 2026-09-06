@@ -59,10 +59,15 @@
       return normalizeApiUrls(await originalJson.call(this));
     };
 
-    const script = document.createElement('script');
-    script.src = `static/js/messenger.js?v=${encodeURIComponent(document.querySelector('#messenger-app')?.dataset.release || 'native')}`;
-    script.addEventListener('error', () => fail('Не удалось открыть локальный интерфейс'));
-    document.body.append(script);
+    const loadScript = (source) => new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = source;
+      script.addEventListener('load', resolve, { once: true });
+      script.addEventListener('error', reject, { once: true });
+      document.body.append(script);
+    });
+    await loadScript('private-messaging.js');
+    await loadScript(`static/js/messenger.js?v=${encodeURIComponent(document.querySelector('#messenger-app')?.dataset.release || 'native')}`);
   };
 
   start().catch(() => fail('Не удалось запустить защищённый клиент'));

@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "local-private-relay",
+  "description": "Only the signed local Takt client may use the independent private envelope relay.",
+  "windows": ["main"],
+  "local": true,
+  "platforms": ["android", "windows"],
+  "permissions": [
+    "allow-private-relay-create-mailbox",
+    "allow-private-relay-put",
+    "allow-private-relay-get",
+    "allow-private-relay-delete"
+  ]
+}

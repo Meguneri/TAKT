@@ -19,6 +19,7 @@ private-download-metadata.json
 *.log
 dist/
 native-client-dist/
+private-relay/dist/
 artifacts/
 output/ui-audit/
 .site-artifacts/
