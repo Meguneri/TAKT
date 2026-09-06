@@ -1,0 +1,24 @@
+name = "takt-private-relay"
+main = "index.mjs"
+compatibility_date = "2026-09-06"
+
+[vars]
+CLIENT_ORIGIN = "https://talk.example"
+REGISTRATION_POW_BITS = "18"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "takt-private-relay"
+database_id = "replace-with-independent-account-d1-id"
+migrations_dir = "drizzle"
+
+[[ratelimits]]
+name = "REGISTRATION_RATE_LIMITER"
+namespace_id = "1001" # Replace with a unique positive integer in the independent account.
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+[triggers]
+crons = ["17 * * * *"]

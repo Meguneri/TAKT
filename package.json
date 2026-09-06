@@ -20,6 +20,7 @@
     "app:downloads:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-private-downloads.ps1",
     "push:keys:init": "node scripts/generate-vapid-env.mjs",
     "test:worker": "npm run build && node --test tests/test_worker.mjs",
+    "test:relay": "node --test tests/test_private_relay.mjs",
     "audit:responsive": "node scripts/audit-responsive.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
