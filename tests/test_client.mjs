@@ -1555,7 +1555,15 @@ test('message links are safe and YouTube links receive an in-chat preview', () =
   assert.match(script, /\/api\/link-preview\/youtube\/\$\{videoId\}/);
   assert.match(script, /YouTube Shorts/);
   assert.match(css, /\.message-link-preview \{/);
-  assert.match(css, /\.message-link-preview > img \{[^}]*aspect-ratio: 16 \/ 9/);
+  assert.match(script, /const media = make\('span', 'youtube-preview-media'\)/);
+  assert.match(script, /image\.width = 480;[\s\S]*?image\.height = 270;/);
+  assert.match(script, /image\.addEventListener\('load', \(\) => media\.classList\.add\('is-ready'\)/);
+  assert.match(script, /image\.addEventListener\('error', \(\) => \{ image\.remove\(\); media\.classList\.add\('is-unavailable'\); \}/);
+  assert.match(css, /\.message-link-preview\.youtube-preview \{[^}]*width: min\(300px, 58vw\);[^}]*min-width: 0;/);
+  assert.match(css, /\.youtube-preview-media \{[^}]*width: 100%;[^}]*aspect-ratio: 16 \/ 9;[^}]*contain: layout paint;/);
+  assert.match(css, /\.youtube-preview-media > img \{[^}]*position: absolute;[^}]*width: 100%;[^}]*height: 100%;[^}]*opacity: 0;/);
+  assert.match(css, /\.youtube-preview-media\.is-ready > img \{ opacity: 1; \}/);
+  assert.match(css, /\.youtube-preview > \.youtube-preview-play \{ grid-area: 1 \/ 1; \}/);
 });
 
 test('native message links use the system opener and preserve browser navigation', async () => {

@@ -4897,15 +4897,20 @@
     const directVideo = /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname);
     if (videoId) {
       card.classList.add('youtube-preview');
+      const media = make('span', 'youtube-preview-media');
       const play = make('span', 'youtube-preview-play');
       play.setAttribute('aria-hidden', 'true');
       const image = make('img');
-      image.src = window.taktNativeApiResourceUrl?.(`/api/link-preview/youtube/${videoId}`) || `/api/link-preview/youtube/${videoId}`;
       image.alt = '';
+      image.width = 480;
+      image.height = 270;
       image.loading = 'lazy';
       image.decoding = 'async';
-      image.addEventListener('error', () => { image.remove(); play.remove(); card.classList.add('without-image'); }, { once: true });
-      card.append(image, play);
+      image.addEventListener('load', () => media.classList.add('is-ready'), { once: true });
+      image.addEventListener('error', () => { image.remove(); media.classList.add('is-unavailable'); }, { once: true });
+      image.src = window.taktNativeApiResourceUrl?.(`/api/link-preview/youtube/${videoId}`) || `/api/link-preview/youtube/${videoId}`;
+      media.append(image, play);
+      card.append(media);
     } else if (directVideo) {
       card.classList.add('youtube-preview');
       const preview = make('span', 'direct-video-preview');
