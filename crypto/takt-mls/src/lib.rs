@@ -2,8 +2,9 @@ use openmls::{
     credentials::{BasicCredential, CredentialWithKey},
     framing::{MlsMessageBodyIn, MlsMessageIn},
     group::{GroupId, MlsGroup, MlsGroupJoinConfig, StagedWelcome},
-    key_packages::KeyPackage,
-    prelude::{ProcessedMessageContent, SignatureScheme},
+    key_packages::{KeyPackage, KeyPackageIn},
+    prelude::{ProcessedMessageContent, ProtocolVersion, SignatureScheme},
+    treesync::RatchetTreeIn,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
@@ -17,6 +18,26 @@ const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA2
 const SNAPSHOT_MAGIC: &[u8; 8] = b"TAKTMLS\x01";
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SNAPSHOT_ENTRIES: usize = 16_384;
+const CLIENT_MAGIC: &[u8; 8] = b"TAKTCLI\x01";
+const APPLICATION_MAGIC: &[u8; 8] = b"TAKTAPP\x01";
+const MAX_DEVICE_CREDENTIAL_BYTES: usize = 1024;
+const RELAY_PADDING_CLASSES: &[usize] = &[1024, 4096, 16_384, 65_536, 262_144, 1_048_576];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddMemberMessages {
+    pub commit: Vec<u8>,
+    pub welcome: Vec<u8>,
+    pub ratchet_tree: Vec<u8>,
+}
+
+/// Persistent MLS client used by the signed native shell.  The provider owns
+/// all secret key material.  Callers receive only protocol messages and the
+/// encrypted-vault snapshot; they never receive a private signing key.
+pub struct PersistentMlsClient {
+    provider: OpenMlsRustCrypto,
+    device_credential: Vec<u8>,
+    signer_public: Vec<u8>,
+}
 
 fn storage_snapshot(provider: &OpenMlsRustCrypto) -> Result<Vec<u8>, String> {
     let values = provider
@@ -114,6 +135,338 @@ fn provider_from_snapshot(snapshot: &[u8]) -> Result<OpenMlsRustCrypto, String> 
         .write()
         .map_err(|_| "OpenMLS storage lock is poisoned".to_owned())? = values;
     Ok(provider)
+}
+
+fn append_sized(output: &mut Vec<u8>, value: &[u8]) -> Result<(), String> {
+    let length = u32::try_from(value.len()).map_err(|_| "MLS client field is too large")?;
+    output.extend_from_slice(&length.to_be_bytes());
+    output.extend_from_slice(value);
+    Ok(())
+}
+
+fn read_sized<'a>(snapshot: &'a [u8], cursor: &mut usize) -> Result<&'a [u8], String> {
+    let length = read_snapshot_u32(snapshot, cursor)?;
+    let end = cursor
+        .checked_add(length)
+        .ok_or_else(|| "Invalid MLS client snapshot".to_owned())?;
+    let value = snapshot
+        .get(*cursor..end)
+        .ok_or_else(|| "Truncated MLS client snapshot".to_owned())?;
+    *cursor = end;
+    Ok(value)
+}
+
+impl PersistentMlsClient {
+    pub fn new(device_credential: &[u8]) -> Result<Self, String> {
+        if device_credential.is_empty() || device_credential.len() > MAX_DEVICE_CREDENTIAL_BYTES {
+            return Err("Invalid MLS device credential".to_owned());
+        }
+        let provider = OpenMlsRustCrypto::default();
+        let owner = identity(&provider, device_credential)?;
+        Ok(Self {
+            provider,
+            device_credential: device_credential.to_vec(),
+            signer_public: owner.signer.to_public_vec(),
+        })
+    }
+
+    pub fn from_snapshot(snapshot: &[u8]) -> Result<Self, String> {
+        if snapshot.len() > MAX_SNAPSHOT_BYTES
+            || snapshot.get(..CLIENT_MAGIC.len()) != Some(CLIENT_MAGIC)
+        {
+            return Err("Invalid MLS client snapshot header".to_owned());
+        }
+        let mut cursor = CLIENT_MAGIC.len();
+        let device_credential = read_sized(snapshot, &mut cursor)?.to_vec();
+        let signer_public = read_sized(snapshot, &mut cursor)?.to_vec();
+        let provider_bytes = read_sized(snapshot, &mut cursor)?;
+        if cursor != snapshot.len()
+            || device_credential.is_empty()
+            || device_credential.len() > MAX_DEVICE_CREDENTIAL_BYTES
+            || signer_public.is_empty()
+        {
+            return Err("Invalid MLS client snapshot".to_owned());
+        }
+        let provider = provider_from_snapshot(provider_bytes)?;
+        SignatureKeyPair::read(provider.storage(), &signer_public, SignatureScheme::ED25519)
+            .ok_or_else(|| "MLS signing key is missing from private state".to_owned())?;
+        Ok(Self {
+            provider,
+            device_credential,
+            signer_public,
+        })
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<u8>, String> {
+        let provider = storage_snapshot(&self.provider)?;
+        let total = CLIENT_MAGIC.len()
+            + 12
+            + self.device_credential.len()
+            + self.signer_public.len()
+            + provider.len();
+        if total > MAX_SNAPSHOT_BYTES {
+            return Err("MLS client snapshot is too large".to_owned());
+        }
+        let mut output = Vec::with_capacity(total);
+        output.extend_from_slice(CLIENT_MAGIC);
+        append_sized(&mut output, &self.device_credential)?;
+        append_sized(&mut output, &self.signer_public)?;
+        append_sized(&mut output, &provider)?;
+        Ok(output)
+    }
+
+    fn signer(&self) -> Result<SignatureKeyPair, String> {
+        SignatureKeyPair::read(
+            self.provider.storage(),
+            &self.signer_public,
+            SignatureScheme::ED25519,
+        )
+        .ok_or_else(|| "MLS signing key is missing".to_owned())
+    }
+
+    fn credential(&self) -> CredentialWithKey {
+        CredentialWithKey {
+            credential: BasicCredential::new(self.device_credential.clone()).into(),
+            signature_key: self.signer_public.clone().into(),
+        }
+    }
+
+    pub fn identity_key(&self) -> &[u8] {
+        &self.signer_public
+    }
+
+    pub fn credential_bytes(&self) -> Result<Vec<u8>, String> {
+        self.credential()
+            .credential
+            .tls_serialize_detached()
+            .map_err(|error| format!("serialize MLS credential: {error}"))
+    }
+
+    pub fn generate_key_packages(&mut self, count: usize) -> Result<Vec<Vec<u8>>, String> {
+        if !(1..=50).contains(&count) {
+            return Err("MLS KeyPackage count must be between 1 and 50".to_owned());
+        }
+        let signer = self.signer()?;
+        (0..count)
+            .map(|_| {
+                KeyPackage::builder()
+                    .build(CIPHERSUITE, &self.provider, &signer, self.credential())
+                    .map_err(|error| format!("build MLS KeyPackage: {error}"))?
+                    .key_package()
+                    .tls_serialize_detached()
+                    .map_err(|error| format!("serialize MLS KeyPackage: {error}"))
+            })
+            .collect()
+    }
+
+    pub fn create_group(&mut self, group_id: &[u8]) -> Result<(), String> {
+        if group_id.len() < 16 || group_id.len() > 128 {
+            return Err("Invalid MLS group id".to_owned());
+        }
+        let id = GroupId::from_slice(group_id);
+        if MlsGroup::load(self.provider.storage(), &id)
+            .map_err(|error| format!("load MLS group: {error}"))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        MlsGroup::builder()
+            .ciphersuite(CIPHERSUITE)
+            .with_group_id(id)
+            .build(&self.provider, &self.signer()?, self.credential())
+            .map(|_| ())
+            .map_err(|error| format!("create MLS group: {error}"))
+    }
+
+    pub fn add_member(
+        &mut self,
+        group_id: &[u8],
+        serialized_key_package: &[u8],
+    ) -> Result<AddMemberMessages, String> {
+        let key_package = KeyPackageIn::tls_deserialize_exact(serialized_key_package)
+            .map_err(|error| format!("deserialize MLS KeyPackage: {error}"))?
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(|error| format!("validate MLS KeyPackage: {error}"))?;
+        let id = GroupId::from_slice(group_id);
+        let mut group = MlsGroup::load(self.provider.storage(), &id)
+            .map_err(|error| format!("load MLS group: {error}"))?
+            .ok_or_else(|| "MLS group is missing".to_owned())?;
+        let (commit, welcome, _) = group
+            .add_members(&self.provider, &self.signer()?, &[key_package])
+            .map_err(|error| format!("add MLS member: {error}"))?;
+        group
+            .merge_pending_commit(&self.provider)
+            .map_err(|error| format!("merge MLS add commit: {error}"))?;
+        let ratchet_tree: RatchetTreeIn = group.export_ratchet_tree().into();
+        let ratchet_tree = ratchet_tree
+            .tls_serialize_detached()
+            .map_err(|error| format!("serialize MLS ratchet tree: {error}"))?;
+        Ok(AddMemberMessages {
+            commit: commit
+                .tls_serialize_detached()
+                .map_err(|error| format!("serialize MLS commit: {error}"))?,
+            welcome: welcome
+                .tls_serialize_detached()
+                .map_err(|error| format!("serialize MLS Welcome: {error}"))?,
+            ratchet_tree,
+        })
+    }
+
+    pub fn join_group(&mut self, welcome: &[u8], ratchet_tree: &[u8]) -> Result<Vec<u8>, String> {
+        let incoming = MlsMessageIn::tls_deserialize_exact(welcome)
+            .map_err(|error| format!("deserialize MLS Welcome: {error}"))?;
+        let welcome = match incoming.extract() {
+            MlsMessageBodyIn::Welcome(value) => value,
+            _ => return Err("Expected an MLS Welcome".to_owned()),
+        };
+        let tree = RatchetTreeIn::tls_deserialize_exact(ratchet_tree)
+            .map_err(|error| format!("deserialize MLS ratchet tree: {error}"))?;
+        let group = StagedWelcome::new_from_welcome(
+            &self.provider,
+            &MlsGroupJoinConfig::default(),
+            welcome,
+            Some(tree),
+        )
+        .map_err(|error| format!("stage MLS Welcome: {error}"))?
+        .into_group(&self.provider)
+        .map_err(|error| format!("join MLS group: {error}"))?;
+        Ok(group.group_id().as_slice().to_vec())
+    }
+
+    pub fn encrypt(&mut self, group_id: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+        let id = GroupId::from_slice(group_id);
+        let mut group = MlsGroup::load(self.provider.storage(), &id)
+            .map_err(|error| format!("load MLS group: {error}"))?
+            .ok_or_else(|| "MLS group is missing".to_owned())?;
+        group
+            .create_message(&self.provider, &self.signer()?, plaintext)
+            .map_err(|error| format!("encrypt MLS application message: {error}"))?
+            .tls_serialize_detached()
+            .map_err(|error| format!("serialize MLS application message: {error}"))
+    }
+
+    /// Produces an MLS PrivateMessage whose serialized length is exactly one
+    /// relay padding class. The true application length is inside MLS
+    /// encryption, so the delivery service learns only the selected class.
+    pub fn encrypt_padded(
+        &mut self,
+        group_id: &[u8],
+        plaintext: &[u8],
+        padded_size: usize,
+    ) -> Result<Vec<u8>, String> {
+        if !RELAY_PADDING_CLASSES.contains(&padded_size) {
+            return Err("Unsupported private-relay padding class".to_owned());
+        }
+        let original = self.snapshot()?;
+        let header_size = APPLICATION_MAGIC.len() + 4;
+        let minimum_plaintext = header_size
+            .checked_add(plaintext.len())
+            .ok_or_else(|| "MLS plaintext is too large".to_owned())?;
+        let mut padded_plaintext_size = padded_size
+            .checked_sub(256)
+            .filter(|size| *size >= minimum_plaintext)
+            .ok_or_else(|| "MLS plaintext does not fit the selected padding class".to_owned())?;
+        let mut matched = false;
+        for _ in 0..8 {
+            let mut probe = Self::from_snapshot(&original)?;
+            let probe_size = probe
+                .encrypt(group_id, &vec![0; padded_plaintext_size])?
+                .len();
+            if probe_size == padded_size {
+                matched = true;
+                break;
+            }
+            padded_plaintext_size = if probe_size > padded_size {
+                padded_plaintext_size.checked_sub(probe_size - padded_size)
+            } else {
+                padded_plaintext_size.checked_add(padded_size - probe_size)
+            }
+            .filter(|size| *size >= minimum_plaintext)
+            .ok_or_else(|| "MLS plaintext does not fit the selected padding class".to_owned())?;
+        }
+        if !matched {
+            return Err("Could not fit MLS message to the selected padding class".to_owned());
+        }
+        let actual_length =
+            u32::try_from(plaintext.len()).map_err(|_| "MLS plaintext is too large".to_owned())?;
+        let mut application = vec![0; padded_plaintext_size];
+        application[..APPLICATION_MAGIC.len()].copy_from_slice(APPLICATION_MAGIC);
+        application[APPLICATION_MAGIC.len()..header_size]
+            .copy_from_slice(&actual_length.to_be_bytes());
+        application[header_size..header_size + plaintext.len()].copy_from_slice(plaintext);
+
+        let mut working = Self::from_snapshot(&original)?;
+        let encrypted = working.encrypt(group_id, &application)?;
+        if encrypted.len() != padded_size {
+            return Err("MLS message did not match the selected padding class".to_owned());
+        }
+        *self = working;
+        Ok(encrypted)
+    }
+
+    pub fn process(&mut self, group_id: &[u8], message: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let id = GroupId::from_slice(group_id);
+        let mut group = MlsGroup::load(self.provider.storage(), &id)
+            .map_err(|error| format!("load MLS group: {error}"))?
+            .ok_or_else(|| "MLS group is missing".to_owned())?;
+        let incoming = MlsMessageIn::tls_deserialize_exact(message)
+            .map_err(|error| format!("deserialize MLS message: {error}"))?;
+        let processed = match incoming.extract() {
+            MlsMessageBodyIn::PublicMessage(value) => group.process_message(&self.provider, value),
+            MlsMessageBodyIn::PrivateMessage(value) => group.process_message(&self.provider, value),
+            _ => return Err("Unsupported MLS message type".to_owned()),
+        }
+        .map_err(|error| format!("process MLS message: {error}"))?;
+        match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(value) => Ok(Some(value.into_bytes())),
+            ProcessedMessageContent::ProposalMessage(proposal)
+            | ProcessedMessageContent::ExternalJoinProposalMessage(proposal) => {
+                group
+                    .store_pending_proposal(self.provider.storage(), *proposal)
+                    .map_err(|error| format!("store MLS proposal: {error}"))?;
+                Ok(None)
+            }
+            ProcessedMessageContent::StagedCommitMessage(commit) => {
+                group
+                    .merge_staged_commit(&self.provider, *commit)
+                    .map_err(|error| format!("merge MLS commit: {error}"))?;
+                Ok(None)
+            }
+            ProcessedMessageContent::OwnPendingCommit => {
+                group
+                    .merge_pending_commit(&self.provider)
+                    .map_err(|error| format!("merge own MLS commit: {error}"))?;
+                Ok(None)
+            }
+            ProcessedMessageContent::OwnPrivateMessage => Ok(None),
+        }
+    }
+
+    pub fn process_padded(
+        &mut self,
+        group_id: &[u8],
+        message: &[u8],
+    ) -> Result<Option<Vec<u8>>, String> {
+        let Some(application) = self.process(group_id, message)? else {
+            return Ok(None);
+        };
+        let header_size = APPLICATION_MAGIC.len() + 4;
+        if application.len() < header_size
+            || application.get(..APPLICATION_MAGIC.len()) != Some(APPLICATION_MAGIC)
+        {
+            return Err("Invalid private application envelope".to_owned());
+        }
+        let length = u32::from_be_bytes(
+            application[APPLICATION_MAGIC.len()..header_size]
+                .try_into()
+                .map_err(|_| "Invalid private application envelope".to_owned())?,
+        ) as usize;
+        let end = header_size
+            .checked_add(length)
+            .filter(|end| *end <= application.len())
+            .ok_or_else(|| "Invalid private application length".to_owned())?;
+        Ok(Some(application[header_size..end].to_vec()))
+    }
 }
 
 struct Identity {
@@ -363,5 +716,68 @@ mod tests {
         ] {
             assert!(provider_from_snapshot(&corrupt).is_err());
         }
+    }
+
+    #[test]
+    fn persistent_client_api_keeps_keys_inside_snapshots() {
+        let group_id = b"direct-chat-random-group-id";
+        let mut alice = PersistentMlsClient::new(b"alice-device-random-id").unwrap();
+        let mut bob = PersistentMlsClient::new(b"bob-device-random-id").unwrap();
+        let bob_package = bob.generate_key_packages(1).unwrap().remove(0);
+        let bob_before_welcome = bob.snapshot().unwrap();
+
+        alice.create_group(group_id).unwrap();
+        let add = alice.add_member(group_id, &bob_package).unwrap();
+        let alice_snapshot = alice.snapshot().unwrap();
+        let mut alice = PersistentMlsClient::from_snapshot(&alice_snapshot).unwrap();
+        let mut bob = PersistentMlsClient::from_snapshot(&bob_before_welcome).unwrap();
+        assert_eq!(
+            bob.join_group(&add.welcome, &add.ratchet_tree).unwrap(),
+            group_id
+        );
+
+        let encrypted = alice
+            .encrypt(group_id, b"server must see ciphertext")
+            .unwrap();
+        assert!(!encrypted
+            .windows(b"server must see ciphertext".len())
+            .any(|window| window == b"server must see ciphertext"));
+        assert_eq!(
+            bob.process(group_id, &encrypted).unwrap(),
+            Some(b"server must see ciphertext".to_vec())
+        );
+
+        let bob_after_receive = bob.snapshot().unwrap();
+        assert!(PersistentMlsClient::from_snapshot(&bob_after_receive).is_ok());
+        assert!(PersistentMlsClient::from_snapshot(&bob_after_receive[..20]).is_err());
+    }
+
+    #[test]
+    fn relay_messages_hide_the_real_length_inside_fixed_classes() {
+        let group_id = b"padded-direct-chat-group";
+        let mut alice = PersistentMlsClient::new(b"alice-padded-device").unwrap();
+        let mut bob = PersistentMlsClient::new(b"bob-padded-device-id").unwrap();
+        let bob_package = bob.generate_key_packages(1).unwrap().remove(0);
+        let bob_snapshot = bob.snapshot().unwrap();
+        alice.create_group(group_id).unwrap();
+        let add = alice.add_member(group_id, &bob_package).unwrap();
+        let mut bob = PersistentMlsClient::from_snapshot(&bob_snapshot).unwrap();
+        bob.join_group(&add.welcome, &add.ratchet_tree).unwrap();
+
+        for (plaintext, class) in [
+            (b"short".as_slice(), 1024usize),
+            (&vec![7; 3000], 4096usize),
+        ] {
+            let ciphertext = alice.encrypt_padded(group_id, plaintext, class).unwrap();
+            assert_eq!(ciphertext.len(), class);
+            assert_eq!(
+                bob.process_padded(group_id, &ciphertext).unwrap(),
+                Some(plaintext.to_vec())
+            );
+        }
+        assert!(alice.encrypt_padded(group_id, b"x", 1000).is_err());
+        assert!(alice
+            .encrypt_padded(group_id, &vec![0; 2000], 1024)
+            .is_err());
     }
 }

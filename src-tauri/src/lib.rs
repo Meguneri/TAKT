@@ -3,11 +3,15 @@ use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 
 mod native_api;
+mod private_mls;
 mod private_vault;
 use native_api::{native_transport_token, NativeApi};
-use private_vault::{
-    lock_private_vault, read_private_state, unlock_private_vault, write_private_state, PrivateVault,
+use private_mls::{
+    initialize_private_mls, private_mls_add_member, private_mls_create_group, private_mls_encrypt,
+    private_mls_identity, private_mls_join_group, private_mls_process, private_mls_public_bundle,
+    PrivateMls,
 };
+use private_vault::{lock_private_vault, unlock_private_vault, PrivateVault};
 
 fn external_web_url(value: &str) -> Result<tauri::Url, String> {
     if value.len() > 8192 || value.chars().any(char::is_control) {
@@ -249,6 +253,7 @@ pub fn run() {
             },
         )
         .manage(native_api)
+        .manage(PrivateMls::default())
         .manage(PrivateVault::default())
         .setup(move |app| {
             let directory = app.path().app_local_data_dir()?;
@@ -270,9 +275,15 @@ pub fn run() {
             show_native_notification,
             open_external_url,
             unlock_private_vault,
-            read_private_state,
-            write_private_state,
             lock_private_vault,
+            initialize_private_mls,
+            private_mls_identity,
+            private_mls_public_bundle,
+            private_mls_create_group,
+            private_mls_add_member,
+            private_mls_join_group,
+            private_mls_encrypt,
+            private_mls_process,
             native_transport_token,
         ])
         .run(tauri::generate_context!())

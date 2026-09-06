@@ -3,8 +3,6 @@ use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
 };
 use argon2::Argon2;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -15,6 +13,8 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroize;
 
+use crate::private_mls::PrivateMls;
+
 const VAULT_MAGIC: &[u8; 8] = b"TKVAULT\x01";
 const SALT_BYTES: usize = 16;
 const NONCE_BYTES: usize = 12;
@@ -23,6 +23,30 @@ const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct PrivateVault(Mutex<Option<VaultSession>>);
+
+impl PrivateVault {
+    pub(crate) fn read_snapshot(&self) -> Result<Option<Vec<u8>>, String> {
+        let guard = self
+            .0
+            .lock()
+            .map_err(|_| "Private-vault lock is poisoned".to_owned())?;
+        let session = guard
+            .as_ref()
+            .ok_or_else(|| "Private vault is locked".to_owned())?;
+        read_latest(session).map(|state| state.map(|(_, snapshot)| snapshot))
+    }
+
+    pub(crate) fn write_snapshot(&self, snapshot: &[u8]) -> Result<u64, String> {
+        let guard = self
+            .0
+            .lock()
+            .map_err(|_| "Private-vault lock is poisoned".to_owned())?;
+        let session = guard
+            .as_ref()
+            .ok_or_else(|| "Private vault is locked".to_owned())?;
+        store_next(session, snapshot)
+    }
+}
 
 struct VaultSession {
     directory: PathBuf,
@@ -34,12 +58,6 @@ impl Drop for VaultSession {
     fn drop(&mut self) {
         self.key.zeroize();
     }
-}
-
-#[derive(Serialize)]
-pub struct StoredPrivateState {
-    revision: u64,
-    snapshot: String,
 }
 
 fn account_hash(account: &str) -> Result<[u8; 32], String> {
@@ -267,9 +285,11 @@ fn vault_directory(app: &AppHandle, account: &str) -> Result<(PathBuf, [u8; 32])
 pub fn unlock_private_vault(
     app: AppHandle,
     vault: State<'_, PrivateVault>,
+    mls: State<'_, PrivateMls>,
     account: String,
     passphrase: String,
 ) -> Result<bool, String> {
+    mls.clear()?;
     let (directory, account_hash) = vault_directory(&app, &account)?;
     let salt = read_or_create_salt(&directory)?;
     let session = VaultSession {
@@ -286,44 +306,11 @@ pub fn unlock_private_vault(
 }
 
 #[tauri::command]
-pub fn read_private_state(
+pub fn lock_private_vault(
     vault: State<'_, PrivateVault>,
-) -> Result<Option<StoredPrivateState>, String> {
-    let guard = vault
-        .0
-        .lock()
-        .map_err(|_| "Private-vault lock is poisoned".to_owned())?;
-    let session = guard
-        .as_ref()
-        .ok_or_else(|| "Private vault is locked".to_owned())?;
-    read_latest(session).map(|state| {
-        state.map(|(revision, snapshot)| StoredPrivateState {
-            revision,
-            snapshot: URL_SAFE_NO_PAD.encode(snapshot),
-        })
-    })
-}
-
-#[tauri::command]
-pub fn write_private_state(
-    vault: State<'_, PrivateVault>,
-    snapshot: String,
-) -> Result<u64, String> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(snapshot.as_bytes())
-        .map_err(|_| "Invalid private-state encoding".to_owned())?;
-    let guard = vault
-        .0
-        .lock()
-        .map_err(|_| "Private-vault lock is poisoned".to_owned())?;
-    let session = guard
-        .as_ref()
-        .ok_or_else(|| "Private vault is locked".to_owned())?;
-    store_next(session, &bytes)
-}
-
-#[tauri::command]
-pub fn lock_private_vault(vault: State<'_, PrivateVault>) -> Result<(), String> {
+    mls: State<'_, PrivateMls>,
+) -> Result<(), String> {
+    mls.clear()?;
     *vault
         .0
         .lock()

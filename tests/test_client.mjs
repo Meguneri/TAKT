@@ -1740,9 +1740,15 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.deepEqual(privateVaultCapability.platforms, ['android', 'windows']);
   assert.deepEqual(privateVaultCapability.permissions, [
     'allow-unlock-private-vault',
-    'allow-read-private-state',
-    'allow-write-private-state',
     'allow-lock-private-vault',
+    'allow-initialize-private-mls',
+    'allow-private-mls-identity',
+    'allow-private-mls-public-bundle',
+    'allow-private-mls-create-group',
+    'allow-private-mls-add-member',
+    'allow-private-mls-join-group',
+    'allow-private-mls-encrypt',
+    'allow-private-mls-process',
   ]);
   for (const privateCommand of privateVaultCapability.permissions) {
     assert.equal(badgeCapability.permissions.includes(privateCommand), false);
@@ -1752,7 +1758,11 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token']);
   assert.equal(badgeCapability.permissions.includes('allow-native-transport-token'), false);
   assert.match(nativeBuild, /"unlock_private_vault"/);
-  assert.match(nativeBuild, /"write_private_state"/);
+  assert.doesNotMatch(nativeBuild, /"(?:read|write)_private_state"/);
+  assert.doesNotMatch(nativeLib, /(?:read|write)_private_state/);
+  assert.match(nativeBuild, /"private_mls_encrypt"/);
+  assert.match(nativeBuild, /"private_mls_process"/);
+  assert.match(nativeLib, /\.manage\(PrivateMls::default\(\)\)/);
   assert.match(nativeLib, /\.manage\(PrivateVault::default\(\)\)/);
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
