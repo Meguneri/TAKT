@@ -2048,6 +2048,17 @@ test('phone settings stay fixed horizontally while retaining vertical scrolling'
   assert.match(css, /\.settings-shell \{[^}]*width: 100%;[^}]*max-width: 100%;[^}]*overflow-x: hidden;[^}]*overflow-y: auto;[^}]*touch-action: pan-y;/);
 });
 
+test('phone profile and settings open with stable symmetric chrome', () => {
+  assert.match(html, /class="dialog-header settings-dialog-header"[\s\S]*?class="settings-header-mark"[\s\S]*?class="settings-dialog-copy"[\s\S]*?id="settings-title">Настройки<\/h2>/);
+  assert.match(css, /\.settings-header-mark \{ display: none; \}/);
+  assert.match(css, /\.settings-shell > \.settings-dialog-header \{[^}]*display: grid;[^}]*grid-template-columns: 44px minmax\(0, 1fr\) 44px;/);
+  assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \{ grid-column: 2; text-align: center; \}/);
+  assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \.eyebrow \{ display: none; \}/);
+  assert.match(css, /dialog\.peer-profile-dialog \{ overflow: hidden; \}/);
+  assert.match(css, /\.peer-profile-dialog > \.peer-profile-shell \{[^}]*overflow-y: auto;[^}]*scrollbar-width: none;[^}]*scrollbar-gutter: auto;/);
+  assert.match(css, /\.peer-profile-dialog > \.peer-profile-shell::\-webkit-scrollbar \{ display: none; \}/);
+});
+
 test('privacy opens a real security dialog and links to active sessions', () => {
   assert.match(html, /data-privacy-dialog aria-labelledby="privacy-title"/);
   assert.match(html, /class="privacy-status-list"[\s\S]*?Защита доступа[\s\S]*?Ключ устройства[\s\S]*?Шифрование переписки/);
