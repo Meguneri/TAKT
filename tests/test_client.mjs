@@ -1912,9 +1912,14 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
 
 test('phone list keeps a branded header and settings use the full safe dialog width', () => {
   assert.match(html, /class="mobile-list-brand"[\s\S]*?takt-mark-mobile-header-0[\s\S]*?<strong>Такт<\/strong>/);
+  assert.match(html, /class="list-header-copy">[\s\S]*?data-view-title/);
   assert.match(css, /\.mobile-list-brand \{ display: none; \}/);
   assert.match(css, /\.list-header\[data-list-view="chats"\] \{[\s\S]*?grid-template: "brand actions"/);
-  assert.match(css, /\.list-header\[data-list-view="chats"\] \.mobile-list-brand \{[\s\S]*?display: inline-flex;/);
+  assert.match(css, /@media \(max-width: 520px\) \{[\s\S]*?\.list-header\[data-list-view="chats"\] \.mobile-list-brand \{[\s\S]*?display: inline-flex;/);
+  const compactLayoutStart = css.indexOf('@media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {');
+  const phoneBrandStart = css.indexOf('@media (max-width: 520px) {', compactLayoutStart + 1);
+  assert.ok(compactLayoutStart >= 0 && phoneBrandStart > compactLayoutStart);
+  assert.doesNotMatch(css.slice(compactLayoutStart, phoneBrandStart), /\.mobile-list-brand \{[\s\S]*?display: inline-flex;/);
   assert.match(css, /dialog\[data-settings-dialog\] \{ width: auto; max-width: none; margin: 0;/);
   assert.match(css, /\.settings-shell > \.dialog-header \{[\s\S]*?top: -16px;[\s\S]*?margin: -16px -16px 14px;/);
 });
@@ -2145,7 +2150,7 @@ test('the interface polish package keeps compact states attached to their surfac
 });
 
 test('phone chat list removes redundant headings and uses compact conversation rows', () => {
-  assert.match(css, /\.list-header\[data-list-view="chats"\] > div:first-child \{ display: none; \}/);
+  assert.match(css, /\.list-header\[data-list-view="chats"\] > \.list-header-copy \{ display: none; \}/);
   assert.match(css, /\.list-header\[data-list-view="chats"\] ~ \.inbox-list \.view-card \{[\s\S]*?min-height: 64px;[\s\S]*?padding: 8px 9px;/);
   assert.match(css, /\.list-header\[data-list-view="chats"\] ~ \.inbox-list \.view-card \.avatar \{ width: 38px; height: 38px; \}/);
 });
