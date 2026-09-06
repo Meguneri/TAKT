@@ -1934,7 +1934,7 @@
     app.querySelectorAll('[data-connection-notice]').forEach((notice) => {
       notice.hidden = state === 'connected';
       notice.dataset.state = state;
-      notice.classList.remove('is-compact');
+      notice.classList.toggle('is-compact', state === 'connecting');
       notice.querySelector('[data-connection-copy]').textContent = labels[state] || '';
       const retry = notice.querySelector('button');
       retry.disabled = state === 'connecting';

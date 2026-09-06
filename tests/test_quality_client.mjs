@@ -6,8 +6,9 @@ const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'
 const stylesheet=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
- const copy={},retry={},notice={querySelector:s=>s==='button'?retry:copy};let pending;let timeout;
- const context=vm.createContext({AbortController,navigator:{onLine:true},serverState:null,app:{classList:{toggle(){}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
+ const noticeClasses=new Set();
+ const copy={},retryLabel={},retry={querySelector:()=>retryLabel,setAttribute(name,value){this[name]=value;}},notice={dataset:{},querySelector:s=>s==='button'?retry:copy,classList:{toggle:(name,force)=>force?noticeClasses.add(name):noticeClasses.delete(name),add:name=>noticeClasses.add(name),remove:name=>noticeClasses.delete(name)}};let pending;let timeout;
+ const context=vm.createContext({AbortController,window:{clearTimeout(){},setTimeout:()=>1},navigator:{onLine:true},serverState:null,app:{classList:{toggle(){}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
  vm.runInContext(section("  let connectionState =","  const requestJson =")+'globalThis.api={checkConnection,get:()=>connectionState};',context);
  return {context,notice,copy,retry,probe:()=>context.api.checkConnection(),get:()=>context.api.get(),pending:()=>pending,timeout:()=>timeout()};
 }
@@ -16,9 +17,10 @@ test('server failure is distinct from browser offline and retry recovers',async(
 test('late success cannot erase a newer offline event',async()=>{const h=harness();const p=h.probe();const old=h.pending();h.context.navigator.onLine=false;await h.probe();old.resolve({ok:true,json:async()=>({release:'test'})});await p;assert.equal(h.get(),'offline');assert.equal(old.signal.aborted,true);});
 test('connection probes coalesce and reject invalid captive portal responses',async()=>{const h=harness();const p=h.probe();const first=h.pending();await h.probe();assert.equal(h.pending(),first);first.resolve({ok:true,json:async()=>({html:'login'})});await p;assert.equal(h.get(),'unavailable');});
 test('connection status floats compactly without changing chat geometry',()=>{
- assert.match(stylesheet,/\.connection-notice \{ position: absolute;/);
+ assert.match(stylesheet,/\.connection-notice \{ position: absolute; right: 12px; bottom: 12px;/);
  assert.match(stylesheet,/\.connection-notice > span \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
  assert.match(stylesheet,/\.connection-notice button \{[^}]*width: 32px;[^}]*min-height: 32px;/);
+ assert.match(source,/notice\.classList\.toggle\('is-compact', state === 'connecting'\)/);
  assert.doesNotMatch(stylesheet,/\.list-panel, \.chat-panel \{ position: relative; \}/);
  assert.ok(stylesheet.lastIndexOf('.chat-panel { position: fixed;') > stylesheet.lastIndexOf('.chat-panel, .chat-header { position: relative;'), 'mobile fixed chat positioning must win the cascade');
 });

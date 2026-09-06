@@ -2078,8 +2078,15 @@ test('the interface polish package keeps compact states attached to their surfac
   assert.match(script, /if \(action === 'close-profile-popover'\) profilePopover\.hidden = true/);
   assert.match(css, /\.message-quick-actions \{ position: absolute; z-index: 4; left: calc\(100% \+ 6px\); top: 50%;/);
   assert.match(css, /\.connection-notice\.is-compact \{ width: 38px;/);
+  assert.match(css, /\.connection-notice \{ position: absolute; right: 12px; bottom: 12px;/);
   assert.match(css, /\.message-video-menu\[open\] \.message-youtube-actions \{[\s\S]*?grid-template-columns: repeat\(2/);
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?grid-template-columns: minmax\(200px/);
+});
+
+test('phone chat list removes redundant headings and uses compact conversation rows', () => {
+  assert.match(css, /\.list-header\[data-list-view="chats"\] > div:first-child \{ display: none; \}/);
+  assert.match(css, /\.list-header\[data-list-view="chats"\] ~ \.inbox-list \.view-card \{[\s\S]*?min-height: 64px;[\s\S]*?padding: 8px 9px;/);
+  assert.match(css, /\.list-header\[data-list-view="chats"\] ~ \.inbox-list \.view-card \.avatar \{ width: 38px; height: 38px; \}/);
 });
 
 test('conversation date dividers share the width of the longest visible label', () => {
