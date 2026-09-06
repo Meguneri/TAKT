@@ -1348,6 +1348,44 @@
     if (!previewableAttachmentTypes.has(normalized)) return '';
     return normalized.startsWith('video/') ? 'video' : 'image';
   };
+  const videoThumbnailCache = new Map();
+  const prepareVideoThumbnail = (video) => {
+    const source = video.src;
+    video.style.opacity = '0';
+    const reveal = (url) => {
+      const image = document.createElement('img');
+      image.alt = ''; image.src = url; image.className = 'video-thumbnail';
+      video.closest('figure')?.classList.remove('is-loading', 'is-unavailable');
+      video.replaceWith(image);
+      video.pause(); video.removeAttribute('src'); video.load();
+    };
+    if (videoThumbnailCache.has(source)) {
+      window.queueMicrotask(() => reveal(videoThumbnailCache.get(source)));
+      return;
+    }
+    let captured = false;
+    const capture = () => {
+      if (captured || video.seeking || video.readyState < 2 || !video.videoWidth || !video.isConnected) return;
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      try {
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        const url = canvas.toDataURL('image/jpeg', .85);
+        captured = true;
+        videoThumbnailCache.set(source, url);
+        if (videoThumbnailCache.size > 48) videoThumbnailCache.delete(videoThumbnailCache.keys().next().value);
+        reveal(url);
+      } catch { /* Unsupported frames remain hidden; the video can still be opened. */ }
+    };
+    video.addEventListener('loadedmetadata', () => {
+      try { video.currentTime = Math.min(.1, video.duration / 2 || .001); } catch {}
+    }, { once: true });
+    video.addEventListener('seeked', capture, { once: true });
+    video.addEventListener('loadeddata', capture, { once: true });
+  };
+
   const compactMediaPreview = (source, className = 'compact-media-preview') => {
     const attachment = source?.attachment || source?.attachments?.[0] || null;
     const media = source?.media || null;
@@ -1368,6 +1406,7 @@
           try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); } catch {}
         }
       }, { once: true });
+      prepareVideoThumbnail(video);
       preview.append(video, make('i', 'compact-media-play'));
     } else {
       preview.innerHTML = iconMarkup(attachment?.kind === 'voice' || String(attachment?.content_type || '').startsWith('audio/') ? 'mic' : 'file');
@@ -3899,7 +3938,8 @@
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
-      open.append(video, play); figure.append(open, caption);
+      prepareVideoThumbnail(video);
+      open.append(video, play); figure.append(open);
       return appendAttachmentUploadState(figure, message.attachment);
     }
     const link = make('a', 'file-card');
@@ -6612,7 +6652,7 @@
       make('strong', '', currentLocale === 'en' ? `${attachments.length} file${attachments.length === 1 ? '' : 's'}` : `Файлов: ${attachments.length}`),
       make('small', '', preparation
         ? `${tr('Подготовка', 'Preparing')} ${Math.max(1, preparation.index)}/${preparation.total}`
-        : `${formatSize(totalSize)} · ${tr('Порядок отправки', 'Sending order')}`),
+        : formatSize(totalSize)),
     );
     if (preparation) {
       const cancel = make('button', '', tr('Отменить', 'Cancel'));
@@ -6627,9 +6667,9 @@
       if (attachment.previewUrl) {
         const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
         visual.src = attachment.previewUrl;
-        if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
+        if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; prepareVideoThumbnail(visual); }
         else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
-        preview.append(visual, make('figcaption', 'composer-attachment-caption', attachment.file.name || tr('Медиа', 'Media')));
+        preview.append(visual);
       } else {
         preview.innerHTML = `${iconMarkup('file')}<small></small>`;
         preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
@@ -6637,17 +6677,11 @@
       const remove = make('button', 'composer-attachment-remove', '×');
       remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
       remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
-      const order = make('div', 'composer-attachment-order');
-      const earlier = make('button', '', '‹'); earlier.type = 'button'; earlier.dataset.moveComposerAttachment = attachment.id; earlier.dataset.direction = '-1';
-      earlier.setAttribute('aria-label', tr('Переместить раньше', 'Move earlier')); earlier.disabled = index === 0;
-      const later = make('button', '', '›'); later.type = 'button'; later.dataset.moveComposerAttachment = attachment.id; later.dataset.direction = '1';
-      later.setAttribute('aria-label', tr('Переместить позже', 'Move later')); later.disabled = index === attachments.length - 1;
-      order.append(earlier, make('span', '', String(index + 1)), later); order.hidden = attachments.length < 2;
       preview.title = attachment.file.name;
-      preview.append(remove, order);
+      preview.append(remove);
       return preview;
     });
-    composerAttachments.replaceChildren(summary, ...previews);
+    composerAttachments.replaceChildren(...(preparation ? [summary] : []), ...previews);
     syncComposerState();
   };
 
@@ -9332,6 +9366,16 @@
     void loadState(true).catch(() => {});
   });
 
+  const syncSettingsNavigation = () => {
+    const open = !profilePopover.hidden;
+    const settings = app.querySelector('.mobile-settings-button');
+    settings?.classList.toggle('is-active', open);
+    settings?.setAttribute('aria-expanded', String(open));
+    app.querySelectorAll('.rail-button[data-view]').forEach((button) => {
+      button.classList.toggle('is-active', !open && button.dataset.view === currentView);
+    });
+  };
+  new MutationObserver(syncSettingsNavigation).observe(profilePopover, { attributes: true, attributeFilter: ['hidden'] });
   setTheme(initialTheme, { animate: false, persist: false, sync: false });
   setMessageColor(initialMessageColor, { persist: false, sync: false });
   syncNativeSafeArea();

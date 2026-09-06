@@ -2053,7 +2053,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   aspect-ratio: var(--media-aspect-ratio, 1);
   background: color-mix(in srgb, var(--soft) 86%, var(--surface-solid));
 }
-.message-row.has-media .attachment-video .message-media-open { background: linear-gradient(145deg, #111a2b, #080d17); }
+.message-row.has-media .attachment-video .message-media-open { background: transparent; }
 .message-row.has-media .message-media-open > :where(img, video) {
   position: absolute;
   inset: 0;
@@ -2533,11 +2533,14 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
   .messenger-app.chat-open .list-panel > .connection-notice { display: none; }
 }
 
-.composer-attachment { flex-basis: 112px; width: 112px; height: 120px; padding-bottom: 44px; }
+.composer-attachment { flex-basis: 104px; width: 104px; height: 104px; padding: 0; background: transparent; }
 .composer-attachment-order { position: absolute; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; height: 44px; background: var(--surface-solid); font-size: 11px; }
 .composer-attachment-order button { min-width: 44px; height: 44px; border: 0; color: var(--text); background: transparent; cursor: pointer; font-size: 22px; }
 .composer-attachment-order button:disabled { opacity: .25; }
 .composer-attachment-remove { width: 44px; height: 44px; }
+.composer-attachment-remove { top: 0; right: 0; border: 8px solid transparent; background-clip: padding-box; box-shadow: none; font-size: 20px; }
+.composer-attachments-summary { flex-basis: auto; width: auto; height: auto; min-width: 100px; border: 0; background: transparent; }
+.attachment-video .video-thumbnail { object-fit: contain; }
 
 .inline-video-retry { min-height: 44px; margin: 0 12px 10px; padding: 8px 12px; border: 1px solid #ffffff50; border-radius: 10px; background: #ffffff18; color: white; cursor: pointer; }
 .message-youtube-player { position: relative; }

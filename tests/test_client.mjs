@@ -1986,6 +1986,28 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.equal(context.document.documentElement.dataset.messageColor, undefined);
 });
 
+test('video thumbnails capture a bounded frame and release the native preview player', () => {
+  const listeners = {}, replacements = [], removed = [];
+  const video = { src: '/video.mp4', style: {}, readyState: 2, videoWidth: 1920, videoHeight: 1080,
+    duration: 10, isConnected: true, seeking: false,
+    addEventListener: (name, callback) => { listeners[name] = callback; },
+    replaceWith: (image) => replacements.push(image), pause() {}, load() {},
+    removeAttribute: (name) => removed.push(name), closest: () => ({ classList: { remove() {} } }),
+  };
+  const canvas = { getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,frame' };
+  const context = { document: { createElement: (tag) => tag === 'canvas' ? canvas : {} }, window: { queueMicrotask } };
+  vm.runInNewContext(`${section('  const videoThumbnailCache =', '  const compactMediaPreview =')}; globalThis.prepare = prepareVideoThumbnail;`, context);
+  context.prepare(video);
+  assert.equal(video.style.opacity, '0');
+  listeners.loadedmetadata();
+  assert.equal(video.currentTime, .1);
+  listeners.seeked();
+  assert.equal(canvas.width, 640); assert.equal(canvas.height, 360);
+  assert.equal(replacements[0].src, 'data:image/jpeg;base64,frame');
+  assert.deepEqual(removed, ['src']);
+  listeners.loadeddata(); assert.equal(replacements.length, 1);
+});
+
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
   assert.match(css, /background: #080814 url\('\.\.\/images\/cosmos-mobile\.svg'\) center \/ cover no-repeat/);
