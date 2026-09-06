@@ -19,6 +19,8 @@ test('connection status floats compactly without changing chat geometry',()=>{
  assert.match(stylesheet,/\.connection-notice \{ position: absolute;/);
  assert.match(stylesheet,/\.connection-notice > span \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
  assert.match(stylesheet,/\.connection-notice button \{[^}]*width: 32px;[^}]*min-height: 32px;/);
+ assert.doesNotMatch(stylesheet,/\.list-panel, \.chat-panel \{ position: relative; \}/);
+ assert.ok(stylesheet.lastIndexOf('.chat-panel { position: fixed;') > stylesheet.lastIndexOf('.chat-panel, .chat-header { position: relative;'), 'mobile fixed chat positioning must win the cascade');
 });
 test('IME confirmation and mobile Enter do not send a message',()=>{
  const handlers={};let sent=0,prevented=0;

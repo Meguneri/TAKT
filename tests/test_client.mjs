@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
@@ -1613,9 +1613,9 @@ test('boot screen and floating menus hide controls and cosmos attribution beneat
 });
 
 test('mobile chat navigation uses one horizontal transition without opening the keyboard', () => {
-  assert.match(css, /\.chat-panel \{[^}]+translate3d\(100%, 0, 0\)[^}]+var\(--ease-out\)/);
-  assert.match(css, /\.messenger-app\.chat-open \.chat-panel \{ transform: translate3d\(0, 0, 0\); \}/);
-  assert.match(css, /\.messenger-app\.chat-open \.list-panel \{[^}]+opacity: 0;[^}]+translate3d\(-4%, 0, 0\)[^}]+visibility 0s var\(--motion-panel\)/);
+  assert.match(css, /\.chat-panel \{[^}]+position: fixed;[^}]+visibility: hidden;[^}]+opacity: 0;[^}]+translate3d\(28px, 0, 0\) scale\(\.992\)[^}]+var\(--ease-enter\)/);
+  assert.match(css, /\.messenger-app\.chat-open \.chat-panel \{[^}]+visibility: visible;[^}]+opacity: 1;[^}]+translate3d\(0, 0, 0\) scale\(1\)/);
+  assert.match(css, /\.messenger-app\.chat-open \.list-panel \{[^}]+opacity: \.28;[^}]+translate3d\(-14px, 0, 0\) scale\(\.985\)[^}]+visibility 0s var\(--motion-long\)/);
   assert.match(css, /\.messenger-app\.chat-open \.nav-rail \{[^}]+opacity: 0;[^}]+translate3d\(-4%, 0, 0\)/);
   assert.match(css, /\.messenger-app\.chat-open \.list-panel :is\(\.inbox-card, \.view-card\)\.is-active \{[^}]+border-color: transparent;[^}]+background: transparent;[^}]+transition: none/);
   assert.match(css, /\.messenger-app\.chat-open \.list-panel :is\(\.inbox-card, \.view-card\)\.is-active::before \{ opacity: 0; transition: none; \}/);
@@ -1682,7 +1682,6 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const androidDownloadBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/DownloadBridge.kt', import.meta.url), 'utf8');
   const androidManifest = readFileSync(new URL('../src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
   const androidTheme = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/values/themes.xml', import.meta.url), 'utf8');
-  const androidAdaptiveIcon = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', import.meta.url), 'utf8');
   const androidIconBackground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml', import.meta.url), 'utf8');
   const androidIconForeground = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml', import.meta.url), 'utf8');
   const androidLauncher = readFileSync(new URL('../src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', import.meta.url));
@@ -1738,8 +1737,9 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.deepEqual(androidLauncher, webLauncher);
   assert.deepEqual(androidDeepLauncher, webDeepLauncher);
   assert.deepEqual(androidAiryLauncher, webAiryLauncher);
-  assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_background/);
-  assert.match(androidAdaptiveIcon, /@drawable\/ic_launcher_foreground/);
+  for (const name of ['ic_launcher.xml', 'ic_launcher_round.xml', 'ic_launcher_deep.xml', 'ic_launcher_airy.xml']) {
+    assert.equal(existsSync(new URL(`../src-tauri/gen/android/app/src/main/res/mipmap-anydpi-v26/${name}`, import.meta.url)), false);
+  }
   assert.match(androidIconBackground, /#00000000/);
   assert.doesNotMatch(iconGenerator, /ic_launcher_background[^\n]+#16182A/);
   assert.match(androidIconForeground, /android:pathData="M7 20C7/);
