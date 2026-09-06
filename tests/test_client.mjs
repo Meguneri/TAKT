@@ -2019,7 +2019,17 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-video-menu \{ position: absolute; top: 10px; right: 10px/);
   assert.match(css, /\.message-youtube-actions \{ position: absolute; top: 0; right: 46px; display: grid/);
   assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack:has\(\.has-youtube-player\) \{[\s\S]*?inline-size: 100%/);
+  assert.match(css, /\.message-row\.has-media \.message-bubble\.has-youtube-player \{ max-width: 100%; \}/);
   assert.match(playerSource, /fullscreen\.innerHTML = `\$\{iconMarkup\('expand'\)\}<span>/);
+});
+
+test('authentication mode and compact close controls keep their visible meaning', () => {
+  const authSource = section('  const setAuthMode =', '  const establishFrontendSession =');
+  assert.match(authSource, /querySelector\('#auth-title'\)\.textContent = mode === 'register'/);
+  assert.match(authSource, /authForm\.scrollTop = 0/);
+  assert.match(html, /data-action="cancel-reply" aria-label="Отменить ответ"><svg class="ui-icon"><use href="#icon-close"\/>/);
+  assert.match(html, /data-action="close-native-update" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"\/>/);
+  assert.doesNotMatch(html, /data-action="(?:cancel-reply|close-native-update)"[^>]*>×<\/button>/);
 });
 
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {

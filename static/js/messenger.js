@@ -3534,9 +3534,11 @@
   const setAuthMode = (mode) => {
     authMode = mode;
     authForm.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('is-active', button.dataset.authMode === mode));
+    app.querySelector('#auth-title').textContent = mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти в Такт', 'Sign in to Takt');
     app.querySelector('[data-auth-name]').hidden = mode !== 'register';
     app.querySelector('[data-auth-submit]').textContent = mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти', 'Sign in');
     authForm.elements.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+    authForm.scrollTop = 0;
     authError.hidden = true;
   };
 

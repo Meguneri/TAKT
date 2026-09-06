@@ -431,7 +431,9 @@ h1, h2, h3, p { margin-top: 0; }
 .replying div { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .replying strong { font-size: 10px; color: var(--blue-dark); }
 .replying small { display: -webkit-box; max-height: 2.7em; overflow: hidden; color: var(--muted); font-size: 9px; line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.replying button { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.replying button { flex: 0 0 34px; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: var(--soft); color: var(--muted); cursor: pointer; }
+.replying button:hover { color: var(--text); background: color-mix(in srgb, var(--soft) 72%, var(--line)); }
+.replying button .ui-icon { width: 17px; height: 17px; }
 .composer-attachments { display: flex; align-items: center; justify-content: flex-start; gap: 6px; max-width: 100%; overflow-x: auto; padding: 2px 2px 7px; scrollbar-width: thin; scroll-snap-type: x proximity; }
 .composer-attachments[hidden] { display: none; }
 .composer-attachments-summary { flex: 0 0 112px; display: grid; align-content: center; gap: 5px; width: 112px; height: 120px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 13px; color: var(--text); background: color-mix(in srgb, var(--soft-blue) 72%, var(--surface-solid)); scroll-snap-align: start; }
@@ -2536,8 +2538,10 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
     width: 100%;
     max-width: 100%;
   }
+  .message-row.has-media .message-bubble.has-youtube-player { max-width: 100%; }
   .message-youtube-player { margin-top: 4px; border-radius: 10px; }
   .message-video-menu { top: 8px; right: 8px; }
+  .replying button { flex-basis: 44px; width: 44px; height: 44px; border-radius: 12px; }
 }
 
 .list-panel { position: relative; }
