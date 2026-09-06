@@ -68,7 +68,7 @@
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
     ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
     ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
-    ['Настройки', 'Settings'], ['Закрыть настройки', 'Close settings'], ['Аккаунт', 'Account'], ['Настройки устройства', 'Device settings'], ['Данные и поддержка', 'Data and support'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
+    ['Настройки', 'Settings'], ['Закрыть настройки', 'Close settings'], ['Мой профиль', 'My profile'], ['Все настройки', 'All settings'], ['Аккаунт', 'Account'], ['Настройки устройства', 'Device settings'], ['Данные и поддержка', 'Data and support'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
     ['Диалоги скрыты только у вас. Их можно восстановить или удалить окончательно.', 'Chats are hidden only for you. You can restore or permanently delete them.'],
     ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Открыть профиль', 'Open profile'], ['Пометить непрочитанным', 'Mark as unread'],
     ['Переместить в корзину', 'Move to trash'], ['Восстановить', 'Restore'], ['Удалить навсегда', 'Delete permanently'],
@@ -231,6 +231,7 @@
   const emojiCategories = app.querySelector('[data-emoji-categories]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
+  const settingsDialog = app.querySelector('[data-settings-dialog]');
   const installAppButton = app.querySelector('[data-install-app]');
   const chatCardMenu = app.querySelector('[data-chat-card-menu]');
   const trashDialog = app.querySelector('[data-trash-dialog]');
@@ -6476,7 +6477,7 @@
     if (renderCurrent && listChanged) switchView(currentView);
     syncCurrentUserUI(serverState.current_user);
     checkNativeAppUpdate();
-    const sessionCount = profilePopover.querySelector('[data-action="sessions"] b');
+    const sessionCount = settingsDialog.querySelector('[data-action="sessions"] b');
     if (sessionCount) sessionCount.textContent = String(serverState.session_count || 1);
     if (activeChatId && !serverState.chats.some((chat) => Number(chat.id) === Number(activeChatId))) activeChatId = null;
     if (!activeChatId && serverState.chats.length) {
@@ -7667,7 +7668,7 @@
         if (!item.current && !item.revoked_at) { const end = make('button', 'danger-action', tr('Завершить', 'End')); end.type = 'button'; end.dataset.sessionId = item.id; row.append(end); }
         sessionList.append(row);
       });
-      const count = profilePopover.querySelector('[data-action="sessions"] b'); if (count) count.textContent = String(data.sessions.filter((item) => !item.revoked_at).length);
+      const count = settingsDialog.querySelector('[data-action="sessions"] b'); if (count) count.textContent = String(data.sessions.filter((item) => !item.revoked_at).length);
     } catch (error) { sessionList.replaceChildren(make('p', 'summary-muted', error.message)); }
   };
 
@@ -8198,6 +8199,8 @@
     }
     if (action === 'profile') { closeFloatingMenus(); togglePopover(profilePopover); }
     if (action === 'close-profile-popover') profilePopover.hidden = true;
+    if (action === 'settings') { closeFloatingMenus(); openAppDialog(settingsDialog); }
+    if (action === 'close-settings') settingsDialog.close();
     if (action === 'install-app') void installApp();
     if (action === 'profile-settings') openProfileSettings();
     if (action === 'open-own-profile') openProfileSettings();
@@ -9498,7 +9501,7 @@
   });
 
   const syncSettingsNavigation = () => {
-    const open = !profilePopover.hidden;
+    const open = !profilePopover.hidden || settingsDialog.open;
     const settings = app.querySelector('.mobile-settings-button');
     settings?.classList.toggle('is-active', open);
     settings?.setAttribute('aria-expanded', String(open));
@@ -9507,6 +9510,7 @@
     });
   };
   new MutationObserver(syncSettingsNavigation).observe(profilePopover, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(syncSettingsNavigation).observe(settingsDialog, { attributes: true, attributeFilter: ['open'] });
   setTheme(initialTheme, { animate: false, persist: false, sync: false });
   setMessageColor(initialMessageColor, { persist: false, sync: false });
   syncNativeSafeArea();

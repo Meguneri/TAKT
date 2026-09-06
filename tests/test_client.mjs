@@ -1916,9 +1916,9 @@ test('phone chats use a compact header and right-aligned own messages', () => {
   assert.match(css, /\.composer textarea \{ min-height: 42px;[^}]*font-size: 16px;/);
 });
 
-test('phone navigation exposes complete settings and an inline theme picker', () => {
-  assert.match(html, /class="rail-button mobile-settings-button"[^>]*data-action="profile"[^>]*aria-label="Настройки"/);
-  assert.match(html, /class="header-menu"[\s\S]*data-action="profile">Настройки<\/button>/);
+test('phone navigation opens the dedicated settings dialog with an inline theme picker', () => {
+  assert.match(html, /class="rail-button mobile-settings-button"[^>]*data-action="settings"[^>]*aria-label="Настройки"/);
+  assert.match(html, /class="header-menu"[\s\S]*data-action="settings">Настройки<\/button>/);
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
   for (const theme of ['dark', 'graphite', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
@@ -2038,8 +2038,7 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-youtube-player\.is-app-fullscreen \{[\s\S]*?position: fixed !important;[\s\S]*?height: 100dvh !important;/);
   assert.match(css, /\.message-bubble-line > \.message-bubble-stack:has\(\.has-native-video-player\) \{ width: min\(var\(--inline-player-width/);
   assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
-  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-content \{ box-sizing: border-box; width: 100%; padding-right: 42px; \}/);
-  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: block; left: calc\(100% \+ 6px\); right: auto; top: 50%;/);
+  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: none; \}/);
   assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player \.message-video-menu \{ right: 50px; \}/);
 });
 
@@ -2049,6 +2048,12 @@ test('Android back exits the in-app video fullscreen surface first', () => {
 });
 
 test('the interface polish package keeps compact states attached to their surfaces', () => {
+  assert.match(html, /<dialog data-settings-dialog aria-labelledby="settings-title">/);
+  assert.match(html, /class="profile-popover profile-popover-compact"/);
+  assert.match(html, /data-action="settings"[^>]*>[\s\S]*?Все настройки/);
+  assert.match(script, /if \(action === 'settings'\) \{ closeFloatingMenus\(\); openAppDialog\(settingsDialog\); \}/);
+  assert.match(script, /\['Мой профиль', 'My profile'\], \['Все настройки', 'All settings'\]/);
+  assert.match(css, /\.settings-shell \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(html, /class="profile-popover-close"[^>]*data-action="close-profile-popover"/);
   assert.match(html, /class="settings-section-label">Аккаунт</);
   assert.match(script, /if \(action === 'close-profile-popover'\) profilePopover\.hidden = true/);

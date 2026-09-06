@@ -707,6 +707,48 @@ body.media-viewer-open { overscroll-behavior: none; }
 .profile-popover > button > span:first-child { flex: 0 0 20px; }
 .profile-popover > button b { min-width: 0; max-width: 45%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
 .profile-popover > p { margin: 7px 8px 3px; color: var(--faint); font-size: 9px; }
+.settings-shell {
+  width: min(720px, calc(100vw - 28px));
+  max-height: min(760px, calc(100dvh - 28px));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 7px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.settings-shell > .dialog-header,
+.settings-shell > .settings-section-label,
+.settings-shell > :is(.mobile-theme-options, .message-color-options, .launcher-icon-options, .profile-build-label) { grid-column: 1 / -1; }
+.settings-shell > .dialog-header { margin-bottom: 2px; }
+.settings-shell > .settings-section-label { margin: 12px 0 1px !important; padding: 12px 4px 0; }
+.settings-shell > button {
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-radius: 13px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--soft) 74%, transparent);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.settings-shell > button:hover,
+.settings-shell > button:focus-visible { border-color: color-mix(in srgb, var(--primary) 38%, var(--line)); background: var(--soft-blue); outline: 0; }
+.settings-shell > button > span:first-child { flex: 0 0 24px; display: grid; place-items: center; color: var(--primary); }
+.settings-shell > button > span:first-child .ui-icon { width: 19px; height: 19px; }
+.settings-shell > button > b { margin-left: auto; color: var(--muted); font-size: 11px; }
+.settings-shell > [data-action="theme"] { display: none; }
+.settings-shell > .mobile-theme-options { display: grid; margin: 0; padding: 10px 0 2px; border-block: 0; }
+.settings-shell > .mobile-theme-options > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.settings-shell > :is(.message-color-options, .launcher-icon-options) { margin: 0; padding: 10px 0 2px; border-block: 0; }
+.settings-shell > .profile-build-label { margin: 10px 2px 0; padding-top: 10px; }
+.profile-popover-compact { width: 270px; padding-bottom: 8px; }
+.profile-popover-compact > button { min-height: 44px; }
 .profile-popover > button [data-trash-count] { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; color: #fff; background: var(--blue); }
 .profile-shell { width: min(500px, calc(100vw - 28px)); }
 .profile-avatar-editor { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; margin-top: 20px; padding: 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--soft); }
@@ -1993,8 +2035,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 }
 
 @media (hover: none) {
-  .message-content { box-sizing: border-box; width: 100%; padding-right: 42px; }
-  .message-quick-actions { display: block; left: calc(100% + 6px); right: auto; top: 50%; opacity: 1; pointer-events: auto; transform: translateY(-50%); }
+  .message-quick-actions { display: none; }
   .message-quick-actions button::after { display: none; }
 }
 
@@ -2786,6 +2827,11 @@ body.inline-video-fullscreen-open { overflow: hidden; overscroll-behavior: none;
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
+  .settings-shell { width: calc(100vw - 16px); max-height: calc(var(--takt-viewport-height, 100dvh) - 16px); grid-template-columns: 1fr; gap: 6px; padding: 16px; }
+  .settings-shell > * { grid-column: 1; }
+  .settings-shell > .settings-section-label { margin-top: 8px !important; padding-top: 10px; }
+  .settings-shell > button { min-height: 50px; }
+  .settings-shell > .mobile-theme-options > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profile-popover header {
     position: sticky;
     top: -12px;

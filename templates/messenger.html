@@ -88,7 +88,7 @@
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
-          <button class="rail-button mobile-settings-button" type="button" data-action="profile" aria-label="Настройки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-user"/></svg></span><small>Настройки</small></button>
+          <button class="rail-button mobile-settings-button" type="button" data-action="settings" aria-label="Настройки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-user"/></svg></span><small>Настройки</small></button>
         </nav>
         <div class="rail-bottom">
           <div class="update-banner" data-update-banner hidden role="status" aria-live="polite" aria-atomic="true">
@@ -603,8 +603,9 @@
       </section>
     </dialog>
 
-    <div class="profile-popover" hidden data-profile-popover role="dialog" aria-label="Настройки">
-      <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div><button class="profile-popover-close" type="button" data-action="close-profile-popover" aria-label="Закрыть настройки"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
+    <dialog data-settings-dialog aria-labelledby="settings-title">
+      <section class="dialog-shell settings-shell">
+      <header class="dialog-header"><div><p class="eyebrow">Такт</p><h2 id="settings-title">Настройки</h2></div><button type="button" data-action="close-settings" aria-label="Закрыть настройки"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
       <p class="settings-section-label">Аккаунт</p>
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
@@ -652,8 +653,15 @@
       <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
-      <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
       <p class="profile-build-label">Такт · рабочая beta</p>
+      </section>
+    </dialog>
+
+    <div class="profile-popover profile-popover-compact" hidden data-profile-popover role="dialog" aria-label="Профиль">
+      <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div><button class="profile-popover-close" type="button" data-action="close-profile-popover" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
+      <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Мой профиль</button>
+      <button type="button" data-action="settings"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Все настройки</button>
+      <button type="button" class="danger-action" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
     </div>
 
     <div class="header-menu" hidden data-header-menu>
@@ -662,7 +670,7 @@
       <button type="button" data-action="summary">Что я пропустил?</button>
       <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
       <button type="button" data-action="video-call">Видеозвонок</button>
-      <button type="button" data-action="profile">Настройки</button>
+      <button type="button" data-action="settings">Настройки</button>
     </div>
 
     <div class="chat-card-menu" hidden data-chat-card-menu role="menu" aria-label="Действия с диалогом">
