@@ -2619,6 +2619,7 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 .message-bubble-line > .message-bubble-stack:has(.has-youtube-player) { width: 680px; max-width: calc(100% - 8px); }
 .message-bubble-line > .message-bubble-stack:has(.has-native-video-player) { width: min(var(--inline-player-width, 420px), calc(100% - 8px)); }
 .message-youtube-player { margin-top: 8px; overflow: hidden; border-radius: 12px; background: #080808; }
+.video-player-brand { display: none; }
 .message-youtube-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 .message-youtube-player.is-short iframe { aspect-ratio: 9 / 16; height: min(660px, 74dvh); width: 100%; }
 .message-video-menu { position: absolute; top: 10px; right: 10px; z-index: 8; }
@@ -2738,10 +2739,15 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   z-index: 3;
   top: max(10px, var(--takt-native-safe-top, env(safe-area-inset-top, 0px)));
   right: max(10px, var(--takt-native-safe-right, env(safe-area-inset-right, 0px)));
+  left: max(10px, var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
+  align-items: center;
+  justify-content: space-between;
   margin: 0;
+  pointer-events: none;
 }
 .youtube-dialog.is-app-fullscreen .dialog-header h2 { display: none; }
-.youtube-dialog.is-app-fullscreen .dialog-header button { color: #fff; background: rgba(10,14,24,.72); backdrop-filter: blur(12px); }
+.youtube-dialog.is-app-fullscreen .dialog-header > :is(button, .video-player-brand) { pointer-events: auto; }
+.youtube-dialog.is-app-fullscreen .dialog-header button { margin-left: auto; color: #fff; background: rgba(10,14,24,.72); backdrop-filter: blur(12px); }
 .youtube-dialog.is-app-fullscreen .youtube-tools {
   position: absolute;
   z-index: 3;
@@ -2780,6 +2786,28 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   object-fit: contain;
 }
 .message-youtube-player.is-app-fullscreen .message-video-ambient { inset: 0; opacity: .28; }
+.youtube-dialog.is-app-fullscreen .video-player-brand,
+.message-youtube-player.is-app-fullscreen > .video-player-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 5px 11px 5px 7px;
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: 14px;
+  color: #fff;
+  background: rgba(8,12,15,.48);
+  box-shadow: 0 8px 24px rgba(0,0,0,.2);
+  backdrop-filter: blur(12px);
+}
+.video-player-brand .takt-brand { width: 30px; height: 30px; }
+.video-player-brand strong { font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
+.message-youtube-player.is-app-fullscreen > .video-player-brand {
+  position: absolute;
+  z-index: 9;
+  top: max(12px, var(--takt-native-safe-top, env(safe-area-inset-top, 0px)));
+  left: max(12px, var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
+}
 .message-youtube-player.is-app-fullscreen .message-video-menu,
 .message-youtube-player.is-app-fullscreen .message-video-menu[open] {
   position: absolute;

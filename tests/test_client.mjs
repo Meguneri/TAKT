@@ -2056,7 +2056,8 @@ test('video thumbnails capture a bounded frame and release the native preview pl
 test('inline video actions live in an overlay menu and the player expands its message', () => {
   const playerSource = section('  const playYoutubeCard =', '  const handleYoutubeMessageLink =');
   assert.match(playerSource, /const actionMenu = make\('details', 'message-video-menu'\)/);
-  assert.match(playerSource, /player\.append\(ambient, frame, actionMenu, status, retry\)/);
+  assert.match(playerSource, /player\.append\(ambient, frame, playerBrand, actionMenu, status, retry\)/);
+  assert.match(playerSource, /const playerBrand = make\('div', 'video-player-brand'\)/);
   assert.match(playerSource, /player\.classList\.add\('is-loading'\)/);
   assert.match(playerSource, /player\.classList\.toggle\('is-mobile-inline', mobileInlinePlayer\)/);
   assert.match(playerSource, /if \(mobileInlinePlayer\) enterAppFullscreen\(\)/);
@@ -2079,6 +2080,7 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-youtube-player\.is-mobile-inline\.is-short:not\(\.has-preserved-size\) \{ height: clamp\(300px, 48dvh, 460px\)/);
   assert.match(css, /\.message-youtube-player\.is-mobile-inline\.has-preserved-size > :is\(video, iframe\) \{[\s\S]*?height: 100%;[\s\S]*?aspect-ratio: auto;/);
   assert.match(css, /\.message-youtube-player\.is-app-fullscreen \{[\s\S]*?position: fixed !important;[\s\S]*?height: 100dvh !important;/);
+  assert.match(css, /\.message-youtube-player\.is-app-fullscreen > \.video-player-brand \{[\s\S]*?position: absolute;[\s\S]*?left: max\(12px/);
   assert.match(css, /\.message-bubble-line > \.message-bubble-stack:has\(\.has-native-video-player\) \{ width: min\(var\(--inline-player-width/);
   assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: none; \}/);
@@ -2104,6 +2106,7 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   assert.match(script, /mediaViewerVideoPlay\.classList\.toggle\('shows-play', mediaViewerVideo\.paused\)/);
   assert.match(css, /\.media-viewer-video-play \{[^}]*border: 2px solid rgba\(255,255,255,\.7\);[^}]*background: rgba\(5,9,16,\.32\);/);
   assert.match(html, /class="media-viewer-brand" aria-label="Такт">[\s\S]*?data-takt-icon="meeting"[\s\S]*?<strong>Такт<\/strong>/);
+  assert.match(html, /class="video-player-brand" aria-label="Такт">[\s\S]*?takt-mark-youtube-0[\s\S]*?<strong>Такт<\/strong>/);
   assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-brand \{[\s\S]*?display: inline-flex;[\s\S]*?background: rgba\(8,12,15,\.46\);/);
 });
 
