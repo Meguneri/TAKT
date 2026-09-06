@@ -4461,19 +4461,28 @@
       frame.controls = true; frame.playsInline = true; frame.preload = 'metadata';
       frame.addEventListener('loadedmetadata', () => player.classList.toggle('is-short', frame.videoHeight > frame.videoWidth));
     }
+    const actionMenu = make('details', 'message-video-menu');
+    const actionToggle = make('summary');
+    actionToggle.setAttribute('aria-label', tr('Действия с видео', 'Video actions'));
+    actionToggle.title = tr('Действия с видео', 'Video actions');
+    actionToggle.innerHTML = iconMarkup('more');
     const actions = make('div', 'message-youtube-actions');
+    actions.setAttribute('role', 'menu');
     const external = make('a', 'message-link', nativeVideo ? tr('Открыть ↗', 'Open ↗') : 'YouTube ↗');
     external.href = url.href;
     external.target = '_blank';
     external.rel = 'noopener noreferrer';
     external.setAttribute('data-youtube-external', '');
+    external.setAttribute('role', 'menuitem');
     const close = make('button', '', tr('Свернуть', 'Collapse'));
     close.type = 'button';
+    close.setAttribute('role', 'menuitem');
     const fullscreen = make('button', '', tr('На весь экран', 'Fullscreen'));
     fullscreen.type = 'button';
     fullscreen.setAttribute('aria-label', tr('На весь экран', 'Fullscreen'));
     fullscreen.title = tr('На весь экран', 'Fullscreen');
-    fullscreen.innerHTML = iconMarkup('expand');
+    fullscreen.setAttribute('role', 'menuitem');
+    fullscreen.innerHTML = `${iconMarkup('expand')}<span>${tr('На весь экран', 'Fullscreen')}</span>`;
     fullscreen.addEventListener('click', () => {
       if (!frame.requestFullscreen) { showToast(tr('Используйте кнопку полного экрана в плеере.', 'Use the player fullscreen button.')); return; }
       void frame.requestFullscreen().catch(() => showToast(tr('Полный экран недоступен. Используйте кнопку в плеере.', 'Fullscreen unavailable. Use the player button.')));
@@ -4482,14 +4491,17 @@
     if (nativeVideo) {
       frame.setAttribute('controlslist', 'nodownload');
       const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
+      download.setAttribute('role', 'menuitem');
       download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, kind: 'video', download: card.dataset.mediaDownload || '', title: card.dataset.mediaTitle || 'takt-video', mime: card.dataset.mediaMime || '' }, download); });
       actions.insertBefore(download, fullscreen);
     }
+    actionMenu.append(actionToggle, actions);
+    actions.addEventListener('click', () => { actionMenu.open = false; });
     const status = make('p', 'inline-video-error'); status.hidden = true;
     status.setAttribute('role', 'status');
     const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
     retry.type = 'button'; retry.hidden = true;
-    player.append(frame, actions, status, retry);
+    player.append(frame, actionMenu, status, retry);
     let retryCount = 0;
     let loadingTimer;
     let disposed = false;
@@ -8918,10 +8930,10 @@
   window.addEventListener('pageshow', stabilizeConversationEnd);
   let conversationDateHideTimer = 0;
   messageArea.addEventListener('scroll', () => {
-    messageArea.classList.add('is-scrolling');
+    messageArea.classList?.add('is-scrolling');
     window.clearTimeout(conversationDateHideTimer);
     conversationDateHideTimer = window.setTimeout(() => {
-      messageArea.classList.remove('is-scrolling');
+      messageArea.classList?.remove('is-scrolling');
     }, 650);
     if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
     scheduleConversationViewportCapture();

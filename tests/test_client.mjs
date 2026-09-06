@@ -49,6 +49,8 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     window: {
       requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
       cancelAnimationFrame: (id) => frames.delete(id),
+      setTimeout,
+      clearTimeout,
       addEventListener: (name, callback) => listeners.set(`window:${name}`, callback),
     },
     ResizeObserver: resizeObserver ? class {
@@ -2006,6 +2008,18 @@ test('video thumbnails capture a bounded frame and release the native preview pl
   assert.equal(replacements[0].src, 'data:image/jpeg;base64,frame');
   assert.deepEqual(removed, ['src']);
   listeners.loadeddata(); assert.equal(replacements.length, 1);
+});
+
+test('inline video actions live in an overlay menu and the player expands its message', () => {
+  const playerSource = section('  const playYoutubeCard =', '  const handleYoutubeMessageLink =');
+  assert.match(playerSource, /const actionMenu = make\('details', 'message-video-menu'\)/);
+  assert.match(playerSource, /player\.append\(frame, actionMenu, status, retry\)/);
+  assert.doesNotMatch(playerSource, /player\.append\(frame, actions/);
+  assert.match(css, /message-bubble-stack:has\(\.has-youtube-player\) \{ width: 680px/);
+  assert.match(css, /\.message-video-menu \{ position: absolute; top: 10px; right: 10px/);
+  assert.match(css, /\.message-youtube-actions \{ position: absolute; top: 0; right: 46px; display: grid/);
+  assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack:has\(\.has-youtube-player\) \{[\s\S]*?inline-size: 100%/);
+  assert.match(playerSource, /fullscreen\.innerHTML = `\$\{iconMarkup\('expand'\)\}<span>/);
 });
 
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {
