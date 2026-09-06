@@ -5,18 +5,22 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
-function harness(saved = null, storageFails = false) {
+function harness(saved = null, storageFails = false, mobile = false) {
   const storage = new Map(saved ? [['takt-youtube-opening', saved]] : []);
   const opened = [];
   const elements = new Map();
   const element = (key) => {
-    if (!elements.has(key)) elements.set(key, { open: false, children: [], listeners: {}, classList: { add() {}, remove() {}, toggle() {} },
+    if (!elements.has(key)) {
+      const classes = new Set();
+      elements.set(key, { open: false, children: [], listeners: {}, classList: { add: (...names) => names.forEach(name => classes.add(name)), remove: (...names) => names.forEach(name => classes.delete(name)), contains: name => classes.has(name), toggle(name, force) { const active = force === undefined ? !classes.has(name) : Boolean(force); if (active) classes.add(name); else classes.delete(name); return active; } },
       addEventListener(name, callback) { this.listeners[name] = callback; },
       replaceChildren() { this.children = []; }, append(child) { this.children.push(child); },
-      removeAttribute(name) { delete this[name]; }, get childElementCount() { return this.children.length; } });
+      setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; }, querySelector(selector) { return selector === 'iframe' ? this.children.find(child => child.tag === 'iframe') || null : null; }, get childElementCount() { return this.children.length; } });
+    }
     return elements.get(key);
   };
-  const context = vm.createContext({ URL, app: { querySelector: element }, window: { location: { origin: 'https://takt.example' }, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
+  const body = element('body');
+  const context = vm.createContext({ URL, app: { querySelector: element }, document: { body, fullscreenElement: null, addEventListener() {} }, mobileLayoutPreference: { matches: mobile }, window: { location: { origin: 'https://takt.example' }, setTimeout, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => { if (storageFails) throw Error('quota'); storage.set(key, value); } },
     waitForClientOperation: promise => promise,
     make: (tag) => ({ tag }), tr: (ru) => ru, openAppDialog: (dialog) => { dialog.open = true; } });
@@ -29,7 +33,7 @@ function harness(saved = null, storageFails = false) {
     context.api.handleYoutubeMessageLink(event);
     return event;
   };
-  return { context, storage, opened, element: (name) => element(`[data-youtube-${name}]`), click };
+  return { context, storage, opened, body, element: (name) => element(`[data-youtube-${name}]`), click };
 }
 
 test('YouTube choice does not load the player until requested and close releases it', () => {
@@ -48,6 +52,18 @@ test('YouTube choice does not load the player until requested and close releases
   assert.equal(element('player').childElementCount, 0);
   element('play').listeners.click();
   assert.equal(element('player').childElementCount, 0);
+});
+
+test('phone YouTube playback uses the application fullscreen surface and its button can collapse it', async () => {
+  const h = harness(null, false, true);
+  h.click('https://youtube.com/shorts/M7lc1UVf-VE');
+  h.element('play').listeners.click();
+  assert.equal(h.element('dialog').classList.contains('is-app-fullscreen'), true);
+  assert.equal(h.body.classList.contains('youtube-app-fullscreen-open'), true);
+  assert.equal(h.element('fullscreen').textContent, 'Свернуть');
+  await h.element('fullscreen').listeners.click();
+  assert.equal(h.element('dialog').classList.contains('is-app-fullscreen'), false);
+  assert.equal(h.body.classList.contains('youtube-app-fullscreen-open'), false);
 });
 
 test('ordinary links, browser choice, downloads and modified clicks retain their behavior', () => {

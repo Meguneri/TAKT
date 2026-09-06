@@ -4460,6 +4460,7 @@
   const youtubePreference = app.querySelector('[data-youtube-preference]');
   const youtubeTools = app.querySelector('[data-youtube-tools]');
   const youtubeComments = app.querySelector('[data-youtube-comments]');
+  const youtubeFullscreen = app.querySelector('[data-youtube-fullscreen]');
   const youtubeSettings = app.querySelector('[data-youtube-settings-dialog]');
   const youtubeSetting = app.querySelector('[data-youtube-setting]');
   const youtubeSettingsStatus = app.querySelector('[data-youtube-settings-status]');
@@ -4493,7 +4494,19 @@
     return embed.href;
   };
 
+  const youtubeFullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+  const syncYoutubeFullscreenButton = () => {
+    const expanded = youtubeDialog.classList.contains('is-app-fullscreen') || Boolean(youtubeFullscreenElement());
+    youtubeFullscreen.textContent = expanded ? tr('Свернуть', 'Collapse') : tr('На весь экран', 'Fullscreen');
+    youtubeFullscreen.setAttribute('aria-label', expanded ? tr('Свернуть видео', 'Collapse video') : tr('Развернуть видео', 'Expand video'));
+  };
+  const setYoutubeAppFullscreen = (expanded) => {
+    youtubeDialog.classList.toggle('is-app-fullscreen', expanded);
+    document.body.classList.toggle('youtube-app-fullscreen-open', expanded);
+    syncYoutubeFullscreenButton();
+  };
   const clearYoutubePlayer = () => {
+    setYoutubeAppFullscreen(false);
     youtubePlayer.replaceChildren();
     youtubePlayer.hidden = true;
     youtubeTools.hidden = true;
@@ -4749,6 +4762,7 @@
     youtubePreference.hidden = true;
     youtubeDialog.classList.add('is-playing');
     youtubeDialog.classList.toggle('is-short', selectedYoutubeUrl.pathname.startsWith('/shorts/'));
+    if (mobileLayoutPreference.matches) setYoutubeAppFullscreen(true);
     youtubeHint.textContent = tr('Управление воспроизведением — в плеере. Комментарии и канал — на YouTube.', 'Playback controls are in the player. Comments and the channel are on YouTube.');
     if (youtubeRemember.checked) saveYoutubeChoice('inline');
   };
@@ -4789,12 +4803,32 @@
       youtubeHint.textContent = tr('Ссылка скопирована', 'Link copied');
     }).catch(() => { youtubeHint.textContent = tr('Не удалось скопировать ссылку.', 'Could not copy the link.'); });
   });
-  app.querySelector('[data-youtube-fullscreen]').addEventListener('click', () => {
+  youtubeFullscreen.addEventListener('click', async () => {
     const frame = youtubePlayer.querySelector('iframe');
     if (!frame) return;
-    if (!frame.requestFullscreen) { youtubeHint.textContent = tr('Используйте полноэкранную кнопку самого плеера.', 'Use the player’s fullscreen button.'); return; }
-    void frame.requestFullscreen().catch(() => { youtubeHint.textContent = tr('Полноэкранный режим недоступен. Используйте кнопку в плеере.', 'Fullscreen is unavailable. Use the player button.'); });
+    if (youtubeDialog.classList.contains('is-app-fullscreen')) { setYoutubeAppFullscreen(false); return; }
+    if (mobileLayoutPreference.matches) { setYoutubeAppFullscreen(true); return; }
+    const activeFullscreen = youtubeFullscreenElement();
+    if (activeFullscreen) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+      syncYoutubeFullscreenButton();
+      return;
+    }
+    const request = youtubePlayer.requestFullscreen || youtubePlayer.webkitRequestFullscreen;
+    if (request) {
+      try {
+        await Promise.race([
+          Promise.resolve(request.call(youtubePlayer)),
+          new Promise((_, reject) => window.setTimeout(() => reject(new Error('fullscreen-timeout')), 900)),
+        ]);
+        if (youtubeFullscreenElement()) { syncYoutubeFullscreenButton(); return; }
+      } catch { /* Fall back to the application fullscreen surface. */ }
+    }
+    setYoutubeAppFullscreen(true);
   });
+  document.addEventListener('fullscreenchange', syncYoutubeFullscreenButton);
+  document.addEventListener('webkitfullscreenchange', syncYoutubeFullscreenButton);
   youtubeDialog.addEventListener('close', () => {
     if (youtubeDialog.open) return;
     clearYoutubePlayer();
