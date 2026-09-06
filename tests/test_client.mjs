@@ -2015,6 +2015,8 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(playerSource, /const actionMenu = make\('details', 'message-video-menu'\)/);
   assert.match(playerSource, /player\.append\(ambient, frame, actionMenu, status, retry\)/);
   assert.match(playerSource, /player\.classList\.add\('is-loading'\)/);
+  assert.match(playerSource, /player\.classList\.toggle\('is-mobile-inline', mobileInlinePlayer\)/);
+  assert.match(playerSource, /if \(!mobileInlinePlayer\) player\.scrollIntoView/);
   assert.match(css, /\.message-video-ambient \{ position: absolute;/);
   assert.doesNotMatch(playerSource, /player\.append\(frame, actions/);
   assert.match(css, /message-bubble-stack:has\(\.has-youtube-player\) \{ width: 680px/);
@@ -2023,6 +2025,7 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack:has\(\.has-youtube-player\) \{[\s\S]*?inline-size: 100%/);
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-youtube-player \{ max-width: 100%; \}/);
   assert.match(playerSource, /fullscreen\.innerHTML = `\$\{iconMarkup\('expand'\)\}<span>/);
+  assert.match(css, /\.message-youtube-player\.is-mobile-inline\.is-short \{ height: clamp\(300px, 48dvh, 460px\)/);
 });
 
 test('the interface polish package keeps compact states attached to their surfaces', () => {

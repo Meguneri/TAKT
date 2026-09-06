@@ -4476,6 +4476,8 @@
     const bubble = card.closest('.message-bubble');
     const player = make('div', 'message-youtube-player');
     player.classList.add('is-loading');
+    const mobileInlinePlayer = mobileLayoutPreference.matches;
+    player.classList.toggle('is-mobile-inline', mobileInlinePlayer);
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
     const thumbnail = card.querySelector?.('img.video-thumbnail, img');
     const ambient = make('span', 'message-video-ambient');
@@ -4587,7 +4589,11 @@
     observer.observe(app, { attributes: true, attributeFilter: ['class'] });
     stopInlineYoutube = stop;
     close.addEventListener('click', () => { stop(); card.focus({ preventScroll: true }); });
-    window.requestAnimationFrame(() => { if (player.isConnected) player.scrollIntoView({ block: 'nearest' }); });
+    window.requestAnimationFrame(() => {
+      if (!player.isConnected) return;
+      player.classList.add('is-visible');
+      if (!mobileInlinePlayer) player.scrollIntoView({ block: 'nearest' });
+    });
   };
 
   const handleYoutubeMessageLink = (event) => {
