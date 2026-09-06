@@ -1641,6 +1641,7 @@ test('native Android back closes the top app surface before leaving the root scr
   const listeners = new Map();
   const context = vm.createContext({
     app, mediaViewer, authDialog, mobileLayoutPreference, activeChatId: 7,
+    exitInlineVideoFullscreen: null,
     closeActiveConversation: () => calls.push('chat:false'),
     topAppDialog: () => mediaViewer.open ? mediaViewer : openDialogs.at(-1),
     attachmentPopover, mediaPicker, profilePopover, messageMenu, headerMenu, chatCardMenu, themeControl,
@@ -2025,7 +2026,19 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack:has\(\.has-youtube-player\) \{[\s\S]*?inline-size: 100%/);
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-youtube-player \{ max-width: 100%; \}/);
   assert.match(playerSource, /fullscreen\.innerHTML = `\$\{iconMarkup\('expand'\)\}<span>/);
-  assert.match(css, /\.message-youtube-player\.is-mobile-inline\.is-short \{ height: clamp\(300px, 48dvh, 460px\)/);
+  assert.match(playerSource, /const previewRect = mobileInlinePlayer && nativeVideo \? card\.getBoundingClientRect/);
+  assert.match(playerSource, /player\.style\.setProperty\('--inline-player-height'/);
+  assert.match(playerSource, /const enterAppFullscreen = \(\) =>/);
+  assert.match(playerSource, /player\.classList\.add\('is-app-fullscreen'\)/);
+  assert.match(playerSource, /typeof frame\.webkitEnterFullscreen === 'function'/);
+  assert.match(css, /\.message-youtube-player\.is-mobile-inline\.is-short:not\(\.has-preserved-size\) \{ height: clamp\(300px, 48dvh, 460px\)/);
+  assert.match(css, /\.message-youtube-player\.is-mobile-inline\.has-preserved-size > :is\(video, iframe\) \{[\s\S]*?height: 100%;[\s\S]*?aspect-ratio: auto;/);
+  assert.match(css, /\.message-youtube-player\.is-app-fullscreen \{[\s\S]*?position: fixed !important;[\s\S]*?height: 100dvh !important;/);
+});
+
+test('Android back exits the in-app video fullscreen surface first', () => {
+  const source = section('  const handleNativeBack =', "  window.addEventListener('takt-native-back'");
+  assert.match(source, /if \(exitInlineVideoFullscreen\) \{ exitInlineVideoFullscreen\(\); return true; \}/);
 });
 
 test('the interface polish package keeps compact states attached to their surfaces', () => {

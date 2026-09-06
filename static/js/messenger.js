@@ -4469,6 +4469,7 @@
   };
 
   let stopInlineYoutube = null;
+  let exitInlineVideoFullscreen = null;
   const playYoutubeCard = (card, url, nativeVideo = false) => {
     stopInlineYoutube?.();
     releaseConversationEnd();
@@ -4477,8 +4478,18 @@
     const player = make('div', 'message-youtube-player');
     player.classList.add('is-loading');
     const mobileInlinePlayer = mobileLayoutPreference.matches;
+    const previewRect = mobileInlinePlayer && nativeVideo ? card.getBoundingClientRect?.() : null;
+    const previewRatio = Number(card.dataset?.mediaAspectRatio || card.querySelector?.('[data-media-aspect-ratio]')?.dataset?.mediaAspectRatio);
     player.classList.toggle('is-mobile-inline', mobileInlinePlayer);
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
+    if (Number.isFinite(previewRatio) && previewRatio > 0) {
+      player.style.setProperty('--inline-video-aspect-ratio', String(previewRatio));
+      player.classList.toggle('is-short', previewRatio < 1);
+    }
+    if (previewRect?.height >= 120) {
+      player.style.setProperty('--inline-player-height', `${Math.round(previewRect.height)}px`);
+      player.classList.add('has-preserved-size');
+    }
     const thumbnail = card.querySelector?.('img.video-thumbnail, img');
     const ambient = make('span', 'message-video-ambient');
     ambient.setAttribute('aria-hidden', 'true');
@@ -4494,7 +4505,12 @@
     frame.src = nativeVideo ? url.href : youtubeEmbedUrl(url);
     if (nativeVideo) {
       frame.controls = true; frame.playsInline = true; frame.preload = 'metadata';
-      frame.addEventListener('loadedmetadata', () => player.classList.toggle('is-short', frame.videoHeight > frame.videoWidth));
+      frame.addEventListener('loadedmetadata', () => {
+        if (!frame.videoWidth || !frame.videoHeight) return;
+        const ratio = frame.videoWidth / frame.videoHeight;
+        player.style.setProperty('--inline-video-aspect-ratio', String(ratio));
+        player.classList.toggle('is-short', ratio < 1);
+      });
     }
     const actionMenu = make('details', 'message-video-menu');
     const actionToggle = make('summary');
@@ -4518,9 +4534,52 @@
     fullscreen.title = tr('На весь экран', 'Fullscreen');
     fullscreen.setAttribute('role', 'menuitem');
     fullscreen.innerHTML = `${iconMarkup('expand')}<span>${tr('На весь экран', 'Fullscreen')}</span>`;
-    fullscreen.addEventListener('click', () => {
-      if (!frame.requestFullscreen) { showToast(tr('Используйте кнопку полного экрана в плеере.', 'Use the player fullscreen button.')); return; }
-      void frame.requestFullscreen().catch(() => showToast(tr('Полный экран недоступен. Используйте кнопку в плеере.', 'Fullscreen unavailable. Use the player button.')));
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    const syncFullscreenButton = () => {
+      const expanded = player.classList.contains('is-app-fullscreen') || Boolean(fullscreenElement());
+      const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('На весь экран', 'Fullscreen');
+      fullscreen.setAttribute('aria-label', label); fullscreen.title = label;
+      fullscreen.innerHTML = `${iconMarkup(expanded ? 'close' : 'expand')}<span>${label}</span>`;
+    };
+    const leaveAppFullscreen = () => {
+      player.classList.remove('is-app-fullscreen');
+      document.body.classList.remove('inline-video-fullscreen-open');
+      if (exitInlineVideoFullscreen === leaveAppFullscreen) exitInlineVideoFullscreen = null;
+      syncFullscreenButton();
+    };
+    const enterAppFullscreen = () => {
+      if (disposed || !player.isConnected) return;
+      player.classList.add('is-app-fullscreen');
+      document.body.classList.add('inline-video-fullscreen-open');
+      exitInlineVideoFullscreen = leaveAppFullscreen;
+      actionMenu.open = false;
+      syncFullscreenButton();
+    };
+    const onFullscreenChange = () => syncFullscreenButton();
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    fullscreen.addEventListener('click', async () => {
+      actionMenu.open = false;
+      if (player.classList.contains('is-app-fullscreen')) { leaveAppFullscreen(); return; }
+      if (fullscreenElement()) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+        return;
+      }
+      const request = player.requestFullscreen || player.webkitRequestFullscreen;
+      if (request) {
+        try {
+          await Promise.race([
+            Promise.resolve(request.call(player)),
+            new Promise((_, reject) => window.setTimeout(() => reject(new Error('fullscreen-timeout')), 900)),
+          ]);
+          if (fullscreenElement()) return;
+        } catch { /* Android WebView commonly rejects or ignores this API. */ }
+      } else if (nativeVideo && typeof frame.webkitEnterFullscreen === 'function') {
+        try { frame.webkitEnterFullscreen(); return; }
+        catch { /* Continue with the in-app fullscreen surface. */ }
+      }
+      enterAppFullscreen();
     });
     actions.append(external, fullscreen, close);
     if (nativeVideo) {
@@ -4578,6 +4637,13 @@
       disposed = true;
       window.clearTimeout(loadingTimer);
       observer.disconnect();
+      leaveAppFullscreen();
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      if (fullscreenElement() && (fullscreenElement() === player || player.contains(fullscreenElement()))) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) void Promise.resolve(exit.call(document)).catch(() => {});
+      }
       if (nativeVideo) { frame.pause(); frame.removeAttribute('src'); frame.load(); }
       player.remove();
       card.hidden = false;
@@ -9020,6 +9086,7 @@
     });
   });
   const handleNativeBack = () => {
+    if (exitInlineVideoFullscreen) { exitInlineVideoFullscreen(); return true; }
     const openDialog = topAppDialog();
     if (openDialog === mediaViewer) { closeMediaViewer(); return true; }
     if (openDialog) {
