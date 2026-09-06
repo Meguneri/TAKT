@@ -2002,7 +2002,7 @@ test('video thumbnails capture a bounded frame and release the native preview pl
   context.prepare(video);
   assert.equal(video.style.opacity, '0');
   listeners.loadedmetadata();
-  assert.equal(video.currentTime, .1);
+  assert.equal(video.currentTime, .4);
   listeners.seeked();
   assert.equal(canvas.width, 640); assert.equal(canvas.height, 360);
   assert.equal(replacements[0].src, 'data:image/jpeg;base64,frame');
@@ -2013,7 +2013,9 @@ test('video thumbnails capture a bounded frame and release the native preview pl
 test('inline video actions live in an overlay menu and the player expands its message', () => {
   const playerSource = section('  const playYoutubeCard =', '  const handleYoutubeMessageLink =');
   assert.match(playerSource, /const actionMenu = make\('details', 'message-video-menu'\)/);
-  assert.match(playerSource, /player\.append\(frame, actionMenu, status, retry\)/);
+  assert.match(playerSource, /player\.append\(ambient, frame, actionMenu, status, retry\)/);
+  assert.match(playerSource, /player\.classList\.add\('is-loading'\)/);
+  assert.match(css, /\.message-video-ambient \{ position: absolute;/);
   assert.doesNotMatch(playerSource, /player\.append\(frame, actions/);
   assert.match(css, /message-bubble-stack:has\(\.has-youtube-player\) \{ width: 680px/);
   assert.match(css, /\.message-video-menu \{ position: absolute; top: 10px; right: 10px/);
@@ -2021,6 +2023,16 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack:has\(\.has-youtube-player\) \{[\s\S]*?inline-size: 100%/);
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-youtube-player \{ max-width: 100%; \}/);
   assert.match(playerSource, /fullscreen\.innerHTML = `\$\{iconMarkup\('expand'\)\}<span>/);
+});
+
+test('the interface polish package keeps compact states attached to their surfaces', () => {
+  assert.match(html, /class="profile-popover-close"[^>]*data-action="close-profile-popover"/);
+  assert.match(html, /class="settings-section-label">Аккаунт</);
+  assert.match(script, /if \(action === 'close-profile-popover'\) profilePopover\.hidden = true/);
+  assert.match(css, /\.message-quick-actions \{ left: auto; right: 6px; top: 6px; transform: none; \}/);
+  assert.match(css, /\.connection-notice\.is-compact \{ width: 38px;/);
+  assert.match(css, /\.message-video-menu\[open\] \.message-youtube-actions \{[\s\S]*?grid-template-columns: repeat\(2/);
+  assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?grid-template-columns: minmax\(200px/);
 });
 
 test('authentication mode and compact close controls keep their visible meaning', () => {

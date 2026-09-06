@@ -68,7 +68,7 @@
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
     ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
     ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
-    ['Настройки', 'Settings'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
+    ['Настройки', 'Settings'], ['Закрыть настройки', 'Close settings'], ['Аккаунт', 'Account'], ['Настройки устройства', 'Device settings'], ['Данные и поддержка', 'Data and support'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
     ['Диалоги скрыты только у вас. Их можно восстановить или удалить окончательно.', 'Chats are hidden only for you. You can restore or permanently delete them.'],
     ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Открыть профиль', 'Open profile'], ['Пометить непрочитанным', 'Mark as unread'],
     ['Переместить в корзину', 'Move to trash'], ['Восстановить', 'Restore'], ['Удалить навсегда', 'Delete permanently'],
@@ -141,7 +141,7 @@
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
-    ['Обновить', 'Refresh'],
+    ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'],
     ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
     ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
@@ -1352,12 +1352,19 @@
   const prepareVideoThumbnail = (video) => {
     const source = video.src;
     video.style.opacity = '0';
+    video.preload = 'metadata';
+    const host = () => video.closest('figure, .compact-media-preview');
     const reveal = (url) => {
       const image = document.createElement('img');
       image.alt = ''; image.src = url; image.className = 'video-thumbnail';
-      video.closest('figure')?.classList.remove('is-loading', 'is-unavailable');
-      video.replaceWith(image);
-      video.pause(); video.removeAttribute('src'); video.load();
+      const commit = () => {
+        host()?.classList.remove('is-loading', 'is-unavailable');
+        video.replaceWith(image);
+        video.pause(); video.removeAttribute('src'); video.load();
+      };
+      if (image.decode) void image.decode().then(commit, commit);
+      else if (image.addEventListener) image.addEventListener('load', commit, { once: true });
+      else commit();
     };
     if (videoThumbnailCache.has(source)) {
       window.queueMicrotask(() => reveal(videoThumbnailCache.get(source)));
@@ -1365,7 +1372,7 @@
     }
     let captured = false;
     const capture = () => {
-      if (captured || video.seeking || video.readyState < 2 || !video.videoWidth || !video.isConnected) return;
+      if (captured || video.seeking || video.readyState < 2 || !video.videoWidth) return;
       const canvas = document.createElement('canvas');
       const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
       canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
@@ -1377,13 +1384,18 @@
         videoThumbnailCache.set(source, url);
         if (videoThumbnailCache.size > 48) videoThumbnailCache.delete(videoThumbnailCache.keys().next().value);
         reveal(url);
-      } catch { /* Unsupported frames remain hidden; the video can still be opened. */ }
+      } catch { host()?.classList.add('is-unavailable'); }
     };
     video.addEventListener('loadedmetadata', () => {
-      try { video.currentTime = Math.min(.1, video.duration / 2 || .001); } catch {}
+      try {
+        const duration = Number.isFinite(video.duration) ? video.duration : 0;
+        video.currentTime = Math.min(1, Math.max(.12, duration * .04 || .12));
+      } catch {}
     }, { once: true });
     video.addEventListener('seeked', capture, { once: true });
     video.addEventListener('loadeddata', capture, { once: true });
+    video.addEventListener('canplay', capture, { once: true });
+    video.addEventListener('error', () => host()?.classList.add('is-unavailable'), { once: true });
   };
 
   const compactMediaPreview = (source, className = 'compact-media-preview') => {
@@ -1406,8 +1418,8 @@
           try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); } catch {}
         }
       }, { once: true });
-      prepareVideoThumbnail(video);
       preview.append(video, make('i', 'compact-media-play'));
+      prepareVideoThumbnail(video);
     } else {
       preview.innerHTML = iconMarkup(attachment?.kind === 'voice' || String(attachment?.content_type || '').startsWith('audio/') ? 'mic' : 'file');
     }
@@ -1900,6 +1912,7 @@
   let connectionState = 'connecting';
   let connectionProbe = null;
   let connectionGeneration = 0;
+  let connectionCompactTimer = 0;
   const renderConnectionState = (state) => {
     connectionState = state;
     app.classList.toggle('is-offline', state === 'offline');
@@ -1910,11 +1923,21 @@
     };
     app.querySelectorAll('[data-connection-notice]').forEach((notice) => {
       notice.hidden = state === 'connected';
+      notice.dataset.state = state;
+      notice.classList.remove('is-compact');
       notice.querySelector('[data-connection-copy]').textContent = labels[state] || '';
       const retry = notice.querySelector('button');
       retry.disabled = state === 'connecting';
-      retry.textContent = tr('Повторить', 'Retry');
+      const retryLabel = retry.querySelector('span');
+      if (retryLabel) retryLabel.textContent = tr('Повторить', 'Retry');
+      retry.setAttribute('aria-label', tr('Повторить подключение', 'Retry connection'));
     });
+    window.clearTimeout(connectionCompactTimer);
+    if (state === 'offline' || state === 'unavailable') {
+      connectionCompactTimer = window.setTimeout(() => {
+        app.querySelectorAll('[data-connection-notice]:not([hidden])').forEach((notice) => notice.classList.add('is-compact'));
+      }, 4200);
+    }
   };
   const checkConnection = async () => {
     if (navigator.onLine === false) {
@@ -3940,8 +3963,8 @@
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
-      prepareVideoThumbnail(video);
       open.append(video, play); figure.append(open);
+      prepareVideoThumbnail(video);
       return appendAttachmentUploadState(figure, message.attachment);
     }
     const link = make('a', 'file-card');
@@ -4452,7 +4475,15 @@
     const chatId = activeChatId;
     const bubble = card.closest('.message-bubble');
     const player = make('div', 'message-youtube-player');
+    player.classList.add('is-loading');
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
+    const thumbnail = card.querySelector?.('img.video-thumbnail, img');
+    const ambient = make('span', 'message-video-ambient');
+    ambient.setAttribute('aria-hidden', 'true');
+    if (thumbnail?.currentSrc || thumbnail?.src) {
+      ambient.style.backgroundImage = `url("${thumbnail.currentSrc || thumbnail.src}")`;
+      player.classList.add('has-video-ambient');
+    }
     const frame = make(nativeVideo ? 'video' : 'iframe');
     frame.title = nativeVideo ? tr('Видеоплеер', 'Video player') : tr('Видеоплеер YouTube', 'YouTube video player');
     frame.referrerPolicy = 'strict-origin';
@@ -4503,11 +4534,11 @@
     status.setAttribute('role', 'status');
     const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
     retry.type = 'button'; retry.hidden = true;
-    player.append(frame, actionMenu, status, retry);
+    player.append(ambient, frame, actionMenu, status, retry);
     let retryCount = 0;
     let loadingTimer;
     let disposed = false;
-    const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true; };
+    const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = true; retry.hidden = true; };
     const waiting = () => {
       if (disposed) return;
       window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true;
@@ -6681,9 +6712,10 @@
       if (attachment.previewUrl) {
         const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
         visual.src = attachment.previewUrl;
-        if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; prepareVideoThumbnail(visual); }
+        if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
         else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
         preview.append(visual);
+        if (visual instanceof HTMLVideoElement) prepareVideoThumbnail(visual);
       } else {
         preview.innerHTML = `${iconMarkup('file')}<small></small>`;
         preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
@@ -8088,6 +8120,7 @@
       themeChoices.find((choice) => choice.classList.contains('is-active'))?.focus({ preventScroll: true });
     }
     if (action === 'profile') { closeFloatingMenus(); togglePopover(profilePopover); }
+    if (action === 'close-profile-popover') profilePopover.hidden = true;
     if (action === 'install-app') void installApp();
     if (action === 'profile-settings') openProfileSettings();
     if (action === 'open-own-profile') openProfileSettings();

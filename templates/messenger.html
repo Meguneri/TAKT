@@ -111,7 +111,7 @@
 
       <section class="list-panel" aria-label="Чаты">
         <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite">
-          <span data-connection-copy></span><button type="button" data-action="retry-connection">Повторить</button>
+          <span data-connection-copy></span><button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon"><use href="#icon-restore"/></svg><span>Повторить</span></button>
         </div>
         <header class="list-header" data-list-view="chats">
           <div>
@@ -150,7 +150,7 @@
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
         <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite">
-          <span data-connection-copy></span><button type="button" data-action="retry-connection">Повторить</button>
+          <span data-connection-copy></span><button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon"><use href="#icon-restore"/></svg><span>Повторить</span></button>
         </div>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
           <span><svg class="ui-icon"><use href="#icon-paperclip"/></svg></span>
@@ -572,9 +572,11 @@
     <dialog class="auth-dialog" data-auth-dialog aria-labelledby="auth-title">
       <form class="auth-shell" data-auth-form>
         <button class="auth-language-toggle" type="button" data-action="language" data-language-toggle>English</button>
-        <div class="auth-brand" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="50" height="50"><defs><linearGradient id="takt-mark-3-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-3-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-3-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-3-1)"/></svg></div>
-        <p class="eyebrow">Спокойный мессенджер</p>
-        <h2 id="auth-title">Войти в Такт</h2>
+        <div class="auth-intro">
+          <div class="auth-brand" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="50" height="50"><defs><linearGradient id="takt-mark-3-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-3-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-3-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-3-1)"/></svg></div>
+          <p class="eyebrow">Спокойный мессенджер</p>
+          <h2 id="auth-title">Войти в Такт</h2>
+        </div>
         <div class="auth-tabs">
           <button class="is-active" type="button" data-auth-mode="login">Вход</button>
           <button type="button" data-auth-mode="register">Регистрация</button>
@@ -601,12 +603,14 @@
       </section>
     </dialog>
 
-    <div class="profile-popover" hidden data-profile-popover>
-      <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div></header>
+    <div class="profile-popover" hidden data-profile-popover role="dialog" aria-label="Настройки">
+      <header><div class="user-avatar">АС</div><div><strong>Алексей Соколов</strong><span>@alexey.s</span></div><button class="profile-popover-close" type="button" data-action="close-profile-popover" aria-label="Закрыть настройки"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
+      <p class="settings-section-label">Аккаунт</p>
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
       <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Обновление приложения <b data-native-update-version></b></button>
+      <p class="settings-section-label">Настройки устройства</p>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="youtube-settings"><span><svg class="ui-icon"><use href="#icon-play"/></svg></span>Видео YouTube</button>
       <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
@@ -644,11 +648,12 @@
         </div>
         <small>Иконка на главном экране может обновиться через несколько секунд.</small>
       </div>
+      <p class="settings-section-label">Данные и поддержка</p>
       <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
       <button type="button" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
-      <p>Такт · рабочая beta</p>
+      <p class="profile-build-label">Такт · рабочая beta</p>
     </div>
 
     <div class="header-menu" hidden data-header-menu>
