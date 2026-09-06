@@ -675,7 +675,9 @@ body.media-viewer-open { overscroll-behavior: none; }
 .history-actions[hidden] { display: none; }
 .history-return { min-width: 0; min-height: 40px; margin: 0; padding: 8px 12px; }
 .history-return-context { color: var(--text); border-color: color-mix(in srgb, var(--accent, #7387e9) 55%, var(--line)); }
-.date-divider { position: sticky; top: 8px; z-index: 4; align-self: center; box-sizing: border-box; inline-size: var(--date-divider-inline-size, max-content); max-inline-size: calc(100% - 32px); margin: 12px auto 8px; padding: 4px 9px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface-solid); box-shadow: 0 4px 16px rgba(10,20,38,.08); font-size: 11px; font-weight: 750; line-height: 1.25; text-align: center; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.date-divider { position: relative; z-index: 1; align-self: center; box-sizing: border-box; inline-size: var(--date-divider-inline-size, max-content); max-inline-size: calc(100% - 32px); margin: 12px auto 8px; padding: 4px 9px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface-solid); box-shadow: 0 4px 16px rgba(10,20,38,.08); font-size: 11px; font-weight: 750; line-height: 1.25; text-align: center; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.date-scroll-indicator { position: absolute; top: var(--date-scroll-indicator-top, 70px); left: 50%; z-index: 7; box-sizing: border-box; inline-size: var(--date-divider-inline-size, max-content); max-inline-size: calc(100% - 32px); padding: 4px 9px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface-solid); box-shadow: 0 4px 16px rgba(10,20,38,.12); opacity: 0; transform: translate(-50%, -3px); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard); font-size: 11px; font-weight: 750; line-height: 1.25; text-align: center; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.date-scroll-indicator:not([hidden]) { opacity: 1; transform: translate(-50%, 0); }
 .chat-panel.has-no-chat .history-actions { display: none; }
 .composer-save-status { margin: 4px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .composer-save-retry { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--text); }
@@ -2077,8 +2079,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .message-area > :first-child,
 .message-area > .message-row.has-identity:first-child { margin-top: 0; }
 .message-area > :where(.message-row, .context-card, .date-divider, .empty-conversation, .earlier-messages) { flex: 0 0 auto; }
-.message-area .date-divider { position: relative; top: auto; }
-.message-area.is-scrolling .date-divider { position: sticky; top: 8px; }
+.message-area .date-divider { top: auto; }
 
 .message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
 .message-row.has-media .message-bubble-stack {

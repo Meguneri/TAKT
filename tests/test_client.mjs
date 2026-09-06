@@ -69,6 +69,8 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     let conversationEndFrame = 0, conversationViewportFrame = 0;
     let conversationFollowsEnd = true, conversationTouchY = null;
     let loadingEarlierMessages = false, earlierMessagesFrame = 0;
+    const dateScrollIndicator = { hidden: true };
+    const syncConversationDateIndicator = () => {};
     ${section('  const readConversationViewport =', '  const showPopover =')}
     ${section("  messageArea.addEventListener('wheel'", "  document.addEventListener('paste'")}
     globalThis.api = {
@@ -2064,9 +2066,12 @@ test('the interface polish package keeps compact states attached to their surfac
 });
 
 test('conversation date dividers share the width of the longest visible label', () => {
+  assert.match(html, /class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"/);
   assert.match(css, /\.date-divider \{[^}]*inline-size: var\(--date-divider-inline-size, max-content\);[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 9px;/);
   assert.match(script, /const widestDivider = Math\.max\(0, \.\.\.dividers\.map\(\(divider\) => Math\.ceil\(divider\.getBoundingClientRect\(\)\.width\)\)\);/);
   assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
+  assert.match(script, /const syncConversationDateIndicator = \(\) => \{[\s\S]*?dateScrollIndicator\.textContent = activeDivider\.textContent;[\s\S]*?dateScrollIndicator\.hidden = false;/);
+  assert.match(script, /messageArea\.addEventListener\('scroll',[\s\S]*?syncConversationDateIndicator\(\);[\s\S]*?dateScrollIndicator\.hidden = true;[\s\S]*?\}, 650\);/);
 });
 
 test('authentication mode and compact close controls keep their visible meaning', () => {

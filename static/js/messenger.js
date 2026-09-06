@@ -194,6 +194,7 @@
   const listPanel = app.querySelector('.list-panel');
   const chatPanel = app.querySelector('.chat-panel');
   const messageArea = app.querySelector('.message-area');
+  const dateScrollIndicator = app.querySelector('[data-date-scroll-indicator]');
   const messageInput = app.querySelector('[data-message-input]');
   const composerRow = app.querySelector('.composer-row');
   const composerCharacterCount = app.querySelector('[data-composer-character-count]');
@@ -5220,6 +5221,7 @@
   };
 
   const syncConversationDateDividers = (messages) => {
+    dateScrollIndicator.hidden = true;
     messageArea.querySelectorAll('.date-divider').forEach((divider) => divider.remove());
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')]
       .map((row) => [row.dataset.messageId, row]));
@@ -5238,7 +5240,26 @@
     });
     const dividers = [...messageArea.querySelectorAll('.date-divider')];
     const widestDivider = Math.max(0, ...dividers.map((divider) => Math.ceil(divider.getBoundingClientRect().width)));
-    if (widestDivider) dividers.forEach((divider) => divider.style.setProperty('--date-divider-inline-size', `${widestDivider}px`));
+    if (widestDivider) {
+      dividers.forEach((divider) => divider.style.setProperty('--date-divider-inline-size', `${widestDivider}px`));
+      dateScrollIndicator.style.setProperty('--date-divider-inline-size', `${widestDivider}px`);
+    }
+  };
+
+  const syncConversationDateIndicator = () => {
+    const dividers = [...messageArea.querySelectorAll('.date-divider')];
+    if (!dividers.length) { dateScrollIndicator.hidden = true; return; }
+    const scrollAnchor = messageArea.getBoundingClientRect().top + 12;
+    let activeDivider = dividers[0];
+    for (const divider of dividers) {
+      if (divider.getBoundingClientRect().top > scrollAnchor) break;
+      activeDivider = divider;
+    }
+    dateScrollIndicator.textContent = activeDivider.textContent;
+    dateScrollIndicator.dateTime = activeDivider.dateTime;
+    dateScrollIndicator.setAttribute('aria-label', activeDivider.getAttribute('aria-label') || activeDivider.textContent);
+    dateScrollIndicator.style.setProperty('--date-scroll-indicator-top', `${messageArea.offsetTop + 8}px`);
+    dateScrollIndicator.hidden = false;
   };
 
   const renderMessages = (payload, preserveScroll = false, force = false) => {
@@ -9048,10 +9069,10 @@
   window.addEventListener('pageshow', stabilizeConversationEnd);
   let conversationDateHideTimer = 0;
   messageArea.addEventListener('scroll', () => {
-    messageArea.classList?.add('is-scrolling');
+    syncConversationDateIndicator();
     window.clearTimeout(conversationDateHideTimer);
     conversationDateHideTimer = window.setTimeout(() => {
-      messageArea.classList?.remove('is-scrolling');
+      dateScrollIndicator.hidden = true;
     }, 650);
     if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
     scheduleConversationViewportCapture();
