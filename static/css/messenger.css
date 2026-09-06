@@ -1993,8 +1993,9 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 }
 
 @media (hover: none) {
-  .message-quick-actions { display: none; }
+  .message-quick-actions { display: block; left: auto; right: 6px; top: 6px; opacity: 1; pointer-events: auto; transform: none; }
   .message-quick-actions button::after { display: none; }
+  .message-bubble.has-youtube-player .message-video-menu { right: 50px; }
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
@@ -2512,7 +2513,6 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 /* Playing a preview expands only its message, within the conversation width. */
 .message-bubble-line > .message-bubble-stack:has(.has-youtube-player) { width: 680px; max-width: calc(100% - 8px); }
 .message-bubble-line > .message-bubble-stack:has(.has-native-video-player) { width: min(var(--inline-player-width, 420px), calc(100% - 8px)); }
-.message-bubble.has-youtube-player > .message-quick-actions { display: none; }
 .message-youtube-player { margin-top: 8px; overflow: hidden; border-radius: 12px; background: #080808; }
 .message-youtube-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 .message-youtube-player.is-short iframe { aspect-ratio: 9 / 16; height: min(660px, 74dvh); width: 100%; }
@@ -2692,14 +2692,11 @@ body.inline-video-fullscreen-open { overflow: hidden; overscroll-behavior: none;
 .profile-popover header + .settings-section-label { margin-top: 3px !important; padding-top: 0; border-top: 0; }
 .profile-build-label { padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--line) 64%, transparent); }
 
-.message-quick-actions { left: auto; right: 6px; top: 6px; transform: none; }
 .message-quick-actions button {
   background: color-mix(in srgb, var(--surface-solid) 76%, transparent);
   box-shadow: 0 5px 18px rgba(8,12,22,.18), inset 0 1px 0 rgba(255,255,255,.2);
   backdrop-filter: blur(12px);
 }
-.message-quick-actions button::after { right: 0; left: auto; transform: translateY(3px); }
-.message-quick-actions button:hover::after, .message-quick-actions button:focus-visible::after { transform: translateY(0); }
 
 .attachment-video,
 .message-row.has-media .attachment-video .message-media-open,

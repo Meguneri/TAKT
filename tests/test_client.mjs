@@ -2037,7 +2037,9 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-youtube-player\.is-mobile-inline\.has-preserved-size > :is\(video, iframe\) \{[\s\S]*?height: 100%;[\s\S]*?aspect-ratio: auto;/);
   assert.match(css, /\.message-youtube-player\.is-app-fullscreen \{[\s\S]*?position: fixed !important;[\s\S]*?height: 100dvh !important;/);
   assert.match(css, /\.message-bubble-line > \.message-bubble-stack:has\(\.has-native-video-player\) \{ width: min\(var\(--inline-player-width/);
-  assert.match(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
+  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: block; left: auto; right: 6px; top: 6px;/);
+  assert.match(css, /\.message-bubble\.has-youtube-player \.message-video-menu \{ right: 50px; \}/);
 });
 
 test('Android back exits the in-app video fullscreen surface first', () => {
@@ -2049,7 +2051,7 @@ test('the interface polish package keeps compact states attached to their surfac
   assert.match(html, /class="profile-popover-close"[^>]*data-action="close-profile-popover"/);
   assert.match(html, /class="settings-section-label">Аккаунт</);
   assert.match(script, /if \(action === 'close-profile-popover'\) profilePopover\.hidden = true/);
-  assert.match(css, /\.message-quick-actions \{ left: auto; right: 6px; top: 6px; transform: none; \}/);
+  assert.match(css, /\.message-quick-actions \{ position: absolute; z-index: 4; left: calc\(100% \+ 6px\); top: 50%;/);
   assert.match(css, /\.connection-notice\.is-compact \{ width: 38px;/);
   assert.match(css, /\.message-video-menu\[open\] \.message-youtube-actions \{[\s\S]*?grid-template-columns: repeat\(2/);
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?grid-template-columns: minmax\(200px/);
