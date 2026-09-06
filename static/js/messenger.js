@@ -8144,18 +8144,26 @@
     };
     const finishThemeTransition = () => {
       if (transitionToken !== themeTransitionToken) return;
-      root.classList.remove('theme-transitioning');
+      root.classList.remove('theme-transitioning', 'theme-gradient-transition');
       window.clearTimeout(themeTimer);
     };
 
     window.clearTimeout(themeTimer);
+    root.classList.remove('theme-gradient-transition');
     if (!animate || previousTheme === nextTheme) {
       applyTheme();
       root.classList.remove('theme-transitioning');
     } else {
       root.classList.add('theme-transitioning');
-      applyTheme();
-      themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
+      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
+        root.classList.add('theme-gradient-transition');
+        const transition = document.startViewTransition(applyTheme);
+        transition.finished.catch(() => {}).finally(finishThemeTransition);
+        themeTimer = window.setTimeout(finishThemeTransition, 620);
+      } else {
+        applyTheme();
+        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
+      }
     }
     if (persist) {
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}

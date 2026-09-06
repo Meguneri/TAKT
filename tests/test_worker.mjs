@@ -547,8 +547,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.notification-status/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(css, /html\.theme-transitioning :where\(body, body \*, body \*::before, body \*::after\)/);
-  assert.doesNotMatch(css, /theme-diagonal-reveal|::view-transition/);
+  assert.match(css, /theme-diagonal-reveal/);
+  assert.match(css, /animation: theme-diagonal-reveal 460ms cubic-bezier\(\.22, \.7, \.18, 1\) both/);
   assert.doesNotMatch(css, /view-transition-name: takt-theme-icon/);
   assert.doesNotMatch(css, /theme-control-fade-in/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
@@ -669,8 +669,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /visibleChat\.unread_count = 0/);
   assert.match(script, /closeReadInboxItems\(Number\(chat\.id\)\)/);
   assert.match(workerSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
-  assert.doesNotMatch(script, /document\.startViewTransition/);
-  assert.match(script, /root\.classList\.add\('theme-transitioning'\);\s*applyTheme\(\);/);
+  assert.match(script, /document\.startViewTransition\(applyTheme\)/);
+  const themeSource = script.slice(script.indexOf('  const setTheme ='), script.indexOf('  const syncMessageColorControls ='));
+  assert.doesNotMatch(themeSource, /offsetWidth/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /RTCPeerConnection/);
   assert.match(script, /prepareDeviceKey/);

@@ -1952,11 +1952,14 @@ test('privacy opens a real security dialog and links to active sessions', () => 
   assert.match(script, /if \(action === 'privacy-sessions'\) \{ privacyDialog\.close\(\); void openSessions\(\); \}/);
 });
 
-test('theme changes animate colors without a viewport snapshot jump', () => {
+test('theme changes keep the diagonal reveal without forcing viewport geometry', () => {
   const source = section('  const setTheme =', '  const syncMessageColorControls =');
-  assert.doesNotMatch(source, /startViewTransition|offsetWidth|theme-gradient-transition/);
-  assert.match(source, /root\.classList\.add\('theme-transitioning'\);\s*applyTheme\(\);/);
-  assert.match(css, /html\.theme-transitioning :where\(body, body \*, body \*::before, body \*::after\)/);
+  assert.match(source, /document\.startViewTransition\(applyTheme\)/);
+  assert.doesNotMatch(source, /offsetWidth/);
+  assert.match(css, /animation: theme-diagonal-reveal 460ms cubic-bezier\(\.22, \.7, \.18, 1\) both/);
+  const transitionCss = css.slice(css.indexOf('@supports (view-transition-name: root)'), css.indexOf('@media (max-width: 820px)', css.indexOf('@supports (view-transition-name: root)')));
+  assert.ok(transitionCss.length > 0);
+  assert.doesNotMatch(transitionCss, /object-fit|width: 100%|height: 100%|inset: 0/);
 });
 
 test('phone video taps alternate control visibility without changing playback', () => {

@@ -1700,8 +1700,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "translateX(-5px) scale(.98)" not in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
-    assert "theme-gradient-transition" not in script
-    assert "document.startViewTransition" not in script
+    assert "theme-gradient-transition" in script
+    assert "document.startViewTransition" in script
     assert "root.classList.add('theme-transitioning')" in script
     assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'light']" in script
     assert "setThemePickerOpen" in script
@@ -1741,8 +1741,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "dataset.themeVariant === 'cosmos'" in script
     assert "applyThemeAttributes(initialTheme)" in script
     assert "cosmos: tr('Космос', 'Cosmos')" in script
-    assert "theme-diagonal-reveal" not in css
-    assert "::view-transition" not in css
+    assert "theme-diagonal-reveal" in css
+    assert "animation: theme-diagonal-reveal 460ms cubic-bezier(.22, .7, .18, 1)" in css
+    assert "object-fit: fill" not in css
     assert "view-transition-name: takt-theme-icon" not in css
     assert "theme-control-fade-in" not in css
     assert "body *::before, body *::after" in css
