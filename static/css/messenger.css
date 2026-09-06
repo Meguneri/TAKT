@@ -2966,12 +2966,18 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   .settings-shell > .dialog-header { box-sizing: border-box; width: auto; min-width: 0; align-items: center; top: -16px; margin: -16px -16px 14px; padding: 16px 16px 13px; }
   .settings-shell > .dialog-header > div { min-width: 0; }
   .settings-shell > .settings-dialog-header {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 44px;
-    gap: 8px;
+    position: relative;
+    top: auto;
+    z-index: auto;
+    display: flex;
+    justify-content: center;
+    padding-right: 12px;
+    padding-left: 12px;
   }
   .settings-dialog-header .settings-header-mark {
-    grid-column: 1;
+    position: absolute;
+    left: 12px;
+    top: 50%;
     display: grid;
     place-items: center;
     width: 44px;
@@ -2979,11 +2985,12 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
     border: 1px solid color-mix(in srgb, var(--line-strong) 76%, transparent);
     border-radius: 14px;
     background: color-mix(in srgb, var(--soft) 78%, transparent);
+    transform: translateY(-50%);
   }
   .settings-dialog-header .settings-header-mark img { display: block; width: 29px; height: 29px; }
-  .settings-dialog-header .settings-dialog-copy { grid-column: 2; text-align: center; }
+  .settings-dialog-header .settings-dialog-copy { width: 100%; text-align: center; pointer-events: none; }
   .settings-dialog-header .settings-dialog-copy .eyebrow { display: none; }
-  .settings-dialog-header > button { grid-column: 3; justify-self: end; }
+  .settings-dialog-header > button { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
   .settings-shell > .mobile-theme-options > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .auth-language-toggle { min-height: 44px; }
   .view-card-menu-button { width: 40px; height: 40px; right: 2px; }
@@ -3008,7 +3015,7 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   .profile-popover .profile-popover-close .ui-icon { width: 20px; height: 20px; }
   .settings-section-label { margin-top: 14px !important; }
 
-  dialog:not(.media-viewer) .dialog-shell > .dialog-header {
+  dialog:not(.media-viewer) .dialog-shell:not(.settings-shell) > .dialog-header {
     position: sticky;
     top: -20px;
     z-index: 8;
