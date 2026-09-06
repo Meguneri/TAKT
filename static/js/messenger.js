@@ -9297,7 +9297,10 @@
       return;
     }
     if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) {
-      if (mobileLayoutPreference.matches) showViewerVideoControls();
+      if (mobileLayoutPreference.matches) {
+        if (mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls();
+        else mediaViewer.classList.add('video-controls-hidden');
+      }
       else toggleViewerVideoPlayback();
       return;
     }

@@ -327,7 +327,7 @@ function viewerHarness({ mobile = false } = {}) {
     closeMediaViewer: () => { counts.closed += 1; },
     toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
     openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
-    showViewerVideoControls: () => { controlsShown += 1; }, mobileLayoutPreference: { matches: mobile },
+    showViewerVideoControls: () => { controlsShown += 1; classes.delete('video-controls-hidden'); }, mobileLayoutPreference: { matches: mobile },
     window: { setTimeout: () => 1 }, tr: (ru) => ru, performance: { now: () => 1000 },
   });
   vm.runInContext(`let viewerSuppressClick = false, viewerPointerStart = null;
@@ -1940,14 +1940,16 @@ test('phone navigation opens the dedicated settings dialog with an inline theme 
   assert.match(script, /bridge\.setCurrent\(icon\)/);
 });
 
-test('a phone video tap reveals controls while playback changes only through the center control', () => {
+test('phone video taps alternate control visibility without changing playback', () => {
   const h = viewerHarness({ mobile: true });
   h.classes.add('video-controls-hidden');
   h.emit('click', h.video, 400, 380, { pointerType: 'touch' });
   assert.equal(h.controlsShown(), 1);
+  assert.equal(h.classes.has('video-controls-hidden'), false);
   assert.equal(h.counts.played, 0);
   h.emit('click', h.video, 400, 380, { pointerType: 'touch' });
-  assert.equal(h.controlsShown(), 2);
+  assert.equal(h.controlsShown(), 1);
+  assert.equal(h.classes.has('video-controls-hidden'), true);
   assert.equal(h.counts.played, 0);
 });
 
