@@ -2510,10 +2510,11 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 .message-youtube-player { margin-top: 8px; overflow: hidden; border-radius: 12px; background: #080808; }
 .message-youtube-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 .message-youtube-player.is-short iframe { aspect-ratio: 9 / 16; height: min(520px, 65dvh); width: 100%; }
-.message-youtube-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 10px; background: var(--surface-solid); }
+.message-youtube-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; padding: 4px 6px; background: var(--surface-solid); }
 .message-youtube-actions > button[aria-label] { flex: 0 0 44px; justify-content: center; }
 .message-youtube-actions > :is(a, button) { white-space: nowrap; }
-.message-youtube-actions > :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 4px; border: 0; color: var(--text); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+.message-youtube-actions > :is(a, button) { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-height: 44px; padding: 4px 9px; border: 0; border-radius: 9px; color: var(--text); background: transparent; text-decoration: none; font: inherit; font-size: 12px; cursor: pointer; }
+.message-youtube-actions > :is(a, button):hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .message-youtube-actions > :is(a, button):focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 
 .message-youtube-player > video { display: block; width: 100%; max-height: min(520px, 65dvh); min-height: 200px; aspect-ratio: 16 / 9; object-fit: contain; background: #080808; }
