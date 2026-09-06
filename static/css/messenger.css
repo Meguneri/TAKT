@@ -775,6 +775,7 @@ body.media-viewer-open { overscroll-behavior: none; }
 .settings-shell > .settings-section-label,
 .settings-shell > :is(.mobile-theme-options, .message-color-options, .launcher-icon-options, .profile-build-label) { grid-column: 1 / -1; }
 .settings-shell > .dialog-header { margin-bottom: 2px; }
+.settings-header-leading,
 .settings-header-mark { display: none; }
 .settings-shell > .settings-section-label { margin: 12px 0 1px !important; padding: 12px 4px 0; }
 .settings-shell > button {
@@ -2974,10 +2975,17 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
     padding-right: 12px;
     padding-left: 12px;
   }
-  .settings-dialog-header .settings-header-mark {
+  .settings-dialog-header .settings-header-leading {
     position: absolute;
     left: 12px;
     top: 50%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transform: translateY(-50%);
+  }
+  .settings-dialog-header .settings-back,
+  .settings-dialog-header .settings-header-mark {
     display: grid;
     place-items: center;
     width: 44px;
@@ -2985,8 +2993,9 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
     border: 1px solid color-mix(in srgb, var(--line-strong) 76%, transparent);
     border-radius: 14px;
     background: color-mix(in srgb, var(--soft) 78%, transparent);
-    transform: translateY(-50%);
   }
+  .settings-dialog-header .settings-back { padding: 0; color: var(--text); cursor: pointer; }
+  .settings-dialog-header .settings-back .ui-icon { width: 22px; height: 22px; }
   .settings-dialog-header .settings-header-mark img { display: block; width: 29px; height: 29px; }
   .settings-dialog-header .settings-dialog-copy { width: 100%; text-align: center; pointer-events: none; }
   .settings-dialog-header .settings-dialog-copy .eyebrow { display: none; }
@@ -3050,6 +3059,10 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
     border-radius: 15px;
   }
   .message-youtube-actions > :is(a, button) { justify-content: center; min-height: 44px; }
+}
+
+@media (max-width: 360px) {
+  .settings-dialog-header .settings-header-mark { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

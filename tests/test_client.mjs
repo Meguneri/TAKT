@@ -2049,14 +2049,17 @@ test('phone settings stay fixed horizontally while retaining vertical scrolling'
 });
 
 test('phone profile and settings open with stable symmetric chrome', () => {
-  assert.match(html, /class="dialog-header settings-dialog-header"[\s\S]*?class="settings-header-mark"[\s\S]*?class="settings-dialog-copy"[\s\S]*?id="settings-title">Настройки<\/h2>/);
-  assert.match(css, /\.settings-header-mark \{ display: none; \}/);
+  assert.match(html, /class="dialog-header settings-dialog-header"[\s\S]*?class="settings-back"[^>]*data-action="close-settings"[^>]*aria-label="Назад"[\s\S]*?<use href="#icon-back"\/>[\s\S]*?class="settings-header-mark"[\s\S]*?class="settings-dialog-copy"[\s\S]*?id="settings-title">Настройки<\/h2>/);
+  assert.match(css, /\.settings-header-leading,[\s\S]*?\.settings-header-mark \{ display: none; \}/);
   assert.match(css, /\.settings-shell > \.settings-dialog-header \{[^}]*position: relative;[^}]*top: auto;[^}]*display: flex;[^}]*justify-content: center;/);
+  assert.match(css, /\.settings-dialog-header \.settings-header-leading \{[^}]*position: absolute;[^}]*left: 12px;[^}]*display: flex;/);
+  assert.match(css, /\.settings-dialog-header \.settings-back,[\s\S]*?\.settings-dialog-header \.settings-header-mark \{[^}]*display: grid;[^}]*width: 44px;[^}]*height: 44px;/);
   assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \{ width: 100%; text-align: center; pointer-events: none; \}/);
   assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \.eyebrow \{ display: none; \}/);
   assert.match(css, /\.settings-dialog-header > button \{ position: absolute; right: 12px; top: 50%; transform: translateY\(-50%\); \}/);
   assert.match(css, /dialog:not\(\.media-viewer\) \.dialog-shell:not\(\.settings-shell\) > \.dialog-header \{[^}]*position: sticky;/);
   assert.doesNotMatch(css, /dialog:not\(\.media-viewer\) \.dialog-shell > \.dialog-header \{[^}]*position: sticky;/);
+  assert.match(css, /@media \(max-width: 360px\) \{[\s\S]*?\.settings-dialog-header \.settings-header-mark \{ display: none; \}/);
   assert.match(css, /dialog\.peer-profile-dialog \{ overflow: hidden; \}/);
   assert.match(css, /\.peer-profile-dialog > \.peer-profile-shell \{[^}]*overflow-y: auto;[^}]*scrollbar-width: none;[^}]*scrollbar-gutter: auto;/);
   assert.match(css, /\.peer-profile-dialog > \.peer-profile-shell::\-webkit-scrollbar \{ display: none; \}/);
