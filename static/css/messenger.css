@@ -2033,8 +2033,8 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .message-area > :first-child,
 .message-area > .message-row.has-identity:first-child { margin-top: 0; }
 .message-area > :where(.message-row, .context-card, .date-divider, .empty-conversation, .earlier-messages) { flex: 0 0 auto; }
-.message-area .date-divider { opacity: 0; transition: opacity 180ms ease; }
-.message-area.is-scrolling .date-divider { opacity: 1; }
+.message-area .date-divider { position: relative; top: auto; }
+.message-area.is-scrolling .date-divider { position: sticky; top: 8px; }
 
 .message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
 .message-row.has-media .message-bubble-stack {
