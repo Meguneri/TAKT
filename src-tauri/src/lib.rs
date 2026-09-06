@@ -1,13 +1,24 @@
+use tauri::Manager;
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
+
+mod native_api;
+mod private_vault;
+use native_api::{native_transport_token, NativeApi};
+use private_vault::{
+    lock_private_vault, read_private_state, unlock_private_vault, write_private_state, PrivateVault,
+};
 
 fn external_web_url(value: &str) -> Result<tauri::Url, String> {
     if value.len() > 8192 || value.chars().any(char::is_control) {
         return Err("Invalid web URL".into());
     }
     let url = tauri::Url::parse(value).map_err(|_| "Invalid web URL")?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
-        || !url.username().is_empty() || url.password().is_some() {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err("Only HTTP(S) links without credentials are allowed".into());
     }
     Ok(url)
@@ -17,9 +28,13 @@ fn external_web_url(value: &str) -> Result<tauri::Url, String> {
 async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let url = external_web_url(&url)?;
     // Android's plugin bridge waits for the UI response; never wait on the UI thread.
-    tauri::async_runtime::spawn_blocking(move || app.opener().open_url(url.as_str(), None::<&str>)
-        .map_err(|error| error.to_string()))
-        .await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -28,14 +43,27 @@ mod external_link_tests {
 
     #[test]
     fn accepts_web_links_with_query_fragment_and_unicode() {
-        for value in ["https://example.com/a?q=1&b=2#part", "http://example.com", "https://пример.рф/путь"] {
+        for value in [
+            "https://example.com/a?q=1&b=2#part",
+            "http://example.com",
+            "https://пример.рф/путь",
+        ] {
             assert!(external_web_url(value).is_ok());
         }
     }
 
     #[test]
     fn rejects_files_commands_credentials_and_control_characters() {
-        for value in ["javascript:alert(1)", "file:///C:/Windows", "shell:AppsFolder", "intent://test", "data:text/html,hi", "https://user:password@example.com", "https://example.com\n", "not a url"] {
+        for value in [
+            "javascript:alert(1)",
+            "file:///C:/Windows",
+            "shell:AppsFolder",
+            "intent://test",
+            "data:text/html,hi",
+            "https://user:password@example.com",
+            "https://example.com\n",
+            "not a url",
+        ] {
             assert!(external_web_url(value).is_err(), "{value}");
         }
         assert!(external_web_url(&format!("https://example.com/{}", "a".repeat(8192))).is_err());
@@ -64,7 +92,9 @@ fn badge_glyph(character: char) -> [&'static str; 5] {
 fn unread_badge_icon(count: u32) -> tauri::image::Image<'static> {
     const SIZE: u32 = 32;
     let mut pixels = vec![0; (SIZE * SIZE * 4) as usize];
-    if count == 0 { return tauri::image::Image::new_owned(pixels, SIZE, SIZE); }
+    if count == 0 {
+        return tauri::image::Image::new_owned(pixels, SIZE, SIZE);
+    }
     for y in 0..SIZE {
         for x in 0..SIZE {
             let dx = x as f32 - 15.5;
@@ -101,7 +131,8 @@ fn unread_badge_icon(count: u32) -> tauri::image::Image<'static> {
                 if pixel != b'1' {
                     continue;
                 }
-                let origin_x = start_x + glyph_index as u32 * (glyph_width + gap) + column as u32 * scale;
+                let origin_x =
+                    start_x + glyph_index as u32 * (glyph_width + gap) + column as u32 * scale;
                 let origin_y = start_y + row as u32 * scale;
                 for y in origin_y..origin_y + scale {
                     for x in origin_x..origin_x + scale {
@@ -122,13 +153,16 @@ fn set_unread_badge(window: tauri::Window, count: u32) -> Result<(), String> {
     {
         // Explorer may retain the pinned app icon instead of WM_SETICON updates.
         // Use the taskbar's dedicated unread overlay and leave the app icon intact.
-        return window.set_overlay_icon((count > 0).then(|| unread_badge_icon(count)))
+        return window
+            .set_overlay_icon((count > 0).then(|| unread_badge_icon(count)))
             .map_err(|error| error.to_string());
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let badge = (count > 0).then_some(i64::from(count));
-        return window.set_badge_count(badge).map_err(|error| error.to_string());
+        return window
+            .set_badge_count(badge)
+            .map_err(|error| error.to_string());
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -149,50 +183,97 @@ fn permission_label(state: PermissionState) -> &'static str {
 
 #[tauri::command]
 async fn native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || app.notification()
-        .permission_state()
-        .map(permission_label)
-        .map(str::to_string)
-        .map_err(|error| error.to_string()))
-        .await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        app.notification()
+            .permission_state()
+            .map(permission_label)
+            .map(str::to_string)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 async fn request_native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || app.notification()
-        .request_permission()
-        .map(permission_label)
-        .map(str::to_string)
-        .map_err(|error| error.to_string()))
-        .await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        app.notification()
+            .request_permission()
+            .map(permission_label)
+            .map(str::to_string)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn show_native_notification(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+async fn show_native_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-    let title = title.trim().chars().take(120).collect::<String>();
-    let body = body.trim().chars().take(500).collect::<String>();
-    app.notification()
-        .builder()
-        .title(if title.is_empty() { "Такт" } else { title.as_str() })
-        .body(if body.is_empty() { "Новое сообщение" } else { body.as_str() })
-        .show()
-        .map_err(|error| error.to_string())
+        let title = title.trim().chars().take(120).collect::<String>();
+        let body = body.trim().chars().take(500).collect::<String>();
+        app.notification()
+            .builder()
+            .title(if title.is_empty() {
+                "Такт"
+            } else {
+                title.as_str()
+            })
+            .body(if body.is_empty() {
+                "Новое сообщение"
+            } else {
+                body.as_str()
+            })
+            .show()
+            .map_err(|error| error.to_string())
     })
-        .await.map_err(|error| error.to_string())?
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let native_api = NativeApi::new().expect("failed to initialize native API transport");
+    let protocol_api = native_api.clone();
+    let setup_api = native_api.clone();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(
+            "takt-api",
+            move |_context, request, responder| {
+                let api = protocol_api.clone();
+                std::thread::spawn(move || responder.respond(api.handle(request)));
+            },
+        )
+        .manage(native_api)
+        .manage(PrivateVault::default())
+        .setup(move |app| {
+            let directory = app.path().app_local_data_dir()?;
+            setup_api
+                .configure_storage(&directory)
+                .map_err(std::io::Error::other)?;
+            Ok(())
+        })
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             set_unread_badge,
             native_notification_permission,
             request_native_notification_permission,
             show_native_notification,
             open_external_url,
+            unlock_private_vault,
+            read_private_state,
+            write_private_state,
+            lock_private_vault,
+            native_transport_token,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");

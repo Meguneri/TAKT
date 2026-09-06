@@ -4901,7 +4901,7 @@
       const play = make('span', 'youtube-preview-play');
       play.setAttribute('aria-hidden', 'true');
       const image = make('img');
-      image.src = `/api/link-preview/youtube/${videoId}`;
+      image.src = window.taktNativeApiResourceUrl?.(`/api/link-preview/youtube/${videoId}`) || `/api/link-preview/youtube/${videoId}`;
       image.alt = '';
       image.loading = 'lazy';
       image.decoding = 'async';

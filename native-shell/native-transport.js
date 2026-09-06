@@ -1,0 +1,69 @@
+(() => {
+  const fail = (message) => {
+    document.querySelector('[data-boot-screen] strong')?.replaceChildren(message);
+    document.querySelector('[data-boot-screen]')?.setAttribute('data-native-transport-error', '');
+  };
+
+  const start = async () => {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') throw new Error('Native bridge is unavailable');
+    const token = await invoke('native_transport_token');
+    if (typeof token !== 'string' || token.length < 32) throw new Error('Native transport token is unavailable');
+
+    const scheme = location.protocol === 'http:' || location.protocol === 'https:'
+      ? location.protocol
+      : 'takt-api:';
+    const apiOrigin = scheme === 'takt-api:' ? 'takt-api://localhost' : `${scheme}//takt-api.localhost`;
+    const originalFetch = window.fetch.bind(window);
+    const originalOpen = XMLHttpRequest.prototype.open;
+
+    const apiUrl = (value, includeQueryToken = false) => {
+      const string = value instanceof URL ? value.href : String(value);
+      if (!string.startsWith('/api/') && string !== '/api') return string;
+      const url = new URL(string, `${apiOrigin}/`);
+      if (includeQueryToken) url.searchParams.set('__takt_native_token', token);
+      return url.href;
+    };
+
+    window.taktNativeApiResourceUrl = (value) => apiUrl(value, true);
+    window.fetch = (input, init = {}) => {
+      const raw = input instanceof Request ? input.url : input;
+      const url = apiUrl(raw);
+      if (url === raw) return originalFetch(input, init);
+      const rewritten = input instanceof Request ? new Request(url, input) : null;
+      const headers = new Headers(init.headers || rewritten?.headers || {});
+      headers.set('X-Takt-Native-Token', token);
+      return originalFetch(rewritten || url, { ...init, headers });
+    };
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      const rewritten = apiUrl(url);
+      originalOpen.call(this, method, rewritten, ...rest);
+      if (rewritten !== url) this.setRequestHeader('X-Takt-Native-Token', token);
+    };
+
+    const normalizeApiUrls = (value, seen = new WeakSet()) => {
+      if (typeof value === 'string') return apiUrl(value, true);
+      if (!value || typeof value !== 'object' || seen.has(value)) return value;
+      seen.add(value);
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index += 1) {
+          value[index] = normalizeApiUrls(value[index], seen);
+        }
+      } else {
+        for (const key of Object.keys(value)) value[key] = normalizeApiUrls(value[key], seen);
+      }
+      return value;
+    };
+    const originalJson = Response.prototype.json;
+    Response.prototype.json = async function () {
+      return normalizeApiUrls(await originalJson.call(this));
+    };
+
+    const script = document.createElement('script');
+    script.src = `static/js/messenger.js?v=${encodeURIComponent(document.querySelector('#messenger-app')?.dataset.release || 'native')}`;
+    script.addEventListener('error', () => fail('Не удалось открыть локальный интерфейс'));
+    document.body.append(script);
+  };
+
+  start().catch(() => fail('Не удалось запустить защищённый клиент'));
+})();

@@ -1678,9 +1678,12 @@ test('native Android back closes the top app surface before leaving the root scr
 test('the installable Android and Windows app keeps private API data out of Cache Storage', () => {
   const manifest = JSON.parse(readFileSync(new URL('../static/manifest.webmanifest', import.meta.url), 'utf8'));
   const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
-  const shell = readFileSync(new URL('../native-shell/shell.js', import.meta.url), 'utf8');
+  const shell = readFileSync(new URL('../native-shell/native-transport.js', import.meta.url), 'utf8');
+  const nativeBuildScript = readFileSync(new URL('../scripts/build-native-client.mjs', import.meta.url), 'utf8');
   const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
   const badgeCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/remote-unread-badge.json', import.meta.url), 'utf8'));
+  const privateVaultCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-vault.json', import.meta.url), 'utf8'));
+  const nativeTransportCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-native-transport.json', import.meta.url), 'utf8'));
   const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
   const nativeBuild = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
@@ -1712,7 +1715,15 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(script, /ensureServiceWorker\(\)\.catch/);
   assert.match(serviceWorker, /url\.pathname\.startsWith\('\/static\/'\)/);
   assert.doesNotMatch(serviceWorker, /caches\.open[\s\S]+\/api\//);
-  assert.match(shell, /location\.replace\('https:\/\/151\.243\.181\.177\/\?source=native'\)/);
+  assert.doesNotMatch(shell, /location\.replace|151\.243\.181\.177/);
+  assert.match(shell, /invoke\('native_transport_token'\)/);
+  assert.match(shell, /takt-api\.localhost/);
+  assert.match(shell, /X-Takt-Native-Token/);
+  assert.match(shell, /__takt_native_token/);
+  assert.match(nativeBuildScript, /templates\/messenger\.html/);
+  assert.match(nativeBuildScript, /data-app-shell=\"native\"/);
+  assert.equal(tauriConfig.build.frontendDist, '../native-client-dist');
+  assert.equal(tauriConfig.build.beforeBuildCommand, 'node scripts/build-native-client.mjs');
   assert.equal(capability.remote, undefined);
   assert.equal(tauriConfig.app.withGlobalTauri, true);
   assert.deepEqual(badgeCapability.remote.urls, ['https://151.243.181.177/*']);
@@ -1724,11 +1735,30 @@ test('the installable Android and Windows app keeps private API data out of Cach
     'allow-show-native-notification',
     'allow-open-external-url',
   ]);
+  assert.equal(privateVaultCapability.local, true);
+  assert.equal(privateVaultCapability.remote, undefined);
+  assert.deepEqual(privateVaultCapability.platforms, ['android', 'windows']);
+  assert.deepEqual(privateVaultCapability.permissions, [
+    'allow-unlock-private-vault',
+    'allow-read-private-state',
+    'allow-write-private-state',
+    'allow-lock-private-vault',
+  ]);
+  for (const privateCommand of privateVaultCapability.permissions) {
+    assert.equal(badgeCapability.permissions.includes(privateCommand), false);
+  }
+  assert.equal(nativeTransportCapability.local, true);
+  assert.equal(nativeTransportCapability.remote, undefined);
+  assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token']);
+  assert.equal(badgeCapability.permissions.includes('allow-native-transport-token'), false);
+  assert.match(nativeBuild, /"unlock_private_vault"/);
+  assert.match(nativeBuild, /"write_private_state"/);
+  assert.match(nativeLib, /\.manage\(PrivateVault::default\(\)\)/);
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
-  assert.match(nativeLib, /window\.set_overlay_icon\(\(count > 0\)\.then/);
-  assert.match(nativeLib, /window\.set_badge_count\(badge\)/);
+  assert.match(nativeLib, /\.set_overlay_icon\(\(count > 0\)\.then/);
+  assert.match(nativeLib, /\.set_badge_count\(badge\)/);
   assert.match(nativeLib, /"9\+"\.to_string\(\)/);
   assert.match(nativeLib, /tauri_plugin_notification::init\(\)/);
   assert.match(nativeLib, /fn request_native_notification_permission/);

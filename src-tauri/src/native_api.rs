@@ -1,0 +1,494 @@
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use reqwest::{
+    blocking::Client,
+    header::{HeaderName, HeaderValue},
+    redirect::Policy,
+    Method, Url,
+};
+use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufReader, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::http::{Request, Response, StatusCode};
+
+const PRODUCTION_ORIGIN: &str = "https://151.243.181.177";
+const MAX_REQUEST_BYTES: usize = 105 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 110 * 1024 * 1024;
+const TOKEN_HEADER: &str = "x-takt-native-token";
+const TOKEN_QUERY: &str = "__takt_native_token";
+const LOCAL_ORIGINS: &[&str] = &[
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+];
+
+pub struct NativeApi {
+    token: String,
+    client: Client,
+    cookie_jar: Arc<CookieStoreMutex>,
+    cookie_path: Mutex<Option<PathBuf>>,
+}
+
+impl NativeApi {
+    pub fn new() -> Result<Arc<Self>, String> {
+        let mut token = [0u8; 32];
+        getrandom::fill(&mut token)
+            .map_err(|error| format!("generate native API token: {error}"))?;
+        let cookie_jar = Arc::new(CookieStoreMutex::new(CookieStore::new()));
+        let client = Client::builder()
+            .cookie_provider(cookie_jar.clone())
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(300))
+            .user_agent("Takt-Native/0.8")
+            .build()
+            .map_err(|error| format!("build native API client: {error}"))?;
+        Ok(Arc::new(Self {
+            token: URL_SAFE_NO_PAD.encode(token),
+            client,
+            cookie_jar,
+            cookie_path: Mutex::new(None),
+        }))
+    }
+
+    pub fn configure_storage(&self, directory: &Path) -> Result<(), String> {
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("create native session directory: {error}"))?;
+        let path = directory.join("native-session-cookies.json");
+        let loaded = match File::open(&path) {
+            Ok(file) => cookie_store::serde::json::load_all(BufReader::new(file))
+                .map_err(|error| format!("read native session: {error}"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => CookieStore::new(),
+            Err(error) => return Err(format!("open native session: {error}")),
+        };
+        *self
+            .cookie_jar
+            .lock()
+            .map_err(|_| "Native session lock is poisoned".to_owned())? = loaded;
+        *self
+            .cookie_path
+            .lock()
+            .map_err(|_| "Native session path lock is poisoned".to_owned())? = Some(path);
+        Ok(())
+    }
+
+    fn persist_cookies(&self) -> Result<(), String> {
+        let path = self
+            .cookie_path
+            .lock()
+            .map_err(|_| "Native session path lock is poisoned".to_owned())?
+            .clone()
+            .ok_or_else(|| "Native session storage is not configured".to_owned())?;
+        let temporary = path.with_extension("json.next");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&temporary)
+            .map_err(|error| format!("create native session snapshot: {error}"))?;
+        let mut writer = BufWriter::new(file);
+        let store = self
+            .cookie_jar
+            .lock()
+            .map_err(|_| "Native session lock is poisoned".to_owned())?;
+        cookie_store::serde::json::save_incl_expired_and_nonpersistent(&store, &mut writer)
+            .map_err(|error| format!("serialize native session: {error}"))?;
+        drop(store);
+        writer
+            .flush()
+            .map_err(|error| format!("flush native session: {error}"))?;
+        writer
+            .get_ref()
+            .sync_all()
+            .map_err(|error| format!("sync native session: {error}"))?;
+        drop(writer);
+        if path.exists() {
+            fs::remove_file(&path).map_err(|error| format!("rotate native session: {error}"))?;
+        }
+        fs::rename(&temporary, &path)
+            .map_err(|error| format!("install native session: {error}"))?;
+        if let Some(directory) = path.parent() {
+            if let Ok(directory) = File::open(directory) {
+                let _ = directory.sync_all();
+            }
+        }
+        Ok(())
+    }
+
+    fn local_origin(request: &Request<Vec<u8>>) -> Option<&str> {
+        request
+            .headers()
+            .get("origin")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| LOCAL_ORIGINS.contains(value))
+    }
+
+    fn local_referrer(request: &Request<Vec<u8>>) -> bool {
+        request
+            .headers()
+            .get("referer")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                LOCAL_ORIGINS
+                    .iter()
+                    .any(|origin| value == *origin || value.starts_with(&format!("{origin}/")))
+            })
+    }
+
+    fn supplied_token(request: &Request<Vec<u8>>) -> Option<String> {
+        if let Some(value) = request
+            .headers()
+            .get(TOKEN_HEADER)
+            .and_then(|value| value.to_str().ok())
+        {
+            return Some(value.to_owned());
+        }
+        Url::parse(&request.uri().to_string())
+            .ok()?
+            .query_pairs()
+            .find_map(|(key, value)| (key == TOKEN_QUERY).then(|| value.into_owned()))
+    }
+
+    fn upstream_url(incoming: &Url) -> Result<Url, String> {
+        let path = incoming.path();
+        if !path.starts_with("/api/") && path != "/api" {
+            return Err("Not found".to_owned());
+        }
+        let mut target =
+            Url::parse(PRODUCTION_ORIGIN).map_err(|_| "Invalid upstream".to_owned())?;
+        target.set_path(path);
+        {
+            let mut query = target.query_pairs_mut();
+            for (key, value) in incoming.query_pairs() {
+                if key != TOKEN_QUERY {
+                    query.append_pair(&key, &value);
+                }
+            }
+        }
+        Ok(target)
+    }
+
+    fn response(
+        status: StatusCode,
+        body: impl Into<Vec<u8>>,
+        origin: Option<&str>,
+    ) -> Response<Vec<u8>> {
+        let mut builder = Response::builder()
+            .status(status)
+            .header("content-type", "text/plain; charset=utf-8")
+            .header("cache-control", "no-store")
+            .header("x-content-type-options", "nosniff");
+        if let Some(origin) = origin {
+            builder = builder
+                .header("access-control-allow-origin", origin)
+                .header("access-control-allow-credentials", "true")
+                .header("vary", "origin");
+        }
+        builder
+            .body(body.into())
+            .expect("static native API response")
+    }
+
+    pub fn handle(&self, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let local_origin = Self::local_origin(&request);
+        if request.method() == tauri::http::Method::OPTIONS {
+            let Some(origin) = local_origin else {
+                return Self::response(StatusCode::FORBIDDEN, "Forbidden", None);
+            };
+            return Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .header("access-control-allow-origin", origin)
+                .header("access-control-allow-credentials", "true")
+                .header(
+                    "access-control-allow-methods",
+                    "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
+                )
+                .header(
+                    "access-control-allow-headers",
+                    "Content-Type, X-CSRF-Token, X-Takt-Device-Id, X-Takt-Device-Label, X-Takt-Device-Key, X-Takt-Native-Token",
+                )
+                .header("access-control-max-age", "600")
+                .header("vary", "origin")
+                .body(Vec::new())
+                .expect("static native API preflight response");
+        }
+
+        if Self::supplied_token(&request).as_deref() != Some(self.token.as_str()) {
+            return Self::response(StatusCode::UNAUTHORIZED, "Unauthorized", local_origin);
+        }
+        if local_origin.is_none()
+            && !Self::local_referrer(&request)
+            && request
+                .headers()
+                .get(TOKEN_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .is_some()
+        {
+            return Self::response(StatusCode::FORBIDDEN, "Forbidden", None);
+        }
+        if request.body().len() > MAX_REQUEST_BYTES {
+            return Self::response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Request is too large",
+                local_origin,
+            );
+        }
+
+        let raw_uri = request.uri().to_string();
+        let Ok(incoming_url) = Url::parse(&raw_uri) else {
+            return Self::response(StatusCode::BAD_REQUEST, "Invalid URL", local_origin);
+        };
+        let target = match Self::upstream_url(&incoming_url) {
+            Ok(target) => target,
+            Err(error) if error == "Not found" => {
+                return Self::response(StatusCode::NOT_FOUND, error, local_origin);
+            }
+            Err(error) => {
+                return Self::response(StatusCode::INTERNAL_SERVER_ERROR, error, local_origin);
+            }
+        };
+
+        let Ok(method) = Method::from_bytes(request.method().as_str().as_bytes()) else {
+            return Self::response(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Invalid method",
+                local_origin,
+            );
+        };
+        let mut upstream = self.client.request(method, target);
+        for name in [
+            "accept",
+            "accept-language",
+            "content-type",
+            "range",
+            "if-none-match",
+            "if-modified-since",
+            "x-csrf-token",
+            "x-takt-device-id",
+            "x-takt-device-label",
+            "x-takt-device-key",
+        ] {
+            if let Some(value) = request.headers().get(name) {
+                if let (Ok(name), Ok(value)) = (
+                    HeaderName::from_bytes(name.as_bytes()),
+                    HeaderValue::from_bytes(value.as_bytes()),
+                ) {
+                    upstream = upstream.header(name, value);
+                }
+            }
+        }
+        if !request.body().is_empty() {
+            upstream = upstream.body(request.body().clone());
+        }
+        let mut upstream = match upstream.send() {
+            Ok(response) => response,
+            Err(_) => {
+                return Self::response(
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream unavailable",
+                    local_origin,
+                );
+            }
+        };
+        if upstream
+            .content_length()
+            .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64)
+        {
+            return Self::response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Response is too large",
+                local_origin,
+            );
+        }
+        let status =
+            StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let upstream_headers = upstream.headers().clone();
+        if upstream_headers.contains_key(reqwest::header::SET_COOKIE) {
+            if self.persist_cookies().is_err() {
+                return Self::response(
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    "Could not persist native session",
+                    local_origin,
+                );
+            }
+        }
+        let mut body = Vec::new();
+        match upstream
+            .by_ref()
+            .take((MAX_RESPONSE_BYTES + 1) as u64)
+            .read_to_end(&mut body)
+        {
+            Ok(_) if body.len() <= MAX_RESPONSE_BYTES => {}
+            _ => {
+                return Self::response(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Response is too large",
+                    local_origin,
+                );
+            }
+        }
+
+        let mut response = Response::builder().status(status);
+        for name in [
+            "content-type",
+            "content-length",
+            "content-range",
+            "accept-ranges",
+            "content-disposition",
+            "cache-control",
+            "etag",
+            "last-modified",
+        ] {
+            if let Some(value) = upstream_headers.get(name) {
+                if let Ok(value) = tauri::http::HeaderValue::from_bytes(value.as_bytes()) {
+                    response = response.header(name, value);
+                }
+            }
+        }
+        if let Some(origin) = local_origin {
+            response = response
+                .header("access-control-allow-origin", origin)
+                .header("access-control-allow-credentials", "true")
+                .header("vary", "origin");
+        }
+        response
+            .header("x-content-type-options", "nosniff")
+            .body(body)
+            .unwrap_or_else(|_| {
+                Self::response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Invalid upstream response",
+                    local_origin,
+                )
+            })
+    }
+
+    fn token(&self) -> String {
+        self.token.clone()
+    }
+}
+
+#[tauri::command]
+pub fn native_transport_token(api: tauri::State<'_, Arc<NativeApi>>) -> String {
+    api.token()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(uri: &str, origin: Option<&str>, token: Option<&str>) -> Request<Vec<u8>> {
+        let mut builder = Request::builder().uri(uri);
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        if let Some(token) = token {
+            builder = builder.header(TOKEN_HEADER, token);
+        }
+        builder.body(Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn rejects_remote_origins_before_network_access() {
+        let api = NativeApi::new().unwrap();
+        let response = api.handle(request(
+            "https://takt-api.localhost/api/session",
+            Some("https://151.243.181.177"),
+            Some(&api.token),
+        ));
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn rejects_missing_or_wrong_launch_token_before_network_access() {
+        let api = NativeApi::new().unwrap();
+        for token in [None, Some("wrong-token")] {
+            let response = api.handle(request(
+                "https://takt-api.localhost/api/session",
+                Some("https://tauri.localhost"),
+                token,
+            ));
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    #[test]
+    fn preflight_is_available_only_to_the_bundled_origin() {
+        let api = NativeApi::new().unwrap();
+        for (origin, expected) in [
+            ("https://tauri.localhost", StatusCode::NO_CONTENT),
+            ("https://151.243.181.177", StatusCode::FORBIDDEN),
+        ] {
+            let response = api.handle(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("https://takt-api.localhost/api/session")
+                    .header("origin", origin)
+                    .body(Vec::new())
+                    .unwrap(),
+            );
+            assert_eq!(response.status(), expected);
+        }
+    }
+
+    #[test]
+    fn launch_token_is_removed_before_the_upstream_request() {
+        let incoming = Url::parse(
+            "https://takt-api.localhost/api/attachments/7?download=1&__takt_native_token=secret",
+        )
+        .unwrap();
+        let upstream = NativeApi::upstream_url(&incoming).unwrap();
+        assert_eq!(
+            upstream.as_str(),
+            "https://151.243.181.177/api/attachments/7?download=1"
+        );
+        assert!(!upstream.as_str().contains("secret"));
+        assert!(
+            NativeApi::upstream_url(&Url::parse("https://takt-api.localhost/admin").unwrap())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn authenticated_session_survives_a_native_client_restart() {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "takt-native-session-test-{}",
+            URL_SAFE_NO_PAD.encode(random)
+        ));
+        let upstream = Url::parse(PRODUCTION_ORIGIN).unwrap();
+        let first = NativeApi::new().unwrap();
+        first.configure_storage(&directory).unwrap();
+        first.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse(
+                "session=private-session; Path=/; HttpOnly; Secure",
+            )
+            .unwrap()
+            .into_owned()]
+            .into_iter(),
+            &upstream,
+        );
+        first.persist_cookies().unwrap();
+        drop(first);
+
+        let second = NativeApi::new().unwrap();
+        second.configure_storage(&directory).unwrap();
+        let values = second
+            .cookie_jar
+            .lock()
+            .unwrap()
+            .get_request_values(&upstream)
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            values,
+            vec![("session".to_owned(), "private-session".to_owned())]
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

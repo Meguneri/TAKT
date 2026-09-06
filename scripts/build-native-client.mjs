@@ -1,0 +1,36 @@
+import {cpSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const output = resolve(root, 'native-client-dist');
+const config = JSON.parse(readFileSync(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8'));
+let html = readFileSync(resolve(root, 'templates/messenger.html'), 'utf8');
+
+html = html
+  .replaceAll('__RELEASE_VERSION__', config.version)
+  .replace('__APP_SHELL_ATTRIBUTE__', ' data-app-shell="native"')
+  .replace(/\{\{ url_for\('static', filename='([^']+)'\) \}\}/g, 'static/$1')
+  .replace(/\{\{ url_for\('messenger'\) \}\}/g, './')
+  .replace(
+    /<script defer src="static\/js\/messenger\.js\?v=[^"]+"><\/script>/,
+    '<script defer src="native-transport.js"></script>',
+  )
+  .replace(
+    '<meta charset="utf-8">',
+    '<meta charset="utf-8">\n  <meta name="referrer" content="no-referrer">',
+  );
+
+if (html.includes('{{') || html.includes('__APP_') || html.includes('__RELEASE_')) {
+  throw new Error('Native client contains unresolved server-template markers.');
+}
+if (!html.includes('native-transport.js') || html.includes('static/js/messenger.js?v=' + config.version + '"></script>')) {
+  throw new Error('Native transport did not replace the direct messenger entry point.');
+}
+
+rmSync(output, {recursive: true, force: true});
+mkdirSync(output, {recursive: true});
+cpSync(resolve(root, 'static'), resolve(output, 'static'), {recursive: true});
+cpSync(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-worker.js'));
+cpSync(resolve(root, 'native-shell/native-transport.js'), resolve(output, 'native-transport.js'));
+writeFileSync(resolve(output, 'index.html'), html);

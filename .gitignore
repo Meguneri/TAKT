@@ -18,6 +18,7 @@ private-download-token-hash.env
 private-download-metadata.json
 *.log
 dist/
+native-client-dist/
 artifacts/
 output/ui-audit/
 .site-artifacts/
