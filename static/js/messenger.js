@@ -336,6 +336,9 @@
   const mediaViewerVideoControls = app.querySelector('[data-media-viewer-video-controls]');
   const mediaViewerVideoProgress = app.querySelector('[data-viewer-video-progress]');
   const mediaViewerVideoTime = app.querySelector('[data-viewer-video-time]');
+  const mediaViewerVideoSpeed = app.querySelector('[data-viewer-video-speed]');
+  const mediaViewerVideoPlay = app.querySelector('[data-viewer-video-play]');
+  const mediaViewerVideoDownload = app.querySelector('[data-viewer-video-download]');
   const mediaViewerPlayIcon = app.querySelector('[data-viewer-play-icon]');
   const mediaViewerVolumeIcon = app.querySelector('[data-viewer-volume-icon]');
   const mediaViewerTitle = app.querySelector('[data-media-viewer-title]');
@@ -682,6 +685,7 @@
   let viewerPointerType = '';
   const viewerPointers = new Map();
   let viewerRenderToken = 0;
+  let viewerVideoControlsTimer = 0;
   const messagesById = new Map();
   const manuallyUnreadChats = new Set();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -4097,15 +4101,28 @@
     mediaViewerVideoTime.textContent = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
     mediaViewerPlayIcon.setAttribute('href', mediaViewerVideo.paused ? '#icon-play' : '#icon-pause');
     mediaViewerVolumeIcon.setAttribute('href', mediaViewerVideo.muted || mediaViewerVideo.volume === 0 ? '#icon-volume-off' : '#icon-volume');
+    mediaViewerVideoSpeed.value = String(mediaViewerVideo.playbackRate);
+    mediaViewerVideoPlay.hidden = !mediaViewerVideo.paused || mediaViewerStage.classList.contains('is-loading');
     const playButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-play"]');
     const muteButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-mute"]');
     playButton.setAttribute('aria-label', mediaViewerVideo.paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause'));
     muteButton.setAttribute('aria-label', mediaViewerVideo.muted || mediaViewerVideo.volume === 0 ? tr('Включить звук', 'Unmute') : tr('Выключить звук', 'Mute'));
+    mediaViewerVideoPlay.setAttribute('aria-label', mediaViewerVideo.paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause'));
+  };
+
+  const showViewerVideoControls = (persistent = false) => {
+    window.clearTimeout(viewerVideoControlsTimer);
+    mediaViewer.classList.remove('video-controls-hidden');
+    if (persistent || mediaViewerVideo.paused || !mediaViewer.open) return;
+    viewerVideoControlsTimer = window.setTimeout(() => {
+      if (mediaViewer.open && !mediaViewerVideo.paused) mediaViewer.classList.add('video-controls-hidden');
+    }, 2200);
   };
 
   const toggleViewerVideoPlayback = () => {
     if (mediaViewerVideo.paused) void mediaViewerVideo.play().catch(() => {});
     else mediaViewerVideo.pause();
+    showViewerVideoControls(mediaViewerVideo.paused);
   };
 
   const openViewerVideoFullscreen = () => {
@@ -4126,11 +4143,16 @@
     mediaViewerStage.setAttribute('aria-busy', 'true');
     mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
     mediaViewerStage.classList.toggle('is-video', isVideo);
+    mediaViewer.classList.toggle('is-video-viewer', isVideo);
+    mediaViewer.classList.remove('video-controls-hidden');
+    window.clearTimeout(viewerVideoControlsTimer);
     resetViewerTransform();
     if (isVideo) mediaViewerImage.removeAttribute('src');
     mediaViewerImage.hidden = isVideo;
     mediaViewerVideo.hidden = !isVideo;
     mediaViewerVideoControls.hidden = !isVideo;
+    mediaViewerVideoPlay.hidden = !isVideo;
+    mediaViewerVideoDownload.hidden = !isVideo;
     mediaViewerError.hidden = true;
     mediaViewerImage.alt = item.title;
     mediaViewerTitle.textContent = item.title || tr('Медиа', 'Media');
@@ -4186,9 +4208,10 @@
       mediaViewerError.hidden = false;
     };
     if (isVideo) {
-      mediaViewerVideo.onloadeddata = () => { syncViewerVideoControls(); reveal(); };
+      mediaViewerVideo.onloadeddata = () => { reveal(); syncViewerVideoControls(); showViewerVideoControls(); };
       mediaViewerVideo.onerror = showError;
       mediaViewerVideo.src = item.url; mediaViewerVideo.load();
+      void mediaViewerVideo.play().catch(() => { syncViewerVideoControls(); showViewerVideoControls(true); });
       syncViewerVideoControls();
     } else {
       mediaViewerImage.onload = reveal;
@@ -4319,9 +4342,12 @@
       mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
       mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
       mediaViewerVideoControls.hidden = true;
+      mediaViewerVideoPlay.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
       resetViewerTransform();
       mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error');
+      mediaViewer.classList.remove('is-video-viewer', 'video-controls-hidden');
+      window.clearTimeout(viewerVideoControlsTimer);
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
       viewerPointerStart = null; viewerSuppressClick = false;
       syncCosmosAnimation();
@@ -4544,6 +4570,7 @@
     fullscreen.setAttribute('role', 'menuitem');
     fullscreen.innerHTML = `${iconMarkup('expand')}<span>${tr('На весь экран', 'Fullscreen')}</span>`;
     const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    let disposed = false;
     const syncFullscreenButton = () => {
       const expanded = player.classList.contains('is-app-fullscreen') || Boolean(fullscreenElement());
       const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('На весь экран', 'Fullscreen');
@@ -4607,7 +4634,6 @@
     player.append(ambient, frame, actionMenu, status, retry);
     let retryCount = 0;
     let loadingTimer;
-    let disposed = false;
     const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = true; retry.hidden = true; };
     const waiting = () => {
       if (disposed) return;
@@ -4639,6 +4665,7 @@
     });
     card.hidden = true;
     card.after(player);
+    if (mobileInlinePlayer) enterAppFullscreen();
     if (nativeVideo) void frame.play().catch(() => { /* Native controls and the error handler remain available. */ });
     bubble?.classList.add('has-youtube-player');
     bubble?.classList.toggle('has-native-video-player', nativeVideo);
@@ -8548,7 +8575,7 @@
     }
     const mediaTrigger = event.target.closest('[data-open-media]');
     if (mediaTrigger) {
-      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row')) {
+      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
         const url = safeMessageUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
       } else openMediaViewer(mediaTrigger);
@@ -9213,7 +9240,7 @@
     return event.clientX >= left && event.clientX <= left + width * scale
       && event.clientY >= top && event.clientY <= top + height * scale;
   };
-  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls');
+  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play');
   mediaViewer.addEventListener('click', (event) => {
     if (viewerSuppressClick) { viewerSuppressClick = false; return; }
     if (viewerControlTarget(event.target)) return;
@@ -9221,7 +9248,11 @@
       if (viewerPointerType !== 'touch') toggleViewerZoom(event);
       return;
     }
-    if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) { toggleViewerVideoPlayback(); return; }
+    if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) {
+      if (mobileLayoutPreference.matches && mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls(true);
+      else toggleViewerVideoPlayback();
+      return;
+    }
     closeMediaViewer();
   });
   mediaViewerVideo.addEventListener('dblclick', (event) => {
@@ -9230,6 +9261,15 @@
   });
   ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
     mediaViewerVideo.addEventListener(eventName, syncViewerVideoControls);
+  });
+  mediaViewerVideo.addEventListener('play', () => showViewerVideoControls());
+  mediaViewerVideo.addEventListener('pause', () => showViewerVideoControls(true));
+  mediaViewer.addEventListener('pointermove', () => {
+    if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls();
+  }, { passive: true });
+  mediaViewerVideoSpeed.addEventListener('change', () => {
+    mediaViewerVideo.playbackRate = Number(mediaViewerVideoSpeed.value) || 1;
+    showViewerVideoControls();
   });
   mediaViewerVideoProgress.addEventListener('input', () => {
     if (!Number.isFinite(mediaViewerVideo.duration) || mediaViewerVideo.duration <= 0) return;

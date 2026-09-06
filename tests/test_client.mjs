@@ -260,7 +260,8 @@ test('preview loading/error/decoded pixels cannot participate in message layout'
 test('viewer constrains media and uses a bounded transform for gesture zoom', () => {
   assert.match(css, /\.media-viewer-stage \{[^}]*grid-template-columns: minmax\(0, 1fr\); grid-template-rows: minmax\(0, 1fr\)/);
   assert.match(css, /\.media-viewer-stage img, \.media-viewer-stage video \{[^}]*grid-area: 1 \/ 1;[^}]*min-height: 0; width: 100%; height: 100%;[^}]*object-fit: contain;[^}]*--viewer-x[^}]*--viewer-scale/);
-  assert.match(css, /\.media-viewer-stage\.is-video \{ grid-template-rows: minmax\(0, 1fr\) auto;/);
+  assert.match(css, /\.media-viewer-stage\.is-video \{ grid-template-rows: minmax\(0, 1fr\); padding: 0;/);
+  assert.match(css, /\.media-viewer-video-controls \{ position: absolute;[^}]*bottom: 14px;/);
   assert.match(css, /\.media-viewer-stage\.is-zoomed \{ overflow: hidden; touch-action: none; \}/);
   assert.match(css, /\.media-viewer-stage\.is-interacting > :is\(img, video\) \{[^}]*transition: none !important/);
   const classes = new Set();
@@ -303,6 +304,7 @@ function viewerHarness() {
     setPointerCapture: () => {}, releasePointerCapture: () => {},
   });
   const viewer = node('viewer'); viewer.open = true;
+  viewer.classList = { contains: (value) => classes.has(value), add: (value) => classes.add(value), remove: (value) => classes.delete(value) };
   const image = { ...node('image'), naturalWidth: 600, naturalHeight: 1200,
     hidden: false, getAnimations: () => [], setAttribute: (name, value) => {
       if (name === 'aria-pressed' && value === 'true') counts.zoomed += 1;
@@ -320,9 +322,11 @@ function viewerHarness() {
   const context = vm.createContext({
     mediaViewer: viewer, mediaViewerImage: image, mediaViewerVideo: video, mediaViewerStage: stage,
     mediaViewerVideoProgress: node('progress'),
+    mediaViewerVideoSpeed: node('speed'),
     closeMediaViewer: () => { counts.closed += 1; },
     toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
     openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
+    showViewerVideoControls: () => {}, mobileLayoutPreference: { matches: false },
     window: { setTimeout: () => 1 }, tr: (ru) => ru, performance: { now: () => 1000 },
   });
   vm.runInContext(`let viewerSuppressClick = false, viewerPointerStart = null;
@@ -2019,6 +2023,7 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(playerSource, /player\.append\(ambient, frame, actionMenu, status, retry\)/);
   assert.match(playerSource, /player\.classList\.add\('is-loading'\)/);
   assert.match(playerSource, /player\.classList\.toggle\('is-mobile-inline', mobileInlinePlayer\)/);
+  assert.match(playerSource, /if \(mobileInlinePlayer\) enterAppFullscreen\(\)/);
   assert.match(playerSource, /if \(!mobileInlinePlayer\) player\.scrollIntoView/);
   assert.match(css, /\.message-video-ambient \{ position: absolute;/);
   assert.doesNotMatch(playerSource, /player\.append\(frame, actions/);
@@ -2042,6 +2047,18 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: none; \}/);
   assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player \.message-video-menu \{ right: 50px; \}/);
+});
+
+test('phone attachment videos open the fullscreen viewer with compact playback controls', () => {
+  const clickSource = section("    const mediaTrigger = event.target.closest('[data-open-media]');", "    const summarySource = event.target.closest('[data-summary-message-id]');");
+  assert.match(clickSource, /mediaKind === 'video'[\s\S]*?!mobileLayoutPreference\.matches/);
+  assert.match(clickSource, /else openMediaViewer\(mediaTrigger\)/);
+  assert.match(script, /void mediaViewerVideo\.play\(\)\.catch/);
+  assert.match(script, /viewerVideoControlsTimer = window\.setTimeout/);
+  assert.match(html, /data-viewer-video-speed/);
+  assert.match(html, /data-viewer-video-download/);
+  assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-shell \{[\s\S]*?grid-template: minmax\(0, 1fr\) \/ minmax\(0, 1fr\)/);
+  assert.match(css, /\.media-viewer\.video-controls-hidden \.media-viewer-video-controls \{ opacity: 0; pointer-events: none;/);
 });
 
 test('Android back exits the in-app video fullscreen surface first', () => {

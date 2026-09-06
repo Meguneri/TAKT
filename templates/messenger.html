@@ -556,10 +556,18 @@
         <div class="media-viewer-stage" data-media-viewer-stage>
           <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
           <video playsinline preload="metadata" data-media-viewer-video hidden></video>
+          <button class="media-viewer-video-play" type="button" data-action="viewer-toggle-play" data-viewer-video-play aria-label="Воспроизвести" hidden><svg class="ui-icon"><use href="#icon-play"/></svg></button>
           <div class="media-viewer-video-controls" hidden data-media-viewer-video-controls>
             <button type="button" data-action="viewer-toggle-play" aria-label="Воспроизвести"><svg class="ui-icon"><use href="#icon-play" data-viewer-play-icon/></svg></button>
             <input type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео" data-viewer-video-progress>
             <time data-viewer-video-time>0:00 / 0:00</time>
+            <select aria-label="Скорость воспроизведения" data-viewer-video-speed>
+              <option value="0.5">0,5×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1,5×</option>
+              <option value="2">2×</option>
+            </select>
+            <button type="button" data-action="viewer-download" data-viewer-video-download aria-label="Скачать"><svg class="ui-icon"><use href="#icon-download"/></svg></button>
             <button type="button" data-action="viewer-toggle-mute" aria-label="Выключить звук"><svg class="ui-icon"><use href="#icon-volume" data-viewer-volume-icon/></svg></button>
             <button type="button" data-action="viewer-video-fullscreen" aria-label="Полный экран"><svg class="ui-icon"><use href="#icon-expand"/></svg></button>
           </div>
