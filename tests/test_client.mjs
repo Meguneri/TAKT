@@ -2026,14 +2026,18 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack:has\(\.has-youtube-player\) \{[\s\S]*?inline-size: 100%/);
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-youtube-player \{ max-width: 100%; \}/);
   assert.match(playerSource, /fullscreen\.innerHTML = `\$\{iconMarkup\('expand'\)\}<span>/);
-  assert.match(playerSource, /const previewRect = mobileInlinePlayer && nativeVideo \? card\.getBoundingClientRect/);
+  assert.match(playerSource, /const previewRect = nativeVideo \? card\.getBoundingClientRect/);
+  assert.match(playerSource, /player\.style\.setProperty\('--inline-player-width'/);
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-height'/);
+  assert.match(playerSource, /bubble\?\.classList\.toggle\('has-native-video-player', nativeVideo\)/);
   assert.match(playerSource, /const enterAppFullscreen = \(\) =>/);
   assert.match(playerSource, /player\.classList\.add\('is-app-fullscreen'\)/);
   assert.match(playerSource, /typeof frame\.webkitEnterFullscreen === 'function'/);
   assert.match(css, /\.message-youtube-player\.is-mobile-inline\.is-short:not\(\.has-preserved-size\) \{ height: clamp\(300px, 48dvh, 460px\)/);
   assert.match(css, /\.message-youtube-player\.is-mobile-inline\.has-preserved-size > :is\(video, iframe\) \{[\s\S]*?height: 100%;[\s\S]*?aspect-ratio: auto;/);
   assert.match(css, /\.message-youtube-player\.is-app-fullscreen \{[\s\S]*?position: fixed !important;[\s\S]*?height: 100dvh !important;/);
+  assert.match(css, /\.message-bubble-line > \.message-bubble-stack:has\(\.has-native-video-player\) \{ width: min\(var\(--inline-player-width/);
+  assert.match(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
 });
 
 test('Android back exits the in-app video fullscreen surface first', () => {

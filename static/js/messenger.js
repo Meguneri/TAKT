@@ -4475,10 +4475,11 @@
     releaseConversationEnd();
     const chatId = activeChatId;
     const bubble = card.closest('.message-bubble');
+    const bubbleStack = bubble?.closest('.message-bubble-stack');
     const player = make('div', 'message-youtube-player');
     player.classList.add('is-loading');
     const mobileInlinePlayer = mobileLayoutPreference.matches;
-    const previewRect = mobileInlinePlayer && nativeVideo ? card.getBoundingClientRect?.() : null;
+    const previewRect = nativeVideo ? card.getBoundingClientRect?.() : null;
     const previewRatio = Number(card.dataset?.mediaAspectRatio || card.querySelector?.('[data-media-aspect-ratio]')?.dataset?.mediaAspectRatio);
     player.classList.toggle('is-mobile-inline', mobileInlinePlayer);
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
@@ -4487,7 +4488,9 @@
       player.classList.toggle('is-short', previewRatio < 1);
     }
     if (previewRect?.height >= 120) {
+      player.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
       player.style.setProperty('--inline-player-height', `${Math.round(previewRect.height)}px`);
+      bubbleStack?.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
       player.classList.add('has-preserved-size');
     }
     const thumbnail = card.querySelector?.('img.video-thumbnail, img');
@@ -4632,6 +4635,7 @@
     card.after(player);
     if (nativeVideo) void frame.play().catch(() => { /* Native controls and the error handler remain available. */ });
     bubble?.classList.add('has-youtube-player');
+    bubble?.classList.toggle('has-native-video-player', nativeVideo);
     const stop = () => {
       if (disposed) return;
       disposed = true;
@@ -4647,7 +4651,8 @@
       if (nativeVideo) { frame.pause(); frame.removeAttribute('src'); frame.load(); }
       player.remove();
       card.hidden = false;
-      bubble?.classList.remove('has-youtube-player');
+      bubble?.classList.remove('has-youtube-player', 'has-native-video-player');
+      bubbleStack?.style.removeProperty('--inline-player-width');
       if (stopInlineYoutube === stop) stopInlineYoutube = null;
     };
     const observer = new MutationObserver(() => { if (!player.isConnected || activeChatId !== chatId || app.classList.contains('is-locked')) stop(); });
