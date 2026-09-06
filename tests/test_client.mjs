@@ -2058,6 +2058,10 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   assert.match(html, /data-viewer-video-speed/);
   assert.match(html, /data-viewer-video-download/);
   assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-shell \{[\s\S]*?grid-template: minmax\(0, 1fr\) \/ minmax\(0, 1fr\)/);
+  assert.match(script, /posterUrl: trigger\.querySelector\('img\.video-thumbnail'\)\?\.currentSrc/);
+  assert.match(script, /mediaViewerVideo\.hidden = true;\s*mediaViewerVideoControls\.hidden = true;\s*mediaViewerVideoPlay\.hidden = true;/);
+  assert.match(script, /if \(isVideo\) \{\s*mediaViewerVideo\.hidden = false;\s*mediaViewerImage\.hidden = true;\s*mediaViewerVideoControls\.hidden = false;/);
+  assert.match(css, /\.media-viewer\.is-video-viewer\[open\] > \.media-viewer-shell \{ animation: none; \}/);
   assert.match(css, /\.media-viewer\.video-controls-hidden \.media-viewer-video-controls \{ opacity: 0; pointer-events: none;/);
 });
 

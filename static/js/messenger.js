@@ -4051,6 +4051,7 @@
     trigger,
     url: trigger.dataset.mediaUrl,
     previewUrl: trigger.dataset.mediaPreviewUrl || trigger.dataset.mediaUrl,
+    posterUrl: trigger.querySelector('img.video-thumbnail')?.currentSrc || trigger.querySelector('img.video-thumbnail')?.src || '',
     kind: trigger.dataset.mediaKind || 'image',
     title: trigger.dataset.mediaTitle || tr('Медиа', 'Media'),
     providerId: trigger.dataset.providerId || '',
@@ -4147,11 +4148,15 @@
     mediaViewer.classList.remove('video-controls-hidden');
     window.clearTimeout(viewerVideoControlsTimer);
     resetViewerTransform();
-    if (isVideo) mediaViewerImage.removeAttribute('src');
-    mediaViewerImage.hidden = isVideo;
-    mediaViewerVideo.hidden = !isVideo;
-    mediaViewerVideoControls.hidden = !isVideo;
-    mediaViewerVideoPlay.hidden = !isVideo;
+    mediaViewerImage.classList.toggle('is-video-poster', isVideo);
+    if (isVideo) {
+      if (item.posterUrl) mediaViewerImage.src = item.posterUrl;
+      else mediaViewerImage.removeAttribute('src');
+    }
+    mediaViewerImage.hidden = isVideo ? !item.posterUrl : false;
+    mediaViewerVideo.hidden = true;
+    mediaViewerVideoControls.hidden = true;
+    mediaViewerVideoPlay.hidden = true;
     mediaViewerVideoDownload.hidden = !isVideo;
     mediaViewerError.hidden = true;
     mediaViewerImage.alt = item.title;
@@ -4180,13 +4185,18 @@
     let attemptedOriginal = false;
     const reveal = () => {
       if (token !== viewerRenderToken) return;
+      if (isVideo) {
+        mediaViewerVideo.hidden = false;
+        mediaViewerImage.hidden = true;
+        mediaViewerVideoControls.hidden = false;
+      }
       mediaViewerStage.classList.remove('is-loading');
       mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerStage.classList.remove('has-error');
       mediaViewerError.hidden = true;
       if (revealed) return;
       revealed = true;
-      if (animateFromSource) animateViewerMediaFrom(item.trigger, viewerMedia);
+      if (animateFromSource && !(isVideo && mobileLayoutPreference.matches)) animateViewerMediaFrom(item.trigger, viewerMedia);
       else if (direction) playMotion(viewerMedia, [
         { opacity: .45, transform: `translateX(${direction > 0 ? '18px' : '-18px'}) scale(.99)` },
         { opacity: 1, transform: 'translateX(0) scale(1)' },
@@ -4339,6 +4349,7 @@
       delete mediaViewer.dataset.closing;
       mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
       mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
+      mediaViewerImage.classList.remove('is-video-poster');
       mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
       mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
       mediaViewerVideoControls.hidden = true;
