@@ -1993,9 +1993,9 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 }
 
 @media (hover: none) {
-  .message-quick-actions { display: block; left: auto; right: 6px; top: 6px; opacity: 1; pointer-events: auto; transform: none; }
+  .message-content { box-sizing: border-box; width: 100%; padding-right: 42px; }
+  .message-quick-actions { display: block; left: calc(100% + 6px); right: auto; top: 50%; opacity: 1; pointer-events: auto; transform: translateY(-50%); }
   .message-quick-actions button::after { display: none; }
-  .message-bubble.has-youtube-player .message-video-menu { right: 50px; }
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {

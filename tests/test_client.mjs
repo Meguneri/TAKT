@@ -2038,8 +2038,9 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(css, /\.message-youtube-player\.is-app-fullscreen \{[\s\S]*?position: fixed !important;[\s\S]*?height: 100dvh !important;/);
   assert.match(css, /\.message-bubble-line > \.message-bubble-stack:has\(\.has-native-video-player\) \{ width: min\(var\(--inline-player-width/);
   assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player > \.message-quick-actions \{ display: none; \}/);
-  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: block; left: auto; right: 6px; top: 6px;/);
-  assert.match(css, /\.message-bubble\.has-youtube-player \.message-video-menu \{ right: 50px; \}/);
+  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-content \{ box-sizing: border-box; width: 100%; padding-right: 42px; \}/);
+  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-quick-actions \{ display: block; left: calc\(100% \+ 6px\); right: auto; top: 50%;/);
+  assert.doesNotMatch(css, /\.message-bubble\.has-youtube-player \.message-video-menu \{ right: 50px; \}/);
 });
 
 test('Android back exits the in-app video fullscreen surface first', () => {
