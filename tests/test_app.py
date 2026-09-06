@@ -1515,7 +1515,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     page = client.get("/")
     assert b'rel="icon" type="image/svg+xml"' in page.data
     assert page.data.count(b"icons/favicon.svg") == 1
-    assert page.data.count(b'data-takt-icon="meeting"') == 3
+    assert page.data.count(b'data-takt-icon="meeting"') == 4
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
     assert b'<html lang="ru" data-theme="dark">' in page.data
@@ -1700,8 +1700,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "translateX(-5px) scale(.98)" not in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
-    assert "theme-gradient-transition" in script
-    assert "document.startViewTransition" in script
+    assert "theme-gradient-transition" not in script
+    assert "document.startViewTransition" not in script
+    assert "root.classList.add('theme-transitioning')" in script
     assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
@@ -1740,14 +1741,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "dataset.themeVariant === 'cosmos'" in script
     assert "applyThemeAttributes(initialTheme)" in script
     assert "cosmos: tr('Космос', 'Cosmos')" in script
-    assert "theme-diagonal-reveal" in css
-    assert "linear-gradient(135deg" in css
-    assert "animation: theme-diagonal-reveal 500ms cubic-bezier(.4, 0, .2, 1)" in css
-    assert "mask-size: 260% 260%" in css
-    assert "mask-position: 100% 100%" in css
-    assert "transform: none !important" in css
-    assert "animation: none !important" in css
-    assert "object-fit: fill" in css
+    assert "theme-diagonal-reveal" not in css
+    assert "::view-transition" not in css
     assert "view-transition-name: takt-theme-icon" not in css
     assert "theme-control-fade-in" not in css
     assert "body *::before, body *::after" in css

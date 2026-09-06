@@ -547,14 +547,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.notification-status/);
   assert.match(css, /var\(--motion-panel\)/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(css, /theme-diagonal-reveal/);
-  assert.match(css, /linear-gradient\(135deg/);
-  assert.match(css, /animation: theme-diagonal-reveal 500ms cubic-bezier\(\.4, 0, \.2, 1\)/);
-  assert.match(css, /mask-size: 260% 260%/);
-  assert.match(css, /mask-position: 100% 100%/);
-  assert.match(css, /transform: none !important/);
-  assert.match(css, /animation: none !important/);
-  assert.match(css, /object-fit: fill/);
+  assert.match(css, /html\.theme-transitioning :where\(body, body \*, body \*::before, body \*::after\)/);
+  assert.doesNotMatch(css, /theme-diagonal-reveal|::view-transition/);
   assert.doesNotMatch(css, /view-transition-name: takt-theme-icon/);
   assert.doesNotMatch(css, /theme-control-fade-in/);
   assert.match(css, /html\[data-theme="dark"\] \.profile-popover header \.user-avatar/);
@@ -675,7 +669,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /visibleChat\.unread_count = 0/);
   assert.match(script, /closeReadInboxItems\(Number\(chat\.id\)\)/);
   assert.match(workerSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
-  assert.match(script, /document\.startViewTransition/);
+  assert.doesNotMatch(script, /document\.startViewTransition/);
+  assert.match(script, /root\.classList\.add\('theme-transitioning'\);\s*applyTheme\(\);/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /RTCPeerConnection/);
   assert.match(script, /prepareDeviceKey/);

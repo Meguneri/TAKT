@@ -534,6 +534,7 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .media-viewer::backdrop { background: var(--viewer-backdrop); backdrop-filter: blur(8px) saturate(.86); }
 .media-viewer-shell { width: 100%; height: 100%; display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; grid-template-rows: 76px minmax(0, 1fr) 42px; overflow: hidden; background: var(--viewer-shell); }
 .media-viewer-header { z-index: 2; grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 18px; background: var(--viewer-header); transition: opacity var(--motion-fast) ease; }
+.media-viewer-brand { display: none; }
 .media-viewer-copy { min-width: 0; display: grid; gap: 3px; }
 .media-viewer-copy strong, .media-viewer-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-viewer-copy strong { font-size: 15px; }
@@ -602,10 +603,25 @@ body.media-viewer-open { overscroll-behavior: none; }
     right: var(--takt-native-safe-right, env(safe-area-inset-right, 0px));
     left: var(--takt-native-safe-left, env(safe-area-inset-left, 0px));
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
     padding: 10px;
     background: linear-gradient(180deg, rgba(0,0,0,.42), transparent);
   }
+  .media-viewer.is-video-viewer .media-viewer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 5px 11px 5px 7px;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 14px;
+    color: #fff;
+    background: rgba(8,12,15,.46);
+    box-shadow: 0 8px 24px rgba(0,0,0,.18);
+    backdrop-filter: blur(12px);
+  }
+  .media-viewer.is-video-viewer .media-viewer-brand .takt-brand { width: 30px; height: 30px; }
+  .media-viewer.is-video-viewer .media-viewer-brand strong { font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
   .media-viewer.is-video-viewer .media-viewer-copy,
   .media-viewer.is-video-viewer .media-viewer-actions > :not(.media-viewer-close),
   .media-viewer.is-video-viewer .media-viewer-nav,
@@ -801,6 +817,16 @@ body.media-viewer-open { overscroll-behavior: none; }
 .settings-shell .message-color-options > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-shell .message-color-options button { flex: 0 0 44px; width: 44px; height: 44px; aspect-ratio: auto; }
 .settings-shell > .profile-build-label { margin: 10px 2px 0; padding-top: 10px; }
+.privacy-status-list { display: grid; gap: 8px; margin-top: 18px; }
+.privacy-status-list article { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
+.privacy-status-list article > span { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: var(--mint); background: color-mix(in srgb, var(--mint) 13%, var(--surface-solid)); }
+.privacy-status-list article.is-pending > span { color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, var(--surface-solid)); }
+.privacy-status-list article .ui-icon { width: 19px; height: 19px; }
+.privacy-status-list article div { min-width: 0; display: grid; gap: 3px; }
+.privacy-status-list article strong { font-size: 13px; }
+.privacy-status-list article p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.privacy-sessions-action { width: 100%; min-height: 46px; margin-top: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 13px; color: var(--primary); background: var(--soft-blue); cursor: pointer; font: inherit; font-weight: 750; }
+.privacy-sessions-action .ui-icon { width: 18px; height: 18px; }
 .profile-popover-compact { width: 270px; padding-bottom: 8px; }
 .profile-popover-compact > button { min-height: 44px; }
 .profile-popover > button [data-trash-count] { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; color: #fff; background: var(--blue); }
@@ -1889,56 +1915,15 @@ dialog[open] > :where(.dialog-shell, .auth-shell, .call-shell) { animation: dial
 .toast.is-visible { box-shadow: 0 15px 36px rgba(18,32,58,.28); }
 .is-locked .app-shell { transition: filter var(--motion-panel) ease, transform var(--motion-panel) var(--ease-out); transform: scale(.995); }
 
-html.theme-transitioning:not(.theme-gradient-transition) :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
+html.theme-transitioning :where(body, .app-shell, .list-panel, .chat-panel, .chat-header, .message-area, .composer, .composer-row, .nav-rail, .message-bubble, .context-card, .dialog-shell, .auth-shell, .media-picker, .profile-popover, .header-menu, .message-menu) {
   transition: background-color var(--motion-panel) ease, border-color var(--motion-panel) ease, color var(--motion-panel) ease, box-shadow var(--motion-panel) ease;
 }
-html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, body *::before, body *::after) {
+html.theme-transitioning :where(body, body *, body *::before, body *::after) {
   transition-property: color, background-color, border-color, box-shadow, fill, stroke;
   transition-duration: var(--motion-panel);
   transition-timing-function: var(--ease-standard);
   transition-delay: 0s;
 }
-@supports (view-transition-name: root) {
-  html.theme-gradient-transition::view-transition { pointer-events: none; }
-  html.theme-gradient-transition::view-transition-group(root) {
-    inset: 0 !important;
-    width: 100% !important;
-    height: 100% !important;
-    transform: none !important;
-    animation: none !important;
-  }
-  html.theme-gradient-transition::view-transition-image-pair(root) {
-    inset: 0;
-    isolation: isolate;
-    overflow: clip;
-  }
-  html.theme-gradient-transition::view-transition-old(root),
-  html.theme-gradient-transition::view-transition-new(root) {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: fill;
-    object-position: left top;
-    backface-visibility: hidden;
-    transform: none !important;
-    animation: none;
-    mix-blend-mode: normal;
-  }
-  html.theme-gradient-transition::view-transition-old(root) { z-index: 1; }
-  html.theme-gradient-transition::view-transition-new(root) {
-    z-index: 2;
-    animation: theme-diagonal-reveal 500ms cubic-bezier(.4, 0, .2, 1) both;
-    -webkit-mask-image: linear-gradient(135deg, #000 0 36%, rgba(0,0,0,.97) 42%, rgba(0,0,0,.8) 48%, rgba(0,0,0,.5) 53%, rgba(0,0,0,.22) 58%, transparent 66% 100%);
-    mask-image: linear-gradient(135deg, #000 0 36%, rgba(0,0,0,.97) 42%, rgba(0,0,0,.8) 48%, rgba(0,0,0,.5) 53%, rgba(0,0,0,.22) 58%, transparent 66% 100%);
-    -webkit-mask-size: 260% 260%;
-    mask-size: 260% 260%;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-    will-change: -webkit-mask-position, mask-position;
-  }
-}
-
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
   .chat-panel { position: fixed; transition: transform var(--motion-panel) var(--ease-out); }
   .chat-panel::after { top: 71px; }
@@ -1972,11 +1957,6 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 @keyframes typing-presence {
   from { opacity: .35; transform: scale(.72); }
   to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes theme-diagonal-reveal {
-  from { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; }
-  to { -webkit-mask-position: 0 0; mask-position: 0 0; }
 }
 
 @keyframes reply-focus {
@@ -2951,8 +2931,11 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
-  .settings-shell { width: calc(100vw - 16px); max-height: calc(var(--takt-viewport-height, 100dvh) - 16px); grid-template-columns: 1fr; gap: 6px; padding: 16px; }
+  dialog[data-settings-dialog] { width: calc(100vw - var(--dialog-safe-left, 0px) - var(--dialog-safe-right, 0px) - 16px); overflow: hidden; overscroll-behavior-x: none; }
+  .settings-shell { box-sizing: border-box; width: 100%; max-width: 100%; max-height: calc(var(--takt-viewport-height, 100dvh) - 16px); grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior-x: none; touch-action: pan-y; scrollbar-gutter: auto; contain: inline-size; }
   .settings-shell > * { grid-column: 1; }
+  .settings-shell > :is(.dialog-header, .mobile-theme-options, .message-color-options, .launcher-icon-options),
+  .settings-shell > button { min-width: 0; max-width: 100%; }
   .settings-shell > .settings-section-label { margin-top: 8px !important; padding-top: 10px; }
   .settings-shell > button { min-height: 50px; }
   .settings-shell > .mobile-theme-options > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }

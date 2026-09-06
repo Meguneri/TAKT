@@ -1940,6 +1940,25 @@ test('phone navigation opens the dedicated settings dialog with an inline theme 
   assert.match(script, /bridge\.setCurrent\(icon\)/);
 });
 
+test('phone settings stay fixed horizontally while retaining vertical scrolling', () => {
+  assert.match(css, /dialog\[data-settings-dialog\] \{[^}]*overflow: hidden;[^}]*overscroll-behavior-x: none;/);
+  assert.match(css, /\.settings-shell \{[^}]*width: 100%;[^}]*max-width: 100%;[^}]*overflow-x: hidden;[^}]*overflow-y: auto;[^}]*touch-action: pan-y;/);
+});
+
+test('privacy opens a real security dialog and links to active sessions', () => {
+  assert.match(html, /data-privacy-dialog aria-labelledby="privacy-title"/);
+  assert.match(html, /class="privacy-status-list"[\s\S]*?Защита доступа[\s\S]*?Ключ устройства[\s\S]*?Шифрование переписки/);
+  assert.match(script, /if \(action === 'privacy'\) \{ settingsDialog\.close\(\); openAppDialog\(privacyDialog\); \}/);
+  assert.match(script, /if \(action === 'privacy-sessions'\) \{ privacyDialog\.close\(\); void openSessions\(\); \}/);
+});
+
+test('theme changes animate colors without a viewport snapshot jump', () => {
+  const source = section('  const setTheme =', '  const syncMessageColorControls =');
+  assert.doesNotMatch(source, /startViewTransition|offsetWidth|theme-gradient-transition/);
+  assert.match(source, /root\.classList\.add\('theme-transitioning'\);\s*applyTheme\(\);/);
+  assert.match(css, /html\.theme-transitioning :where\(body, body \*, body \*::before, body \*::after\)/);
+});
+
 test('phone video taps alternate control visibility without changing playback', () => {
   const h = viewerHarness({ mobile: true });
   h.classes.add('video-controls-hidden');
@@ -2081,6 +2100,8 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   assert.match(script, /mediaViewerCenterPlayIcon\.setAttribute\('href', mediaViewerVideo\.paused \? '#icon-play' : '#icon-pause'\)/);
   assert.match(script, /mediaViewerVideoPlay\.classList\.toggle\('shows-play', mediaViewerVideo\.paused\)/);
   assert.match(css, /\.media-viewer-video-play \{[^}]*border: 2px solid rgba\(255,255,255,\.7\);[^}]*background: rgba\(5,9,16,\.32\);/);
+  assert.match(html, /class="media-viewer-brand" aria-label="Такт">[\s\S]*?data-takt-icon="meeting"[\s\S]*?<strong>Такт<\/strong>/);
+  assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-brand \{[\s\S]*?display: inline-flex;[\s\S]*?background: rgba\(8,12,15,\.46\);/);
 });
 
 test('Android back exits the in-app video fullscreen surface first', () => {

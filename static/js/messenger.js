@@ -108,6 +108,10 @@
     ['Отправить жалобу', 'Send report'],
     ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
     ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
+    ['Защита доступа', 'Access protection'], ['Доступ к аккаунту и чатам проверяется сервером.', 'Access to your account and chats is verified by the server.'],
+    ['Ключ устройства', 'Device key'], ['Для каждого активного сеанса создаётся отдельный ключ устройства.', 'A separate device key is created for every active session.'],
+    ['Шифрование переписки', 'Message encryption'], ['Сквозное шифрование ещё не включено. Не отправляйте данные, которым нужна такая защита.', 'End-to-end encryption is not enabled yet. Do not send data that requires this protection.'],
+    ['Проверить активные сеансы', 'Review active sessions'],
     ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
     ['Спокойный мессенджер', 'A calm messenger'], ['Войти в Такт', 'Sign in to Takt'],
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
@@ -233,6 +237,7 @@
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
   const settingsDialog = app.querySelector('[data-settings-dialog]');
+  const privacyDialog = app.querySelector('[data-privacy-dialog]');
   const installAppButton = app.querySelector('[data-install-app]');
   const chatCardMenu = app.querySelector('[data-chat-card-menu]');
   const trashDialog = app.querySelector('[data-trash-dialog]');
@@ -8139,28 +8144,18 @@
     };
     const finishThemeTransition = () => {
       if (transitionToken !== themeTransitionToken) return;
-      root.classList.remove('theme-transitioning', 'theme-gradient-transition');
+      root.classList.remove('theme-transitioning');
       window.clearTimeout(themeTimer);
     };
 
     window.clearTimeout(themeTimer);
-    root.classList.remove('theme-gradient-transition');
     if (!animate || previousTheme === nextTheme) {
       applyTheme();
       root.classList.remove('theme-transitioning');
     } else {
-      void root.offsetWidth;
       root.classList.add('theme-transitioning');
-      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
-        root.classList.add('theme-gradient-transition');
-        const transition = document.startViewTransition(applyTheme);
-        transition.finished.catch(() => {}).finally(finishThemeTransition);
-        themeTimer = window.setTimeout(finishThemeTransition, 700);
-      } else {
-        void document.body.offsetWidth;
-        applyTheme();
-        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
-      }
+      applyTheme();
+      themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
     }
     if (persist) {
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
@@ -8326,7 +8321,9 @@
     if (action === 'remove-profile-avatar') void removeProfileAvatar();
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
-    if (action === 'privacy') showToast(tr('Доступ проверяется на сервере; ключ устройства готовит переход к E2EE', 'Access is verified by the server; the device key prepares the move to E2EE'));
+    if (action === 'privacy') { settingsDialog.close(); openAppDialog(privacyDialog); }
+    if (action === 'close-privacy') privacyDialog.close();
+    if (action === 'privacy-sessions') { privacyDialog.close(); void openSessions(); }
     if (action === 'export') void exportData();
     if (action === 'notifications') void openNotificationSettings();
     if (action === 'retry-notification-device') void refreshOpenNotificationStatus();
