@@ -22,9 +22,10 @@ test('conversation dates use compact relative labels and stable local calendar k
   assert.equal(context.dates.calendarDateKey('broken'), '');
 });
 
-test('sticky conversation dates fully cover the previous label instead of exposing it underneath', () => {
+test('sticky conversation dates cover the previous label and use their measured shared width', () => {
   assert.match(stylesheet, /\.date-divider\s*\{[^}]*position:\s*sticky/);
-  assert.match(stylesheet, /\.date-divider\s*\{[^}]*width:\s*min\(148px, 76%\)/);
+  assert.match(stylesheet, /\.date-divider\s*\{[^}]*inline-size:\s*var\(--date-divider-inline-size, max-content\)/);
+  assert.match(stylesheet, /\.date-divider\s*\{[^}]*max-inline-size:\s*calc\(100% - 32px\)/);
   assert.match(stylesheet, /\.date-divider\s*\{[^}]*background:\s*var\(--surface-solid\)/);
 });
 

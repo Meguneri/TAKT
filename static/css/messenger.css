@@ -675,7 +675,7 @@ body.media-viewer-open { overscroll-behavior: none; }
 .history-actions[hidden] { display: none; }
 .history-return { min-width: 0; min-height: 40px; margin: 0; padding: 8px 12px; }
 .history-return-context { color: var(--text); border-color: color-mix(in srgb, var(--accent, #7387e9) 55%, var(--line)); }
-.date-divider { position: sticky; top: 8px; z-index: 4; align-self: center; width: min(148px, 76%); margin: 12px auto 8px; padding: 5px 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface-solid); box-shadow: 0 4px 16px rgba(10,20,38,.08); font-size: 11px; font-weight: 750; line-height: 1.25; text-align: center; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.date-divider { position: sticky; top: 8px; z-index: 4; align-self: center; box-sizing: border-box; inline-size: var(--date-divider-inline-size, max-content); max-inline-size: calc(100% - 32px); margin: 12px auto 8px; padding: 4px 9px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface-solid); box-shadow: 0 4px 16px rgba(10,20,38,.08); font-size: 11px; font-weight: 750; line-height: 1.25; text-align: center; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .chat-panel.has-no-chat .history-actions { display: none; }
 .composer-save-status { margin: 4px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .composer-save-retry { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--text); }

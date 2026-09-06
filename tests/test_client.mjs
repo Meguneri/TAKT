@@ -2063,6 +2063,12 @@ test('the interface polish package keeps compact states attached to their surfac
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?grid-template-columns: minmax\(200px/);
 });
 
+test('conversation date dividers share the width of the longest visible label', () => {
+  assert.match(css, /\.date-divider \{[^}]*inline-size: var\(--date-divider-inline-size, max-content\);[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 9px;/);
+  assert.match(script, /const widestDivider = Math\.max\(0, \.\.\.dividers\.map\(\(divider\) => Math\.ceil\(divider\.getBoundingClientRect\(\)\.width\)\)\);/);
+  assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
+});
+
 test('authentication mode and compact close controls keep their visible meaning', () => {
   const authSource = section('  const setAuthMode =', '  const establishFrontendSession =');
   assert.match(authSource, /querySelector\('#auth-title'\)\.textContent = mode === 'register'/);

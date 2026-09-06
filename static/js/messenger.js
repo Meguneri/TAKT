@@ -5236,6 +5236,9 @@
       divider.setAttribute('aria-label', new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' }).format(date));
       messageArea.insertBefore(divider, row);
     });
+    const dividers = [...messageArea.querySelectorAll('.date-divider')];
+    const widestDivider = Math.max(0, ...dividers.map((divider) => Math.ceil(divider.getBoundingClientRect().width)));
+    if (widestDivider) dividers.forEach((divider) => divider.style.setProperty('--date-divider-inline-size', `${widestDivider}px`));
   };
 
   const renderMessages = (payload, preserveScroll = false, force = false) => {
