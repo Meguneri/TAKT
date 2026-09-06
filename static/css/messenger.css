@@ -239,6 +239,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .update-banner { --update-a
 .list-header .eyebrow { display: none; }
 h1, h2, h3, p { margin-top: 0; }
 .list-header h1 { grid-area: title; align-self: center; max-width: 100%; margin: 0; overflow: hidden; font-size: 22px; letter-spacing: -.035em; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-list-brand { display: none; }
 .icon-button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--navy); cursor: pointer; font-size: 17px; }
 .icon-button:hover { border-color: #cbd5e6; background: var(--soft); }
 
@@ -534,7 +535,6 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .media-viewer::backdrop { background: var(--viewer-backdrop); backdrop-filter: blur(8px) saturate(.86); }
 .media-viewer-shell { width: 100%; height: 100%; display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; grid-template-rows: 76px minmax(0, 1fr) 42px; overflow: hidden; background: var(--viewer-shell); }
 .media-viewer-header { z-index: 2; grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 18px; background: var(--viewer-header); transition: opacity var(--motion-fast) ease; }
-.media-viewer-brand { display: none; }
 .media-viewer-copy { min-width: 0; display: grid; gap: 3px; }
 .media-viewer-copy strong, .media-viewer-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-viewer-copy strong { font-size: 15px; }
@@ -607,21 +607,6 @@ body.media-viewer-open { overscroll-behavior: none; }
     padding: 10px;
     background: linear-gradient(180deg, rgba(0,0,0,.42), transparent);
   }
-  .media-viewer.is-video-viewer .media-viewer-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 42px;
-    padding: 5px 11px 5px 7px;
-    border: 1px solid rgba(255,255,255,.18);
-    border-radius: 14px;
-    color: #fff;
-    background: rgba(8,12,15,.46);
-    box-shadow: 0 8px 24px rgba(0,0,0,.18);
-    backdrop-filter: blur(12px);
-  }
-  .media-viewer.is-video-viewer .media-viewer-brand .takt-brand { width: 30px; height: 30px; }
-  .media-viewer.is-video-viewer .media-viewer-brand strong { font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
   .media-viewer.is-video-viewer .media-viewer-copy,
   .media-viewer.is-video-viewer .media-viewer-actions > :not(.media-viewer-close),
   .media-viewer.is-video-viewer .media-viewer-nav,
@@ -2096,6 +2081,11 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 @media (hover: none) {
   .message-quick-actions { display: none; }
   .message-quick-actions button::after { display: none; }
+  .message-row:not(.is-editing) :is(.message-bubble-stack, .message-author, .message-author-avatar) {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
@@ -2619,7 +2609,6 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
 .message-bubble-line > .message-bubble-stack:has(.has-youtube-player) { width: 680px; max-width: calc(100% - 8px); }
 .message-bubble-line > .message-bubble-stack:has(.has-native-video-player) { width: min(var(--inline-player-width, 420px), calc(100% - 8px)); }
 .message-youtube-player { margin-top: 8px; overflow: hidden; border-radius: 12px; background: #080808; }
-.video-player-brand { display: none; }
 .message-youtube-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 .message-youtube-player.is-short iframe { aspect-ratio: 9 / 16; height: min(660px, 74dvh); width: 100%; }
 .message-video-menu { position: absolute; top: 10px; right: 10px; z-index: 8; }
@@ -2746,7 +2735,7 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   pointer-events: none;
 }
 .youtube-dialog.is-app-fullscreen .dialog-header h2 { display: none; }
-.youtube-dialog.is-app-fullscreen .dialog-header > :is(button, .video-player-brand) { pointer-events: auto; }
+.youtube-dialog.is-app-fullscreen .dialog-header > button { pointer-events: auto; }
 .youtube-dialog.is-app-fullscreen .dialog-header button { margin-left: auto; color: #fff; background: rgba(10,14,24,.72); backdrop-filter: blur(12px); }
 .youtube-dialog.is-app-fullscreen .youtube-tools {
   position: absolute;
@@ -2786,28 +2775,6 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   object-fit: contain;
 }
 .message-youtube-player.is-app-fullscreen .message-video-ambient { inset: 0; opacity: .28; }
-.youtube-dialog.is-app-fullscreen .video-player-brand,
-.message-youtube-player.is-app-fullscreen > .video-player-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 5px 11px 5px 7px;
-  border: 1px solid rgba(255,255,255,.22);
-  border-radius: 14px;
-  color: #fff;
-  background: rgba(8,12,15,.48);
-  box-shadow: 0 8px 24px rgba(0,0,0,.2);
-  backdrop-filter: blur(12px);
-}
-.video-player-brand .takt-brand { width: 30px; height: 30px; }
-.video-player-brand strong { font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
-.message-youtube-player.is-app-fullscreen > .video-player-brand {
-  position: absolute;
-  z-index: 9;
-  top: max(12px, var(--takt-native-safe-top, env(safe-area-inset-top, 0px)));
-  left: max(12px, var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
-}
 .message-youtube-player.is-app-fullscreen .message-video-menu,
 .message-youtube-player.is-app-fullscreen .message-video-menu[open] {
   position: absolute;
@@ -2983,13 +2950,15 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
-  dialog[data-settings-dialog] { width: calc(100vw - var(--dialog-safe-left, 0px) - var(--dialog-safe-right, 0px) - 16px); overflow: hidden; overscroll-behavior-x: none; }
-  .settings-shell { box-sizing: border-box; width: 100%; max-width: 100%; max-height: calc(var(--takt-viewport-height, 100dvh) - 16px); grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior-x: none; touch-action: pan-y; scrollbar-gutter: auto; contain: inline-size; }
+  dialog[data-settings-dialog] { width: auto; max-width: none; margin: 0; overflow: hidden; overscroll-behavior-x: none; }
+  .settings-shell { box-sizing: border-box; width: 100%; max-width: 100%; height: 100%; max-height: 100%; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior-x: none; touch-action: pan-y; scrollbar-gutter: auto; contain: inline-size; }
   .settings-shell > * { grid-column: 1; }
   .settings-shell > :is(.dialog-header, .mobile-theme-options, .message-color-options, .launcher-icon-options),
   .settings-shell > button { min-width: 0; max-width: 100%; }
   .settings-shell > .settings-section-label { margin-top: 8px !important; padding-top: 10px; }
   .settings-shell > button { min-height: 50px; }
+  .settings-shell > .dialog-header { box-sizing: border-box; width: auto; min-width: 0; align-items: center; top: -16px; margin: -16px -16px 14px; padding: 16px 16px 13px; }
+  .settings-shell > .dialog-header > div { min-width: 0; }
   .settings-shell > .mobile-theme-options > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .auth-language-toggle { min-height: 44px; }
   .view-card-menu-button { width: 40px; height: 40px; right: 2px; }
@@ -3051,9 +3020,21 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
   .list-header[data-list-view="chats"] {
     min-height: 62px;
-    grid-template: "actions" 1fr / 1fr;
+    grid-template: "brand actions" 1fr / minmax(0, 1fr) auto;
     padding: max(10px, env(safe-area-inset-top, 0px)) 12px 8px;
   }
+  .list-header[data-list-view="chats"] .mobile-list-brand {
+    grid-area: brand;
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--text);
+    text-decoration: none;
+  }
+  .list-header[data-list-view="chats"] .mobile-list-brand .takt-brand { width: 38px; height: 38px; }
+  .list-header[data-list-view="chats"] .mobile-list-brand strong { font-size: 18px; font-weight: 850; letter-spacing: -.025em; }
   .list-header[data-list-view="chats"] > div:first-child { display: none; }
   .list-header[data-list-view="chats"] .list-header-actions { justify-self: end; gap: 6px; }
   .list-header[data-list-view="chats"] .icon-button { width: 40px; height: 40px; border-radius: 12px; }

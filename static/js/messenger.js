@@ -4438,6 +4438,12 @@
     return false;
   };
 
+  const clearMobileMessageSelection = () => {
+    if (!mobileLayoutPreference.matches) return;
+    const selection = window.getSelection?.();
+    if (selection && !selection.isCollapsed) selection.removeAllRanges();
+  };
+
   const handleExternalMessageLink = (event) => {
     if (event.defaultPrevented || (event.button !== undefined && ![0, 1].includes(event.button))) return;
     const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
@@ -4580,9 +4586,6 @@
       });
     }
     const actionMenu = make('details', 'message-video-menu');
-    const playerBrand = make('div', 'video-player-brand');
-    playerBrand.setAttribute('aria-label', 'Такт');
-    playerBrand.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true"><defs><linearGradient id="takt-inline-player-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset=".5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-inline-player-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset=".5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-inline-player-0)"/><path d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-inline-player-1)"/></svg><strong>Такт</strong>`;
     const actionToggle = make('summary');
     actionToggle.setAttribute('aria-label', tr('Действия с видео', 'Video actions'));
     actionToggle.title = tr('Действия с видео', 'Video actions');
@@ -4666,7 +4669,7 @@
     status.setAttribute('role', 'status');
     const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
     retry.type = 'button'; retry.hidden = true;
-    player.append(ambient, frame, playerBrand, actionMenu, status, retry);
+    player.append(ambient, frame, actionMenu, status, retry);
     let retryCount = 0;
     let loadingTimer;
     const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = true; retry.hidden = true; };
@@ -7458,6 +7461,7 @@
       mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
     }
     if (mobileLayoutPreference.matches) {
+      clearMobileMessageSelection();
       dismissMobileKeyboard();
       messageMenu.style.removeProperty('left');
       messageMenu.style.removeProperty('top');
@@ -8801,6 +8805,12 @@
   app.addEventListener('contextmenu', (event) => {
     const message = event.target.closest('.message-row[data-message-id]');
     if (message && !event.target.closest('button, a, input, textarea, video, audio')) {
+      if (mobileLayoutPreference.matches) {
+        event.preventDefault();
+        clearMobileMessageSelection();
+        openMessageMenu(message, { x: event.clientX, y: event.clientY });
+        return;
+      }
       if (hasSelectedTextWithin(message) || messageSelectionContextRow === message) {
         messageSelectionContextRow = null;
         return;
@@ -9323,7 +9333,11 @@
   });
   mediaViewerVideo.addEventListener('play', () => showViewerVideoControls());
   mediaViewerVideo.addEventListener('pause', () => showViewerVideoControls(true));
-  mediaViewer.addEventListener('pointermove', () => {
+  mediaViewer.addEventListener('pointermove', (event) => {
+    // A touch tap can emit a tiny pointermove before click. Treating that as
+    // mouse activity reveals the controls first, so the following click hides
+    // them immediately. Touch visibility is controlled by the click itself.
+    if (event.pointerType === 'touch') return;
     if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls();
   }, { passive: true });
   mediaViewerVideoSpeed.addEventListener('change', () => {
