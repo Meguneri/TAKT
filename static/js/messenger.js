@@ -338,6 +338,7 @@
   const mediaViewerVideoTime = app.querySelector('[data-viewer-video-time]');
   const mediaViewerVideoSpeed = app.querySelector('[data-viewer-video-speed]');
   const mediaViewerVideoPlay = app.querySelector('[data-viewer-video-play]');
+  const mediaViewerCenterPlayIcon = app.querySelector('[data-viewer-center-play-icon]');
   const mediaViewerVideoDownload = app.querySelector('[data-viewer-video-download]');
   const mediaViewerPlayIcon = app.querySelector('[data-viewer-play-icon]');
   const mediaViewerVolumeIcon = app.querySelector('[data-viewer-volume-icon]');
@@ -4101,9 +4102,11 @@
     mediaViewerVideoProgress.disabled = !(duration > 0);
     mediaViewerVideoTime.textContent = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
     mediaViewerPlayIcon.setAttribute('href', mediaViewerVideo.paused ? '#icon-play' : '#icon-pause');
+    mediaViewerCenterPlayIcon.setAttribute('href', mediaViewerVideo.paused ? '#icon-play' : '#icon-pause');
+    mediaViewerVideoPlay.classList.toggle('shows-play', mediaViewerVideo.paused);
     mediaViewerVolumeIcon.setAttribute('href', mediaViewerVideo.muted || mediaViewerVideo.volume === 0 ? '#icon-volume-off' : '#icon-volume');
     mediaViewerVideoSpeed.value = String(mediaViewerVideo.playbackRate);
-    mediaViewerVideoPlay.hidden = !mediaViewerVideo.paused || mediaViewerStage.classList.contains('is-loading');
+    mediaViewerVideoPlay.hidden = mediaViewerStage.classList.contains('is-loading');
     const playButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-play"]');
     const muteButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-mute"]');
     playButton.setAttribute('aria-label', mediaViewerVideo.paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause'));
@@ -9294,7 +9297,7 @@
       return;
     }
     if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) {
-      if (mobileLayoutPreference.matches && mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls(true);
+      if (mobileLayoutPreference.matches) showViewerVideoControls();
       else toggleViewerVideoPlayback();
       return;
     }

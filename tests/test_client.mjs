@@ -295,8 +295,9 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
   assert.equal(attributes['aria-pressed'], 'true');
 });
 
-function viewerHarness() {
+function viewerHarness({ mobile = false } = {}) {
   const listeners = new Map();
+  let controlsShown = 0;
   const counts = { closed: 0, zoomed: 0, played: 0, navigated: 0 };
   const classes = new Set();
   const node = (name) => ({
@@ -326,7 +327,7 @@ function viewerHarness() {
     closeMediaViewer: () => { counts.closed += 1; },
     toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
     openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
-    showViewerVideoControls: () => {}, mobileLayoutPreference: { matches: false },
+    showViewerVideoControls: () => { controlsShown += 1; }, mobileLayoutPreference: { matches: mobile },
     window: { setTimeout: () => 1 }, tr: (ru) => ru, performance: { now: () => 1000 },
   });
   vm.runInContext(`let viewerSuppressClick = false, viewerPointerStart = null;
@@ -340,7 +341,7 @@ function viewerHarness() {
     target, clientX: x, clientY: y, detail: 1, pointerId: 1, pointerType: 'mouse', button: 0, isPrimary: true,
     preventDefault: () => {}, ...extra,
   });
-  return { image, video, stage, counts, classes, emit, hit: context.hit, setZoom: context.setZoom };
+  return { image, video, stage, counts, classes, emit, hit: context.hit, setZoom: context.setZoom, controlsShown: () => controlsShown };
 }
 
 test('portrait image letterboxing closes the viewer, actual pixels still zoom', () => {
@@ -1939,6 +1940,17 @@ test('phone navigation opens the dedicated settings dialog with an inline theme 
   assert.match(script, /bridge\.setCurrent\(icon\)/);
 });
 
+test('a phone video tap reveals controls while playback changes only through the center control', () => {
+  const h = viewerHarness({ mobile: true });
+  h.classes.add('video-controls-hidden');
+  h.emit('click', h.video, 400, 380, { pointerType: 'touch' });
+  assert.equal(h.controlsShown(), 1);
+  assert.equal(h.counts.played, 0);
+  h.emit('click', h.video, 400, 380, { pointerType: 'touch' });
+  assert.equal(h.controlsShown(), 2);
+  assert.equal(h.counts.played, 0);
+});
+
 test('graphite is a complete persisted theme on desktop and mobile', () => {
   assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'light'\]/);
   assert.match(script, /graphite: tr\('Графит', 'Graphite'\)/);
@@ -2063,6 +2075,10 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   assert.match(script, /if \(isVideo\) \{\s*mediaViewerVideo\.hidden = false;\s*mediaViewerImage\.hidden = true;\s*mediaViewerVideoControls\.hidden = false;/);
   assert.match(css, /\.media-viewer\.is-video-viewer\[open\] > \.media-viewer-shell \{ animation: none; \}/);
   assert.match(css, /\.media-viewer\.video-controls-hidden \.media-viewer-video-controls \{ opacity: 0; pointer-events: none;/);
+  assert.match(html, /data-action="viewer-toggle-play" data-viewer-video-play[\s\S]*?data-viewer-center-play-icon/);
+  assert.match(script, /mediaViewerCenterPlayIcon\.setAttribute\('href', mediaViewerVideo\.paused \? '#icon-play' : '#icon-pause'\)/);
+  assert.match(script, /mediaViewerVideoPlay\.classList\.toggle\('shows-play', mediaViewerVideo\.paused\)/);
+  assert.match(css, /\.media-viewer-video-play \{[^}]*border: 2px solid rgba\(255,255,255,\.7\);[^}]*background: rgba\(5,9,16,\.32\);/);
 });
 
 test('Android back exits the in-app video fullscreen surface first', () => {

@@ -555,9 +555,10 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .media-viewer-stage.is-video video { grid-row: 1; min-height: 0; max-height: 100%; border-radius: 0; }
 .media-viewer-stage.is-video .is-video-poster { z-index: 1; object-fit: contain; border-radius: 0; }
 .media-viewer-stage.is-video video { z-index: 2; }
-.media-viewer-video-play { position: absolute; z-index: 4; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border: 1px solid rgba(255,255,255,.2); border-radius: 50%; color: #fff; background: rgba(8,12,15,.68); box-shadow: 0 12px 34px rgba(0,0,0,.28); backdrop-filter: blur(14px); transform: translate(-50%, -50%); cursor: pointer; }
+.media-viewer-video-play { position: absolute; z-index: 4; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border: 2px solid rgba(255,255,255,.7); border-radius: 50%; color: rgba(255,255,255,.92); background: rgba(5,9,16,.32); box-shadow: 0 10px 30px rgba(0,0,0,.2), inset 0 0 0 1px rgba(0,0,0,.18); backdrop-filter: blur(9px); transform: translate(-50%, -50%); opacity: 1; transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) ease; cursor: pointer; }
 .media-viewer-video-play[hidden] { display: none; }
-.media-viewer-video-play .ui-icon { width: 25px; height: 25px; margin-left: 3px; }
+.media-viewer-video-play .ui-icon { width: 25px; height: 25px; }
+.media-viewer-video-play.shows-play .ui-icon { margin-left: 3px; }
 .media-viewer-video-controls { position: absolute; z-index: 4; left: 50%; bottom: 14px; width: min(720px, calc(100% - 28px)); min-height: 48px; display: grid; grid-template-columns: 38px minmax(90px, 1fr) auto auto 38px 38px 38px; align-items: center; gap: 7px; padding: 5px 7px; border: 1px solid var(--viewer-control-border); border-radius: 15px; color: var(--viewer-control-text); background: var(--viewer-video-controls); box-shadow: var(--viewer-shadow); backdrop-filter: blur(16px); transform: translateX(-50%); transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-out); }
 .media-viewer-video-controls[hidden] { display: none; }
 .media-viewer-video-controls button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; color: inherit; background: color-mix(in srgb, var(--viewer-control-text) 8%, transparent); cursor: pointer; }
@@ -568,6 +569,7 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .media-viewer-video-controls select { min-width: 58px; height: 36px; padding: 0 8px; border: 0; border-radius: 10px; outline: 0; color: inherit; background: color-mix(in srgb, var(--viewer-control-text) 8%, transparent); cursor: pointer; font: inherit; font-size: 11px; font-weight: 750; text-align: center; }
 .media-viewer-video-controls select option { color: var(--text); background: var(--surface-solid); }
 .media-viewer.video-controls-hidden .media-viewer-video-controls { opacity: 0; pointer-events: none; transform: translate(-50%, 8px); }
+.media-viewer.video-controls-hidden .media-viewer-video-play { opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scale(.9); }
 .media-viewer.video-controls-hidden .media-viewer-header { opacity: 0; pointer-events: none; }
 .media-viewer-stage.is-sticker img { max-width: min(100%, 520px); max-height: min(100%, 620px); }
 .media-viewer-stage.is-zoomed { overflow: hidden; touch-action: none; }
