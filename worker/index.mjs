@@ -73,6 +73,8 @@ const TEST_COMPANION_USERNAME = 'takt_test_companion';
 const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
+const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'light']);
+const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
 const MLS_CIPHER_SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
@@ -1102,6 +1104,7 @@ async function state(db, user) {
     ORDER BY calls.created_at DESC LIMIT 25
   `).bind(user.id).all();
   const sessionCount = await db.prepare('SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL').bind(user.id).first();
+  const appearance = await appearanceForUser(db, user.id);
   const chatItems = await Promise.all(chats.results.map((row) => chatForUser(db, row, user.id)));
   const inboxItems = await Promise.all(inbox.results.map(async (row) => {
     const sourceChat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
@@ -1121,6 +1124,7 @@ async function state(db, user) {
   const incomingCall = callItems.find((call) => call.status === 'ringing' && call.initiator_id !== user.id) || null;
   return json({
     current_user: user,
+    appearance,
     chats: chatItems,
     inbox: inboxItems,
     drafts: drafts.results.map((draft) => ({ ...draft, reply: draft.reply_to_id ? { id: draft.reply_to_id, body: draft.reply_body, sender: draft.reply_sender } : null })),
@@ -1512,6 +1516,39 @@ async function notificationSettings(db, url, user) {
     },
     chat,
   });
+}
+
+async function appearanceForUser(db, userId) {
+  const appearance = await db.prepare(
+    'SELECT theme, message_color, updated_at FROM user_appearance_settings WHERE user_id = ?'
+  ).bind(userId).first();
+  return {
+    theme: appearance?.theme || null,
+    message_color: appearance?.message_color || null,
+    updated_at: appearance?.updated_at || null,
+  };
+}
+
+async function updateAppearance(request, db, user) {
+  const payload = await request.json().catch(() => ({}));
+  const theme = String(payload.theme || '');
+  const messageColor = String(payload.message_color || '');
+  if (!APPEARANCE_THEMES.has(theme) || !MESSAGE_COLORS.has(messageColor)) {
+    return json({ error: 'Некорректные настройки оформления' }, 400);
+  }
+  const updatedAt = new Date().toISOString();
+  const appearance = { theme, message_color: messageColor, updated_at: updatedAt };
+  await db.batch([
+    db.prepare(`
+      INSERT INTO user_appearance_settings (user_id, theme, message_color, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET theme = excluded.theme,
+        message_color = excluded.message_color, updated_at = excluded.updated_at
+    `).bind(user.id, theme, messageColor, updatedAt),
+    db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, NULL, 'presence', ?, ?)")
+      .bind(user.id, eventPayload({ appearance }), updatedAt),
+  ]);
+  return json({ appearance });
 }
 
 async function updateNotificationSettings(request, db, user) {
@@ -2674,6 +2711,7 @@ async function handleRequest(request, env, context) {
       }
       if (request.method === 'GET' && url.pathname === '/api/notifications/settings') return notificationSettings(env.DB, url, user);
       if (request.method === 'PATCH' && url.pathname === '/api/notifications/settings') return updateNotificationSettings(request, env.DB, user);
+      if (request.method === 'PATCH' && url.pathname === '/api/preferences/appearance') return updateAppearance(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/push/subscription') return savePushSubscription(request, env.DB, user);
       if (request.method === 'DELETE' && url.pathname === '/api/push/subscription') return deletePushSubscription(request, env.DB, user);
       if (request.method === 'POST' && url.pathname === '/api/push/test') return testPushSubscription(request, env, user);

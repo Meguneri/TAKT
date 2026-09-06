@@ -376,6 +376,11 @@
   let pendingLaterMessageId = null;
   let reportingMessage = null;
   let serverState = null;
+  let appearanceSyncUserId = null;
+  let appearanceDirty = false;
+  let appearanceSaveRunning = false;
+  let appearanceSaveTimer = 0;
+  let appearanceRetryMs = 1000;
   let csrfToken = '';
   let hostedAuth = false;
   let authMode = 'login';
@@ -6292,6 +6297,7 @@
     }
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
+    syncAppearanceFromState(nextState.appearance);
     syncAttentionIndicator();
     void syncAppBadge();
     syncTabNotification();
@@ -7851,7 +7857,7 @@
     }
   };
 
-  const setTheme = (requestedTheme, { animate = true, persist = true } = {}) => {
+  const setTheme = (requestedTheme, { animate = true, persist = true, sync = true } = {}) => {
     const root = document.documentElement;
     const nextTheme = normalizeTheme(requestedTheme);
     const previousTheme = currentTheme();
@@ -7894,6 +7900,7 @@
     if (persist) {
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
     }
+    if (sync && previousTheme !== nextTheme) scheduleAppearanceSave();
   };
 
   const syncMessageColorControls = () => {
@@ -7905,12 +7912,81 @@
     }
   };
 
-  const setMessageColor = (requestedColor, { persist = true } = {}) => {
+  const setMessageColor = (requestedColor, { persist = true, sync = true } = {}) => {
+    const previousColor = normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto');
     const color = applyMessageColorAttribute(requestedColor);
     syncMessageColorControls();
     if (persist) {
       try { localStorage.setItem('takt.message-color', color); } catch {}
     }
+    if (sync && previousColor !== color) scheduleAppearanceSave();
+  };
+
+  const currentAppearance = () => ({
+    theme: currentTheme(),
+    message_color: normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto'),
+  });
+
+  const flushAppearanceSave = async () => {
+    appearanceSaveTimer = 0;
+    const userId = Number(serverState?.current_user?.id || 0);
+    if (!userId || !appearanceDirty || appearanceSaveRunning) return;
+    const desired = currentAppearance();
+    appearanceDirty = false;
+    appearanceSaveRunning = true;
+    let failed = false;
+    try {
+      const result = await requestJson('/api/preferences/appearance', {
+        method: 'PATCH', body: JSON.stringify(desired),
+      });
+      if (Number(serverState?.current_user?.id || 0) !== userId) return;
+      serverState.appearance = result.appearance;
+      appearanceRetryMs = 1000;
+    } catch {
+      if (Number(serverState?.current_user?.id || 0) === userId) {
+        appearanceDirty = true;
+        failed = true;
+      }
+    } finally {
+      appearanceSaveRunning = false;
+      if (appearanceDirty && !appearanceSaveTimer && Number(serverState?.current_user?.id || 0) === userId) {
+        const delay = failed ? appearanceRetryMs : 0;
+        appearanceRetryMs = failed ? Math.min(15000, appearanceRetryMs * 2) : 1000;
+        appearanceSaveTimer = window.setTimeout(() => { void flushAppearanceSave(); }, delay);
+      }
+    }
+  };
+
+  const scheduleAppearanceSave = ({ markDirty = true, delay = 180 } = {}) => {
+    if (markDirty) appearanceDirty = true;
+    window.clearTimeout(appearanceSaveTimer);
+    appearanceSaveTimer = 0;
+    if (!serverState?.current_user?.id || appearanceSaveRunning) return;
+    appearanceSaveTimer = window.setTimeout(() => { void flushAppearanceSave(); }, delay);
+  };
+
+  const syncAppearanceFromState = (appearance) => {
+    const userId = Number(serverState?.current_user?.id || 0);
+    if (!userId) return;
+    if (appearanceSyncUserId !== userId) {
+      appearanceSyncUserId = userId;
+      appearanceDirty = false;
+      appearanceRetryMs = 1000;
+      window.clearTimeout(appearanceSaveTimer);
+      appearanceSaveTimer = 0;
+    }
+    if (appearanceDirty || appearanceSaveRunning) {
+      if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
+      return;
+    }
+    const remoteTheme = themeSequence.includes(appearance?.theme) ? appearance.theme : null;
+    const remoteColor = messageColorSequence.includes(appearance?.message_color) ? appearance.message_color : null;
+    if (!remoteTheme || !remoteColor) {
+      scheduleAppearanceSave();
+      return;
+    }
+    setTheme(remoteTheme, { animate: false, persist: true, sync: false });
+    setMessageColor(remoteColor, { persist: true, sync: false });
   };
 
   const toggleLocale = () => {
@@ -8074,6 +8150,8 @@
         retainedSearch = retainedShared = null; searchResults.replaceChildren(); sharedResults.replaceChildren();
         realtimeRunning = false; realtimeAbort?.abort();
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
+        appearanceSyncUserId = null; appearanceDirty = false; appearanceSaveRunning = false;
+        window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
@@ -9254,8 +9332,8 @@
     void loadState(true).catch(() => {});
   });
 
-  setTheme(initialTheme, { animate: false, persist: false });
-  setMessageColor(initialMessageColor, { persist: false });
+  setTheme(initialTheme, { animate: false, persist: false, sync: false });
+  setMessageColor(initialMessageColor, { persist: false, sync: false });
   syncNativeSafeArea();
   syncLauncherIconSettings();
   syncNativeUpdateUI();

@@ -1293,6 +1293,8 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .rail-button { min-height: 52px; }
   .rail-button b { top: 1px; right: calc(50% - 24px); }
   .list-panel { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  [data-mobile-update-slot] { position: absolute; left: 12px; bottom: 84px; z-index: 13; display: grid; place-items: center; width: 44px; height: 44px; pointer-events: none; }
+  [data-mobile-update-slot] .update-banner { margin: 0; pointer-events: auto; }
   .list-header { padding-top: max(20px, env(safe-area-inset-top)); }
   .attention-summary { grid-template-columns: auto 1fr; }
   .attention-summary > button { display: none; }

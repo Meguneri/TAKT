@@ -314,6 +314,40 @@ def test_notification_preferences_are_server_backed_and_scoped_to_chat(tmp_path)
     assert current["chat"]["mode"] == "mentions"
 
 
+def test_appearance_preferences_sync_between_sessions_and_emit_realtime_event(tmp_path):
+    application = make_test_app(tmp_path)
+    desktop, phone = application.test_client(), application.test_client()
+    desktop_token = demo_login(desktop)
+    demo_login(phone)
+    initial = phone.get("/api/state").get_json()
+    assert initial["appearance"] == {"theme": None, "message_color": None, "updated_at": None}
+    cursor = initial["event_cursor"]
+
+    invalid = desktop.patch(
+        "/api/preferences/appearance", headers=auth_headers(desktop_token),
+        json={"theme": "unknown", "message_color": "blue"},
+    )
+    assert invalid.status_code == 400
+
+    saved = desktop.patch(
+        "/api/preferences/appearance", headers=auth_headers(desktop_token),
+        json={"theme": "graphite", "message_color": "teal"},
+    )
+    assert saved.status_code == 200
+    appearance = saved.get_json()["appearance"]
+    assert appearance["theme"] == "graphite"
+    assert appearance["message_color"] == "teal"
+    assert appearance["updated_at"]
+
+    phone_state = phone.get("/api/state").get_json()
+    assert phone_state["appearance"] == appearance
+    events = phone.get(f"/api/events?after={cursor}&wait=0").get_json()["events"]
+    appearance_event = next(event for event in events if event["payload"].get("appearance"))
+    assert appearance_event["kind"] == "presence"
+    assert appearance_event["chat_id"] is None
+    assert appearance_event["payload"]["appearance"] == appearance
+
+
 def test_flask_web_push_can_save_delete_and_test_a_subscription(tmp_path, monkeypatch):
     sent = []
 
@@ -1936,6 +1970,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS native_push_subscriptions" in native_push_migration
     assert "refresh_secret_hash" in native_push_migration
     assert "0023_native_fcm_push" in native_push_migration
+    appearance_migration = (ROOT / "drizzle" / "0024_appearance_preferences.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS user_appearance_settings" in appearance_migration
+    assert "message_color" in appearance_migration
+    assert "0024_appearance_preferences" in appearance_migration
 
 
 def test_message_actions_drafts_and_idempotent_delivery(tmp_path):

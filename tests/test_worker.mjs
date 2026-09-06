@@ -358,6 +358,15 @@ test('Sites worker keeps delivery distinct from read and proxies bounded YouTube
   assert.match(workerSource, /youtubePreviewMatch/);
 });
 
+test('Sites worker persists account appearance and wakes other sessions', () => {
+  assert.match(workerSource, /async function appearanceForUser/);
+  assert.match(workerSource, /async function updateAppearance/);
+  assert.match(workerSource, /INSERT INTO user_appearance_settings/);
+  assert.match(workerSource, /eventPayload\(\{ appearance \}\)/);
+  assert.match(workerSource, /url\.pathname === '\/api\/preferences\/appearance'/);
+  assert.match(workerSource, /appearance,\s*chats: chatItems/);
+});
+
 test('Sites worker includes message reports, group moderation, and revocable invites', () => {
   assert.match(workerSource, /async function reportMessage/);
   assert.match(workerSource, /async function chatModeration/);

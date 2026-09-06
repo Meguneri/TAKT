@@ -1949,6 +1949,10 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.match(html, /class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений"/);
   assert.match(script, /localStorage\.getItem\('takt\.message-color'\)/);
   assert.match(script, /localStorage\.setItem\('takt\.message-color', color\)/);
+  assert.match(script, /requestJson\('\/api\/preferences\/appearance', \{/);
+  assert.match(script, /syncAppearanceFromState\(nextState\.appearance\)/);
+  assert.match(script, /setTheme\(remoteTheme, \{ animate: false, persist: true, sync: false \}\)/);
+  assert.match(script, /setMessageColor\(remoteColor, \{ persist: true, sync: false \}\)/);
   assert.match(script, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
   assert.match(script, /if \(action === 'set-message-color'\) setMessageColor\(target\.dataset\.messageColorChoice\)/);
   assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\):not\(\.has-reactions\) \.message-bubble/);
@@ -1974,11 +1978,11 @@ test('message color setting updates every outgoing bubble and persists', () => {
   };
   const source = section('  const syncMessageColorControls =', '  const toggleLocale =');
   vm.runInNewContext(`${source}; globalThis.setMessageColorForTest = setMessageColor;`, context);
-  context.setMessageColorForTest('violet');
+  context.setMessageColorForTest('violet', { sync: false });
   assert.equal(context.document.documentElement.dataset.messageColor, 'violet');
   assert.deepEqual([...writes[0]], ['takt.message-color', 'violet']);
   assert.equal(choices.find((choice) => choice.dataset.messageColorChoice === 'violet').classList.active, true);
-  context.setMessageColorForTest('auto');
+  context.setMessageColorForTest('auto', { sync: false });
   assert.equal(context.document.documentElement.dataset.messageColor, undefined);
 });
 
@@ -2052,6 +2056,8 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
   assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(script, /list\.addEventListener\(['"](?:wheel|touchmove)/);
+  assert.match(css, /\[data-mobile-update-slot\] \{ position: absolute; left: 12px; bottom: 84px;[^}]*width: 44px; height: 44px; pointer-events: none;/);
+  assert.match(css, /\[data-mobile-update-slot\] \.update-banner \{ margin: 0; pointer-events: auto; \}/);
   const chatPanel = html.slice(html.indexOf('<main class="chat-panel'), html.indexOf('</main>'));
   assert.doesNotMatch(chatPanel, /data-update-banner/);
   assert.doesNotMatch(css, /update-banner-chat/);

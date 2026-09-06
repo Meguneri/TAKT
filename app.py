@@ -95,7 +95,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 23
+DATABASE_SCHEMA_VERSION = 24
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -108,6 +108,8 @@ PRIVATE_DOWNLOAD_PATTERN = re.compile(
 )
 YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,15}$")
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
+APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "light"}
+MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite"}
 
 
 SCHEMA = """
@@ -265,6 +267,12 @@ CREATE TABLE IF NOT EXISTS chat_notification_settings (
     mode TEXT NOT NULL DEFAULT 'all' CHECK (mode IN ('all', 'mentions', 'muted')),
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
+);
+CREATE TABLE IF NOT EXISTS user_appearance_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'light')),
+    message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite')),
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS message_reactions (
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -977,7 +985,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0023_native_fcm_push", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0024_appearance_preferences", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1530,6 +1538,18 @@ def emit_presence_event(connection: sqlite3.Connection, user_id: int, online: bo
         "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'presence', ?, ?)",
         [(int(item["user_id"]), int(item["chat_id"]), payload, now) for item in memberships],
     )
+
+
+def appearance_for_user(connection: sqlite3.Connection, user_id: int) -> dict[str, str | None]:
+    appearance = connection.execute(
+        "SELECT theme, message_color, updated_at FROM user_appearance_settings WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    return {
+        "theme": str(appearance["theme"]) if appearance else None,
+        "message_color": str(appearance["message_color"]) if appearance else None,
+        "updated_at": str(appearance["updated_at"]) if appearance else None,
+    }
 
 
 def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id: int, sender_id: int, created_at: str) -> None:
@@ -2521,6 +2541,34 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "chat": dict(chat) if chat else None,
         })
 
+    @app.patch("/api/preferences/appearance")
+    @login_required
+    @csrf_required
+    def api_update_appearance() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True) or {}
+        theme = str(payload.get("theme") or "")
+        message_color = str(payload.get("message_color") or "")
+        if theme not in APPEARANCE_THEMES or message_color not in MESSAGE_COLORS:
+            return jsonify({"error": "Некорректные настройки оформления"}), 400
+        user_id, connection = int(current_user_id()), get_db()
+        updated_at = utc_now()
+        connection.execute(
+            """
+            INSERT INTO user_appearance_settings (user_id, theme, message_color, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET theme = excluded.theme,
+              message_color = excluded.message_color, updated_at = excluded.updated_at
+            """,
+            (user_id, theme, message_color, updated_at),
+        )
+        appearance = {"theme": theme, "message_color": message_color, "updated_at": updated_at}
+        connection.execute(
+            "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, NULL, 'presence', ?, ?)",
+            (user_id, json.dumps({"appearance": appearance}, ensure_ascii=False, separators=(",", ":")), updated_at),
+        )
+        connection.commit()
+        return jsonify({"appearance": appearance})
+
     @app.patch("/api/notifications/settings")
     @login_required
     @csrf_required
@@ -2888,6 +2936,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]
         return jsonify({
             "current_user": serialize_user(user),
+            "appearance": appearance_for_user(connection, user_id),
             "chats": [chat_for_user(connection, row, user_id) for row in chats],
             "inbox": serialized_inbox,
             "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] else None} for item in drafts],
