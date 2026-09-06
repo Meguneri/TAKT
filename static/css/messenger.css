@@ -148,7 +148,7 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .rail-icon { display: grid; place-items: center; width: 23px; height: 23px; }
 .rail-icon .ui-icon { width: 19px; height: 19px; }
 .rail-button small { max-width: 100%; font-size: 8.5px; line-height: 1.15; letter-spacing: -.02em; text-align: center; white-space: normal; }
-.rail-button b { position: absolute; top: 4px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border-radius: 8px; background: #688cff; color: white; font-size: 9px; }
+.rail-button b { position: absolute; top: 4px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.72); border-radius: 8px; color: #fff; background: linear-gradient(135deg, #4562e8, #7449df); box-shadow: 0 2px 8px rgba(72,74,224,.54), inset 0 1px 0 rgba(255,255,255,.26); text-shadow: 0 1px 2px rgba(20,16,70,.45); font-size: 9px; font-weight: 850; }
 .rail-button:hover { color: #20385f; background: rgba(255,255,255,.58); }
 .rail-button.is-active { color: #20385f; background: rgba(255,255,255,.86); box-shadow: 0 7px 18px rgba(44,66,105,.12), inset 0 0 0 1px rgba(151,170,207,.22); }
 .mobile-settings-button, .mobile-theme-options { display: none; }
@@ -983,7 +983,7 @@ body.media-viewer-open { overscroll-behavior: none; }
 .view-card.has-unread .view-card-copy > span { color: var(--text); font-weight: 650; }
 .view-card-heading time { color: var(--faint); font-size: 9px; }
 .view-card-copy > span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.view-card-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; color: white; background: var(--blue); font-size: 9px; font-weight: 700; }
+.view-card-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid rgba(255,255,255,.72); border-radius: 10px; color: #fff; background: linear-gradient(135deg, #4562e8, #7449df); box-shadow: 0 3px 10px rgba(72,74,224,.5), inset 0 1px 0 rgba(255,255,255,.26); text-shadow: 0 1px 2px rgba(20,16,70,.45); font-size: 9px; font-weight: 850; }
 .view-card-menu-button { flex: 0 0 auto; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -4px -2px 0; padding: 0; border: 0; border-radius: 9px; color: var(--muted); background: transparent; opacity: 0; cursor: pointer; transition: opacity var(--motion-short) linear, color var(--motion-short) linear, background-color var(--motion-short) linear; }
 .view-card-menu-button .ui-icon { width: 17px; height: 17px; }
 .view-card:hover .view-card-menu-button, .view-card:focus-within .view-card-menu-button, .view-card-menu-button[aria-expanded="true"] { opacity: 1; }
@@ -1603,7 +1603,7 @@ body { font-size: var(--font-ui); }
 .list-header-actions { grid-area: actions; display: flex; align-self: center; gap: 8px; }
 .important-shortcut { position: relative; }
 .important-shortcut.is-active { color: var(--blue-dark); border-color: #cbd9f7; background: var(--soft-blue); }
-.important-shortcut b { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--surface-solid); border-radius: 10px; color: white; background: var(--blue); font-size: 9px; line-height: 1; }
+.important-shortcut b { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--surface-solid); border-radius: 10px; color: #fff; background: linear-gradient(135deg, #4562e8, #7449df); box-shadow: 0 3px 10px rgba(72,74,224,.54), inset 0 1px 0 rgba(255,255,255,.26); text-shadow: 0 1px 2px rgba(20,16,70,.45); font-size: 9px; font-weight: 850; line-height: 1; }
 .inbox-list > .empty-state:only-child { min-height: 100%; }
 .empty-state, .empty-conversation { min-height: 260px; display: grid; place-items: center; align-content: center; gap: 10px; padding: 30px; color: var(--muted); text-align: center; }
 .empty-state > span, .empty-conversation > span { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 18px; color: var(--blue-dark); background: var(--soft-blue); font-size: 26px; }

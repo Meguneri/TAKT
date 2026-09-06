@@ -1975,6 +1975,17 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-row:not\(\.is-editing\)[\s\S]*?-webkit-user-select: none;[\s\S]*?-webkit-touch-callout: none;/);
 });
 
+test('unread badges remain vivid without changing their established geometry', () => {
+  for (const selector of ['.rail-button b', '.view-card-count', '.important-shortcut b']) {
+    const rule = css.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] || '';
+    assert.match(rule, /background: linear-gradient\(135deg, #4562e8, #7449df\)/);
+    assert.match(rule, /color: #fff/);
+    assert.match(rule, /box-shadow: [^;]*rgba\(72,74,224,/);
+    assert.match(rule, /font-weight: 850/);
+  }
+  assert.match(css, /\.view-card-count \{[^}]*min-width: 20px;[^}]*height: 20px;[^}]*border-radius: 10px;/);
+});
+
 test('phone list keeps a branded header and settings use the full safe dialog width', () => {
   assert.match(html, /class="mobile-list-brand"[\s\S]*?takt-mark-mobile-header-0[\s\S]*?<strong>Такт<\/strong>/);
   assert.match(html, /class="list-header-copy">[\s\S]*?data-view-title/);
