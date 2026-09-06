@@ -19,6 +19,7 @@ private-download-metadata.json
 *.log
 dist/
 artifacts/
+output/ui-audit/
 .site-artifacts/
 instance/*.sqlite3
 instance/backups/

@@ -357,6 +357,10 @@
     const oldIndex = dialogStack.indexOf(dialog);
     if (oldIndex >= 0) dialogStack.splice(oldIndex, 1);
     dialogStack.push(dialog);
+    globalThis.requestAnimationFrame?.(() => {
+      if (!dialog.open || (document.activeElement !== dialog && dialog.contains(document.activeElement))) return;
+      dialog.querySelector('[autofocus], .dialog-header button, input:not([type="hidden"]), select, textarea, button')?.focus({ preventScroll: true });
+    });
   };
   const topAppDialog = () => {
     while (dialogStack.length && !dialogStack.at(-1).open) dialogStack.pop();
@@ -5238,12 +5242,16 @@
       divider.setAttribute('aria-label', new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' }).format(date));
       messageArea.insertBefore(divider, row);
     });
-    const dividers = [...messageArea.querySelectorAll('.date-divider')];
-    const widestDivider = Math.max(0, ...dividers.map((divider) => Math.ceil(divider.getBoundingClientRect().width)));
-    if (widestDivider) {
+    const syncDividerWidths = () => {
+      const dividers = [...messageArea.querySelectorAll('.date-divider')];
+      dividers.forEach((divider) => divider.style.removeProperty('--date-divider-inline-size'));
+      const widestDivider = Math.max(0, ...dividers.map((divider) => Math.ceil(divider.scrollWidth + 4)));
+      if (!widestDivider) return;
       dividers.forEach((divider) => divider.style.setProperty('--date-divider-inline-size', `${widestDivider}px`));
       dateScrollIndicator.style.setProperty('--date-divider-inline-size', `${widestDivider}px`);
-    }
+    };
+    syncDividerWidths();
+    document.fonts?.ready?.then(() => window.requestAnimationFrame(syncDividerWidths));
   };
 
   const syncConversationDateIndicator = () => {

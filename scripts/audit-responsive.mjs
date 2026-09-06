@@ -1,0 +1,174 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const port = Number(process.env.TAKT_CDP_PORT || 9223);
+const appUrl = process.env.TAKT_AUDIT_URL || 'http://127.0.0.1:6768/';
+const outputDir = resolve(process.env.TAKT_AUDIT_OUTPUT || 'output/ui-audit/cdp');
+const sizes = [
+  [320, 720], [360, 800], [390, 844], [430, 932], [667, 360], [844, 390], [820, 700], [1280, 800], [1920, 1080],
+];
+mkdirSync(outputDir, { recursive: true });
+
+const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
+const target = targets.find((item) => item.type === 'page');
+if (!target?.webSocketDebuggerUrl) throw new Error(`No page target on CDP port ${port}`);
+
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolveOpen, reject) => {
+  socket.addEventListener('open', resolveOpen, { once: true });
+  socket.addEventListener('error', reject, { once: true });
+});
+let messageId = 0;
+const pending = new Map();
+socket.addEventListener('message', (event) => {
+  const payload = JSON.parse(event.data);
+  if (!payload.id || !pending.has(payload.id)) return;
+  const { resolve: resolveCall, reject } = pending.get(payload.id);
+  pending.delete(payload.id);
+  if (payload.error) reject(new Error(payload.error.message));
+  else resolveCall(payload.result);
+});
+const call = (method, params = {}) => new Promise((resolveCall, reject) => {
+  const id = ++messageId;
+  pending.set(id, { resolve: resolveCall, reject });
+  socket.send(JSON.stringify({ id, method, params }));
+});
+const evaluate = async (expression) => {
+  const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+  return result.result.value;
+};
+const waitFor = async (expression, timeout = 8000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await evaluate(expression)) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`Timed out waiting for ${expression}`);
+};
+const setViewport = (width, height) => call('Emulation.setDeviceMetricsOverride', {
+  width, height, deviceScaleFactor: 1, mobile: width <= 520,
+  screenWidth: width, screenHeight: height,
+});
+const capture = async (name, width, height) => {
+  const { data } = await call('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
+  writeFileSync(resolve(outputDir, `${name}-${width}x${height}.png`), Buffer.from(data, 'base64'));
+};
+const auditLayout = () => evaluate(`(() => {
+  const viewport = { width: innerWidth, height: innerHeight };
+  const visible = (element, style, rect) => (element.checkVisibility
+    ? element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    : style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0)
+    && rect.width > 0 && rect.height > 0;
+  const label = (element) => {
+    const id = element.id ? '#' + element.id : '';
+    const classes = [...element.classList].slice(0, 3).map((name) => '.' + name).join('');
+    return (element.tagName.toLowerCase() + id + classes).slice(0, 160);
+  };
+  const overflow = [];
+  const smallTargets = [];
+  const clippedText = [];
+  const openDialogs = [...document.querySelectorAll('dialog[open]')];
+  const auditRoot = openDialogs.at(-1) || document.body;
+  for (const element of auditRoot.querySelectorAll('*')) {
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    if (!visible(element, style, rect)) continue;
+    if (!element.matches('.cosmos-panorama') && !element.closest('.cosmos-scene') && (rect.left < -1 || rect.right > innerWidth + 1))
+      overflow.push({ element: label(element), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) });
+    if (element.childElementCount === 0 && element.textContent.trim() && element.scrollWidth > element.clientWidth + 1)
+      clippedText.push({ element: label(element), text: element.textContent.trim().slice(0, 80), clientWidth: element.clientWidth, scrollWidth: element.scrollWidth });
+    if (innerWidth <= 520 && element.matches('button, a, input, select, textarea, [role="button"]') && !element.closest('[hidden]')) {
+      const labelledControl = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') : null;
+      const targetRect = labelledControl?.getBoundingClientRect() || rect;
+      if (targetRect.width < 40 || targetRect.height < 40)
+        smallTargets.push({ element: label(element), width: Math.round(targetRect.width), height: Math.round(targetRect.height) });
+    }
+  }
+  const metrics = Object.fromEntries(['.view-card-menu-button', '.settings-shell .message-color-options button', '.settings-shell .mobile-theme-options button', '.date-divider'].map((selector) => {
+    const element = document.querySelector(selector);
+    if (!element) return [selector, null];
+    const rect = element.getBoundingClientRect();
+    return [selector, { width: Math.round(rect.width), height: Math.round(rect.height), display: getComputedStyle(element).display }];
+  }));
+  return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), metrics };
+})()`);
+
+await call('Page.enable');
+await call('Runtime.enable');
+await call('Network.enable');
+await call('Network.setCacheDisabled', { cacheDisabled: true });
+await call('Network.setBypassServiceWorker', { bypass: true });
+await call('Network.clearBrowserCookies');
+await call('Storage.clearDataForOrigin', { origin: new URL(appUrl).origin, storageTypes: 'cache_storage,service_workers' });
+await setViewport(390, 844);
+await call('Page.navigate', { url: appUrl });
+await waitFor(`document.readyState === 'complete'`);
+await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`);
+
+const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, themes: {} };
+if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
+  for (const [width, height] of sizes) {
+    await setViewport(width, height);
+    await new Promise((done) => setTimeout(done, 450));
+    report.auth[`${width}x${height}`] = await auditLayout();
+    await capture('auth', width, height);
+  }
+  await setViewport(390, 844);
+  await evaluate(`document.querySelector('[data-action="demo-login"]')?.click()`);
+  await waitFor(`document.querySelector('[data-auth-dialog]')?.open === false && !document.querySelector('.messenger-app')?.classList.contains('is-booting')`, 12000);
+}
+
+for (const [width, height] of sizes) {
+  await setViewport(width, height);
+  await evaluate(`document.querySelector('[data-action="mobile-back"]')?.click(); document.querySelector('[data-settings-dialog]')?.close()`);
+  await new Promise((done) => setTimeout(done, 450));
+  report.list[`${width}x${height}`] = await auditLayout();
+  await capture('list', width, height);
+
+  await evaluate(`(document.querySelector('.inbox-card, .view-card[data-chat-id]'))?.click()`);
+  await waitFor(`document.querySelector('.messenger-app')?.classList.contains('chat-open') || innerWidth > 820`);
+  await new Promise((done) => setTimeout(done, 450));
+  report.chat[`${width}x${height}`] = await auditLayout();
+  await capture('chat', width, height);
+
+  await evaluate(`document.querySelector('[data-action="settings"]')?.click()`);
+  await waitFor(`document.querySelector('[data-settings-dialog]')?.open === true`);
+  await new Promise((done) => setTimeout(done, 450));
+  report.settings[`${width}x${height}`] = await auditLayout();
+  await capture('settings', width, height);
+}
+
+const dialogCases = [
+  ['new-chat', '[data-action="new-chat"]', '[data-new-chat-dialog]'],
+  ['search', '[data-action="search"]', '[data-search-dialog]'],
+  ['profile', '[data-action="profile-settings"]', '[data-profile-dialog]'],
+  ['sessions', '[data-action="sessions"]', '[data-sessions-dialog]'],
+  ['trash', '[data-action="trash"]', '[data-trash-dialog]'],
+  ['notifications', '[data-action="notifications"]', '[data-notifications-dialog]'],
+  ['youtube', '[data-action="youtube-settings"]', '[data-youtube-settings-dialog]'],
+];
+for (const [width, height] of [[320, 720], [1280, 800]]) {
+  await setViewport(width, height);
+  for (const [name, trigger, dialog] of dialogCases) {
+    await evaluate(`[...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close()); document.querySelector(${JSON.stringify(trigger)})?.click()`);
+    await waitFor(`document.querySelector(${JSON.stringify(dialog)})?.open === true`);
+    await new Promise((done) => setTimeout(done, 450));
+    report.dialogs[`${name}-${width}x${height}`] = await auditLayout();
+    await capture(`dialog-${name}`, width, height);
+  }
+}
+
+for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'], ['dark', 'cosmos']]) {
+  for (const [width, height] of [[390, 844], [1280, 800]]) {
+    await setViewport(width, height);
+    await evaluate(`[...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close()); document.documentElement.dataset.theme = ${JSON.stringify(theme)}; document.documentElement.dataset.themeVariant = ${JSON.stringify(variant)}`);
+    await new Promise((done) => setTimeout(done, 450));
+    report.themes[`${variant || theme}-${width}x${height}`] = await auditLayout();
+    await capture(`theme-${variant || theme}`, width, height);
+  }
+}
+
+writeFileSync(resolve(outputDir, 'report.json'), JSON.stringify(report, null, 2));
+socket.close();
+console.log(resolve(outputDir, 'report.json'));

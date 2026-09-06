@@ -2068,10 +2068,25 @@ test('the interface polish package keeps compact states attached to their surfac
 test('conversation date dividers share the width of the longest visible label', () => {
   assert.match(html, /class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"/);
   assert.match(css, /\.date-divider \{[^}]*inline-size: var\(--date-divider-inline-size, max-content\);[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 9px;/);
-  assert.match(script, /const widestDivider = Math\.max\(0, \.\.\.dividers\.map\(\(divider\) => Math\.ceil\(divider\.getBoundingClientRect\(\)\.width\)\)\);/);
+  assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.removeProperty\('--date-divider-inline-size'\)\);/);
+  assert.match(script, /const widestDivider = Math\.max\(0, \.\.\.dividers\.map\(\(divider\) => Math\.ceil\(divider\.scrollWidth \+ 4\)\)\);/);
+  assert.match(script, /document\.fonts\?\.ready\?\.then\(\(\) => window\.requestAnimationFrame\(syncDividerWidths\)\)/);
   assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
   assert.match(script, /const syncConversationDateIndicator = \(\) => \{[\s\S]*?dateScrollIndicator\.textContent = activeDivider\.textContent;[\s\S]*?dateScrollIndicator\.hidden = false;/);
   assert.match(script, /messageArea\.addEventListener\('scroll',[\s\S]*?syncConversationDateIndicator\(\);[\s\S]*?dateScrollIndicator\.hidden = true;[\s\S]*?\}, 650\);/);
+});
+
+test('responsive audit fixes keep tablet chrome clear and mobile controls usable', () => {
+  assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.messenger-app\.chat-open \.nav-rail \{ visibility: hidden; opacity: 0; pointer-events: none; \}/);
+  assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.auth-language-toggle \{ min-height: 44px; \}[\s\S]*?\.view-card-menu-button \{ width: 40px; height: 40px; right: 2px; \}[\s\S]*?\.message-quick-actions \{ display: none; \}/);
+  assert.match(css, /\.mobile-back \{ flex: 0 0 44px; margin-right: 6px; \}[\s\S]*?\.chat-profile-trigger \{ min-height: 44px; \}[\s\S]*?\.message-author-avatar, \.message-author-spacer \{ width: 40px; height: 40px; \}[\s\S]*?button\.message-author \{ min-height: 40px;/);
+  assert.match(css, /\.search-field \{ min-height: 52px; padding-block: 4px; \}[\s\S]*?\.search-hints button \{ min-height: 40px; \}[\s\S]*?\.quiet-hours input, \.chat-notification-settings select \{ height: 44px; \}/);
+  assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?\.auth-shell \{[\s\S]*?padding: 14px 20px;[\s\S]*?align-content: start;[\s\S]*?\.auth-shell \.form-field \{ gap: 4px; margin-top: 8px; \}[\s\S]*?\.auth-language-toggle \{ top: 14px; right: auto; left: 20px; \}[\s\S]*?\.auth-hint \{ display: none; \}/);
+  assert.match(css, /\.settings-shell \.message-color-options button \{ flex: 0 0 44px; width: 44px; height: 44px; aspect-ratio: auto; \}/);
+  assert.match(css, /\.settings-shell \.mobile-theme-options button \{[^}]*min-height: 48px;[^}]*border-radius: 11px;/);
+  assert.match(css, /dialog:focus \{ outline: none; \}/);
+  assert.match(script, /globalThis\.requestAnimationFrame\?\.\(\(\) => \{/);
+  assert.match(script, /document\.activeElement !== dialog && dialog\.contains\(document\.activeElement\)/);
 });
 
 test('authentication mode and compact close controls keep their visible meaning', () => {
