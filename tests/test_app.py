@@ -596,7 +596,7 @@ def test_profile_settings_and_avatar_are_persistent(tmp_path):
     avatar = client.get(avatar_url)
     assert avatar.status_code == 200
     assert avatar.mimetype == "image/png"
-    assert avatar.headers["Cache-Control"] == "private, no-cache, max-age=0, must-revalidate"
+    assert avatar.headers["Cache-Control"] == "private, max-age=86400, stale-while-revalidate=300"
     assert avatar.data == png
     avatar.close()
 

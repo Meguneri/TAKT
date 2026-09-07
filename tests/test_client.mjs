@@ -1028,6 +1028,32 @@ test('native macOS avatar resources remain images instead of visible transport U
   assert.match(script, /image\.alt = ''/);
 });
 
+test('native images retry transient protocol errors and avoid broken-image text', async () => {
+  const timers = [];
+  const context = vm.createContext({
+    crypto: { randomUUID: () => 'load-token' },
+    window: { setTimeout: (callback) => { timers.push(callback); } },
+  });
+  vm.runInContext(`
+    ${section('  const isAvatarImage =', '  const previewableAttachmentTypes =')}
+    globalThis.load = loadImageSource;
+  `, context);
+  const source = 'takt-api://localhost/api/attachments/42?__takt_native_token=secret';
+  const listeners = [];
+  const image = {
+    dataset: {}, src: '',
+    addEventListener: (name, callback) => { if (name === 'error') listeners.push(callback); },
+  };
+  context.load(image, source, { retries: 2 });
+  assert.equal(image.src, source);
+  listeners.shift()(); timers.shift()();
+  assert.equal(image.src, source);
+  listeners.shift()(); timers.shift()();
+  assert.equal(image.src, source);
+  assert.match(script, /image\.alt = '';\n\s+image\.addEventListener\('load'/);
+  assert.match(css, /\.attachment-image\.is-unavailable img,[^}]*opacity: 0/s);
+});
+
 test('a frame from another chat cannot move the current conversation', () => {
   const h = viewportHarness();
   h.scrollConversationToEnd();

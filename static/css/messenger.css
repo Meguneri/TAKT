@@ -2172,6 +2172,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   object-fit: contain;
 }
 .message-row.has-media .message-media.is-loading :is(img, video),
+.message-row.has-media .attachment-image.is-unavailable img,
 .message-row.has-media .attachment-video.is-unavailable video { opacity: 0; }
 .message-row.has-media .attachment-video video { transition: opacity var(--motion-fast) ease; }
 .message-row.has-media .provider-media.is-sticker {

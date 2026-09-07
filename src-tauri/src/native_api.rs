@@ -1,13 +1,16 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use reqwest::{
     blocking::Client,
+    cookie::CookieStore as ReqwestCookieStore,
     header::{HeaderName, HeaderValue},
     redirect::Policy,
     Method, Url,
 };
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use std::{
+    collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -18,6 +21,9 @@ use tauri::http::{Request, Response, StatusCode};
 const PRODUCTION_ORIGIN: &str = "https://151.243.181.177";
 const MAX_REQUEST_BYTES: usize = 105 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 110 * 1024 * 1024;
+const MAX_CACHED_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_RESOURCE_CACHE_BYTES: usize = 96 * 1024 * 1024;
+const MAX_RESOURCE_CACHE_ENTRIES: usize = 64;
 const TOKEN_HEADER: &str = "x-takt-native-token";
 const TOKEN_QUERY: &str = "__takt_native_token";
 const LOCAL_ORIGINS: &[&str] = &[
@@ -26,6 +32,30 @@ const LOCAL_ORIGINS: &[&str] = &[
     "tauri://localhost",
 ];
 const OPAQUE_WEBVIEW_ORIGIN: &str = "null";
+const FORWARDED_RESPONSE_HEADERS: &[&str] = &[
+    "content-type",
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "content-disposition",
+    "cache-control",
+    "etag",
+    "last-modified",
+];
+
+#[derive(Clone)]
+struct CachedResource {
+    status: StatusCode,
+    headers: Vec<(String, Vec<u8>)>,
+    body: Vec<u8>,
+}
+
+#[derive(Default)]
+struct ResourceCache {
+    entries: HashMap<String, CachedResource>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
 
 pub struct NativeApi {
     token: String,
@@ -33,6 +63,8 @@ pub struct NativeApi {
     cookie_jar: Arc<CookieStoreMutex>,
     cookie_path: Mutex<Option<PathBuf>>,
     persistence_lock: Mutex<()>,
+    resource_cache: Mutex<ResourceCache>,
+    resource_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl NativeApi {
@@ -55,6 +87,8 @@ impl NativeApi {
             cookie_jar,
             cookie_path: Mutex::new(None),
             persistence_lock: Mutex::new(()),
+            resource_cache: Mutex::new(ResourceCache::default()),
+            resource_locks: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -212,6 +246,107 @@ impl NativeApi {
             .expect("static native API response")
     }
 
+    fn cacheable_resource_path(path: &str) -> bool {
+        let avatar = path
+            .strip_prefix("/api/users/")
+            .and_then(|value| value.strip_suffix("/avatar"))
+            .is_some_and(|value| {
+                !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        let attachment = path
+            .strip_prefix("/api/attachments/")
+            .is_some_and(|value| {
+                !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        avatar || attachment
+    }
+
+    fn resource_cache_key(
+        &self,
+        request: &Request<Vec<u8>>,
+        target: &Url,
+        method: &Method,
+    ) -> Option<String> {
+        if *method != Method::GET
+            || request.headers().contains_key("range")
+            || !Self::cacheable_resource_path(target.path())
+            || target
+                .query_pairs()
+                .any(|(key, value)| key == "download" && value == "1")
+        {
+            return None;
+        }
+        let cookies = ReqwestCookieStore::cookies(self.cookie_jar.as_ref(), target)?;
+        let mut hasher = DefaultHasher::new();
+        target.as_str().hash(&mut hasher);
+        cookies.as_bytes().hash(&mut hasher);
+        Some(format!("{:016x}", hasher.finish()))
+    }
+
+    fn resource_lock(&self, key: &str) -> Result<Arc<Mutex<()>>, String> {
+        let mut locks = self
+            .resource_locks
+            .lock()
+            .map_err(|_| "Native resource lock map is poisoned".to_owned())?;
+        Ok(locks
+            .entry(key.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone())
+    }
+
+    fn cached_resource(&self, key: &str) -> Option<CachedResource> {
+        let mut cache = self.resource_cache.lock().ok()?;
+        let resource = cache.entries.get(key)?.clone();
+        cache.order.retain(|item| item != key);
+        cache.order.push_back(key.to_owned());
+        Some(resource)
+    }
+
+    fn cache_resource(&self, key: String, resource: CachedResource) {
+        if resource.body.len() > MAX_CACHED_RESOURCE_BYTES {
+            return;
+        }
+        let Ok(mut cache) = self.resource_cache.lock() else {
+            return;
+        };
+        if let Some(previous) = cache.entries.remove(&key) {
+            cache.bytes = cache.bytes.saturating_sub(previous.body.len());
+            cache.order.retain(|item| item != &key);
+        }
+        cache.bytes += resource.body.len();
+        cache.order.push_back(key.clone());
+        cache.entries.insert(key, resource);
+        while cache.entries.len() > MAX_RESOURCE_CACHE_ENTRIES
+            || cache.bytes > MAX_RESOURCE_CACHE_BYTES
+        {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            if let Some(removed) = cache.entries.remove(&oldest) {
+                cache.bytes = cache.bytes.saturating_sub(removed.body.len());
+            }
+        }
+    }
+
+    fn resource_response(resource: CachedResource, origin: Option<&str>) -> Response<Vec<u8>> {
+        let mut response = Response::builder().status(resource.status);
+        for (name, value) in resource.headers {
+            if let Ok(value) = tauri::http::HeaderValue::from_bytes(&value) {
+                response = response.header(name, value);
+            }
+        }
+        if let Some(origin) = origin {
+            response = response
+                .header("access-control-allow-origin", origin)
+                .header("access-control-allow-credentials", "true")
+                .header("vary", "origin");
+        }
+        response
+            .header("x-content-type-options", "nosniff")
+            .body(resource.body)
+            .expect("cached native API response")
+    }
+
     pub fn handle(&self, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let local_origin = self.cors_origin(&request);
         if request.method() == tauri::http::Method::OPTIONS {
@@ -279,6 +414,28 @@ impl NativeApi {
                 local_origin,
             );
         };
+        let cache_key = self.resource_cache_key(&request, &target, &method);
+        let resource_lock = match cache_key.as_deref().map(|key| self.resource_lock(key)) {
+            Some(Ok(lock)) => Some(lock),
+            Some(Err(error)) => {
+                return Self::response(StatusCode::INTERNAL_SERVER_ERROR, error, local_origin);
+            }
+            None => None,
+        };
+        let _resource_guard = match resource_lock.as_ref().map(|lock| lock.lock()) {
+            Some(Ok(guard)) => Some(guard),
+            Some(Err(_)) => {
+                return Self::response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Native resource lock is poisoned",
+                    local_origin,
+                );
+            }
+            None => None,
+        };
+        if let Some(resource) = cache_key.as_deref().and_then(|key| self.cached_resource(key)) {
+            return Self::resource_response(resource, local_origin);
+        }
         let mut upstream = self.client.request(method, target);
         for name in [
             "accept",
@@ -352,20 +509,33 @@ impl NativeApi {
             }
         }
 
+        let cached_headers = FORWARDED_RESPONSE_HEADERS
+            .iter()
+            .filter_map(|name| {
+                upstream_headers
+                    .get(*name)
+                    .map(|value| ((*name).to_owned(), value.as_bytes().to_vec()))
+            })
+            .collect::<Vec<_>>();
+        if status == StatusCode::OK
+            && upstream_headers
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"))
+        {
+            if let Some(key) = cache_key {
+                self.cache_resource(key, CachedResource {
+                    status,
+                    headers: cached_headers.clone(),
+                    body: body.clone(),
+                });
+            }
+        }
         let mut response = Response::builder().status(status);
-        for name in [
-            "content-type",
-            "content-length",
-            "content-range",
-            "accept-ranges",
-            "content-disposition",
-            "cache-control",
-            "etag",
-            "last-modified",
-        ] {
-            if let Some(value) = upstream_headers.get(name) {
+        for name in FORWARDED_RESPONSE_HEADERS {
+            if let Some(value) = upstream_headers.get(*name) {
                 if let Ok(value) = tauri::http::HeaderValue::from_bytes(value.as_bytes()) {
-                    response = response.header(name, value);
+                    response = response.header(*name, value);
                 }
             }
         }
@@ -552,6 +722,83 @@ mod tests {
             NativeApi::upstream_url(&Url::parse("https://takt-api.localhost/admin").unwrap())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn image_cache_is_bounded_and_scoped_to_the_authenticated_session() {
+        let api = NativeApi::new().unwrap();
+        let target = Url::parse("https://151.243.181.177/api/attachments/7").unwrap();
+        let incoming = Request::builder()
+            .method(Method::GET)
+            .uri("takt-api://localhost/api/attachments/7")
+            .body(Vec::new())
+            .unwrap();
+        assert!(api.resource_cache_key(&incoming, &target, &Method::GET).is_none());
+
+        api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse(
+                "session=first-session; Path=/; HttpOnly; Secure",
+            )
+            .unwrap()
+            .into_owned()]
+            .into_iter(),
+            &target,
+        );
+        let first_key = api
+            .resource_cache_key(&incoming, &target, &Method::GET)
+            .unwrap();
+        api.cache_resource(
+            first_key.clone(),
+            CachedResource {
+                status: StatusCode::OK,
+                headers: vec![("content-type".to_owned(), b"image/png".to_vec())],
+                body: b"private-image".to_vec(),
+            },
+        );
+        assert_eq!(api.cached_resource(&first_key).unwrap().body, b"private-image");
+
+        api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse(
+                "session=second-session; Path=/; HttpOnly; Secure",
+            )
+            .unwrap()
+            .into_owned()]
+            .into_iter(),
+            &target,
+        );
+        let second_key = api
+            .resource_cache_key(&incoming, &target, &Method::GET)
+            .unwrap();
+        assert_ne!(first_key, second_key);
+        assert!(api.cached_resource(&second_key).is_none());
+
+        for index in 0..=MAX_RESOURCE_CACHE_ENTRIES {
+            api.cache_resource(
+                format!("bounded-{index}"),
+                CachedResource {
+                    status: StatusCode::OK,
+                    headers: Vec::new(),
+                    body: vec![index as u8],
+                },
+            );
+        }
+        let cache = api.resource_cache.lock().unwrap();
+        assert!(cache.entries.len() <= MAX_RESOURCE_CACHE_ENTRIES);
+        assert!(cache.bytes <= MAX_RESOURCE_CACHE_BYTES);
+        drop(cache);
+
+        for blocked in [
+            "https://151.243.181.177/api/state",
+            "https://151.243.181.177/api/attachments/7?download=1",
+        ] {
+            assert!(api
+                .resource_cache_key(
+                    &incoming,
+                    &Url::parse(blocked).unwrap(),
+                    &Method::GET,
+                )
+                .is_none());
+        }
     }
 
     #[test]

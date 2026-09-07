@@ -1359,6 +1359,24 @@
   };
 
   const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$)|takt-api:\/\/localhost\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const loadImageSource = (image, value, options = {}) => {
+    const token = crypto.randomUUID();
+    image.dataset.imageLoadToken = token;
+    let retries = Math.max(0, Number(options.retries ?? 2));
+    const attempt = () => {
+      const failed = () => {
+        if (image.dataset.imageLoadToken !== token) return;
+        if (retries > 0) {
+          retries -= 1;
+          window.setTimeout(attempt, 240 * (3 - retries));
+        } else options.onError?.();
+      };
+      image.addEventListener('error', failed, { once: true });
+      image.src = String(value || '');
+    };
+    attempt();
+    return image;
+  };
   const previewableAttachmentTypes = new Set([
     'image/gif', 'image/jpeg', 'image/png', 'image/webp',
     'video/mp4', 'video/webm', 'video/quicktime',
@@ -1428,7 +1446,8 @@
     preview.setAttribute('aria-hidden', 'true');
     if (previewKind === 'image' && previewUrl) {
       const image = document.createElement('img');
-      image.src = previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+      image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+      loadImageSource(image, previewUrl);
       preview.append(image);
     } else if (previewKind === 'video' && previewUrl) {
       const video = document.createElement('video');
@@ -1521,14 +1540,12 @@
       node.replaceChildren(image);
       if (dot) node.append(dot);
     }, { once: true });
-    image.addEventListener('error', () => {
-      if (node.dataset.avatarLoadToken === token) {
-        delete node.dataset.avatarValue;
-        node.classList.remove('has-avatar-image');
-        commitFallback();
-      }
-    }, { once: true });
-    image.src = avatarValue;
+    loadImageSource(image, avatarValue, { onError: () => {
+      if (node.dataset.avatarLoadToken !== token) return;
+      delete node.dataset.avatarValue;
+      node.classList.remove('has-avatar-image');
+      commitFallback();
+    } });
     if (!node.childNodes.length) commitFallback();
     return node;
   };
@@ -3953,15 +3970,17 @@
       open.setAttribute('aria-label', tr('Открыть изображение', 'Open image'));
       const image = document.createElement('img');
       image.loading = 'lazy'; image.decoding = 'async';
-      image.src = message.attachment.url; image.alt = message.attachment.name || tr('Изображение', 'Image');
+      image.alt = '';
       image.addEventListener('load', () => {
         figure.classList.remove('is-loading', 'is-unavailable');
         discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight);
       }, { once: true });
-      image.addEventListener('error', () => {
-        figure.classList.remove('is-loading');
-        figure.classList.add('is-unavailable');
-      }, { once: true });
+      loadImageSource(image, message.attachment.url, {
+        onError: () => {
+          figure.classList.remove('is-loading');
+          figure.classList.add('is-unavailable');
+        },
+      });
       prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
       return appendAttachmentUploadState(figure, message.attachment);
@@ -4247,8 +4266,8 @@
       syncViewerVideoControls();
     } else {
       mediaViewerImage.onload = reveal;
-      mediaViewerImage.onerror = showError;
-      mediaViewerImage.src = item.previewUrl || item.url;
+      mediaViewerImage.onerror = null;
+      loadImageSource(mediaViewerImage, item.previewUrl || item.url, { onError: showError });
       if (mediaViewerImage.complete && mediaViewerImage.naturalWidth) reveal();
     }
     if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {
@@ -4259,7 +4278,7 @@
         attemptedOriginal = true;
         mediaViewerImage.src = item.url;
       }, { once: true });
-      full.src = item.url;
+      loadImageSource(full, item.url);
     }
   };
 

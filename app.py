@@ -2389,7 +2389,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not path.is_file():
             return jsonify({"error": "Аватар недоступен"}), 404
         response = make_response(send_file(path, mimetype=str(row["content_type"]), conditional=True))
-        response.headers["Cache-Control"] = "private, no-cache, max-age=0, must-revalidate"
+        response.headers["Cache-Control"] = "private, max-age=86400, stale-while-revalidate=300"
         return response
 
     @app.get("/api/media/config")
