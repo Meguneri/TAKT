@@ -1810,6 +1810,9 @@
   };
 
   const prepareDeviceKey = async () => {
+    // Packaged clients keep their cryptographic identity in the native vault.
+    // Avoid asking macOS WebKit to unlock its unrelated IndexedDB master key.
+    if (document.documentElement.dataset.appShell === 'native') return;
     if (!crypto.subtle || !window.indexedDB) return;
     try {
       const database = await openClientDatabase('takt-security', (db) => db.createObjectStore('keys'));
@@ -3561,6 +3564,7 @@
     // Only the session endpoint or an actual 401 may ask for credentials.
     // Network/storage failures must not masquerade as a signed-out session.
     if (authDialog.open) return;
+    console.error('Takt startup failed', error);
     beginInitialBoot();
     const message = document.createElement('p');
     message.textContent = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');

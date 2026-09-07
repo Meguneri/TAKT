@@ -1705,6 +1705,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   const nativeSystemCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-native-system.json', import.meta.url), 'utf8'));
   const privateRelayCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-relay.json', import.meta.url), 'utf8'));
   const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+  const nativeApiLib = readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8');
   const nativeBuild = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const macInfoPlist = readFileSync(new URL('../src-tauri/Info.plist', import.meta.url), 'utf8');
@@ -1816,6 +1817,8 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(nativeBuild, /"private_relay_put"/);
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
+  assert.match(nativeApiLib, /OPAQUE_WEBVIEW_ORIGIN: &str = "null"/);
+  assert.match(nativeApiLib, /LOCAL_ORIGINS\.contains\(value\) \|\| \*value == OPAQUE_WEBVIEW_ORIGIN/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
   assert.match(nativeLib, /\.set_overlay_icon\(\(count > 0\)\.then/);
   assert.match(nativeLib, /\.set_badge_count\(badge\)/);
@@ -1823,6 +1826,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(nativeLib, /tauri_plugin_notification::init\(\)/);
   assert.match(nativeLib, /fn request_native_notification_permission/);
   assert.match(nativeLib, /fn show_native_notification/);
+  assert.match(script, /dataset\.appShell === 'native'\) return;[\s\S]*?if \(!crypto\.subtle/);
   assert.match(iconGenerator, /nativeIconOptions = \{ artScale: 1\.16 \}/);
   assert.ok(tauriConfig.bundle.icon.includes('icons/icon.icns'));
   assert.equal(tauriConfig.bundle.macOS.minimumSystemVersion, '12.0');

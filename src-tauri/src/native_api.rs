@@ -25,6 +25,7 @@ const LOCAL_ORIGINS: &[&str] = &[
     "https://tauri.localhost",
     "tauri://localhost",
 ];
+const OPAQUE_WEBVIEW_ORIGIN: &str = "null";
 
 pub struct NativeApi {
     token: String,
@@ -124,7 +125,11 @@ impl NativeApi {
             .headers()
             .get("origin")
             .and_then(|value| value.to_str().ok())
-            .filter(|value| LOCAL_ORIGINS.contains(value))
+            .filter(|value| {
+                // WKWebView gives cross-scheme requests an opaque origin. The
+                // per-launch token still authenticates every non-OPTIONS request.
+                LOCAL_ORIGINS.contains(value) || *value == OPAQUE_WEBVIEW_ORIGIN
+            })
     }
 
     fn local_referrer(request: &Request<Vec<u8>>) -> bool {
@@ -433,6 +438,35 @@ mod tests {
             );
             assert_eq!(response.status(), expected);
         }
+    }
+
+    #[test]
+    fn macos_opaque_origin_gets_cors_but_still_requires_the_launch_token() {
+        let api = NativeApi::new().unwrap();
+        let preflight = api.handle(
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri("takt-api://localhost/api/session")
+                .header("origin", OPAQUE_WEBVIEW_ORIGIN)
+                .body(Vec::new())
+                .unwrap(),
+        );
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight.headers().get("access-control-allow-origin").unwrap(),
+            OPAQUE_WEBVIEW_ORIGIN
+        );
+
+        let denied = api.handle(request(
+            "takt-api://localhost/api/session",
+            Some(OPAQUE_WEBVIEW_ORIGIN),
+            Some("wrong-token"),
+        ));
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            denied.headers().get("access-control-allow-origin").unwrap(),
+            OPAQUE_WEBVIEW_ORIGIN
+        );
     }
 
     #[test]
