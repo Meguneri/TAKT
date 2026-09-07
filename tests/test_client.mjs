@@ -1011,6 +1011,23 @@ test('chat and inbox refreshes reuse decoded avatar elements', () => {
   }
 });
 
+test('native macOS avatar resources remain images instead of visible transport URLs', () => {
+  const context = vm.createContext({});
+  vm.runInContext(`
+    ${section('  const isAvatarImage =', '  const previewableAttachmentTypes =')}
+    globalThis.results = [
+      isAvatarImage('/api/users/3/avatar?v=178803'),
+      isAvatarImage('blob:https://151.243.181.177/avatar'),
+      isAvatarImage('data:image/png;base64,AA=='),
+      isAvatarImage('takt-api://localhost/api/users/3/avatar?v=178803&__takt_native_token=secret'),
+      isAvatarImage('takt-api://elsewhere/api/users/3/avatar'),
+      isAvatarImage('takt-api://localhost/api/attachments/3'),
+    ];
+  `, context);
+  assert.deepEqual(Array.from(context.results), [true, true, true, true, false, false]);
+  assert.match(script, /image\.alt = ''/);
+});
+
 test('a frame from another chat cannot move the current conversation', () => {
   const h = viewportHarness();
   h.scrollConversationToEnd();
@@ -2493,7 +2510,7 @@ test('native updater uses a narrow provider and verifies APKs before installatio
   assert.match(script, /window\.addEventListener\('takt-native-update', syncNativeUpdateUI\)/);
 });
 
-function updateHarness(clientRelease = 'current') {
+function updateHarness(clientRelease = 'current', appShell = 'browser') {
   const banners = [{ hidden: true }, { hidden: true }];
   const timers = new Map();
   const listeners = new Map();
@@ -2502,7 +2519,11 @@ function updateHarness(clientRelease = 'current') {
   let response = { release: 'current' };
   let ok = true;
   let fetchOverride;
-  const document = { hidden: false, addEventListener: (event, callback) => listeners.set(event, callback) };
+  const document = {
+    hidden: false,
+    documentElement: { dataset: { appShell } },
+    addEventListener: (event, callback) => listeners.set(event, callback),
+  };
   const context = vm.createContext({
     updateBanners: banners, clientRelease, versionTimer: 0, versionCheckBusy: false, webUpdateAvailable: false,
     AbortController, document,
@@ -2529,6 +2550,15 @@ function updateHarness(clientRelease = 'current') {
     settle: () => new Promise(setImmediate),
   };
 }
+
+test('packaged macOS UI ignores unrelated web releases instead of offering a restart loop', async () => {
+  const h = updateHarness('0.8.19', 'native');
+  h.respond({ release: '2026-09-07T08:00:00.000Z' });
+  await h.check();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.timers.size, 0);
+  assert.ok(h.banners.every((banner) => banner.hidden));
+});
 
 test('version checks reveal both notices only for a new release and retry network errors', async () => {
   const h = updateHarness();

@@ -1358,7 +1358,7 @@
     return node;
   };
 
-  const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$)|takt-api:\/\/localhost\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
   const previewableAttachmentTypes = new Set([
     'image/gif', 'image/jpeg', 'image/png', 'image/webp',
     'video/mp4', 'video/webm', 'video/quicktime',
@@ -2186,6 +2186,9 @@
   };
 
   const checkForUpdate = async () => {
+    // Packaged clients ship their own static UI. A server web-release identifier
+    // is therefore not an installable app update and must not offer a reload loop.
+    if (document.documentElement?.dataset.appShell === 'native') return;
     if (versionCheckBusy) return;
     versionCheckBusy = true;
     window.clearTimeout(versionTimer);
