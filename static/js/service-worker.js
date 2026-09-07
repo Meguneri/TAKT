@@ -1,3 +1,27 @@
+let staticCacheWrites = Promise.resolve();
+const storeStaticAsset = (cache, key, response) => {
+  const write = staticCacheWrites.catch(() => {}).then(async () => {
+    const body = await response.blob();
+    if (body.size > 8 * 1024 * 1024) return;
+    const headers = new Headers(response.headers);
+    headers.set('x-takt-cache-bytes', String(body.size));
+    for (const old of await cache.keys()) {
+      if (new URL(old.url).pathname === new URL(key.url).pathname) await cache.delete(old);
+    }
+    await cache.put(key, new Response(body, {status:response.status, headers}));
+    const entries = await cache.keys();
+    let bytes = 0;
+    for (const entry of entries.slice().reverse()) {
+      const stored = await cache.match(entry);
+      const size = Number(stored.headers.get('x-takt-cache-bytes')) || (await stored.blob()).size;
+      bytes += size;
+      if (bytes > 32 * 1024 * 1024 || entries.indexOf(entry) < entries.length - 48) await cache.delete(entry);
+    }
+  });
+  staticCacheWrites = write;
+  return write;
+};
+
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });
@@ -23,7 +47,7 @@ self.addEventListener('fetch', (event) => {
     fetch(request, { signal: controller.signal }).then(resolve, reject).finally(() => clearTimeout(timeout));
   });
   event.waitUntil(Promise.all([cachePromise, networkPromise]).then(([cache, response]) => {
-    if (response.ok && response.type === 'basic') return cache.put(cacheKey, response.clone());
+    if (response.ok && response.type === 'basic') return storeStaticAsset(cache, cacheKey, response.clone());
     return null;
   }).catch(() => {}));
   event.respondWith((async () => {

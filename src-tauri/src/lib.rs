@@ -2,6 +2,25 @@ use tauri::Manager;
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(target_os = "windows")]
+fn set_titlebar_icon(window: &tauri::Window) -> tauri::Result<()> {
+    let requested = (16.0 * window.scale_factor()?).round() as u32;
+    let variants: &[(u32, &[u8])] = &[
+        (16, include_bytes!("../icons/caption-16.rgba")),
+        (20, include_bytes!("../icons/caption-20.rgba")),
+        (24, include_bytes!("../icons/caption-24.rgba")),
+        (28, include_bytes!("../icons/caption-28.rgba")),
+        (32, include_bytes!("../icons/caption-32.rgba")),
+        (40, include_bytes!("../icons/caption-40.rgba")),
+        (48, include_bytes!("../icons/caption-48.rgba")),
+        (64, include_bytes!("../icons/caption-64.rgba")),
+    ];
+    let (size, pixels) = variants.iter().min_by_key(|(size, _)| size.abs_diff(requested)).unwrap();
+    // Tauri/tao set_icon updates ICON_SMALL only; the taskbar and unread overlay
+    // retain their existing, independent high resolution icons.
+    window.set_icon(tauri::image::Image::new_owned(pixels.to_vec(), *size, *size))
+}
+
 mod native_api;
 mod native_download;
 mod private_mls;
@@ -268,7 +287,19 @@ pub fn run() {
             setup_api
                 .configure_storage(&directory)
                 .map_err(std::io::Error::other)?;
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                set_titlebar_icon(&window.as_ref().window())?;
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "windows")]
+            if matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                let _ = set_titlebar_icon(window);
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = (window, event);
         })
         .plugin(tauri_plugin_notification::init())
         .plugin(

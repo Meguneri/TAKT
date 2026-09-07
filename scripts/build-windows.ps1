@@ -49,7 +49,8 @@ finally {
 
 $config = Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw | ConvertFrom-Json
 $version = $config.version
-$installerPath = Join-Path $tauriRoot "target\release\bundle\nsis\$($config.productName)_$($version)_x64-setup.exe"
+$cargoTargetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $repoRoot) } else { Join-Path $tauriRoot 'target' }
+$installerPath = Join-Path $cargoTargetRoot "release\bundle\nsis\$($config.productName)_$($version)_x64-setup.exe"
 $installer = Get-Item -LiteralPath $installerPath -ErrorAction Stop
 if ($installer.VersionInfo.FileVersion -ne $version) {
     throw "Installer metadata does not match requested version $version."

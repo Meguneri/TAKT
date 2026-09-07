@@ -1543,7 +1543,10 @@
     if (!attachment && !media) return null;
     const preview = make('span', `compact-media-preview ${className} is-${previewKind || 'file'}`);
     preview.setAttribute('aria-hidden', 'true');
-    if (attachment && previewKind && previewUrl) {
+    if (attachment?.spoiler) {
+      preview.classList.add('is-spoiler-preview');
+      preview.textContent = '✦';
+    } else if (attachment && previewKind && previewUrl) {
       preview.append(attachmentPreviewImage(attachment, 'thumb'));
       if (previewKind === 'video') preview.append(make('i', 'compact-media-play'));
     } else if (previewKind === 'image' && previewUrl) {
@@ -2271,7 +2274,7 @@
     const normalizedUserId = Number(userId);
     if (!normalizedUserId) return;
     if (conversationCacheUserId !== normalizedUserId) {
-      clearReadyMediaPreviews();
+      clearReadyMediaPreviews(); revealedSpoilers.clear();
       clearConversationViewCache();
       conversationCache.clear();
       conversationRenderStart.clear();
@@ -2501,7 +2504,7 @@
         content_type: item.fileType,
         size: item.fileSize,
         width: item.width || null,
-        height: item.height || null,
+        height: item.height || null, spoiler: Boolean(item.spoiler),
         upload_state: item.uploadState || (item.status === 'failed' ? 'failed' : item.status === 'queued' ? 'queued' : 'uploading'),
         upload_progress: Number(item.uploadProgress || item.progress || 0),
       };
@@ -2515,7 +2518,7 @@
         content_type: attachment.fileType,
         size: attachment.fileSize,
         width: attachment.width || null,
-        height: attachment.height || null,
+        height: attachment.height || null, spoiler: Boolean(attachment.spoiler),
         upload_state: attachment.uploadState || (item.status === 'failed' ? 'failed' : item.status === 'queued' ? 'queued' : 'uploading'),
         upload_progress: Number(attachment.uploadProgress || 0),
       }));
@@ -2599,6 +2602,7 @@
     if (attachment.preview) form.append('preview', attachment.preview, 'preview.webp');
     if (attachment.thumbnail) form.append('thumbnail', attachment.thumbnail, 'thumbnail.webp');
     form.append('kind', attachment.kind);
+    if (attachment.spoiler) form.append('spoiler', '1');
     form.append('client_id', attachment.clientId || item.clientId);
     form.append('message_client_id', item.clientId);
     form.append('position', String(position));
@@ -4088,6 +4092,30 @@
     return element;
   };
 
+  const revealedSpoilers = new Set();
+  const spoilerKey = (attachment) => String(attachment.id || attachment.url || '');
+  const concealedSpoiler = (attachment) => Boolean(attachment?.spoiler && !revealedSpoilers.has(spoilerKey(attachment)));
+  const applyMediaSpoiler = (figure, attachment) => {
+    if (!concealedSpoiler(attachment)) return figure;
+    figure.classList.add('is-spoiler');
+    const open = figure.querySelector('.message-media-open, .shared-preview');
+    if (open) open.disabled = true;
+    const cover = make('button', 'media-spoiler-cover', tr('Показать фото', 'Reveal photo'));
+    cover.type = 'button';
+    cover.addEventListener('click', (event) => {
+      event.stopPropagation();
+      revealedSpoilers.add(spoilerKey(attachment));
+      if (revealedSpoilers.size > 2048) revealedSpoilers.delete(revealedSpoilers.values().next().value);
+      figure.classList.remove('is-spoiler');
+      if (open) open.disabled = false;
+      figure.classList.add('is-spoiler-revealing');
+      cover.remove();
+      figure.querySelector('.message-media-open, .shared-preview')?.focus({ preventScroll: true });
+    });
+    figure.append(cover);
+    return figure;
+  };
+
   const appendMediaRetry = (figure, message) => {
     const retry = make('button', 'media-load-retry', tr('Повторить загрузку', 'Retry loading'));
     retry.type = 'button';
@@ -4141,7 +4169,7 @@
       }
       prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
-      return appendAttachmentUploadState(appendMediaRetry(figure, message), message.attachment);
+      return appendAttachmentUploadState(appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message), message.attachment);
     }
     if (previewKind === 'video') {
       const figure = make('figure', 'message-media attachment-video is-loading');
@@ -4164,7 +4192,7 @@
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
       open.append(image, play); figure.append(open);
-      return appendAttachmentUploadState(appendMediaRetry(figure, message), message.attachment);
+      return appendAttachmentUploadState(appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message), message.attachment);
     }
     const link = make('a', 'file-card');
     link.href = attachmentDownloadUrl(message.attachment.url);
@@ -4242,7 +4270,7 @@
     return figure;
   };
 
-  const mediaItemsIn = (container) => [...container.querySelectorAll('[data-open-media]')].map((trigger) => ({
+  const mediaItemsIn = (container) => [...container.querySelectorAll('[data-open-media]')].filter(trigger => !trigger.closest('.is-spoiler')).map((trigger) => ({
     trigger,
     url: trigger.dataset.mediaUrl,
     previewUrl: trigger.dataset.mediaPreviewUrl || trigger.dataset.mediaUrl,
@@ -4263,7 +4291,7 @@
     return messages.flatMap((message) => {
       if (message.deleted) return [];
       const items = (message.attachments?.length ? message.attachments : [message.attachment].filter(Boolean))
-        .filter((attachment) => previewableAttachmentKind(attachment.content_type))
+        .filter((attachment) => previewableAttachmentKind(attachment.content_type) && !concealedSpoiler(attachment))
         .map((attachment) => ({ url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
           posterUrl: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPreviewUrl(attachment) : '',
           kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
@@ -5176,6 +5204,7 @@
     reply: message.reply, forward: message.forward, transcript: message.transcript,
   });
 
+  const isSingleEmoji = (value) => /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(String(value || '').trim());
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
     && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
     && !message.transcript && !message.reactions?.length && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
@@ -5273,6 +5302,7 @@
     row.classList.toggle('has-reactions', Boolean(message.reactions?.length));
     row.dataset.messageSignature = messageSignature(message);
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
+    row.classList.toggle('is-single-emoji', !message.deleted && !message.attachment && !message.attachments?.length && !message.media && !message.reply && !message.forward && isSingleEmoji(visibleBody));
     const bubble = row.querySelector('.message-bubble');
     const bubbleStack = row.querySelector('.message-bubble-stack');
     const meta = row.querySelector('.message-meta');
@@ -5356,6 +5386,7 @@
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.reactions?.length ? ' has-reactions' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
+    row.classList.toggle('is-single-emoji', !message.deleted && !message.attachment && !message.attachments?.length && !message.media && !message.reply && !message.forward && isSingleEmoji(visibleBody));
     row.dataset.messageSignature = messageSignature(message);
     const senderName = message.mine ? tr('Вы', 'You') : (message.sender || tr('Собеседник', 'Contact'));
     row.dataset.messageSender = senderName;
@@ -6180,9 +6211,9 @@
     const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
     if (previous?.pendingItems || composerSendLocks.has(key)) return previous || null;
     if (chatId !== Number(activeChatId)) return previous || null;
-    const attachments = composerDraftAttachments(chatId).map(({ id, file, kind }) => ({ id, file, kind }));
+    const attachments = composerDraftAttachments(chatId).map(({ id, file, kind, spoiler }) => ({ id, file, kind, spoiler }));
     if (previous && previous.body === messageInput.value && JSON.stringify(previous.reply) === JSON.stringify(replyTarget)
-        && previous.attachments.length === attachments.length && previous.attachments.every((attachment, index) => attachment.id === attachments[index].id)) return previous;
+        && previous.attachments.length === attachments.length && previous.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler))) return previous;
     const snapshot = {
       key, userId, chatId, body: messageInput.value, reply: replyTarget ? { ...replyTarget } : null,
       attachments,
@@ -7098,6 +7129,7 @@
       }
       const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind), 30000);
       if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
+      item.spoiler = Boolean(attachment.spoiler);
       prepared.push(item);
       if (preparation) preparation.completed = index + 1;
     }
@@ -7313,7 +7345,7 @@
     const attachments = [];
     for (const attachment of stagedAttachments) {
       const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind);
-      if (prepared) attachments.push(prepared);
+      if (prepared) attachments.push({ ...prepared, spoiler: Boolean(attachment.spoiler) });
     }
     if (attachments.length < 2) {
       if (attachments[0]) await enqueueOutboxItem({
@@ -7387,6 +7419,14 @@
       remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
       remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
       preview.title = attachment.file.name;
+      if (attachment.kind === 'image') {
+        const spoiler = make('button', 'composer-spoiler-toggle', tr('Спойлер', 'Spoiler'));
+        spoiler.type = 'button'; spoiler.dataset.toggleSpoiler = attachment.id;
+        spoiler.setAttribute('aria-pressed', String(Boolean(attachment.spoiler)));
+        spoiler.disabled = Boolean(preparation);
+        preview.classList.toggle('has-spoiler', Boolean(attachment.spoiler));
+        preview.append(spoiler);
+      }
       preview.append(remove);
       return preview;
     });
@@ -7581,7 +7621,7 @@
     const attachments = sharedAttachments(message, kind);
     if (kind === 'media') {
       const mediaItems = attachments.length ? attachments.map((attachment) => ({
-        url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
+        attachment, url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
         kind: previewableAttachmentKind(attachment.content_type) || 'image',
         title: attachment.name || attachmentPreviewLabel(attachment), download: attachment.name || '', mime: attachment.content_type || '',
       })) : message.media ? [{
@@ -7605,7 +7645,10 @@
           const image = make('img'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
         } else preview.innerHTML = iconMarkup('file');
         if (index === 3 && mediaItems.length > 4) preview.append(make('span', 'shared-preview-more', `+${mediaItems.length - 3}`));
-        gallery.append(preview);
+        if (item.attachment?.spoiler) {
+          const frame = make('div', 'shared-spoiler-frame'); frame.append(preview);
+          gallery.append(applyMediaSpoiler(frame, item.attachment));
+        } else gallery.append(preview);
       });
       card.append(gallery);
     }
@@ -8788,6 +8831,18 @@
     }
     if (action === 'profile') { closeFloatingMenus(); togglePopover(profilePopover); }
     if (action === 'close-profile-popover') profilePopover.hidden = true;
+    if (action === 'clear-cache') {
+      target.disabled = true;
+      void (async () => {
+        clearReadyMediaPreviews(); videoThumbnailCache.clear();
+        if (window.caches) {
+          const names = await caches.keys();
+          await Promise.all(names.filter(name => name.startsWith('takt-static-')).map(name => caches.delete(name)));
+        }
+        await requestOutboxJson('/api/cache/clear', { method: 'POST' });
+        showToast(tr('Кэш очищен. Сообщения и черновики сохранены.', 'Cache cleared. Messages and drafts are kept.'));
+      })().catch(error => showToast(error.message)).finally(() => { target.disabled = false; });
+    }
     if (action === 'settings') { closeFloatingMenus(); openAppDialog(settingsDialog); }
     if (action === 'close-settings') settingsDialog.close();
     if (action === 'install-app') void installApp();
@@ -8886,7 +8941,7 @@
     }
     if (action === 'logout') {
       if (outboxSessionPaused) return;
-      clearReadyMediaPreviews();
+      clearReadyMediaPreviews(); revealedSpoilers.clear();
       outboxSessionPaused = true;
       activeUploadRequests.forEach(request => request.abort());
       if (currentCall) void endCurrentCall();
@@ -9083,6 +9138,13 @@
         const moved = [...app.querySelectorAll('[data-move-composer-attachment]')].find(button => button.dataset.moveComposerAttachment === moveAttachment.dataset.moveComposerAttachment && !button.disabled);
         moved?.focus({ preventScroll: true });
       }
+      return;
+    }
+    const spoilerToggle = event.target.closest('[data-toggle-spoiler]');
+    if (spoilerToggle) {
+      if (messageInput.disabled || composerPreparationState) return;
+      const attachment = composerDraftAttachments().find(item => item.id === spoilerToggle.dataset.toggleSpoiler);
+      if (attachment) { attachment.spoiler = !attachment.spoiler; renderComposerAttachments(); void persistDraft().catch(() => {}); }
       return;
     }
     const removeComposerAttachment = event.target.closest('[data-remove-composer-attachment]');

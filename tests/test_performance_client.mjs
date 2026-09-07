@@ -51,7 +51,7 @@ test('attachment previews preserve native credentials, originals and legacy vide
 test('windowing keeps every cached album and provider item in the media gallery', () => {
   const trigger={closest:()=>({dataset:{messageId:'2'}})};
   const visible={url:'/api/attachments/2',trigger,kind:'image'};
-  const context=vm.createContext({activeChatId:1, messageArea:{},mediaItemsIn:()=>[visible],
+  const context=vm.createContext({activeChatId:1, messageArea:{},mediaItemsIn:()=>[visible],concealedSpoiler:attachment=>Boolean(attachment.spoiler),
     conversationWindows:new Map([[1,{messages:[{id:1,attachments:[
       {url:'/api/attachments/1',content_type:'video/mp4'}, {url:'/api/attachments/2',content_type:'image/png'},
       {url:'/api/attachments/3',content_type:'application/pdf'}]},

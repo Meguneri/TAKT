@@ -285,3 +285,15 @@ test('new typing survives restart when cleanup of the previous send failed', asy
   assert.equal(db.drafts.get('1:7').pendingItems, null);
   assert.deepEqual([...db.items.keys()], ids);
 });
+
+test('changing only the photo spoiler updates the saved draft and prepared upload', async () => {
+  const {context,db}=harness();
+  const attachment={id:'spoiler-photo',file:new File(['image'],'photo.png',{type:'image/png'}),kind:'image'};
+  context.composerAttachmentDrafts.set(7,[attachment]);await context.api.persistDraft();
+  const before=context.api.captureLocalComposer();attachment.spoiler=true;
+  await context.api.persistDraft();const after=context.api.captureLocalComposer();
+  assert.notEqual(after.revision,before.revision);
+  const restarted=harness(db).context;await restarted.api.restoreComposerDrafts();
+  assert.equal(restarted.composerAttachmentDrafts.get(7)[0].spoiler,true);
+  assert.equal((await context.api.prepareComposerItems(after))[0].spoiler,true);
+});

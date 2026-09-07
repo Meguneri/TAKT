@@ -34,6 +34,7 @@ try {
   for(let attempt=0;attempt<100;attempt++){try{if((await fetch(base+'api/version')).ok)break;}catch{}if(server.exitCode!==null)throw new Error('Audit server exited');await delay(100);}
   browser=await playwright.chromium.launch({executablePath:executable,headless:true});
   report.browser=browser.version();
+  if(process.env.TAKT_AUDIT_CONTROLS_ONLY !== '1') {
   for(const [name,width,height,cpu] of [['desktop',1440,900,1],['mobile',390,844,4]]) {
     const context=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
     await context.request.post(base+'api/auth/demo');
@@ -227,10 +228,12 @@ try {
   await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
   assert.equal(await page.locator('[data-media-viewer-counter]').textContent(),'1 / 4');
   await context.close();
+  }
   for (const [name,width,height] of [['desktop',1440,900],['mobile',390,844]]) {
     const recoveryContext=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
     await recoveryContext.request.post(base+'api/auth/demo');
     const recoveryPage=await recoveryContext.newPage();let mode='thumb-failed',originals=0;
+    recoveryPage.on('pageerror',error=>(report.pageErrors ||= []).push(error.message));
     await recoveryPage.route(/\/api\/attachments\/[1-4](?:\?|$)/,async route=>{
       const variant=new URL(route.request().url()).searchParams.get('preview');
       if(!variant) originals++;
@@ -259,6 +262,57 @@ try {
     await loaded.locator('.message-media-open').click();
     await recoveryPage.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:30000});
     report.scenarios.push({name:`${name}-media-recovery`,displayFallback:true,retry:true,originalViewer:true});
+    await recoveryPage.keyboard.press('Escape');
+    if(name==='mobile')await recoveryPage.locator('[data-action="mobile-back"]').click();
+    await recoveryPage.locator(`.view-card[data-chat-id="${name==='mobile'?4:3}"]`).click();
+    await recoveryPage.locator('[data-file-input]').setInputFiles(resolve(output,'uploads/audit-image-0.png'));
+    await recoveryPage.locator('[data-toggle-spoiler]').click();
+    assert.equal(await recoveryPage.locator('[data-toggle-spoiler]').getAttribute('aria-pressed'),'true');
+    await recoveryPage.screenshot({path:resolve(output,`${name}-spoiler-composer.png`)});
+    await recoveryPage.locator('[data-action="send"]').click();
+    const cover=recoveryPage.locator('.message-row:not([data-message-id^="pending"]) .media-spoiler-cover').last();
+    await cover.waitFor({timeout:30000});
+    const concealed=await cover.locator('..').boundingBox();
+    assert.equal(await cover.locator('..').locator('.message-media-open').isVisible(),false);
+    await recoveryPage.screenshot({path:resolve(output,`${name}-spoiler.png`)});
+    await cover.click();
+    const revealed=recoveryPage.locator('.message-media.is-spoiler-revealing').last();
+    assert.ok(Math.abs((await revealed.boundingBox()).height-concealed.height)<1);
+    await revealed.locator('.message-media-open').click();
+    await recoveryPage.waitForFunction(()=>document.querySelector('[data-media-viewer-image]').naturalHeight>960,null,{timeout:30000});
+    await recoveryPage.keyboard.press('Escape');
+    await recoveryPage.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
+    await recoveryPage.waitForFunction(()=>document.querySelector('[data-composer-attachments]').hidden && !document.querySelector('[data-message-input]').disabled);
+    await recoveryPage.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open);
+    await recoveryPage.locator('[data-message-input]').fill('💕');
+    await recoveryPage.locator('[data-action="send"]').click();
+    const emoji=recoveryPage.locator('.message-row.is-single-emoji:not([data-message-id^="pending"])').last();
+    await emoji.waitFor({timeout:15000});
+    assert.equal(await emoji.locator('.message-body').evaluate(node=>getComputedStyle(node).fontSize),'56px');
+    assert.ok(await emoji.locator('.message-meta').count());
+    await emoji.scrollIntoViewIfNeeded(); await delay(3500);
+    await recoveryPage.screenshot({path:resolve(output,`${name}-single-emoji.png`)});
+    await recoveryPage.locator('[data-action="settings"]').first().evaluate(button=>button.click());
+    await recoveryPage.locator('[data-settings-dialog]').waitFor();
+    await delay(350);
+    if(name==='mobile') {
+      for(const settingsWidth of [320,390,520]) {
+        await recoveryPage.setViewportSize({width:settingsWidth,height});
+        const geometry=await recoveryPage.locator('.settings-dialog-header').evaluate(header=>{
+          const rect=element=>element.getBoundingClientRect();
+          const h=rect(header.closest('[data-settings-dialog]')), title=rect(header.querySelector('h2')), back=rect(header.querySelector('.settings-back')), close=rect(header.querySelector(':scope > button'));
+          return {offset:Math.abs(title.x+title.width/2-h.x-h.width/2),back:[back.width,back.height,back.y],close:[close.width,close.height,close.y]};
+        });
+        assert.ok(geometry.offset<1,JSON.stringify(geometry));assert.ok(geometry.back.every((value,index)=>Math.abs(value-geometry.close[index])<.25),JSON.stringify(geometry));
+        await recoveryPage.screenshot({path:resolve(output,`settings-${settingsWidth}.png`)});
+      }
+    }
+    await recoveryPage.evaluate(()=>localStorage.setItem('audit.keep-draft','keep'));
+    const cleared=recoveryPage.waitForResponse(response=>response.url().endsWith('/api/cache/clear'));
+    await recoveryPage.locator('[data-action="clear-cache"]').click();
+    assert.equal((await cleared).status(),200);
+    assert.equal(await recoveryPage.evaluate(()=>localStorage.getItem('audit.keep-draft')),'keep');
+    report.scenarios.push({name:`${name}-spoiler-settings-cache`,spoiler:true,stableReveal:true,settingsAligned:true,clearCache:true});
     await recoveryContext.close();
   }
   assert.doesNotMatch(readFileSync(resolve(output,'server.log'),'utf8'), /"event":"server_error"|Traceback/);

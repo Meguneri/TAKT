@@ -98,7 +98,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 25
+DATABASE_SCHEMA_VERSION = 26
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     size INTEGER NOT NULL,
     width INTEGER,
     height INTEGER,
+    spoiler INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL CHECK (kind IN ('file', 'voice')),
     client_id TEXT,
     created_at TEXT NOT NULL
@@ -880,6 +881,8 @@ def migrate_database(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
     if "client_id" not in table_columns(connection, "attachments"):
         connection.execute("ALTER TABLE attachments ADD COLUMN client_id TEXT")
+    if "spoiler" not in table_columns(connection, "attachments"):
+        connection.execute("ALTER TABLE attachments ADD COLUMN spoiler INTEGER NOT NULL DEFAULT 0")
     if "width" not in table_columns(connection, "attachments"):
         connection.execute("ALTER TABLE attachments ADD COLUMN width INTEGER")
     if "height" not in table_columns(connection, "attachments"):
@@ -1000,7 +1003,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0025_ui_performance_metrics", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0026_attachment_spoilers", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1348,7 +1351,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
                 "id": item["id"], "name": item.get("name") or "Вложение",
                 "content_type": item.get("content_type") or "application/octet-stream",
                 "size": item.get("size") or 0, "kind": item.get("kind") or "file",
-                "width": item.get("width"), "height": item.get("height"),
+                "width": item.get("width"), "height": item.get("height"), "spoiler": bool(item.get("spoiler")),
                 "url": f"/api/attachments/{item['id']}",
             })
         if not attachments and row["attachment_id"]:
@@ -1356,7 +1359,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
                 "id": row["attachment_id"], "name": row["original_name"],
                 "content_type": row["content_type"], "size": row["attachment_size"],
                 "kind": row["attachment_kind"], "width": row["attachment_width"],
-                "height": row["attachment_height"], "url": f"/api/attachments/{row['attachment_id']}",
+                "spoiler": bool(row["attachment_spoiler"]), "height": row["attachment_height"], "url": f"/api/attachments/{row['attachment_id']}",
             })
     attachment = attachments[0] if attachments else None
     media = None if row["deleted_at"] else provider_media_from_body(str(row["body"] or ""))
@@ -1374,7 +1377,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
                 "id": item["id"], "name": item.get("name") or "Вложение",
                 "content_type": item.get("content_type") or "application/octet-stream",
                 "size": item.get("size") or 0, "kind": item.get("kind") or "file",
-                "width": item.get("width"), "height": item.get("height"),
+                "width": item.get("width"), "height": item.get("height"), "spoiler": bool(item.get("spoiler")),
                 "url": f"/api/attachments/{item['id']}",
             })
         if not reply_attachments and row["reply_attachment_id"]:
@@ -1382,7 +1385,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
                 "id": row["reply_attachment_id"], "name": row["reply_original_name"],
                 "content_type": row["reply_content_type"], "size": row["reply_attachment_size"],
                 "kind": row["reply_attachment_kind"], "width": row["reply_attachment_width"],
-                "height": row["reply_attachment_height"], "url": f"/api/attachments/{row['reply_attachment_id']}",
+                "spoiler": bool(row["reply_attachment_spoiler"]), "height": row["reply_attachment_height"], "url": f"/api/attachments/{row['reply_attachment_id']}",
             })
     return {
         "id": row["id"], "chat_id": row["chat_id"],
@@ -1418,7 +1421,7 @@ def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row],
             message_placeholders = ",".join("?" for _ in message_ids)
             attachments = connection.execute(f"""
                 SELECT * FROM (
-                    SELECT link.message_id, a.id, a.original_name, a.content_type, a.size, a.kind, a.width, a.height,
+                    SELECT link.message_id, a.id, a.original_name, a.content_type, a.size, a.kind, a.width, a.height, a.spoiler,
                            COUNT(*) OVER (PARTITION BY link.message_id) AS attachment_count,
                            ROW_NUMBER() OVER (PARTITION BY link.message_id ORDER BY link.position, a.id) AS position_rank
                     FROM message_attachments link JOIN attachments a ON a.id = link.attachment_id
@@ -1455,7 +1458,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
     if result.get("last_message_id"):
         last_attachment = summaries["attachments"].get(int(result["last_message_id"])) if summaries is not None else connection.execute(
             """SELECT attachment.id, attachment.original_name, attachment.content_type,
-                      attachment.size, attachment.kind, attachment.width, attachment.height,
+                      attachment.size, attachment.kind, attachment.width, attachment.height, attachment.spoiler,
                       (SELECT COUNT(*) FROM message_attachments WHERE message_id = ?) AS attachment_count
                FROM message_attachments link
                JOIN attachments attachment ON attachment.id = link.attachment_id
@@ -1468,7 +1471,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
                 "id": last_attachment["id"], "name": last_attachment["original_name"],
                 "content_type": last_attachment["content_type"], "size": last_attachment["size"],
                 "kind": last_attachment["kind"], "width": last_attachment["width"],
-                "height": last_attachment["height"], "url": f"/api/attachments/{last_attachment['id']}",
+                "spoiler": bool(last_attachment["spoiler"]), "height": last_attachment["height"], "url": f"/api/attachments/{last_attachment['id']}",
             }
             result["last_attachment_count"] = int(last_attachment["attachment_count"] or 1)
     preview_label = system_event_label(str(result.get("last_message") or ""), user_id)
@@ -1511,7 +1514,7 @@ def message_select(where: str) -> str:
                EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
                a.original_name, a.content_type,
                a.size AS attachment_size, a.kind AS attachment_kind,
-               a.width AS attachment_width, a.height AS attachment_height,
+               a.width AS attachment_width, a.height AS attachment_height, a.spoiler AS attachment_spoiler,
                quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                quoted_sender.display_name AS reply_sender,
                quoted.attachment_id AS reply_attachment_id,
@@ -1520,13 +1523,13 @@ def message_select(where: str) -> str:
                quoted_attachment.size AS reply_attachment_size,
                quoted_attachment.kind AS reply_attachment_kind,
                quoted_attachment.width AS reply_attachment_width,
-               quoted_attachment.height AS reply_attachment_height,
+               quoted_attachment.height AS reply_attachment_height, quoted_attachment.spoiler AS reply_attachment_spoiler,
                forwarded_sender.display_name AS forwarded_sender,
                COALESCE((
                    SELECT json_group_array(json_object(
                        'id', grouped.id, 'name', grouped.original_name,
                        'content_type', grouped.content_type, 'size', grouped.size,
-                       'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+                       'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height, 'spoiler', grouped.spoiler
                    ))
                    FROM (
                        SELECT grouped_attachment.*
@@ -1540,7 +1543,7 @@ def message_select(where: str) -> str:
                    SELECT json_group_array(json_object(
                        'id', grouped.id, 'name', grouped.original_name,
                        'content_type', grouped.content_type, 'size', grouped.size,
-                       'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+                       'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height, 'spoiler', grouped.spoiler
                    ))
                    FROM (
                        SELECT grouped_attachment.*
@@ -2345,6 +2348,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response = make_response(content)
         response.headers["Content-Type"] = content_type
         response.headers["Cache-Control"] = "private, max-age=86400"
+        return response
+
+    @app.post("/api/cache/clear")
+    @login_required
+    @csrf_required
+    def api_clear_cache() -> Response:
+        response = jsonify({"ok": True})
+        response.headers["Clear-Site-Data"] = '"cache"'
+        response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/service-worker.js")
@@ -3711,8 +3723,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
         created_at = utc_now()
         attachment_cursor = connection.execute(
-            "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at),
+            "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at, int(request.form.get("spoiler") == "1" and content_type.startswith("image/"))),
         )
         attachment_id = int(attachment_cursor.lastrowid)
         if not attachment_id and client_id:

@@ -93,6 +93,14 @@ const png = (size, options) => {
   ]);
 };
 
+// The Windows caption needs a raster sampled at its actual DPI size, not a
+// 256px ICO frame rescaled by USER32. Keep the taskbar's larger icon separate.
+await mkdir(resolve(root, 'src-tauri', 'icons'), { recursive: true });
+for (const size of [16, 20, 24, 28, 32, 40, 48, 64]) {
+  await writeFile(resolve(root, 'src-tauri', 'icons', `caption-${size}.rgba`), renderIcon(size, { artScale: 1.16 }));
+}
+if (process.argv.includes('--titlebar-only')) process.exit(0);
+
 for (const size of [180, 192, 512]) await writeFile(resolve(iconDirectory, `app-icon-${size}.png`), png(size));
 for (const name of ['deep', 'airy']) {
   await writeFile(resolve(iconDirectory, `app-icon-${name}-192.png`), png(192, { palette: iconPalettes[name] }));

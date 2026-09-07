@@ -607,7 +607,7 @@ async function chatForUser(db, row, userId, summaries = null) {
   if (result.last_message_id) {
     const attachment = summaries ? summaries.attachments.get(Number(result.last_message_id)) : await db.prepare(`
       SELECT attachment.id, attachment.original_name, attachment.content_type,
-             attachment.size, attachment.kind, attachment.width, attachment.height,
+             attachment.size, attachment.kind, attachment.width, attachment.height, attachment.spoiler,
              (SELECT COUNT(*) FROM message_attachments WHERE message_id = ?) AS attachment_count
       FROM message_attachments link
       JOIN attachments attachment ON attachment.id = link.attachment_id
@@ -622,7 +622,7 @@ async function chatForUser(db, row, userId, summaries = null) {
         size: attachment.size,
         kind: attachment.kind,
         width: attachment.width || null,
-        height: attachment.height || null,
+        height: attachment.height || null, spoiler: Boolean(attachment.spoiler),
         url: `/api/attachments/${attachment.id}`,
       };
       result.last_attachment_count = Number(attachment.attachment_count || 1);
@@ -664,7 +664,7 @@ const messageSql = (where) => `
          EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
          a.original_name, a.content_type,
          a.size AS attachment_size, a.kind AS attachment_kind,
-         a.width AS attachment_width, a.height AS attachment_height,
+         a.width AS attachment_width, a.height AS attachment_height, a.spoiler AS attachment_spoiler,
          quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
          quoted_sender.display_name AS reply_sender,
          quoted.attachment_id AS reply_attachment_id,
@@ -673,13 +673,13 @@ const messageSql = (where) => `
          quoted_attachment.size AS reply_attachment_size,
          quoted_attachment.kind AS reply_attachment_kind,
          quoted_attachment.width AS reply_attachment_width,
-         quoted_attachment.height AS reply_attachment_height,
+         quoted_attachment.height AS reply_attachment_height, quoted_attachment.spoiler AS reply_attachment_spoiler,
          forwarded_sender.display_name AS forwarded_sender,
          COALESCE((
            SELECT json_group_array(json_object(
              'id', grouped.id, 'name', grouped.original_name,
              'content_type', grouped.content_type, 'size', grouped.size,
-             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height, 'spoiler', grouped.spoiler
            ))
            FROM (
              SELECT grouped_attachment.*
@@ -693,7 +693,7 @@ const messageSql = (where) => `
            SELECT json_group_array(json_object(
              'id', grouped.id, 'name', grouped.original_name,
              'content_type', grouped.content_type, 'size', grouped.size,
-             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height
+             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height, 'spoiler', grouped.spoiler
            ))
            FROM (
              SELECT grouped_attachment.*
@@ -739,7 +739,7 @@ const messageJson = (row, userId) => {
       size: attachment.size || 0,
       kind: attachment.kind || 'file',
       width: attachment.width || null,
-      height: attachment.height || null,
+      height: attachment.height || null, spoiler: Boolean(attachment.spoiler),
       url: `/api/attachments/${attachment.id}`,
     }));
   if (!row.deleted_at && !attachments.length && row.attachment_id) attachments.push({
@@ -749,7 +749,7 @@ const messageJson = (row, userId) => {
     size: row.attachment_size,
     kind: row.attachment_kind,
     width: row.attachment_width || null,
-    height: row.attachment_height || null,
+    height: row.attachment_height || null, spoiler: Boolean(row.attachment_spoiler),
     url: `/api/attachments/${row.attachment_id}`,
   });
   const replyAttachments = row.reply_to_id && !row.reply_deleted_at ? rawReplyAttachments
@@ -761,7 +761,7 @@ const messageJson = (row, userId) => {
       size: attachment.size || 0,
       kind: attachment.kind || 'file',
       width: attachment.width || null,
-      height: attachment.height || null,
+      height: attachment.height || null, spoiler: Boolean(attachment.spoiler),
       url: `/api/attachments/${attachment.id}`,
     })) : [];
   if (row.reply_to_id && !row.reply_deleted_at && !replyAttachments.length && row.reply_attachment_id) replyAttachments.push({
@@ -771,7 +771,7 @@ const messageJson = (row, userId) => {
     size: row.reply_attachment_size || 0,
     kind: row.reply_attachment_kind || 'file',
     width: row.reply_attachment_width || null,
-    height: row.reply_attachment_height || null,
+    height: row.reply_attachment_height || null, spoiler: Boolean(row.reply_attachment_spoiler),
     url: `/api/attachments/${row.reply_attachment_id}`,
   });
   return ({
@@ -1973,8 +1973,8 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const mediaHeight = mediaDimension('height');
   const transcript = kind === 'voice' ? String(form.get('transcript') || '').trim().slice(0, 8000) : '';
   const now = new Date().toISOString();
-  const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, mediaWidth, mediaHeight, kind, clientId, now).run();
+  const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, mediaWidth, mediaHeight, kind, clientId, now, Number(form.get('spoiler') === '1' && contentType.startsWith('image/'))).run();
   const storedAttachment = attachment.meta.changes
     ? { id: attachment.meta.last_row_id }
     : await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
@@ -2776,6 +2776,7 @@ async function handleRequest(request, env, context) {
       if (rateLimited) return rateLimited;
       const youtubePreviewMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)$/);
       if (youtubePreviewMatch && request.method === 'GET') return youtubeLinkPreview(youtubePreviewMatch[1]);
+      if (request.method === 'POST' && url.pathname === '/api/cache/clear') return new Response(JSON.stringify({ok:true}), {headers:{'content-type':'application/json','cache-control':'no-store','clear-site-data':'\"cache\"'}});
       if (request.method === 'POST' && url.pathname === '/api/metrics') return collectOperationalMetrics(request, env.DB);
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/e2ee/devices/current') return registerE2eeDevice(request, env.DB, user);
