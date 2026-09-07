@@ -92,6 +92,12 @@ else
 fi
 printf 'TAKT_DEPLOY_STEP source-ready env=%s\n' "$env_strategy"
 
+schema_before="$(docker exec "$container" python -c 'import sqlite3; print(sqlite3.connect("file:/data/takt.sqlite3?mode=ro", uri=True).execute("PRAGMA user_version").fetchone()[0])')"
+backup_path="/data/backups/pre-deploy-__SHORT_COMMIT__-$(date -u +%Y%m%dT%H%M%SZ).takt-backup.zip"
+docker exec "$container" python scripts/takt-data.py backup --database /data/takt.sqlite3 --uploads /data/uploads --output "$backup_path"
+docker exec "$container" python scripts/takt-data.py verify --archive "$backup_path"
+printf 'TAKT_DEPLOY_STEP backup-verified schema=%s path=%s\n' "$schema_before" "$backup_path"
+
 cd "$release"
 docker compose -p "$project" -f docker-compose.vps.yml config -q
 docker compose -p "$project" -f docker-compose.vps.yml up -d --build
@@ -108,6 +114,11 @@ while [ "$attempt" -lt 24 ]; do
 done
 
 if [ "$health" != healthy ]; then
+  schema_after="$(docker exec "$container" python -c 'import sqlite3; print(sqlite3.connect("file:/data/takt.sqlite3?mode=ro", uri=True).execute("PRAGMA user_version").fetchone()[0])' 2>/dev/null || printf unknown)"
+  if [ "$schema_after" != "$schema_before" ]; then
+    printf 'New release failed health check (%s); automatic code rollback blocked because schema changed (%s -> %s). Verified backup: %s\n' "$health" "$schema_before" "$schema_after" "$backup_path" >&2
+    exit 1
+  fi
   printf 'New release failed health check (%s); rolling back\n' "$health" >&2
   cd "$current"
   docker compose -p "$project" -f docker-compose.vps.yml up -d --build
