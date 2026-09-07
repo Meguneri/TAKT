@@ -41,6 +41,8 @@
     || document.querySelector('link[rel="icon"]')?.href;
   const clientRelease = String(app.dataset.release || 'dev');
   const bootScreen = app.querySelector('[data-boot-screen]');
+  let initialBootSettled = false;
+  app.classList.add('is-initializing');
 
   const beginInitialBoot = () => {
     app.classList.add('is-booting');
@@ -52,6 +54,12 @@
     app.classList.remove('is-booting');
     app.removeAttribute('aria-busy');
     bootScreen?.setAttribute('aria-hidden', 'true');
+    if (!initialBootSettled) {
+      initialBootSettled = true;
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        app.classList.remove('is-initializing');
+      }));
+    }
   };
 
   let currentLocale = (() => {
@@ -1486,6 +1494,13 @@
     if (message?.media && (!body || body === 'GIF' || body === 'Стикер')) return body || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
     return body || tr('Вложение', 'Attachment');
   };
+
+  const isGeneratedAlbumBody = (message, body) => {
+    const attachmentCount = Number(message?.attachments?.length || 0);
+    if (attachmentCount < 2) return false;
+    const normalized = String(body || '').trim();
+    return /^(?:Медиа|Media)(?: · \d+)?$/.test(normalized);
+  };
   const chatCardMediaPreview = (chat, emptyText) => {
     const senderPrefix = !chat.last_message
       ? ''
@@ -1585,7 +1600,7 @@
   const easingValue = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
   const playMotion = (element, keyframes, options = {}) => {
-    if (!element || motionPreference.matches || typeof element.animate !== 'function') return null;
+    if (!element || app.classList.contains('is-initializing') || motionPreference.matches || typeof element.animate !== 'function') return null;
     activeAnimations.get(element)?.cancel();
     const animation = element.animate(keyframes, {
       duration: motionValue('--motion-short', 160),
@@ -5218,10 +5233,7 @@
     if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '440px');
     const attachmentCount = message.attachments?.length || 0;
     const repeatsAttachmentName = Boolean(
-      (attachmentCount > 1 && [
-        `Медиа · ${attachmentCount}`,
-        `Media · ${attachmentCount}`,
-      ].includes(visibleBody))
+      isGeneratedAlbumBody(message, visibleBody)
       || (attachmentCount <= 1 && message.attachment && visibleBody && visibleBody === message.attachment.name)
     );
     if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) {

@@ -1679,6 +1679,9 @@ test('boot screen and floating menus hide controls and cosmos attribution beneat
   assert.match(css, /\.messenger-app\.is-booting \.rail-bottom \{ visibility: hidden; \}/);
   assert.match(css, /body:has\(\.messenger-app\.is-booting\) \.cosmos-credit/);
   assert.match(css, /body:has\(\.message-menu:not\(\[hidden\]\)\) \.cosmos-credit/);
+  assert.match(script, /app\.classList\.add\('is-initializing'\)/);
+  assert.match(script, /window\.requestAnimationFrame\(\(\) => window\.requestAnimationFrame\(\(\) => \{/);
+  assert.match(script, /app\.classList\.contains\('is-initializing'\) \|\| motionPreference\.matches/);
 });
 
 test('mobile chat navigation uses one horizontal transition without opening the keyboard', () => {
@@ -2433,7 +2436,11 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
   assert.match(script, /body: messageContext\.body \|\|/);
   assert.match(script, /reply: messageContext\.reply \|\| null/);
-  assert.match(script, /`Медиа · \$\{attachmentCount\}`/);
+  assert.match(script, /`Медиа · \$\{attachments\.length\}`/);
+  assert.match(script, /const isGeneratedAlbumBody = \(message, body\) => \{/);
+  assert.match(script, /return \/\^\(\?:Медиа\|Media\)\(\?: · \\d\+\)\?\$\/\.test\(normalized\)/);
+  assert.match(script, /isGeneratedAlbumBody\(message, visibleBody\)/);
+  assert.doesNotMatch(script, /visibleBody === tr\('Медиа', 'Media'\)/);
   assert.doesNotMatch(css, /chat-open \.list-panel \{[^}]*transition-delay/);
 });
 

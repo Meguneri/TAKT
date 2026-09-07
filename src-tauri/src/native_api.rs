@@ -1,4 +1,8 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use aes_gcm::{
+    aead::{Aead, Payload},
+    Aes256Gcm, KeyInit, Nonce,
+};
 use reqwest::{
     blocking::Client,
     cookie::CookieStore as ReqwestCookieStore,
@@ -7,10 +11,10 @@ use reqwest::{
     Method, Url,
 };
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},
-    hash::{DefaultHasher, Hash, Hasher},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -24,6 +28,10 @@ const MAX_RESPONSE_BYTES: usize = 110 * 1024 * 1024;
 const MAX_CACHED_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_BYTES: usize = 96 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_ENTRIES: usize = 64;
+const MAX_DISK_RESOURCE_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 256;
+const RESOURCE_CACHE_MAGIC: &[u8; 8] = b"TKMEDIA1";
+const RESOURCE_CACHE_NONCE_BYTES: usize = 12;
 const TOKEN_HEADER: &str = "x-takt-native-token";
 const TOKEN_QUERY: &str = "__takt_native_token";
 const LOCAL_ORIGINS: &[&str] = &[
@@ -57,6 +65,12 @@ struct ResourceCache {
     bytes: usize,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ResourceCacheIdentity {
+    id: String,
+    encryption_key: [u8; 32],
+}
+
 pub struct NativeApi {
     token: String,
     client: Client,
@@ -65,6 +79,8 @@ pub struct NativeApi {
     persistence_lock: Mutex<()>,
     resource_cache: Mutex<ResourceCache>,
     resource_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    resource_cache_path: Mutex<Option<PathBuf>>,
+    disk_cache_lock: Mutex<()>,
 }
 
 impl NativeApi {
@@ -89,6 +105,8 @@ impl NativeApi {
             persistence_lock: Mutex::new(()),
             resource_cache: Mutex::new(ResourceCache::default()),
             resource_locks: Mutex::new(HashMap::new()),
+            resource_cache_path: Mutex::new(None),
+            disk_cache_lock: Mutex::new(()),
         }))
     }
 
@@ -110,6 +128,14 @@ impl NativeApi {
             .cookie_path
             .lock()
             .map_err(|_| "Native session path lock is poisoned".to_owned())? = Some(path);
+        let resource_cache_path = directory.join("media-cache");
+        fs::create_dir_all(&resource_cache_path)
+            .map_err(|error| format!("create native media cache: {error}"))?;
+        *self
+            .resource_cache_path
+            .lock()
+            .map_err(|_| "Native media-cache path lock is poisoned".to_owned())? =
+            Some(resource_cache_path);
         Ok(())
     }
 
@@ -266,9 +292,8 @@ impl NativeApi {
         request: &Request<Vec<u8>>,
         target: &Url,
         method: &Method,
-    ) -> Option<String> {
+    ) -> Option<ResourceCacheIdentity> {
         if *method != Method::GET
-            || request.headers().contains_key("range")
             || !Self::cacheable_resource_path(target.path())
             || target
                 .query_pairs()
@@ -277,10 +302,22 @@ impl NativeApi {
             return None;
         }
         let cookies = ReqwestCookieStore::cookies(self.cookie_jar.as_ref(), target)?;
-        let mut hasher = DefaultHasher::new();
-        target.as_str().hash(&mut hasher);
-        cookies.as_bytes().hash(&mut hasher);
-        Some(format!("{:016x}", hasher.finish()))
+        let mut id_digest = Sha256::new();
+        id_digest.update(b"takt-media-cache-id-v1\0");
+        id_digest.update(target.as_str().as_bytes());
+        id_digest.update(b"\0");
+        id_digest.update(cookies.as_bytes());
+        id_digest.update(b"\0");
+        if let Some(range) = request.headers().get("range") {
+            id_digest.update(range.as_bytes());
+        }
+        let mut key_digest = Sha256::new();
+        key_digest.update(b"takt-media-cache-key-v1\0");
+        key_digest.update(cookies.as_bytes());
+        Some(ResourceCacheIdentity {
+            id: URL_SAFE_NO_PAD.encode(id_digest.finalize()),
+            encryption_key: key_digest.finalize().into(),
+        })
     }
 
     fn resource_lock(&self, key: &str) -> Result<Arc<Mutex<()>>, String> {
@@ -324,6 +361,197 @@ impl NativeApi {
             };
             if let Some(removed) = cache.entries.remove(&oldest) {
                 cache.bytes = cache.bytes.saturating_sub(removed.body.len());
+            }
+        }
+    }
+
+    fn resource_cache_file(&self, identity: &ResourceCacheIdentity) -> Option<PathBuf> {
+        self.resource_cache_path
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|directory| directory.join(format!("{}.bin", identity.id)))
+    }
+
+    fn encode_disk_resource(
+        identity: &ResourceCacheIdentity,
+        resource: &CachedResource,
+    ) -> Result<Vec<u8>, String> {
+        let headers = serde_json::to_vec(&resource.headers)
+            .map_err(|error| format!("serialize native media headers: {error}"))?;
+        let mut plaintext = Vec::with_capacity(2 + 4 + headers.len() + resource.body.len());
+        plaintext.extend_from_slice(&resource.status.as_u16().to_be_bytes());
+        plaintext.extend_from_slice(&(headers.len() as u32).to_be_bytes());
+        plaintext.extend_from_slice(&headers);
+        plaintext.extend_from_slice(&resource.body);
+        let mut nonce = [0u8; RESOURCE_CACHE_NONCE_BYTES];
+        getrandom::fill(&mut nonce)
+            .map_err(|error| format!("generate native media nonce: {error}"))?;
+        let cipher = Aes256Gcm::new_from_slice(&identity.encryption_key)
+            .map_err(|_| "Invalid native media-cache key".to_owned())?;
+        let ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &plaintext,
+                    aad: identity.id.as_bytes(),
+                },
+            )
+            .map_err(|_| "Encrypt native media cache failed".to_owned())?;
+        let mut output = Vec::with_capacity(
+            RESOURCE_CACHE_MAGIC.len() + RESOURCE_CACHE_NONCE_BYTES + ciphertext.len(),
+        );
+        output.extend_from_slice(RESOURCE_CACHE_MAGIC);
+        output.extend_from_slice(&nonce);
+        output.extend_from_slice(&ciphertext);
+        Ok(output)
+    }
+
+    fn decode_disk_resource(
+        identity: &ResourceCacheIdentity,
+        bytes: &[u8],
+    ) -> Result<CachedResource, String> {
+        let prefix = RESOURCE_CACHE_MAGIC.len() + RESOURCE_CACHE_NONCE_BYTES;
+        if bytes.len() < prefix + 16
+            || bytes.len() > MAX_CACHED_RESOURCE_BYTES + 64 * 1024
+            || bytes.get(..RESOURCE_CACHE_MAGIC.len()) != Some(RESOURCE_CACHE_MAGIC)
+        {
+            return Err("Invalid native media-cache file".to_owned());
+        }
+        let cipher = Aes256Gcm::new_from_slice(&identity.encryption_key)
+            .map_err(|_| "Invalid native media-cache key".to_owned())?;
+        let plaintext = cipher
+            .decrypt(
+                Nonce::from_slice(&bytes[RESOURCE_CACHE_MAGIC.len()..prefix]),
+                Payload {
+                    msg: &bytes[prefix..],
+                    aad: identity.id.as_bytes(),
+                },
+            )
+            .map_err(|_| "Native media cache could not be authenticated".to_owned())?;
+        if plaintext.len() < 6 {
+            return Err("Invalid native media-cache payload".to_owned());
+        }
+        let status = StatusCode::from_u16(u16::from_be_bytes([plaintext[0], plaintext[1]]))
+            .map_err(|_| "Invalid native media-cache status".to_owned())?;
+        let header_bytes = u32::from_be_bytes([
+            plaintext[2],
+            plaintext[3],
+            plaintext[4],
+            plaintext[5],
+        ]) as usize;
+        if header_bytes > 64 * 1024 || 6 + header_bytes > plaintext.len() {
+            return Err("Invalid native media-cache headers".to_owned());
+        }
+        let headers = serde_json::from_slice(&plaintext[6..6 + header_bytes])
+            .map_err(|error| format!("read native media headers: {error}"))?;
+        Ok(CachedResource {
+            status,
+            headers,
+            body: plaintext[6 + header_bytes..].to_vec(),
+        })
+    }
+
+    fn load_disk_resource(&self, identity: &ResourceCacheIdentity) -> Option<CachedResource> {
+        let path = self.resource_cache_file(identity)?;
+        let _disk = self.disk_cache_lock.lock().ok()?;
+        let file = File::open(&path).ok()?;
+        let mut bytes = Vec::new();
+        file.take((MAX_CACHED_RESOURCE_BYTES + 64 * 1024 + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        match Self::decode_disk_resource(identity, &bytes) {
+            Ok(resource) => Some(resource),
+            Err(_) => {
+                let _ = fs::remove_file(path);
+                None
+            }
+        }
+    }
+
+    fn prune_disk_resources(directory: &Path) {
+        let Ok(entries) = fs::read_dir(directory) else {
+            return;
+        };
+        let mut files = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let path = entry.path();
+                if path.extension().and_then(|value| value.to_str()) != Some("bin") {
+                    return None;
+                }
+                let metadata = entry.metadata().ok()?;
+                Some((
+                    metadata.modified().ok(),
+                    metadata.len(),
+                    path,
+                ))
+            })
+            .collect::<Vec<_>>();
+        files.sort_by_key(|(modified, _, _)| *modified);
+        let mut bytes = files.iter().map(|(_, size, _)| *size).sum::<u64>();
+        while files.len() > MAX_DISK_RESOURCE_CACHE_ENTRIES
+            || bytes > MAX_DISK_RESOURCE_CACHE_BYTES
+        {
+            let (_, size, path) = files.remove(0);
+            if fs::remove_file(path).is_ok() {
+                bytes = bytes.saturating_sub(size);
+            }
+        }
+    }
+
+    fn store_disk_resource(&self, identity: &ResourceCacheIdentity, resource: &CachedResource) {
+        if resource.body.len() > MAX_CACHED_RESOURCE_BYTES {
+            return;
+        }
+        let Some(path) = self.resource_cache_file(identity) else {
+            return;
+        };
+        let Ok(bytes) = Self::encode_disk_resource(identity, resource) else {
+            return;
+        };
+        let Some(directory) = path.parent() else {
+            return;
+        };
+        let Ok(_disk) = self.disk_cache_lock.lock() else {
+            return;
+        };
+        let temporary = directory.join(format!("{}.next", identity.id));
+        let written = (|| -> Result<(), std::io::Error> {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(&temporary)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            fs::rename(&temporary, &path)?;
+            Ok(())
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+            return;
+        }
+        Self::prune_disk_resources(directory);
+    }
+
+    fn clear_resource_cache(&self) {
+        if let Ok(mut cache) = self.resource_cache.lock() {
+            *cache = ResourceCache::default();
+        }
+        let directory = self
+            .resource_cache_path
+            .lock()
+            .ok()
+            .and_then(|value| value.clone());
+        let (Some(directory), Ok(_disk)) = (directory, self.disk_cache_lock.lock()) else {
+            return;
+        };
+        if let Ok(entries) = fs::read_dir(directory) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    let _ = fs::remove_file(entry.path());
+                }
             }
         }
     }
@@ -414,8 +642,12 @@ impl NativeApi {
                 local_origin,
             );
         };
-        let cache_key = self.resource_cache_key(&request, &target, &method);
-        let resource_lock = match cache_key.as_deref().map(|key| self.resource_lock(key)) {
+        let clears_resource_cache = method == Method::POST && target.path() == "/api/auth/logout";
+        let cache_identity = self.resource_cache_key(&request, &target, &method);
+        let resource_lock = match cache_identity
+            .as_ref()
+            .map(|identity| self.resource_lock(&identity.id))
+        {
             Some(Ok(lock)) => Some(lock),
             Some(Err(error)) => {
                 return Self::response(StatusCode::INTERNAL_SERVER_ERROR, error, local_origin);
@@ -433,8 +665,14 @@ impl NativeApi {
             }
             None => None,
         };
-        if let Some(resource) = cache_key.as_deref().and_then(|key| self.cached_resource(key)) {
-            return Self::resource_response(resource, local_origin);
+        if let Some(identity) = cache_identity.as_ref() {
+            if let Some(resource) = self.cached_resource(&identity.id) {
+                return Self::resource_response(resource, local_origin);
+            }
+            if let Some(resource) = self.load_disk_resource(identity) {
+                self.cache_resource(identity.id.clone(), resource.clone());
+                return Self::resource_response(resource, local_origin);
+            }
         }
         let mut upstream = self.client.request(method, target);
         for name in [
@@ -517,19 +755,27 @@ impl NativeApi {
                     .map(|value| ((*name).to_owned(), value.as_bytes().to_vec()))
             })
             .collect::<Vec<_>>();
-        if status == StatusCode::OK
+        if matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT)
             && upstream_headers
                 .get("content-type")
                 .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"))
+                .is_some_and(|value| {
+                    let value = value.to_ascii_lowercase();
+                    value.starts_with("image/") || value.starts_with("video/")
+                })
         {
-            if let Some(key) = cache_key {
-                self.cache_resource(key, CachedResource {
+            if let Some(identity) = cache_identity.as_ref() {
+                let resource = CachedResource {
                     status,
                     headers: cached_headers.clone(),
                     body: body.clone(),
-                });
+                };
+                self.cache_resource(identity.id.clone(), resource.clone());
+                self.store_disk_resource(identity, &resource);
             }
+        }
+        if clears_resource_cache && status.is_success() {
+            self.clear_resource_cache();
         }
         let mut response = Response::builder().status(status);
         for name in FORWARDED_RESPONSE_HEADERS {
@@ -727,6 +973,13 @@ mod tests {
     #[test]
     fn image_cache_is_bounded_and_scoped_to_the_authenticated_session() {
         let api = NativeApi::new().unwrap();
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "takt-native-media-cache-test-{}",
+            URL_SAFE_NO_PAD.encode(random)
+        ));
+        api.configure_storage(&directory).unwrap();
         let target = Url::parse("https://151.243.181.177/api/attachments/7").unwrap();
         let incoming = Request::builder()
             .method(Method::GET)
@@ -747,15 +1000,30 @@ mod tests {
         let first_key = api
             .resource_cache_key(&incoming, &target, &Method::GET)
             .unwrap();
+        let private_resource = CachedResource {
+            status: StatusCode::OK,
+            headers: vec![("content-type".to_owned(), b"image/png".to_vec())],
+            body: b"private-image".to_vec(),
+        };
         api.cache_resource(
-            first_key.clone(),
-            CachedResource {
-                status: StatusCode::OK,
-                headers: vec![("content-type".to_owned(), b"image/png".to_vec())],
-                body: b"private-image".to_vec(),
-            },
+            first_key.id.clone(),
+            private_resource.clone(),
         );
-        assert_eq!(api.cached_resource(&first_key).unwrap().body, b"private-image");
+        api.store_disk_resource(&first_key, &private_resource);
+        assert_eq!(api.cached_resource(&first_key.id).unwrap().body, b"private-image");
+        assert_eq!(api.load_disk_resource(&first_key).unwrap().body, b"private-image");
+        let encrypted = fs::read(api.resource_cache_file(&first_key).unwrap()).unwrap();
+        assert!(!encrypted.windows(b"private-image".len()).any(|value| value == b"private-image"));
+        let ranged = Request::builder()
+            .method(Method::GET)
+            .uri("takt-api://localhost/api/attachments/7")
+            .header("range", "bytes=0-1023")
+            .body(Vec::new())
+            .unwrap();
+        let ranged_key = api
+            .resource_cache_key(&ranged, &target, &Method::GET)
+            .unwrap();
+        assert_ne!(first_key.id, ranged_key.id);
 
         api.cookie_jar.lock().unwrap().store_response_cookies(
             vec![reqwest_cookie_store::RawCookie::parse(
@@ -769,8 +1037,9 @@ mod tests {
         let second_key = api
             .resource_cache_key(&incoming, &target, &Method::GET)
             .unwrap();
-        assert_ne!(first_key, second_key);
-        assert!(api.cached_resource(&second_key).is_none());
+        assert_ne!(first_key.id, second_key.id);
+        assert!(api.cached_resource(&second_key.id).is_none());
+        assert!(api.load_disk_resource(&second_key).is_none());
 
         for index in 0..=MAX_RESOURCE_CACHE_ENTRIES {
             api.cache_resource(
@@ -799,6 +1068,7 @@ mod tests {
                 )
                 .is_none());
         }
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
