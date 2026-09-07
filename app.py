@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -39,6 +40,8 @@ from werkzeug.utils import secure_filename
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
+from takt_media import attachment_preview, store_uploaded_preview, MAX_PREVIEW_BYTES
+from takt_realtime import EventWakeups, RealtimeConnection
 
 
 def message_links(body: str | None) -> list[str]:
@@ -95,7 +98,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 24
+DATABASE_SCHEMA_VERSION = 25
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -387,7 +390,7 @@ CREATE TABLE IF NOT EXISTS api_rate_limits (
 );
 CREATE TABLE IF NOT EXISTS operational_metrics (
     bucket_start INTEGER NOT NULL,
-    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'realtime_reconnect', 'upload_error', 'push_failure')),
+    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'realtime_reconnect', 'upload_error', 'push_failure', 'ui_render_ms', 'ui_long_task_ms', 'chat_open_ms', 'media_preview_ms')),
     dimension TEXT NOT NULL DEFAULT 'none',
     sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
     value_total INTEGER NOT NULL DEFAULT 0 CHECK (value_total >= 0),
@@ -537,8 +540,12 @@ OPERATIONAL_METRIC_DIMENSIONS = {
     "realtime_reconnect": {"events"},
     "upload_error": {"network", "4xx", "5xx", "unknown"},
     "push_failure": {"expired", "rejected", "network"},
+    "ui_render_ms": {"mobile", "desktop"},
+    "ui_long_task_ms": {"mobile", "desktop"},
+    "chat_open_ms": {"warm", "cold"},
+    "media_preview_ms": {"image", "video"},
 }
-CLIENT_OPERATIONAL_METRICS = {"realtime_reconnect", "upload_error"}
+CLIENT_OPERATIONAL_METRICS = {"realtime_reconnect", "upload_error", "ui_render_ms", "ui_long_task_ms", "chat_open_ms", "media_preview_ms"}
 OPERATIONAL_METRIC_RETENTION_SECONDS = 90 * 24 * 60 * 60
 _last_operational_metric_cleanup_bucket: int | None = None
 
@@ -556,7 +563,7 @@ def normalize_operational_metric(sample: object, client_only: bool = False) -> t
         value = int(sample.get("value", 1))
     except (TypeError, ValueError):
         return None
-    maximum = 24 * 60 * 60 * 1000 if metric == "delivery_latency_ms" else 1
+    maximum = 24 * 60 * 60 * 1000 if metric == "delivery_latency_ms" else 60000 if metric.endswith('_ms') else 1
     return metric, dimension, max(0, min(maximum, value))
 
 
@@ -807,10 +814,11 @@ def valid_username(value: str) -> bool:
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
-        connection = sqlite3.connect(str(current_app.config["DATABASE"]))
+        connection = sqlite3.connect(str(current_app.config["DATABASE"]), factory=RealtimeConnection)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.watch_events(current_app.extensions['event_wakeups'])
         g.db = connection
     return g.db
 
@@ -841,6 +849,13 @@ def sql_statements(script: str) -> list[str]:
 
 
 def migrate_database(connection: sqlite3.Connection) -> None:
+    metrics_schema = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='operational_metrics'").fetchone()
+    if metrics_schema and 'ui_render_ms' not in metrics_schema[0]:
+        connection.execute('ALTER TABLE operational_metrics RENAME TO operational_metrics_v24')
+        connection.execute(next(sql for sql in sql_statements(SCHEMA) if sql.startswith('CREATE TABLE IF NOT EXISTS operational_metrics')))
+        connection.execute('INSERT INTO operational_metrics SELECT * FROM operational_metrics_v24')
+        connection.execute('DROP TABLE operational_metrics_v24')
+        connection.execute('CREATE INDEX idx_operational_metrics_metric_bucket ON operational_metrics(metric,bucket_start)')
     for name, definition in (
         ("password_hash", "TEXT"), ("platform_user_id", "TEXT"),
         ("bio", "TEXT NOT NULL DEFAULT ''"), ("last_seen", "TEXT"),
@@ -985,7 +1000,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0024_appearance_preferences", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0025_ui_performance_metrics", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1391,13 +1406,54 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     }
 
 
-def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int) -> dict[str, Any]:
+def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row], user_id: int) -> dict[str, dict]:
+    """Fetch enrichment in bounded batches without changing chat visibility or order."""
+    result: dict[str, dict] = {"attachments": {}, "peers": {}, "online": {}}
+    for offset in range(0, len(chats), 400):
+        batch = chats[offset:offset + 400]
+        ids = [int(row["id"]) for row in batch]
+        placeholders = ",".join("?" for _ in ids)
+        message_ids = [int(row["last_message_id"]) for row in batch if row["last_message_id"]]
+        if message_ids:
+            message_placeholders = ",".join("?" for _ in message_ids)
+            attachments = connection.execute(f"""
+                SELECT * FROM (
+                    SELECT link.message_id, a.id, a.original_name, a.content_type, a.size, a.kind, a.width, a.height,
+                           COUNT(*) OVER (PARTITION BY link.message_id) AS attachment_count,
+                           ROW_NUMBER() OVER (PARTITION BY link.message_id ORDER BY link.position, a.id) AS position_rank
+                    FROM message_attachments link JOIN attachments a ON a.id = link.attachment_id
+                    WHERE link.message_id IN ({message_placeholders})
+                ) WHERE position_rank = 1
+            """, message_ids).fetchall()
+            result["attachments"].update({int(row["message_id"]): row for row in attachments})
+        peers = connection.execute(f"""
+            SELECT cm.chat_id, u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen,
+                   EXISTS(SELECT 1 FROM user_presence_sessions p WHERE p.user_id=u.id AND p.active_until>?) AS online,
+                   EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id=? AND b.blocked_id=u.id) AS blocked_by_me,
+                   EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id=u.id AND b.blocked_id=?) AS blocked_me
+            FROM chat_members cm JOIN chats c ON c.id=cm.chat_id AND c.kind='direct'
+            JOIN users u ON u.id=cm.user_id
+            WHERE cm.chat_id IN ({placeholders}) AND u.id != ? ORDER BY cm.chat_id, u.id
+        """, [int(datetime.now(UTC).timestamp()), user_id, user_id, *ids, user_id]).fetchall()
+        for peer in peers:
+            result["peers"].setdefault(int(peer["chat_id"]), peer)
+        online = connection.execute(f"""
+            SELECT cm.chat_id, COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
+            WHERE cm.chat_id IN ({placeholders}) AND cm.removed_at IS NULL
+              AND EXISTS(SELECT 1 FROM user_presence_sessions p WHERE p.user_id=cm.user_id AND p.active_until>?)
+            GROUP BY cm.chat_id
+        """, [*ids, int(datetime.now(UTC).timestamp())]).fetchall()
+        result["online"].update({int(row["chat_id"]): int(row["total"]) for row in online})
+    return result
+
+
+def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int, summaries: dict | None = None) -> dict[str, Any]:
     result = dict(row)
     result["test_companion"] = False
     result["last_attachment"] = None
     result["last_attachment_count"] = 0
     if result.get("last_message_id"):
-        last_attachment = connection.execute(
+        last_attachment = summaries["attachments"].get(int(result["last_message_id"])) if summaries is not None else connection.execute(
             """SELECT attachment.id, attachment.original_name, attachment.content_type,
                       attachment.size, attachment.kind, attachment.width, attachment.height,
                       (SELECT COUNT(*) FROM message_attachments WHERE message_id = ?) AS attachment_count
@@ -1423,7 +1479,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
     elif preview_media:
         result["last_message"] = "Стикер" if preview_media["kind"] == "sticker" else "GIF"
     if result["kind"] == "direct":
-        other = connection.execute(
+        other = summaries["peers"].get(int(result["id"])) if summaries is not None else connection.execute(
             "SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
             (result["id"], user_id),
         ).fetchone()
@@ -1434,10 +1490,10 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
             result["peer_username"] = other["username"]
             result["peer_bio"] = other["bio"]
             result["last_seen"] = other["last_seen"]
-            result["online"] = result["test_companion"] or user_is_online(connection, int(other["id"]))
-            result.update(block_state(connection, user_id, int(other["id"])))
+            result["online"] = result["test_companion"] or (bool(other["online"]) if summaries is not None else user_is_online(connection, int(other["id"])))
+            result.update({"blocked_by_me": bool(other["blocked_by_me"]), "blocked_me": bool(other["blocked_me"])} if summaries is not None else block_state(connection, user_id, int(other["id"])))
     else:
-        online = connection.execute(
+        online = None if summaries is not None else connection.execute(
             """SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
                WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND EXISTS (
                    SELECT 1 FROM user_presence_sessions presence
@@ -1445,7 +1501,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
                )""",
             (result["id"], int(datetime.now(UTC).timestamp())),
         ).fetchone()
-        result["online_count"] = int(online["total"] if online else 0)
+        result["online_count"] = summaries["online"].get(int(result["id"]), 0) if summaries is not None else int(online["total"] if online else 0)
     return result
 
 
@@ -1940,10 +1996,39 @@ def respond_as_test_companion(
     return int(reply.lastrowid)
 
 
+@lru_cache(maxsize=32)
+def compressed_static_bytes(content: bytes) -> bytes:
+    return gzip.compress(content, compresslevel=5, mtime=0)
+
+
 def create_app(test_config: dict[str, object] | None = None) -> Flask:
     production_mode = env_flag("TAKT_PRODUCTION")
     bind_host = os.getenv("TAKT_HOST", "127.0.0.1")
     app = Flask(__name__, instance_relative_config=True)
+    app.extensions['event_wakeups'] = EventWakeups()
+    original_static = app.view_functions['static']
+
+    def compressed_static(filename: str) -> Response:
+        response = original_static(filename=filename)
+        if Path(filename).suffix not in {'.js', '.css'}:
+            return response
+        response.vary.add('Accept-Encoding')
+        if (request.method == 'GET' and response.status_code == 200 and 'Range' not in request.headers
+                and request.accept_encodings['gzip'] > 0 and not response.headers.get('Content-Encoding')
+                and 512 <= (response.content_length or 0) <= 4 * 1024 * 1024):
+            response.direct_passthrough = False
+            raw = response.get_data()
+            compressed = compressed_static_bytes(raw)
+            if len(compressed) < len(raw):
+                response.set_data(compressed)
+                response.headers['Content-Encoding'] = 'gzip'
+                response.headers.pop('Accept-Ranges', None)
+                etag, _ = response.get_etag()
+                if etag:
+                    response.set_etag(etag, weak=True)
+        return response
+
+    app.view_functions['static'] = compressed_static
     app.config.from_mapping(
         TESTING=False,
         DATABASE=os.getenv("TAKT_DATABASE", str(Path(app.instance_path) / "takt.sqlite3")),
@@ -2934,10 +3019,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             serialized_calls.append(data)
         incoming_call = next((call for call in serialized_calls if call["status"] == "ringing" and call["initiator_id"] != user_id), None)
         session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]
+        summaries = chat_summary_batch(connection, chats, user_id)
         return jsonify({
             "current_user": serialize_user(user),
             "appearance": appearance_for_user(connection, user_id),
-            "chats": [chat_for_user(connection, row, user_id) for row in chats],
+            "chats": [chat_for_user(connection, row, user_id, summaries) for row in chats],
             "inbox": serialized_inbox,
             "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] else None} for item in drafts],
             "calls": serialized_calls,
@@ -2954,14 +3040,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         wait_ms = min(25000, max(0, request.args.get("wait", default=20000, type=int) or 0))
         deadline = time.monotonic() + wait_ms / 1000
         rows: list[sqlite3.Row] = []
-        while True:
-            rows = connection.execute(
-                "SELECT id, chat_id, kind, payload, created_at FROM realtime_events WHERE user_id = ? AND id > ? ORDER BY id LIMIT 100",
-                (user_id, after),
-            ).fetchall()
-            if rows or time.monotonic() >= deadline:
-                break
-            time.sleep(0.25)
+        with app.extensions['event_wakeups'].subscribe(user_id) as wakeup:
+            while True:
+                rows = connection.execute(
+                    "SELECT id, chat_id, kind, payload, created_at FROM realtime_events WHERE user_id = ? AND id > ? ORDER BY id LIMIT 100",
+                    (user_id, after),
+                ).fetchall()
+                remaining = deadline - time.monotonic()
+                if rows or remaining <= 0:
+                    break
+                wakeup.wait(min(2, remaining))
+                wakeup.clear()
         events = [dict(row) | {"payload": json.loads(row["payload"] or "{}")} for row in rows]
         delivered_at = utc_now()
         for event in events:
@@ -3607,6 +3696,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if stored_size > upload_limit:
             unlink_if_available(target)
             return jsonify({"error": "Файл больше 100 МБ"}), 413
+        preview_upload = request.files.get("preview")
+        if preview_upload and content_type.startswith(("image/", "video/")):
+            store_uploaded_preview(target, preview_upload.read(MAX_PREVIEW_BYTES + 1))
         attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
         def media_dimension(name: str) -> int | None:
             try:
@@ -3683,6 +3775,21 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
         force_download = request.args.get("download") == "1"
+        preview_variant = request.args.get("preview")
+        if preview_variant and not force_download:
+            if preview_variant not in {"thumb", "display"}:
+                return jsonify({"error": "Некорректный размер превью"}), 400
+            preview = attachment_preview(path, str(row["content_type"]), preview_variant)
+            if preview is None:
+                response = jsonify({"error": "Превью пока недоступно", "code": "PREVIEW_UNAVAILABLE"})
+                response.status_code = 503
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Retry-After"] = "2"
+                return response
+            response = make_response(send_file(preview, mimetype="image/webp", conditional=True))
+            response.headers["Cache-Control"] = "private, max-age=3600"
+            response.headers["Vary"] = "Cookie"
+            return response
         display_inline = not force_download and (
             row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
         )

@@ -1,0 +1,73 @@
+import io
+import shutil
+import subprocess
+import pytest
+from PIL import Image
+from test_app import make_test_app, demo_login, auth_headers
+
+
+def test_private_previews_keep_original_and_download_bytes(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    original = io.BytesIO()
+    Image.effect_noise((1920, 1080), 80).convert('RGB').save(original, format='PNG')
+    raw = original.getvalue()
+    sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={
+        'file': (io.BytesIO(raw), 'original.png'), 'client_id': 'preview-regression', 'width': '1920', 'height': '1080',
+    })
+    assert sent.status_code == 201
+    url = sent.get_json()['message']['attachment']['url']
+    for variant, limit in [('display', 960), ('thumb', 96)]:
+        response = client.get(url + '?preview=' + variant)
+        assert response.status_code == 200
+        assert response.mimetype == 'image/webp'
+        assert len(response.data) < len(raw) / 4
+        with Image.open(io.BytesIO(response.data)) as image:
+            assert max(image.size) <= limit
+        assert response.headers['Vary'] == 'Cookie'
+        assert client.get(url + '?preview=' + variant, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
+    assert client.get(url).data == raw
+    assert client.get(url + '?preview=thumb&download=1').data == raw
+    assert client.get(url, headers={'Range': 'bytes=0-31'}).data == raw[:32]
+    assert app.test_client().get(url + '?preview=thumb').status_code == 401
+    assert client.get(url + '?preview=huge').status_code == 400
+
+
+def test_uploaded_video_poster_is_used_without_decoding_original(tmp_path, monkeypatch):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    poster = io.BytesIO()
+    Image.new('RGB', (640, 360), 'red').save(poster, format='PNG')
+    sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={
+        'file': (io.BytesIO(b'original-video'), 'movie.mp4', 'video/mp4'),
+        'preview': (io.BytesIO(poster.getvalue()), 'poster.png', 'image/png'),
+    })
+    assert sent.status_code == 201
+    url = sent.get_json()['message']['attachment']['url']
+    response = client.get(url + '?preview=display')
+    assert response.status_code == 200
+    assert client.get(url).data == b'original-video'
+    assert client.get(url + '?preview=thumb').status_code == 200
+
+
+def test_legacy_video_poster_is_generated_once_and_original_is_preserved(tmp_path, monkeypatch):
+    import takt_media
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        ffmpeg = pytest.importorskip('imageio_ffmpeg').get_ffmpeg_exe()
+        monkeypatch.setattr(takt_media.shutil, 'which', lambda name: ffmpeg if name == 'ffmpeg' else None)
+    source = tmp_path / 'uploads' / 'movie.mp4'
+    source.parent.mkdir()
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10',
+                    '-t', '1', '-c:v', 'mpeg4', str(source)], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    original = source.read_bytes()
+    display = takt_media.attachment_preview(source, 'video/mp4', 'display')
+    assert display is not None
+    assert display.stat().st_size < len(original)
+    timestamp = display.stat().st_mtime_ns
+    assert takt_media.attachment_preview(source, 'video/mp4', 'thumb') is not None
+    assert display.stat().st_mtime_ns == timestamp
+    assert source.read_bytes() == original

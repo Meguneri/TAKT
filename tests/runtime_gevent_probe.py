@@ -1,0 +1,68 @@
+"""Subprocess probe: patch before importing Flask, as Gunicorn's gevent worker does."""
+from gevent import monkey
+monkey.patch_all()
+
+import json
+import os
+import sys
+import time
+import io
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.request import Request, urlopen
+import gevent
+from gevent.pywsgi import WSGIServer
+
+directory = Path(sys.argv[1])
+os.environ.update(TAKT_DATABASE=str(directory / 'probe.sqlite3'), TAKT_UPLOAD_FOLDER=str(directory / 'uploads'),
+                  TAKT_DEMO_MODE='1', TAKT_PRODUCTION='0', TAKT_COOKIE_SECURE='0')
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import app
+from PIL import Image
+import takt_media
+
+server = WSGIServer(('127.0.0.1', 0), app, log=None)
+server.start()
+base = f'http://127.0.0.1:{server.server_port}'
+with urlopen(Request(base + '/api/auth/demo', data=b'', method='POST')) as response:
+    cookie = response.headers['Set-Cookie'].split(';', 1)[0]
+
+def request(path):
+    with urlopen(Request(base + path, headers={'Cookie': cookie}), timeout=10) as response:
+        return json.load(response)
+
+cursor = request('/api/state')['event_cursor']
+polls = [gevent.spawn(request, f'/api/events?after={cursor}&wait=1200') for _ in range(40)]
+gevent.sleep(.15)
+started = time.monotonic()
+assert request('/api/state')['current_user']['id'] == 1
+elapsed = time.monotonic() - started
+assert elapsed < .5, elapsed
+
+source = directory / 'uploads' / 'probe.png'
+Image.new('RGB', (1920, 1080), 'blue').save(source)
+previews = [gevent.spawn(takt_media.attachment_preview, source, 'image/png', 'display') for _ in range(8)]
+gevent.joinall(previews + polls, timeout=6, raise_error=True)
+assert all(job.ready() and job.value for job in previews)
+assert all(job.ready() and job.value['connected'] for job in polls)
+assert not app.extensions['event_wakeups'].waiters
+poster = io.BytesIO()
+Image.new('RGB', (960, 540), 'red').save(poster, format='PNG')
+assert takt_media.store_uploaded_preview(source, poster.getvalue())
+ffmpeg = shutil.which('ffmpeg')
+if not ffmpeg:
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError:
+        pass
+if ffmpeg:
+    video = directory / 'uploads' / 'movie.mp4'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10',
+                    '-t', '1', '-c:v', 'mpeg4', str(video)], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    takt_media.shutil.which = lambda name: ffmpeg if name == 'ffmpeg' else None
+    assert takt_media.attachment_preview(video, 'video/mp4', 'display') is not None
+server.stop()
+print(json.dumps({'long_polls': 40, 'state_ms': round(elapsed * 1000, 2), 'coalesced_previews': 8}))

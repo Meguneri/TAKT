@@ -192,8 +192,12 @@ const OPERATIONAL_METRIC_DIMENSIONS = {
   realtime_reconnect: new Set(['events']),
   upload_error: new Set(['network', '4xx', '5xx', 'unknown']),
   push_failure: new Set(['expired', 'rejected', 'network']),
+  ui_render_ms: new Set(['mobile', 'desktop']),
+  ui_long_task_ms: new Set(['mobile', 'desktop']),
+  chat_open_ms: new Set(['warm', 'cold']),
+  media_preview_ms: new Set(['image', 'video']),
 };
-const CLIENT_OPERATIONAL_METRICS = new Set(['realtime_reconnect', 'upload_error']);
+const CLIENT_OPERATIONAL_METRICS = new Set(['realtime_reconnect', 'upload_error', 'ui_render_ms', 'ui_long_task_ms', 'chat_open_ms', 'media_preview_ms']);
 const OPERATIONAL_METRIC_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 let lastOperationalMetricCleanupBucket = -1;
 
@@ -205,7 +209,7 @@ function normalizeOperationalMetric(sample, clientOnly = false) {
   if (!OPERATIONAL_METRIC_DIMENSIONS[metric].has(dimension)) return null;
   const numericValue = Number(sample.value ?? 1);
   if (!Number.isFinite(numericValue)) return null;
-  const maximum = metric === 'delivery_latency_ms' ? 24 * 60 * 60 * 1000 : 1;
+  const maximum = metric === 'delivery_latency_ms' ? 24 * 60 * 60 * 1000 : metric.endsWith('_ms') ? 60000 : 1;
   return { metric, dimension, value: Math.max(0, Math.min(maximum, Math.round(numericValue))) };
 }
 
@@ -563,12 +567,45 @@ async function touchSession(request, db, user, renew = false) {
   return { id, revoked: false };
 }
 
-async function chatForUser(db, row, userId) {
+async function chatSummaryBatch(db, chats, userId) {
+  const result = { attachments: new Map(), peers: new Map(), online: new Map() };
+  // Stay below D1's parameter limit, including the presence/block bindings.
+  for (let offset = 0; offset < chats.length; offset += 80) {
+    const batch = chats.slice(offset, offset + 80), ids = batch.map((chat) => chat.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const messageIds = batch.map((chat) => chat.last_message_id).filter(Boolean);
+    if (messageIds.length) {
+      const attachments = await db.prepare(`SELECT * FROM (
+        SELECT link.message_id, a.*, COUNT(*) OVER (PARTITION BY link.message_id) AS attachment_count,
+          ROW_NUMBER() OVER (PARTITION BY link.message_id ORDER BY link.position, a.id) AS position_rank
+        FROM message_attachments link JOIN attachments a ON a.id=link.attachment_id
+        WHERE link.message_id IN (${messageIds.map(() => '?').join(',')})
+      ) WHERE position_rank=1`).bind(...messageIds).all();
+      attachments.results.forEach((row) => result.attachments.set(Number(row.message_id), row));
+    }
+    const peers = await db.prepare(`SELECT cm.chat_id, u.*,
+      EXISTS(SELECT 1 FROM user_presence_sessions p WHERE p.user_id=u.id AND p.active_until>?) AS online,
+      EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id=? AND b.blocked_id=u.id) AS blocked_by_me,
+      EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id=u.id AND b.blocked_id=?) AS blocked_me
+      FROM chat_members cm JOIN chats c ON c.id=cm.chat_id AND c.kind='direct' JOIN users u ON u.id=cm.user_id
+      WHERE cm.chat_id IN (${placeholders}) AND u.id != ? ORDER BY cm.chat_id,u.id`
+    ).bind(presenceNow(), userId, userId, ...ids, userId).all();
+    peers.results.forEach((row) => { if (!result.peers.has(Number(row.chat_id))) result.peers.set(Number(row.chat_id), row); });
+    const online = await db.prepare(`SELECT cm.chat_id, COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
+      WHERE cm.chat_id IN (${placeholders}) AND cm.removed_at IS NULL AND EXISTS (
+        SELECT 1 FROM user_presence_sessions p WHERE p.user_id=cm.user_id AND p.active_until>?
+      ) GROUP BY cm.chat_id`).bind(...ids, presenceNow()).all();
+    online.results.forEach((row) => result.online.set(Number(row.chat_id), row));
+  }
+  return result;
+}
+
+async function chatForUser(db, row, userId, summaries = null) {
   const result = { ...row, test_companion: false };
   result.last_attachment = null;
   result.last_attachment_count = 0;
   if (result.last_message_id) {
-    const attachment = await db.prepare(`
+    const attachment = summaries ? summaries.attachments.get(Number(result.last_message_id)) : await db.prepare(`
       SELECT attachment.id, attachment.original_name, attachment.content_type,
              attachment.size, attachment.kind, attachment.width, attachment.height,
              (SELECT COUNT(*) FROM message_attachments WHERE message_id = ?) AS attachment_count
@@ -597,7 +634,7 @@ async function chatForUser(db, row, userId) {
   if (previewLabel) result.last_message = previewLabel;
   else if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
   if (result.kind === 'direct') {
-    const other = await db.prepare('SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
+    const other = summaries ? summaries.peers.get(Number(result.id)) : await db.prepare('SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
     if (other) {
       result.title = other.display_name;
       result.avatar = other.avatar;
@@ -606,13 +643,13 @@ async function chatForUser(db, row, userId) {
       result.peer_username = other.username;
       result.peer_bio = other.bio || '';
       result.last_seen = other.last_seen || null;
-      const presence = await db.prepare('SELECT 1 AS ok FROM user_presence_sessions WHERE user_id = ? AND active_until > ? LIMIT 1')
+      const presence = summaries ? other.online : await db.prepare('SELECT 1 AS ok FROM user_presence_sessions WHERE user_id = ? AND active_until > ? LIMIT 1')
         .bind(other.id, presenceNow()).first();
       result.online = result.test_companion || Boolean(presence);
-      Object.assign(result, await blockState(db, userId, other.id));
+      Object.assign(result, summaries ? { blocked_by_me: Boolean(other.blocked_by_me), blocked_me: Boolean(other.blocked_me) } : await blockState(db, userId, other.id));
     }
   } else {
-    const online = await db.prepare(`SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
+    const online = summaries ? summaries.online.get(Number(result.id)) : await db.prepare(`SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
       WHERE cm.chat_id = ? AND cm.removed_at IS NULL AND EXISTS (
         SELECT 1 FROM user_presence_sessions presence
         WHERE presence.user_id = cm.user_id AND presence.active_until > ?
@@ -1105,7 +1142,8 @@ async function state(db, user) {
   `).bind(user.id).all();
   const sessionCount = await db.prepare('SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL').bind(user.id).first();
   const appearance = await appearanceForUser(db, user.id);
-  const chatItems = await Promise.all(chats.results.map((row) => chatForUser(db, row, user.id)));
+  const summaries = await chatSummaryBatch(db, chats.results, user.id);
+  const chatItems = await Promise.all(chats.results.map((row) => chatForUser(db, row, user.id, summaries)));
   const inboxItems = await Promise.all(inbox.results.map(async (row) => {
     const sourceChat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
     const chat = await chatForUser(db, sourceChat, user.id);
@@ -1846,6 +1884,29 @@ async function permanentlyDeleteChat(db, chatId, user) {
   return json({ ok: true });
 }
 
+async function validatedPreview(file) {
+  if (!(file instanceof File) || file.size < 25 || file.size > 512 * 1024) return null;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  const tag = (at, count) => String.fromCharCode(...bytes.subarray(at, at + count));
+  let width = 0, height = 0, contentType;
+  if (bytes[0] === 137 && tag(1, 7) === 'PNG\r\n\x1a\n' && tag(12, 4) === 'IHDR') {
+    width = view.getUint32(16); height = view.getUint32(20); contentType = 'image/png';
+  } else if (tag(0, 4) === 'RIFF' && tag(8, 4) === 'WEBP') {
+    contentType = 'image/webp';
+    if (tag(12, 4) === 'VP8X' && bytes.length >= 30) {
+      width = 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16);
+      height = 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16);
+    } else if (tag(12, 4) === 'VP8 ' && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 1 && bytes[25] === 0x2a) {
+      width = view.getUint16(26, true) & 0x3fff; height = view.getUint16(28, true) & 0x3fff;
+    } else if (tag(12, 4) === 'VP8L' && bytes[20] === 0x2f) {
+      const size = view.getUint32(21, true);
+      width = 1 + (size & 0x3fff); height = 1 + ((size >>> 14) & 0x3fff);
+    }
+  }
+  return width > 0 && height > 0 && width * height <= 1600 * 1600 ? { bytes, contentType } : null;
+}
+
 async function uploadAttachment(request, env, chatId, user, context = null) {
   if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
   if (!await isMember(env.DB, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
@@ -1892,6 +1953,17 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
     : crypto.randomUUID().replaceAll('-', '');
   const key = `${keySeed}${extension}`;
   await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
+  if (/^(image|video)\//.test(contentType)) {
+    for (const [field, variant] of [['preview', 'display'], ['thumbnail', 'thumb']]) {
+      try {
+        const preview = await validatedPreview(form.get(field));
+        if (preview) await env.FILES.put(`${key}.preview-${variant}`, preview.bytes, { httpMetadata: { contentType: preview.contentType } });
+      } catch {
+        // The original is already stored. Optional variants must not prevent delivery;
+        // getAttachment and the client retain the original-media fallback.
+      }
+    }
+  }
   const kind = form.get('kind') === 'voice' || contentType.startsWith('audio/') ? 'voice' : 'file';
   const mediaDimension = (name) => {
     const value = Number(form.get(name));
@@ -1942,6 +2014,17 @@ async function getAttachment(request, env, attachmentId, user) {
     WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
   if (!row) return json({ error: 'Файл не найден' }, 404);
+  const previewVariant = new URL(request.url).searchParams.get('preview');
+  if (previewVariant && new URL(request.url).searchParams.get('download') !== '1') {
+    if (!['thumb', 'display'].includes(previewVariant)) return json({ error: 'Некорректный размер превью' }, 400);
+    const preview = await env.FILES.get(`${row.storage_key}.preview-${previewVariant}`);
+    if (!preview) return json({ error: 'Превью пока недоступно', code: 'PREVIEW_UNAVAILABLE' }, 503);
+    return new Response(preview.body, { headers: {
+      'content-type': preview.httpMetadata?.contentType || 'image/webp',
+      'content-length': String(preview.size), 'cache-control': 'private, max-age=3600',
+      vary: 'Cookie', 'x-content-type-options': 'nosniff',
+    } });
+  }
   const rangeRequested = Boolean(request.headers.get('range'));
   let object;
   try { object = await env.FILES.get(row.storage_key, rangeRequested ? { range: request.headers } : undefined); }

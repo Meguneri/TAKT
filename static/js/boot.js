@@ -7,6 +7,15 @@
     const messageColor = localStorage.getItem('takt.message-color');
     if (['blue', 'violet', 'teal', 'green', 'coral', 'graphite'].includes(messageColor)) root.dataset.messageColor = messageColor;
   } catch { /* The default theme remains usable when storage is blocked. */ }
+  // The selected Cosmos theme keeps its eager, full-quality panorama. Other
+  // themes leave bandwidth to the UI; choosing Cosmos later loads this URL.
+  const cosmosImage = document.currentScript?.dataset.cosmosImage;
+  if (root.dataset.themeVariant === 'cosmos' && cosmosImage) {
+    const preload = document.createElement('link');
+    preload.rel = 'preload'; preload.as = 'image'; preload.href = cosmosImage;
+    preload.fetchPriority = 'high';
+    document.head.append(preload);
+  }
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('.boot-retry')) {
       event.preventDefault();

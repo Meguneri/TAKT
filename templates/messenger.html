@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0d1525">
-  <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__"></script>
+  <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r"></script>
   <meta name="application-name" content="Такт">
   <meta name="apple-mobile-web-app-title" content="Такт">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -22,12 +22,11 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}?v=20260905meeting">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260905meeting">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260905meeting">
-  <link rel="preload" as="image" href="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" fetchpriority="high">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=__RELEASE_VERSION__">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
-    <img class="cosmos-panorama" data-cosmos-panorama src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" alt="" decoding="async" fetchpriority="high">
+    <img class="cosmos-panorama" data-cosmos-panorama data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" alt="" decoding="async" fetchpriority="high">
     <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830p"></canvas>
   </div>
   <a class="cosmos-credit" href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noreferrer">Небо: ESO/S. Brunier · звёзды: ESA/Gaia/DPAC</a>

@@ -1,9 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "local-native-transport",
-  "description": "Only the bundled Takt UI may obtain the per-launch API transport token.",
+  "description": "Only the bundled Takt UI may obtain the per-launch API token and stream authenticated attachment downloads.",
   "windows": ["main"],
   "local": true,
   "platforms": ["android", "macOS", "windows"],
-  "permissions": ["allow-native-transport-token"]
+  "permissions": ["allow-native-transport-token", "allow-native-download-attachment"]
 }

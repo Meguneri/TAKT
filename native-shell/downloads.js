@@ -1,0 +1,32 @@
+(() => {
+  const invoke = window.__TAURI__?.core?.invoke;
+  const Channel = window.__TAURI__?.core?.Channel;
+  if (typeof invoke !== 'function' || typeof Channel !== 'function') return;
+  window.TaktNativeDownloads = {
+    async download(value, fileName, onProgress) {
+      const url = new URL(value, location.href);
+      const local = url.origin === location.origin
+        || (url.protocol === 'takt-api:' && url.hostname === 'localhost')
+        || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost');
+      const match = local && url.pathname.match(/^\/api\/attachments\/(\d+)$/);
+      if (!match) return null;
+      const attachmentId = Number(match[1]);
+      if (!Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new Error('Invalid attachment');
+      const progress = new Channel();
+      progress.onmessage = (value) => onProgress?.(value);
+      const result = await invoke('native_download_attachment', { attachmentId, fileName, onProgress: progress });
+      if (result.handoffId) {
+        if (!window.TaktDownloads?.publish?.(result.handoffId, result.fileName, result.mime)) throw new Error('Download destination unavailable');
+        const deadline = Date.now() + 10 * 60 * 1000;
+        while (true) {
+          const status = window.TaktDownloads.takeStatus(result.handoffId);
+          if (status === 'saved' || status === 'cancelled') return { status, fileName: result.fileName };
+          if (status !== 'pending') throw new Error('Download could not be saved');
+          if (Date.now() >= deadline) throw new Error('Download destination timed out');
+          await new Promise((resolve) => window.setTimeout(resolve, 500));
+        }
+      }
+      return { status: 'saved', fileName: result.fileName };
+    },
+  };
+})();

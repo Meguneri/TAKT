@@ -4,7 +4,7 @@
   "version": "0.8.21",
   "type": "module",
   "scripts": {
-    "test:client": "node --test tests/test_client.mjs tests/test_shared_client.mjs tests/test_history_search_client.mjs tests/test_composer_client.mjs tests/test_calls_client.mjs tests/test_links_client.mjs tests/test_youtube_client.mjs",
+    "test:client": "node --test tests/test_*client.mjs",
     "build": "node scripts/build.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
     "app:dev": "cargo tauri dev",
@@ -20,9 +20,10 @@
     "app:android:build:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-release.ps1",
     "app:downloads:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-private-downloads.ps1",
     "push:keys:init": "node scripts/generate-vapid-env.mjs",
-    "test:worker": "npm run build && node --test tests/test_worker.mjs",
+    "test:worker": "npm run build && node --test tests/test_worker.mjs tests/test_performance_worker.mjs",
     "test:relay": "node --test tests/test_private_relay.mjs",
     "audit:responsive": "node scripts/audit-responsive.mjs",
+    "audit:performance": "node scripts/audit-performance.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
   }

@@ -36,7 +36,9 @@ test('startup retry reloads even when draft storage is unavailable',()=>{
 });
 test('returning from back-forward cache resumes realtime, polling and queued sends',async()=>{
  let callback;const calls=[];const context=vm.createContext({window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,startRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});
- vm.runInContext(section("  window.addEventListener('pageshow', (event) => {","  setTheme(initialTheme"),context);callback({persisted:false});assert.deepEqual(calls,[]);callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
+ const start=source.indexOf("  window.addEventListener('pageshow', (event) => {");
+ const end=source.indexOf('\n  });',start)+'\n  });'.length;
+ vm.runInContext(source.slice(start,end),context);callback({persisted:false});assert.deepEqual(calls,[]);callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
 });
 
 test('restored selection cannot overwrite its saved draft before the composer renders',async()=>{

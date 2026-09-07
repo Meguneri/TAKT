@@ -305,7 +305,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.match(html, /data-media-picker/);
   assert.match(html, /data-media-tab="favorite"/);
   assert.match(html, /data-media-viewer/);
-  assert.match(html, /rel="preload" as="image" href="\/assets\/images\/cosmos-real-sky-fast\.jpg\?v=20260903r" fetchpriority="high"/);
+  assert.match(html, /data-cosmos-image="\/assets\/images\/cosmos-real-sky-fast\.jpg\?v=20260903r"/);
   assert.match(html, /data-cosmos-src="\/assets\/images\/cosmos-real-sky-fast\.jpg\?v=20260903r"/);
   assert.doesNotMatch(html, /cosmos-real-sky-preview\.jpg/);
   assert.match(html, /data-notifications-dialog/);
@@ -744,7 +744,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /sessionStorage\.setItem\(conversationViewportStorageKey/);
   assert.match(script, /syncEarlierMessagesControl/);
   assert.match(script, /revealEarlierMessages/);
-  assert.match(script, /combinedMessages\.slice\(windowStart\)/);
+  assert.match(script, /windowState\.visibleIndexes\.map\(\(index\) => combinedMessages\[index\]\)/);
   assert.match(script, /video\.preload = 'metadata'/);
   assert.match(script, /Math\.min\(1, maxPreviewWidth \/ width, maxPreviewHeight \/ height\)/);
   assert.match(script, /mediaPreviewLayoutCache/);

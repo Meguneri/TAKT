@@ -71,6 +71,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     let loadingEarlierMessages = false, earlierMessagesFrame = 0;
     const dateScrollIndicator = { hidden: true };
     const syncConversationDateIndicator = () => {};
+    const scheduleConversationWindow = () => {};
     ${section('  const readConversationViewport =', '  const showPopover =')}
     ${section("  messageArea.addEventListener('wheel'", "  document.addEventListener('paste'")}
     globalThis.api = {
@@ -531,12 +532,12 @@ test('non-Cosmos themes do not allocate starfield textures or start an animation
   assert.equal(h.counters.clears, 0);
   const panoramas = [...html.matchAll(/<img class="cosmos-panorama[^"]*"[^>]+>/g)].map(([markup]) => markup);
   assert.equal(panoramas.length, 1);
-  assert.match(panoramas[0], /\ssrc=/);
+  assert.doesNotMatch(panoramas[0], /\ssrc=/);
   assert.match(panoramas[0], /data-cosmos-src=/);
   assert.match(panoramas[0], /cosmos-real-sky-fast\.jpg/);
   assert.match(panoramas[0], /fetchpriority="high"/);
   assert.doesNotMatch(html, /cosmos-real-sky-preview\.jpg/);
-  assert.match(html, /<link rel="preload" as="image"[^>]+cosmos-real-sky-fast\.jpg/);
+  assert.match(html, /data-cosmos-image="[^">]+cosmos-real-sky-fast\.jpg/);
 });
 
 test('Cosmos keeps one eager full-quality panorama without swapping image sources', async () => {
@@ -703,8 +704,10 @@ test('Cosmos defers resizing behind media and restores the scene on close, inclu
 test('media previews defer offscreen images and avoid preloading full video files', () => {
   const attachments = section('  const messageAttachment =', '  const mediaItemsInConversation =');
   assert.doesNotMatch(attachments, /loading = 'eager'|preload = 'auto'/);
-  assert.match(attachments, /image.loading = 'lazy'/);
-  assert.match(attachments, /video.preload = 'metadata'/);
+  const previews = section('  const attachmentPreviewImage =', '  const prepareVideoThumbnail =');
+  assert.match(previews, /image.loading = 'lazy'/);
+  assert.match(previews, /video.preload = 'metadata'/);
+  assert.match(attachments, /attachmentPreviewImage\(message.attachment, 'display'/);
   assert.match(css, /data-theme-variant="cosmos"\] \.app-shell \{[^}]*backdrop-filter: none;/);
   assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.message-area \{ overflow-x: hidden; \}/);
   assert.match(css, /\.message-quick-actions \{ contain: layout paint; \}/);
@@ -1050,7 +1053,8 @@ test('native images retry transient protocol errors and avoid broken-image text'
   assert.equal(image.src, source);
   listeners.shift()(); timers.shift()();
   assert.equal(image.src, source);
-  assert.match(script, /image\.alt = '';\n\s+image\.addEventListener\('load'/);
+  assert.match(section('  const attachmentPreviewImage =', '  const prepareVideoThumbnail ='), /image\.alt = '';/);
+  assert.match(section('  const attachmentPreviewImage =', '  const prepareVideoThumbnail ='), /image\.addEventListener\('load'/);
   assert.match(css, /\.attachment-image\.is-unavailable img,[^}]*opacity: 0/s);
 });
 
@@ -1380,11 +1384,16 @@ test('stalled startup network is aborted and blocked databases close late connec
 
 test('closing a conversation captures its draft and clears the saved selection', async () => {
   const calls = [];
+  let completeTransition;
   const context = vm.createContext({
     activeChatId: 7, pendingConversationViewport: { chatId: 7 }, conversationViewportStorageKey: 'selection',
+    chatRequestToken: 1, historyNavigationEpoch: 1, chatPanel: {},
+    mobileLayoutPreference: {matches:true}, motionPreference: {matches:false}, motionValue:()=>240,
+    window: {setTimeout:fn=>{completeTransition=fn;return 1;},clearTimeout(){}},
+    cacheConversationView: id=>calls.push(['cache',id]),
     stopTyping: (id) => calls.push(['typing', id]),
     persistDraft: async (id) => calls.push(['draft', id]),
-    renderNoActiveChat: () => { context.activeChatId = null; },
+    renderNoActiveChat: options => { assert.equal(options.preserveViews,true);calls.push(['empty']); },
     sessionStorage: { removeItem: (key) => calls.push(['clear', key]) },
     syncActiveConversationCard: (id) => calls.push(['selected', id]),
     setChatPanelOpen: (open) => calls.push(['panel', open]),
@@ -1394,6 +1403,11 @@ test('closing a conversation captures its draft and clears the saved selection',
   assert.equal(context.activeChatId, null);
   assert.equal(context.pendingConversationViewport, null);
   assert.deepEqual(calls, [['typing', 7], ['draft', 7], ['clear', 'selection'], ['selected', null], ['panel', false]]);
+  assert.equal(context.chatRequestToken,2);
+  completeTransition();
+  assert.deepEqual(calls.slice(-2),[['cache',7],['empty']]);
+  completeTransition();
+  assert.equal(calls.filter(([name])=>name==='cache').length,1);
   assert.match(section('  const renderNoActiveChat =', '  const closeActiveConversation ='), /\+\+chatRequestToken/);
   assert.doesNotMatch(section('  const loadState =', '  const sendMessage ='), /activeChatId = .*chats\[0\]|activeChatId \|\| state.chats\[0\]/);
 });
@@ -1835,8 +1849,10 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.equal(nativeTransportCapability.local, true);
   assert.equal(nativeTransportCapability.remote, undefined);
   assert.deepEqual(nativeTransportCapability.platforms, ['android', 'macOS', 'windows']);
-  assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token']);
-  assert.equal(badgeCapability.permissions.includes('allow-native-transport-token'), false);
+  assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token', 'allow-native-download-attachment']);
+  for (const permission of nativeTransportCapability.permissions) {
+    assert.equal(badgeCapability.permissions.includes(permission), false);
+  }
   assert.equal(nativeSystemCapability.local, true);
   assert.equal(nativeSystemCapability.remote, undefined);
   assert.deepEqual(nativeSystemCapability.platforms, ['android', 'macOS', 'windows']);
@@ -1921,7 +1937,8 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(androidActivity, /takt-native-app-state/);
   assert.match(androidAppStateBridge, /@JavascriptInterface\s+fun isForeground\(\): Boolean/);
   assert.match(androidActivity, /addJavascriptInterface\(LauncherIconBridge\(this\), "TaktLauncherIcons"\)/);
-  assert.match(androidActivity, /addJavascriptInterface\(DownloadBridge\(this\), "TaktDownloads"\)/);
+  assert.match(androidActivity, /private val downloadBridge = DownloadBridge\(this\)/);
+  assert.match(androidActivity, /addJavascriptInterface\(downloadBridge, "TaktDownloads"\)/);
   assert.match(androidInsetsBridge, /@JavascriptInterface fun isReady\(\): Boolean/);
   assert.match(androidIconBridge, /PackageManager\.DONT_KILL_APP/);
   assert.match(androidDownloadBridge, /DownloadManager\.Request\(uri\)/);
@@ -2380,9 +2397,9 @@ test('phone chat list removes redundant headings and uses compact conversation r
 test('conversation date dividers share the width of the longest visible label', () => {
   assert.match(html, /class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"/);
   assert.match(css, /\.date-divider \{[^}]*inline-size: var\(--date-divider-inline-size, max-content\);[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 9px;/);
-  assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.removeProperty\('--date-divider-inline-size'\)\);/);
-  assert.match(script, /const widestDivider = Math\.max\(0, \.\.\.dividers\.map\(\(divider\) => Math\.ceil\(divider\.scrollWidth \+ 4\)\)\);/);
-  assert.match(script, /document\.fonts\?\.ready\?\.then\(\(\) => window\.requestAnimationFrame\(syncDividerWidths\)\)/);
+  assert.match(script, /missing\.forEach\(\(divider\) => divider\.style\.removeProperty\('--date-divider-inline-size'\)\);/);
+  assert.match(script, /context\.measureText\(label\)\.width \+ padding/);
+  assert.match(script, /document\.fonts\.ready\.then\(\(\) => window\.requestAnimationFrame/);
   assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
   assert.match(script, /const syncConversationDateIndicator = \(\) => \{[\s\S]*?dateScrollIndicator\.textContent = activeDivider\.textContent;[\s\S]*?dateScrollIndicator\.hidden = false;/);
   assert.match(script, /messageArea\.addEventListener\('scroll',[\s\S]*?syncConversationDateIndicator\(\);[\s\S]*?dateScrollIndicator\.hidden = true;[\s\S]*?\}, 650\);/);

@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {spawn, spawnSync} from 'node:child_process';
+import {existsSync, mkdirSync, writeFileSync, readFileSync, openSync, closeSync} from 'node:fs';
+import {resolve, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createServer} from 'node:net';
+
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',new Date().toISOString().replaceAll(':','-')));
+mkdirSync(output,{recursive:true});
+const python=process.env.TAKT_PYTHON || resolve(root,process.platform==='win32'?'.venv/Scripts/python.exe':'.venv/bin/python');
+const playwright=process.env.TAKT_PLAYWRIGHT_PATH
+  ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright') : await import('playwright');
+const executable=process.env.TAKT_BROWSER || (process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined);
+const port=await new Promise(resolvePort=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>resolvePort(port));});});
+const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),
+  TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),
+  TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0'};
+if(existsSync(env.TAKT_DATABASE)) throw new Error('Use a fresh output directory; existing fixtures are never overwritten.');
+const seed=spawnSync(python,[resolve(root,'scripts/seed-performance.py')],{env,cwd:root,encoding:'utf8',windowsHide:true});
+if(seed.status!==0) throw new Error(seed.stderr || seed.stdout);
+const log=openSync(resolve(output,'server.log'),'w');
+const server=spawn(python,[resolve(root,'scripts/run-audit-server.py')],{env,cwd:root,stdio:['pipe',log,log],windowsHide:true});
+closeSync(log);
+const base=`http://127.0.0.1:${port}/`;
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let browser;
+const report={at:new Date().toISOString(),scenarios:[]};
+const anchor=page=>page.evaluate(()=>{const area=document.querySelector('.message-area'),rect=area.getBoundingClientRect();
+  const row=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].find(row=>row.getBoundingClientRect().bottom>rect.top+1 && row.getBoundingClientRect().top<rect.bottom);
+  return row?{id:row.dataset.messageId,offset:row.getBoundingClientRect().top-rect.top}:null;});
+try {
+  for(let attempt=0;attempt<100;attempt++){try{if((await fetch(base+'api/version')).ok)break;}catch{}if(server.exitCode!==null)throw new Error('Audit server exited');await delay(100);}
+  browser=await playwright.chromium.launch({executablePath:executable,headless:true});
+  report.browser=browser.version();
+  for(const [name,width,height,cpu] of [['desktop',1440,900,1],['mobile',390,844,4]]) {
+    const context=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
+    await context.request.post(base+'api/auth/demo');
+    await context.addInitScript(()=>{
+      localStorage.setItem('takt.theme','dark');
+      window.auditTasks=[];window.auditErrors=[];
+      new PerformanceObserver(list=>window.auditTasks.push(...list.getEntries().map(e=>({start:e.startTime,duration:e.duration})))).observe({type:'longtask',buffered:true});
+      window.addEventListener('error',event=>window.auditErrors.push(event.message));
+    });
+    const page=await context.newPage(),cdp=await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
+    const result={name,viewport:[width,height],cpu};report.scenarios.push(result);
+    await page.goto(base,{waitUntil:'load'});
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.waitForSelector('.message-row');await delay(400);
+    // A voice message must keep playing when its row leaves the rendered window.
+    await page.locator('.message-area audio').evaluate(async audio=>{window.auditAudio=audio;audio.loop=true;await audio.play();});
+    const started=await page.evaluate(()=>performance.now());
+    if(process.env.TAKT_AUDIT_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
+    result.history=[];
+    for(let index=0;index<12;index++) {
+      await page.locator('.message-area').evaluate(area=>{area.dispatchEvent(new WheelEvent('wheel',{deltaY:-600,bubbles:true}));area.scrollTop=60;});
+      await delay(450);
+      const count=await page.locator('.message-row:not(.is-window-retained)').count();
+      assert.ok(count<=72,`Unbounded DOM: ${count}`);result.history.push(count);
+    }
+    assert.equal(await page.evaluate(()=>window.auditAudio.isConnected&&!window.auditAudio.paused&&window.auditAudio.currentTime>0),true,'Windowing interrupted voice playback');
+    assert.equal(await page.evaluate(()=>window.auditAudio.closest('.message-row').classList.contains('is-window-retained')),true);
+    await page.evaluate(()=>window.auditAudio.pause());
+    await page.locator('.message-area').evaluate(area=>area.scrollTop=600);await delay(250);
+    result.before=await anchor(page);assert.ok(result.before);
+    if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
+    await page.locator('.view-card[data-chat-id="3"]').click();await delay(350);
+    if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
+    await page.locator('.view-card[data-chat-id="1"]').click();await delay(600);
+    result.after=await anchor(page);
+    assert.equal(result.after?.id,result.before.id,'Switching chats lost the reading anchor');
+    assert.ok(Math.abs(result.after.offset-result.before.offset)<=1,'Switching chats moved the reading anchor');
+    // Scroll through the virtual tail back to the actual newest row.
+    for(let index=0;index<5;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
+    const tail=await page.evaluate(()=>{const area=document.querySelector('.message-area');return area.scrollHeight-area.scrollTop-area.clientHeight;});
+    assert.ok(tail<=2,`Cannot reach conversation end: ${tail}`);
+    // Both endpoints of a multi-message selection must survive window movement.
+    result.selected=await page.evaluate(()=>{
+      const texts=[...document.querySelectorAll('.message-area .message-body')].filter(node=>node.firstChild?.nodeType===Node.TEXT_NODE).slice(-4);
+      const selection=getSelection();selection.setBaseAndExtent(texts[0].firstChild,0,texts.at(-1).firstChild,texts.at(-1).firstChild.textContent.length);
+      return selection.toString();
+    });
+    assert.ok(result.selected.length>0);
+    for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=60);await delay(250);}
+    assert.equal(await page.evaluate(()=>getSelection().toString()),result.selected,'Windowing changed a multi-message selection');
+    assert.ok(await page.locator('.message-row:not(.is-window-retained)').count()<=76,'Selection retained unrelated invisible history');
+    await page.evaluate(()=>getSelection().removeAllRanges());
+    for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
+    await page.locator('.message-row.outgoing').filter({has:page.locator('.message-body')}).last()
+      .locator('[data-action="message-menu"]').evaluate(button=>button.click());
+    await page.locator('[data-action="menu-edit"]').click();
+    const editor=page.locator('.inline-message-edit-input');
+    await editor.fill('Несохранённое изменение для проверки прокрутки');
+    await editor.evaluate(input=>{window.auditEditor=input;input.setSelectionRange(4,8);});
+    for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=60);await delay(200);}
+    assert.equal(await page.evaluate(()=>window.auditEditor.isConnected&&document.activeElement===window.auditEditor),true,'Windowing lost the active editor');
+    assert.equal(await editor.inputValue(),'Несохранённое изменение для проверки прокрутки');
+    assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[4,8]);
+    await page.keyboard.press('Escape');
+    for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
+    await page.screenshot({path:resolve(output,`${name}-chat.png`)});
+    result.tasks=await page.evaluate(started=>window.auditTasks.filter(task=>task.start>=started),started);
+    result.maxTaskMs=Math.max(0,...result.tasks.map(task=>task.duration));
+    if(process.env.TAKT_AUDIT_PROFILE){const {profile}=await cdp.send('Profiler.stop');writeFileSync(resolve(output,`${name}.cpuprofile`),JSON.stringify(profile));}
+    // Regression ceilings for this fixture, not a claim of universal 60 fps.
+    result.performanceBudgetPassed=result.maxTaskMs< (name==='mobile'?400:120);
+    result.errors=await page.evaluate(()=>window.auditErrors);
+    assert.deepEqual(result.errors,[]);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    result.responsive=[];
+    for(const [w,h] of name==='mobile'?[[320,720],[844,390],[390,844]]:[[1024,768],[1440,900]]) {
+      await page.setViewportSize({width:w,height:h});await delay(200);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Horizontal overflow at ${w}x${h}`);
+      assert.ok(await page.locator('[data-action="send"]').isVisible());
+      result.responsive.push([w,h]);
+    }
+    if(name==='mobile') {
+      // Reopening during the closing transition must not discard its DOM twice.
+      await page.locator('[data-action="mobile-back"]').click();
+      await page.locator('.view-card[data-chat-id="1"]').click({force:true});await delay(400);
+      assert.ok(await page.locator('.message-row:not(.is-window-retained)').count()>0);
+    }
+    // Send an album through the actual composer, preserving its original bytes.
+    if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
+    await page.locator('.view-card[data-chat-id="3"]').click();await delay(300);
+    const previousIds=await page.locator('.message-row').evaluateAll(rows=>rows.map(row=>row.dataset.messageId));
+    await page.locator('[data-file-input]').setInputFiles([resolve(output,'uploads/audit-image-0.png'),resolve(output,'uploads/audit-image-1.png')]);
+    await page.locator('[data-action="send"]').click();
+    await page.waitForFunction(previous=>[...document.querySelectorAll('.message-area .message-row')].some(row=>row.querySelectorAll('.attachment-image').length===2
+      &&!row.dataset.messageId?.startsWith('pending')&&!previous.includes(row.dataset.messageId)),previousIds,{timeout:30000});
+    await page.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
+    const album=page.locator('.message-row').filter({has:page.locator('.attachment-image')}).last();
+    const mediaCount=await page.locator('.message-area [data-open-media]').count();
+    await album.locator('.message-media-open').first().click();
+    await page.waitForFunction(count=>document.querySelector('[data-media-viewer-counter]').textContent.endsWith(`/ ${count}`),mediaCount);
+    // Exercise the real viewer and document handlers with a simulated native IPC.
+    // Rust streaming and Android publication have separate native tests.
+    await page.evaluate(()=>{
+      window.auditNativeDownloads=[];
+      window.TaktNativeDownloads={download:(url,fileName,onProgress)=>new Promise(resolve=>{
+        window.auditNativeDownloads.push({url,fileName});
+        onProgress({received:65536,total:131072});
+        window.auditFinishDownload=()=>resolve({status:'saved'});
+      })};
+    });
+    const downloadButton=page.locator('[data-viewer-download]');
+    await downloadButton.click();
+    assert.equal(await downloadButton.getAttribute('data-download-progress'),'50%');
+    assert.equal(await downloadButton.isDisabled(),true);
+    await page.locator('[data-action="viewer-next"]').click();
+    assert.equal(await downloadButton.isDisabled(),true,'Changing gallery items reset an active download');
+    await page.screenshot({path:resolve(output,`${name}-download-progress.png`)});
+    await page.evaluate(()=>window.auditFinishDownload());
+    await page.waitForFunction(()=>!document.querySelector('[data-action="viewer-download"]').disabled);
+    assert.equal(await downloadButton.getAttribute('data-download-progress'),null);
+    await page.keyboard.press('Escape');
+    result.albumSent=true;
+    const documentName=`audit-${name}.c`;
+    await page.locator('[data-file-input]').setInputFiles({name:documentName,mimeType:'text/plain',buffer:Buffer.from('int main(void) { return 0; }')});
+    await page.locator('[data-action="send"]').click();
+    const documentLink=page.locator(`.message-row:not([data-message-id^="pending"]) .file-card[download="${documentName}"]`);
+    await documentLink.waitFor();
+    assert.equal(await documentLink.evaluate(link=>{
+      let intercepted;
+      // Observe the real handler, then prevent browser navigation in this test.
+      link.addEventListener('click',event=>{intercepted=event.defaultPrevented;event.preventDefault();},{once:true});
+      link.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true}));
+      return intercepted;
+    }),false,'Modifier click was intercepted');
+    await documentLink.click();
+    assert.equal(await page.evaluate(()=>window.auditNativeDownloads.at(-1).fileName),documentName);
+    await page.evaluate(()=>window.auditFinishDownload());
+    await page.waitForFunction(name=>!document.querySelector(`.file-card[download="${name}"]`).disabled,documentName);
+    result.nativeDownloadUi=true;
+    await page.evaluate(()=>delete window.TaktNativeDownloads);
+    await page.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
+    const previousVideos=await page.locator('.attachment-video').evaluateAll(cards=>cards.map(card=>card.closest('.message-row').dataset.messageId));
+    const movie=await page.evaluate(async()=>{
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;
+      const drawing=canvas.getContext('2d');drawing.fillStyle='#567ada';drawing.fillRect(0,0,320,180);
+      const stream=canvas.captureStream(10), recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'}),chunks=[];
+      recorder.ondataavailable=event=>chunks.push(event.data);
+      const stopped=new Promise(resolve=>recorder.onstop=resolve);
+      let frame=0;const paint=setInterval(()=>{drawing.fillStyle=`hsl(${frame++*12} 60% 55%)`;drawing.fillRect(0,0,320,180);},50);
+      recorder.start();await new Promise(resolve=>setTimeout(resolve,1600));recorder.stop();await stopped;clearInterval(paint);
+      stream.getTracks().forEach(track=>track.stop());
+      return Array.from(new Uint8Array(await new Blob(chunks,{type:'video/webm'}).arrayBuffer()));
+    });
+    await page.locator('[data-file-input]').setInputFiles({name:'audit-video.webm',mimeType:'video/webm',buffer:Buffer.from(movie)});
+    await page.locator('[data-action="send"]').click();
+    await page.waitForFunction(previous=>[...document.querySelectorAll('.message-area .attachment-video')].some(card=>{
+      const image=card.querySelector('img'),id=card.closest('.message-row').dataset.messageId;
+      return image?.complete&&image.naturalWidth>0&&!id.startsWith('pending')&&!previous.includes(id);
+    }),previousVideos,{timeout:30000});
+    await page.locator('.message-area .attachment-video .message-media-open').last().click();
+    const video=page.locator(name==='mobile'?'[data-media-viewer-video]':'.message-area video').last();
+    await video.evaluate(async video=>{video.muted=true;video.loop=true;video.currentTime=0;await video.play();});
+    await delay(100);
+    assert.equal(await video.evaluate(video=>video.currentTime>0&&video.videoWidth===320),true,'Uploaded video cannot play');
+    result.videoSentAndPlayed=true;
+    await context.close();
+  }
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  await context.request.post(base+'api/auth/demo');
+  await context.addInitScript(()=>localStorage.setItem('takt.theme','dark'));
+  const page=await context.newPage(),cdp=await context.newCDPSession(page);
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:100000});
+  await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+  const bootStarted=Date.now();await page.goto(base,{waitUntil:'domcontentloaded'});
+  await page.waitForSelector('.view-card[data-chat-id="2"]',{timeout:60000});
+  const chatListReadyMs=Date.now()-bootStarted;
+  const started=Date.now();await page.locator('.view-card[data-chat-id="2"]').click();
+  await page.waitForFunction(()=>{const images=[...document.querySelectorAll('.message-area .attachment-image img')];return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>0);},null,{timeout:15000});
+  const media={name:'media',chatListReadyMs,allPreviewsMs:Date.now()-started};report.scenarios.push(media);
+  assert.ok(media.allPreviewsMs<3500,`Slow previews: ${media.allPreviewsMs}ms`);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image img')]
+    .every(image=>image.dataset.previewQuality==='display'&&image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>96),null,{timeout:15000});
+  media.displayReadyMs=Date.now()-started;
+  media.requests=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/attachments/')).map(e=>({url:new URL(e.name).pathname+new URL(e.name).search,bytes:e.encodedBodySize,duration:e.duration})));
+  assert.ok(media.requests.every(request=>request.url.includes('preview=')), 'The list or conversation fetched original images');
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.includes('cosmos-real-sky'))),false);
+  await page.screenshot({path:resolve(output,'mobile-media.png')});
+  await page.locator('.message-area .message-media-open').first().click();
+  await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
+  assert.equal(await page.locator('[data-media-viewer-counter]').textContent(),'1 / 4');
+  await context.close();
+  assert.doesNotMatch(readFileSync(resolve(output,'server.log'),'utf8'), /"event":"server_error"|Traceback/);
+  assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');
+} catch(error) {report.error=error.stack;process.exitCode=1;}
+finally {
+  await browser?.close();
+  server.stdin.end();
+  await new Promise(resolveExit=>server.exitCode!==null?resolveExit():server.once('exit',resolveExit));
+  writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
+  console.log(resolve(output,'report.json'));
+  if(report.error)console.error(report.error);
+}

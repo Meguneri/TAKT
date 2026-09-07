@@ -3,6 +3,7 @@ use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 
 mod native_api;
+mod native_download;
 mod private_mls;
 mod private_relay;
 mod private_vault;
@@ -297,6 +298,7 @@ pub fn run() {
             private_relay_get,
             private_relay_delete,
             native_transport_token,
+            native_download::native_download_attachment,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");

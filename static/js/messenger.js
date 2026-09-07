@@ -450,6 +450,9 @@
   const conversationViewCacheLimit = window.matchMedia('(max-width: 820px)').matches ? 3 : 6;
   const conversationRenderChunkSize = 18;
   const conversationRenderStart = new Map();
+  const conversationWindows = new Map();
+  const conversationRenderLimit = window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)').matches ? 48 : 72;
+  let conversationWindowFrame = 0;
   const conversationViewportStorageKey = 'takt.conversation.viewport.v1';
   const conversationDirty = new Set();
   const conversationWarmRequests = new Map();
@@ -1395,6 +1398,50 @@
     return normalized.startsWith('video/') ? 'video' : 'image';
   };
   const videoThumbnailCache = new Map();
+  const attachmentPreviewUrl = (attachment, variant = 'display') => {
+    const value = String(attachment?.url || '');
+    if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
+    const url = new URL(value, location.href);
+    url.searchParams.set('preview', variant === 'thumb' ? 'thumb' : 'display');
+    return url.href;
+  };
+  const attachmentPreviewImage = (attachment, variant, onLoad, onUnavailable, videoFallback) => {
+    const image = document.createElement('img');
+    image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+    if (previewableAttachmentKind(attachment.content_type) === 'video') image.className = 'video-thumbnail';
+    const previewUrl = attachmentPreviewUrl(attachment, variant);
+    const initialUrl = variant === 'display' ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
+    image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
+    image.addEventListener('load', () => {
+      const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
+      if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
+      onLoad?.(image);
+      if (initialUrl !== previewUrl) {
+        const display = new Image();
+        display.decoding = 'async';
+        display.addEventListener('load', async () => {
+          try { await display.decode?.(); } catch {}
+          // A visible animated GIF may already have upgraded to its original.
+          if (image.getAttribute('src') !== attachment.url) image.src = previewUrl;
+          image.dataset.previewQuality = 'display';
+        }, { once: true });
+        loadImageSource(display, previewUrl);
+      }
+    }, { once: true });
+    loadImageSource(image, initialUrl, { retries: 0, onError: () => {
+      image.dataset.previewQuality = 'display';
+      if (previewableAttachmentKind(attachment.content_type) === 'video') {
+        const video = document.createElement('video');
+        video.preload = 'metadata'; video.muted = true; video.playsInline = true;
+        video.addEventListener('error', () => onUnavailable?.(), { once: true });
+        image.replaceWith(video);
+        videoFallback?.(video);
+        video.src = attachment.url;
+        prepareVideoThumbnail(video);
+      } else loadImageSource(image, attachment.url, { onError: onUnavailable });
+    } });
+    return image;
+  };
   const prepareVideoThumbnail = (video) => {
     const source = video.src;
     video.style.opacity = '0';
@@ -1448,11 +1495,14 @@
     const attachment = source?.attachment || source?.attachments?.[0] || null;
     const media = source?.media || null;
     const previewKind = attachment ? previewableAttachmentKind(attachment.content_type) : (media ? 'image' : '');
-    const previewUrl = attachment?.url || media?.preview_url || media?.url || '';
+    const previewUrl = attachment ? attachmentPreviewUrl(attachment, 'thumb') : media?.preview_url || media?.url || '';
     if (!attachment && !media) return null;
     const preview = make('span', `compact-media-preview ${className} is-${previewKind || 'file'}`);
     preview.setAttribute('aria-hidden', 'true');
-    if (previewKind === 'image' && previewUrl) {
+    if (attachment && previewKind && previewUrl) {
+      preview.append(attachmentPreviewImage(attachment, 'thumb'));
+      if (previewKind === 'video') preview.append(make('i', 'compact-media-play'));
+    } else if (previewKind === 'image' && previewUrl) {
       const image = document.createElement('img');
       image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
       loadImageSource(image, previewUrl);
@@ -2083,6 +2133,21 @@
     }
   };
 
+  const recordUiMetric = (metric, dimension, value) => {
+    if (!serverState?.current_user?.id || !Number.isFinite(value) || document.visibilityState !== 'visible') return;
+    const samples = recordUiMetric.samples ||= new Map();
+    const key = `${metric}:${dimension}`, now = Date.now();
+    if (now - (samples.get(key) || 0) < 15000) return;
+    samples.set(key, now);
+    // Aggregate durations only: no message text, URLs, account or chat identifiers.
+    recordOperationalMetric(metric, dimension, Math.max(0, Math.min(60000, Math.round(value))));
+  };
+  if (typeof PerformanceObserver === 'function' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+    new PerformanceObserver((list) => list.getEntries().forEach((entry) =>
+      recordUiMetric('ui_long_task_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', entry.duration)
+    )).observe({ type: 'longtask' });
+  }
+
   const uploadErrorDimension = (error) => {
     const status = Number(error?.status || 0);
     if (!status) return 'network';
@@ -2139,6 +2204,8 @@
       transaction.addEventListener('error', resolve, { once: true });
       transaction.addEventListener('abort', resolve, { once: true });
     });
+    const count = await indexedRequest(database.transaction('snapshots').objectStore('snapshots').index('userId').count(userId)).catch(() => 0);
+    if (count <= conversationCacheLimit) return;
     const records = await indexedRequest(database.transaction('snapshots').objectStore('snapshots').index('userId').getAll(userId)).catch(() => []);
     const stale = records.sort((left, right) => Number(right.updatedAt || 0) - Number(left.updatedAt || 0)).slice(conversationCacheLimit);
     if (!stale.length) return;
@@ -2163,6 +2230,7 @@
       clearConversationViewCache();
       conversationCache.clear();
       conversationRenderStart.clear();
+      conversationWindows.clear();
       conversationDirty.clear();
       mediaDimensionCache.clear();
       mediaPreviewLayoutCache.clear();
@@ -2483,6 +2551,8 @@
     });
     const form = new FormData();
     form.append('file', attachment.file, attachment.fileName);
+    if (attachment.preview) form.append('preview', attachment.preview, 'preview.webp');
+    if (attachment.thumbnail) form.append('thumbnail', attachment.thumbnail, 'thumbnail.webp');
     form.append('kind', attachment.kind);
     form.append('client_id', attachment.clientId || item.clientId);
     form.append('message_client_id', item.clientId);
@@ -3142,7 +3212,12 @@
   const formatTime = (value) => {
     if (!value) return '';
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(currentLocale, { hour: '2-digit', minute: '2-digit' }).format(date);
+    if (Number.isNaN(date.getTime())) return '';
+    if (formatTime.locale !== currentLocale) {
+      formatTime.locale = currentLocale;
+      formatTime.formatter = new Intl.DateTimeFormat(currentLocale, { hour: '2-digit', minute: '2-digit' });
+    }
+    return formatTime.formatter.format(date);
   };
 
   const calendarDateKey = (value) => {
@@ -3159,9 +3234,13 @@
     const days = Math.round((today.getTime() - target.getTime()) / 86400000);
     if (days === 0) return tr('Сегодня', 'Today');
     if (days === 1) return tr('Вчера', 'Yesterday');
-    return new Intl.DateTimeFormat(currentLocale, {
-      day: 'numeric', month: 'long', ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-    }).format(date);
+    const withYear = date.getFullYear() !== today.getFullYear();
+    const key = `${currentLocale}:${withYear}`;
+    const formatters = formatConversationDate.formatters ||= new Map();
+    if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(currentLocale, {
+      day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}),
+    }));
+    return formatters.get(key).format(date);
   };
 
   const formatPresence = (chat) => {
@@ -3939,7 +4018,8 @@
 
   const attachmentDownloadUrl = (value) => {
     const url = new URL(value, location.href);
-    if (url.origin === location.origin) url.searchParams.set('download', '1');
+    if (url.origin === location.origin || (url.protocol === 'takt-api:' && url.hostname === 'localhost')
+      || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost')) url.searchParams.set('download', '1');
     return url.href;
   };
 
@@ -3979,23 +4059,23 @@
       const figure = make('figure', 'message-media attachment-image is-loading');
       const open = make('button', 'message-media-open');
       open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
-      open.dataset.mediaPreviewUrl = message.attachment.url; open.dataset.mediaKind = 'image';
+      open.dataset.mediaPreviewUrl = attachmentPreviewUrl(message.attachment); open.dataset.mediaKind = 'image';
       open.dataset.mediaTitle = message.attachment.name || tr('Изображение', 'Image');
       open.dataset.mediaDownload = message.attachment.name || 'takt-media';
       open.setAttribute('aria-label', tr('Открыть изображение', 'Open image'));
-      const image = document.createElement('img');
-      image.loading = 'lazy'; image.decoding = 'async';
-      image.alt = '';
-      image.addEventListener('load', () => {
+      const image = attachmentPreviewImage(message.attachment, 'display', (image) => {
         figure.classList.remove('is-loading', 'is-unavailable');
-        discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight);
-      }, { once: true });
-      loadImageSource(image, message.attachment.url, {
-        onError: () => {
-          figure.classList.remove('is-loading');
-          figure.classList.add('is-unavailable');
-        },
+        discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, { preview: true });
+      }, () => {
+        figure.classList.remove('is-loading');
+        figure.classList.add('is-unavailable');
       });
+      if (message.attachment.content_type === 'image/gif') {
+        image.dataset.fullMediaUrl = message.attachment.url;
+        image.dataset.previewMediaUrl = attachmentPreviewUrl(message.attachment);
+        if (!mediaFullObserver) { image.dataset.fullMediaVisible = 'true'; loadFullMediaImage(image); }
+        else mediaFullObserver.observe(image);
+      }
       prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
       return appendAttachmentUploadState(figure, message.attachment);
@@ -4004,36 +4084,34 @@
       const figure = make('figure', 'message-media attachment-video is-loading');
       const open = make('button', 'message-media-open');
       open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
-      open.dataset.mediaPreviewUrl = ''; open.dataset.mediaKind = 'video';
+      open.dataset.mediaPreviewUrl = attachmentPreviewUrl(message.attachment); open.dataset.mediaKind = 'video';
       open.dataset.mediaTitle = message.attachment.name || tr('Видео', 'Video');
       open.dataset.mediaDownload = message.attachment.name || 'takt-video';
       open.dataset.mediaMime = message.attachment.content_type || '';
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
-      const video = document.createElement('video');
-      video.src = message.attachment.url; video.preload = 'metadata'; video.muted = true; video.playsInline = true;
-      video.addEventListener('loadedmetadata', () => {
-        discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight);
-        if (Number.isFinite(video.duration) && video.duration > 0) {
-          try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); }
-          catch { /* the play button remains a stable fallback */ }
-        }
-      }, { once: true });
-      video.addEventListener('loadeddata', () => figure.classList.remove('is-loading', 'is-unavailable'), { once: true });
-      video.addEventListener('error', () => {
+      const image = attachmentPreviewImage(message.attachment, 'display', () => {
+        figure.classList.remove('is-loading', 'is-unavailable');
+      }, () => {
         figure.classList.remove('is-loading');
         figure.classList.add('is-unavailable');
-      }, { once: true });
+      }, (video) => video.addEventListener('loadedmetadata', () =>
+        discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight), { once: true }));
       prepareAdaptiveMedia(figure, message);
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
-      open.append(video, play); figure.append(open);
-      prepareVideoThumbnail(video);
+      open.append(image, play); figure.append(open);
       return appendAttachmentUploadState(figure, message.attachment);
     }
     const link = make('a', 'file-card');
     link.href = attachmentDownloadUrl(message.attachment.url);
     link.download = message.attachment.name || '';
+    link.addEventListener('click', (event) => {
+      if (!window.TaktNativeDownloads || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void downloadViewerMedia({ url: message.attachment.url, download: message.attachment.name,
+        mime: message.attachment.content_type, kind: 'file' }, link);
+    });
     link.innerHTML = `<span>${iconMarkup('file')}</span>`;
     const copy = make('div');
     copy.append(make('strong', '', message.attachment.name), make('small', '', formatSize(message.attachment.size)));
@@ -4115,7 +4193,25 @@
     mime: trigger.dataset.mediaMime || '',
   })).filter((item) => item.url);
 
-  const mediaItemsInConversation = () => mediaItemsIn(messageArea);
+  const mediaItemsInConversation = () => {
+    const visible = mediaItemsIn(messageArea);
+    const messages = conversationWindows.get(Number(activeChatId))?.messages;
+    if (!messages) return visible;
+    return messages.flatMap((message) => {
+      if (message.deleted) return [];
+      const items = (message.attachments?.length ? message.attachments : [message.attachment].filter(Boolean))
+        .filter((attachment) => previewableAttachmentKind(attachment.content_type))
+        .map((attachment) => ({ url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
+          posterUrl: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPreviewUrl(attachment) : '',
+          kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
+          width: attachment.width, height: attachment.height, mime: attachment.content_type, download: attachment.name || '' }));
+      if (message.media) items.push({ url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
+        kind: message.media.kind, title: message.media.title || 'GIF', providerId: message.media.provider_id || '',
+        width: message.media.width, height: message.media.height, download: '' });
+      return items.map((item) => visible.find((shown) => shown.url === item.url
+        && shown.trigger.closest('.message-row')?.dataset.messageId === String(message.id)) || item);
+    });
+  };
 
   const viewerFavoriteItem = () => {
     const item = viewerItems[viewerIndex];
@@ -4227,7 +4323,7 @@
           ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
           : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
     mediaViewerOpen.href = item.url;
-    mediaViewerDownload.disabled = false;
+    mediaViewerDownload.disabled = Boolean(mediaViewerDownload.dataset.downloadBusy);
     mediaViewerFavorite.hidden = !item.providerId;
     if (item.providerId) {
       mediaViewerFavorite.dataset.favoriteId = item.providerId;
@@ -4299,8 +4395,10 @@
 
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || viewerItems[viewerIndex];
-    if (!item?.url || downloadButton.disabled) return;
-    downloadButton.disabled = true;
+    const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
+    if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
+    const originalTitles = downloadButtons.map((button) => button.title);
+    downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });
     try {
       const sourceUrl = new URL(item.url, location.href);
       const extensionByMime = {
@@ -4313,7 +4411,18 @@
       const safeBaseName = rawName.replace(/\.[a-z0-9]{2,5}$/i, '')
         .replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
       const existingExtension = rawName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
-      const nativeFileName = `${safeBaseName}.${existingExtension || guessedExtension}`;
+      const nativeFileName = item.kind === 'file' ? rawName : `${safeBaseName}.${existingExtension || guessedExtension}`;
+      const nativeResult = await window.TaktNativeDownloads?.download?.(sourceUrl.href, nativeFileName, ({ received, total }) => {
+        const progress = total ? `${Math.min(100, Math.round(received / total * 100))}%` : formatSize(received);
+        downloadButtons.forEach((button) => {
+          button.title = `${tr('Скачивание', 'Downloading')} · ${progress}`;
+          button.dataset.downloadProgress = progress;
+        });
+      });
+      if (nativeResult) {
+        if (nativeResult.status === 'saved') showToast(tr('Файл сохранён в выбранное место или папку «Загрузки»', 'File saved to the selected location or Downloads'));
+        return;
+      }
       const nativeUrl = new URL(sourceUrl);
       if (nativeUrl.origin === location.origin) nativeUrl.searchParams.set('download', '1');
       if (nativeUrl.origin === location.origin && /^\/api\/attachments\/\d+$/.test(nativeUrl.pathname)) {
@@ -4358,11 +4467,19 @@
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch {
       showToast(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
-    } finally { downloadButton.disabled = false; }
+    } finally {
+      downloadButtons.forEach((button, index) => {
+        button.disabled = false;
+        button.title = originalTitles[index] || '';
+        delete button.dataset.downloadProgress;
+        delete button.dataset.downloadBusy;
+      });
+    }
   };
 
   const openMediaViewer = (trigger) => {
-    viewerItems = mediaItemsIn(trigger.closest('[data-shared-dialog]') || messageArea);
+    const shared = trigger.closest('[data-shared-dialog]');
+    viewerItems = shared ? mediaItemsIn(shared) : mediaItemsInConversation();
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
     stopInlineYoutube?.();
@@ -5078,6 +5195,11 @@
 
   const syncMessageRowState = (row, message, chatKind = 'direct') => {
     if (!row) return;
+    if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
+    const signatures = syncMessageRowState.signatures ||= new WeakMap();
+    const stateSignature = JSON.stringify([currentLocale, chatKind, typeof navigator === 'undefined' ? true : navigator.onLine, message]);
+    if (signatures.get(row) === stateSignature) return;
+    signatures.set(row, stateSignature);
     const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
     row.dataset.messageId = message.id;
     row.dataset.messageSignature = messageSignature(message);
@@ -5341,7 +5463,7 @@
 
   const captureReadingAnchor = () => {
     const area = messageArea.getBoundingClientRect();
-    for (const row of messageArea.querySelectorAll('.message-row[data-message-id]')) {
+    for (const row of messageArea.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)')) {
       const rect = row.getBoundingClientRect();
       if (rect.bottom > area.top + 1 && rect.top < area.bottom) {
         return { id: row.dataset.messageId, clientId: row.dataset.outboxClientId, offset: rect.top - area.top };
@@ -5351,7 +5473,7 @@
   };
 
   const restoreReadingAnchor = (anchor, fallbackTop) => {
-    const row = anchor && [...messageArea.querySelectorAll('.message-row[data-message-id]')].find((item) =>
+    const row = anchor && [...messageArea.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)')].find((item) =>
       item.dataset.messageId === anchor.id || (anchor.clientId && item.dataset.outboxClientId === anchor.clientId));
     // Use the current position, not an old scrollTop: browser clamping or a
     // concurrent layout adjustment may already have moved the scrollport.
@@ -5361,10 +5483,18 @@
   };
 
   const syncConversationDateDividers = (messages) => {
-    dateScrollIndicator.hidden = true;
-    messageArea.querySelectorAll('.date-divider').forEach((divider) => divider.remove());
+    const state = syncConversationDateDividers.state ||= { widths: new Map(), locale: '', fontPending: false };
+    if (state.locale !== currentLocale) {
+      state.locale = currentLocale;
+      state.widths.clear();
+      state.formatter = new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' });
+    }
+    const existing = new Map([...messageArea.querySelectorAll('.date-divider')].map((divider) => [divider.dateTime, divider]));
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')]
       .map((row) => [row.dataset.messageId, row]));
+    const dividers = [];
+    const today = calendarDateKey(new Date());
+    let changed = false;
     let previousDay = '';
     messages.forEach((message) => {
       const day = calendarDateKey(message.created_at);
@@ -5372,33 +5502,66 @@
       const row = rows.get(String(message.id));
       if (!row) return;
       previousDay = day;
-      const date = new Date(message.created_at);
-      const divider = make('time', 'date-divider', formatConversationDate(date));
-      divider.dateTime = day;
-      divider.setAttribute('aria-label', new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' }).format(date));
-      messageArea.insertBefore(divider, row);
+      const divider = existing.get(day) || make('time', 'date-divider');
+      existing.delete(day);
+      const labelKey = `${currentLocale}:${today}:${day}`;
+      if (divider.dataset.dateLabelKey !== labelKey) {
+        const date = new Date(message.created_at);
+        divider.dateTime = day;
+        divider.textContent = formatConversationDate(date);
+        divider.setAttribute('aria-label', state.formatter.format(date));
+        divider.dataset.dateLabelKey = labelKey;
+        changed = true;
+      }
+      if (divider.nextSibling !== row) { messageArea.insertBefore(divider, row); changed = true; }
+      dividers.push(divider);
     });
-    const syncDividerWidths = () => {
-      const dividers = [...messageArea.querySelectorAll('.date-divider')];
-      dividers.forEach((divider) => divider.style.removeProperty('--date-divider-inline-size'));
-      const widestDivider = Math.max(0, ...dividers.map((divider) => Math.ceil(divider.scrollWidth + 4)));
+    existing.forEach((divider) => { divider.remove(); changed = true; });
+    const syncDividerWidths = (remeasure = false) => {
+      if (remeasure) state.widths.clear();
+      if (!state.measure) {
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        if (context) {
+          const style = getComputedStyle(dateScrollIndicator);
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+            + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth) + 4;
+          state.measure = (label) => Math.ceil(context.measureText(label).width + padding);
+        }
+      }
+      const missing = dividers.filter((divider) => !state.widths.has(divider.textContent));
+      // Text metrics do not trigger layout of the newly inserted history rows.
+      if (!state.measure) missing.forEach((divider) => divider.style.removeProperty('--date-divider-inline-size'));
+      missing.forEach((divider) => state.widths.set(divider.textContent, state.measure
+        ? state.measure(divider.textContent) : Math.ceil(divider.scrollWidth + 4)));
+      const widestDivider = Math.max(0, ...state.widths.values());
       if (!widestDivider) return;
       dividers.forEach((divider) => divider.style.setProperty('--date-divider-inline-size', `${widestDivider}px`));
       dateScrollIndicator.style.setProperty('--date-divider-inline-size', `${widestDivider}px`);
     };
-    syncDividerWidths();
-    document.fonts?.ready?.then(() => window.requestAnimationFrame(syncDividerWidths));
+    state.syncWidth = syncDividerWidths;
+    if (changed) { dateScrollIndicator.hidden = true; syncDividerWidths(); }
+    if (document.fonts?.status === 'loading' && !state.fontPending) {
+      state.fontPending = true;
+      document.fonts.ready.then(() => window.requestAnimationFrame(() => {
+        state.fontPending = false;
+        state.syncWidth?.(true);
+      }));
+    }
   };
 
   const syncConversationDateIndicator = () => {
     const dividers = [...messageArea.querySelectorAll('.date-divider')];
     if (!dividers.length) { dateScrollIndicator.hidden = true; return; }
     const scrollAnchor = messageArea.getBoundingClientRect().top + 12;
-    let activeDivider = dividers[0];
-    for (const divider of dividers) {
-      if (divider.getBoundingClientRect().top > scrollAnchor) break;
-      activeDivider = divider;
+    let low = 0, high = dividers.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (dividers[mid].getBoundingClientRect().top <= scrollAnchor) low = mid;
+      else high = mid - 1;
     }
+    const activeDivider = dividers[low];
     dateScrollIndicator.textContent = activeDivider.textContent;
     dateScrollIndicator.dateTime = activeDivider.dateTime;
     dateScrollIndicator.setAttribute('aria-label', activeDivider.getAttribute('aria-label') || activeDivider.textContent);
@@ -5406,7 +5569,78 @@
     dateScrollIndicator.hidden = false;
   };
 
+  const measureConversationWindow = (chatId) => {
+    const state = conversationWindows.get(chatId);
+    if (!state) return;
+    const width = messageArea.clientWidth;
+    if (state.width !== width) { state.heights.clear(); state.width = width; }
+    const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained)')];
+    const rects = rows.map((row) => row.getBoundingClientRect());
+    const indexes = new Map(state.messages.map((message, index) => [String(message.id), index]));
+    rows.forEach((row, index) => {
+      const consecutive = rows[index + 1] && indexes.get(rows[index + 1].dataset.messageId) === indexes.get(row.dataset.messageId) + 1;
+      state.heights.set(row.dataset.messageId,
+        Math.max(1, (consecutive ? rects[index + 1].top : rects[index].bottom + 4) - rects[index].top));
+    });
+  };
+
+  const conversationMessageHeight = (state, message) => state.heights.get(String(message.id))
+    || (message.attachment || message.media ? 320 : 90 + Math.ceil(String(message.body || '').length / 40) * 18);
+
+  const syncConversationWindowSpacers = (state) => {
+    const height = (from, to) => state.messages.slice(from, to).reduce((sum, message) => sum + conversationMessageHeight(state, message), 0);
+    const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
+    const insert = (from, to, before = null) => {
+      const size = height(from, to);
+      if (!size) return;
+      const edge = from === 0 ? 'top' : before ? 'middle' : 'bottom';
+      const spacer = make('div', `conversation-window-spacer is-${edge}`);
+      spacer.setAttribute('aria-hidden', 'true'); spacer.style.height = `${size}px`;
+      if (before?.previousElementSibling?.classList.contains('date-divider')) before = before.previousElementSibling;
+      messageArea.insertBefore(spacer, before);
+    };
+    let previous = 0;
+    state.visibleIndexes.forEach((index) => {
+      insert(previous, index, rows.get(String(state.messages[index].id)));
+      previous = index + 1;
+    });
+    insert(previous, state.messages.length);
+  };
+
+  const updateConversationWindow = () => {
+    conversationWindowFrame = 0;
+    const chatId = Number(activeChatId), state = conversationWindows.get(chatId);
+    if (!state || loadingEarlierMessages || Number(renderedChatId) !== chatId || chatPanel.finishClose) return;
+    const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained):not(.is-window-protected)')];
+    if (!rows.length) return;
+    const area = messageArea.getBoundingClientRect(), first = rows[0].getBoundingClientRect(), last = rows.at(-1).getBoundingClientRect();
+    if (!(state.start > 0 && first.top > area.top - 450) && !(state.end < state.messages.length && last.bottom < area.bottom + 600)) return;
+    const anchor = captureReadingAnchor();
+    let index = anchor ? state.messages.findIndex((message) => String(message.id) === anchor.id) : -1;
+    if (index < 0) {
+      let position = messageArea.querySelector('.earlier-messages')?.offsetHeight || 0;
+      index = state.messages.findIndex((message) => {
+        position += conversationMessageHeight(state, message);
+        return position > messageArea.scrollTop;
+      });
+      if (index < 0) index = state.messages.length - 1;
+    }
+    const start = Math.max(0, Math.min(index - 18, state.messages.length - conversationRenderLimit));
+    if (start === state.start) return;
+    const top = messageArea.scrollTop;
+    loadingEarlierMessages = true;
+    conversationRenderStart.set(chatId, start);
+    renderMessages(conversationCache.get(chatId), true);
+    restoreReadingAnchor(anchor, top);
+    window.requestAnimationFrame(() => { loadingEarlierMessages = false; });
+  };
+
+  const scheduleConversationWindow = () => {
+    if (!conversationWindowFrame) conversationWindowFrame = window.requestAnimationFrame(updateConversationWindow);
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
+    const renderStarted = Date.now();
     messageArea.removeAttribute('aria-busy');
     payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
     const nearBottom = conversationFollowsEnd;
@@ -5414,6 +5648,7 @@
     const anchor = preserveScroll && !nearBottom ? captureReadingAnchor() : null;
     const sameConversation = !force && renderedChatId === Number(payload.chat.id);
     const chatId = Number(payload.chat.id);
+    if (sameConversation) measureConversationWindow(chatId);
     const settledClientIds = new Set(payload.messages.map((message) => message.client_id).filter(Boolean));
     const optimisticMessages = [...(optimisticMessagesByChat.get(chatId)?.values() || [])]
       .filter((message) => !settledClientIds.has(message.client_id));
@@ -5425,7 +5660,7 @@
       windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
     } else {
       windowStart = Math.max(0, Math.min(windowStart, combinedMessages.length));
-      if (!preserveScroll && nearBottom && combinedMessages.length - windowStart > conversationRenderChunkSize + 6) {
+      if (nearBottom && !loadingEarlierMessages && combinedMessages.length - windowStart > conversationRenderChunkSize + 6) {
         windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
       }
     }
@@ -5443,7 +5678,36 @@
     resultsReturn?.toggleAttribute('hidden', !canReturnToResults);
     if (canReturnToResults) resultsReturn.textContent = sourceResultsContext.kind === 'shared'
       ? tr('Назад к материалам', 'Back to shared items') : tr('Назад к поиску', 'Back to search');
-    const visibleMessages = combinedMessages.slice(windowStart);
+    const windowEnd = Math.min(combinedMessages.length, windowStart + conversationRenderLimit);
+    const visibleIndexes = new Set(Array.from({ length: windowEnd - windowStart }, (_, index) => windowStart + index));
+    // Keep text selection and inline editing intact while the user works with them.
+    const selection = window.getSelection?.();
+    const savedSelection = sameConversation && selection && !selection.isCollapsed
+      ? { anchorNode: selection.anchorNode, anchorOffset: selection.anchorOffset,
+        focusNode: selection.focusNode, focusOffset: selection.focusOffset } : null;
+    const activeEditor = sameConversation && document.activeElement?.closest?.('.inline-message-editor')
+      ? document.activeElement : null;
+    const editorSelection = activeEditor ? [activeEditor.selectionStart, activeEditor.selectionEnd, activeEditor.selectionDirection] : null;
+    const indexOfRow = (row) => row ? combinedMessages.findIndex((message) => String(message.id) === row.dataset.messageId) : -1;
+    if (sameConversation) {
+      const focused = indexOfRow(document.activeElement?.closest?.('.message-row'));
+      if (focused >= 0) visibleIndexes.add(focused);
+      const editing = indexOfRow(messageArea.querySelector('.message-row.is-editing'));
+      if (editing >= 0) visibleIndexes.add(editing);
+      if (selection && !selection.isCollapsed) {
+        const start = indexOfRow(selection.anchorNode?.parentElement?.closest('.message-row'));
+        const end = indexOfRow(selection.focusNode?.parentElement?.closest('.message-row'));
+        if (start >= 0 && end >= 0) {
+          for (let index = Math.min(start, end); index <= Math.max(start, end); index++) visibleIndexes.add(index);
+        }
+      }
+    }
+    conversationRenderStart.set(chatId, windowStart);
+    const windowState = conversationWindows.get(chatId) || { heights: new Map(), width: messageArea.clientWidth };
+    Object.assign(windowState, { messages: combinedMessages, start: windowStart, end: windowEnd,
+      visibleIndexes: [...visibleIndexes].sort((a, b) => a - b) });
+    conversationWindows.set(chatId, windowState);
+    const visibleMessages = windowState.visibleIndexes.map((index) => combinedMessages[index]);
     const newRows = [];
     messagesById.clear();
 
@@ -5452,19 +5716,26 @@
       messageArea.replaceChildren();
       syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
       visibleMessages.forEach((message, index) => {
-        const sourceIndex = windowStart + index;
+        const sourceIndex = windowState.visibleIndexes[index];
         messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[sourceIndex - 1])));
       });
     } else {
+      messageArea.querySelectorAll('.conversation-window-spacer').forEach((spacer) => spacer.remove());
       messageArea.querySelector('.empty-conversation')?.remove();
-      messageArea.querySelectorAll('.date-divider').forEach((divider) => divider.remove());
       messageArea.querySelector('.conversation-placeholder')?.remove();
       const earlierControl = syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
       const existingRows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
       const existingByClientId = new Map([...messageArea.querySelectorAll('.message-row[data-outbox-client-id]')]
         .map((row) => [row.dataset.outboxClientId, row]));
       const desiredIds = new Set(visibleMessages.map((message) => String(message.id)));
-      let cursor = earlierControl?.nextSibling || messageArea.firstChild;
+      const skipDateDividers = (node) => {
+        // Rows about to leave the window are not insertion targets. Skipping
+        // them keeps selected text, editors and players attached in place.
+        while (node && (node.classList.contains('date-divider')
+          || (node.classList.contains('message-row') && !desiredIds.has(node.dataset.messageId)))) node = node.nextSibling;
+        return node;
+      };
+      let cursor = skipDateDividers(earlierControl?.nextSibling || messageArea.firstChild);
       visibleMessages.forEach((message, index) => {
         const id = String(message.id);
         let existing = existingRows.get(id);
@@ -5474,7 +5745,7 @@
           existingRows.delete(existing.dataset.messageId);
           settledOptimistic = true;
         }
-        const sourceIndex = windowStart + index;
+        const sourceIndex = windowState.visibleIndexes[index];
         const showIdentity = isMessageGroupStart(message, combinedMessages[sourceIndex - 1]);
         let row = existing;
         if (settledOptimistic && !message.attachment && !message.media && existing.dataset.messageGroupStart === String(showIdentity)) {
@@ -5488,15 +5759,34 @@
             if (replacesCursor) cursor = row;
           } else newRows.push(row);
         } else syncMessageRowState(existing, message, payload.chat.kind);
+        row.classList.remove('is-window-retained');
+        row.classList.toggle('is-window-protected', sourceIndex < windowStart || sourceIndex >= windowEnd);
         if (row !== cursor) messageArea.insertBefore(row, cursor);
-        cursor = row.nextSibling;
+        cursor = skipDateDividers(row.nextSibling);
       });
       existingRows.forEach((row, id) => {
-        if (!desiredIds.has(id)) { releaseObservedMedia(row); row.remove(); }
+        if (!desiredIds.has(id)) {
+          // A playing voice message keeps the same media element outside the window.
+          if ([...row.querySelectorAll('audio, video')].some((media) => !media.paused && !media.ended)) {
+            row.classList.add('is-window-retained');
+          } else { releaseObservedMedia(row); row.remove(); }
+        }
       });
     }
 
     syncConversationDateDividers(visibleMessages);
+    syncConversationWindowSpacers(windowState);
+    // Moving an existing node with insertBefore may reset the browser's Range.
+    if (savedSelection?.anchorNode?.isConnected && savedSelection.focusNode?.isConnected
+      && (selection.anchorNode !== savedSelection.anchorNode || selection.anchorOffset !== savedSelection.anchorOffset
+        || selection.focusNode !== savedSelection.focusNode || selection.focusOffset !== savedSelection.focusOffset)) {
+      selection.setBaseAndExtent(savedSelection.anchorNode, savedSelection.anchorOffset,
+        savedSelection.focusNode, savedSelection.focusOffset);
+    }
+    if (activeEditor?.isConnected && document.activeElement !== activeEditor) {
+      activeEditor.focus({ preventScroll: true });
+      activeEditor.setSelectionRange(...editorSelection);
+    }
 
     if (!combinedMessages.length) {
       const empty = make('div', 'empty-conversation');
@@ -5515,7 +5805,8 @@
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else restoreReadingAnchor(anchor, oldTop);
     observeConversationGeometry();
-    newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
+    if (!loadingEarlierMessages && nearBottom) newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
+    recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', Date.now() - renderStarted);
   };
 
   const mergeHistoryPage = (current, incoming) => {
@@ -6016,6 +6307,8 @@
     while (conversationCache.size > conversationCacheLimit) {
       const staleChatId = conversationCache.keys().next().value;
       conversationCache.delete(staleChatId);
+      conversationWindows.delete(staleChatId);
+      conversationRenderStart.delete(staleChatId);
       discardConversationView(staleChatId);
     }
     if (persist && !payload.focus_message_id) void persistConversationSnapshot(payload).catch(() => {});
@@ -6120,10 +6413,11 @@
     chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
   };
 
-  const renderNoActiveChat = () => {
+  const renderNoActiveChat = ({ preserveViews = true } = {}) => {
+    if (chatPanel.finishClose) return;
     ++chatRequestToken;
     ++historyNavigationEpoch;
-    clearConversationViewCache();
+    if (!preserveViews) clearConversationViewCache();
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
     activeChatId = null;
@@ -6145,23 +6439,49 @@
 
   const closeActiveConversation = () => {
     if (!activeChatId) return;
+    const closingChatId = activeChatId;
     stopTyping(activeChatId);
     void persistDraft(activeChatId).catch(() => {});
     pendingConversationViewport = null;
-    renderNoActiveChat();
+    // Deactivate now so realtime cannot reopen or mark the hidden chat read.
+    // Retain its exact geometry until the outgoing transition has finished.
+    ++chatRequestToken;
+    ++historyNavigationEpoch;
+    activeChatId = null;
     try { sessionStorage.removeItem(conversationViewportStorageKey); } catch {}
     syncActiveConversationCard(null);
     setChatPanelOpen(false, { restoreFocus: false, userInitiated: true });
+    let timer = 0;
+    const finish = () => {
+      if (chatPanel.finishClose !== finish) return;
+      delete chatPanel.finishClose;
+      window.clearTimeout(timer);
+      cacheConversationView(closingChatId);
+      renderNoActiveChat({ preserveViews: true });
+    };
+    chatPanel.finishClose = finish;
+    if (mobileLayoutPreference.matches && !motionPreference.matches) timer = window.setTimeout(finish, motionValue('--motion-panel', 240) + 40);
+    else finish();
   };
 
   const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false, focusMessageId = undefined) => {
+    const openStarted = Date.now();
     if (!chatId) return;
     if (!userInitiated && chatNavigationToken) return;
+    chatPanel.finishClose?.();
     chatId = Number(chatId);
     focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const previousChatId = activeChatId;
     const chatChanged = Number(renderedChatId) !== chatId;
     const requestToken = ++chatRequestToken;
+    let openMeasured = false;
+    const measureOpen = (kind) => {
+      if (openMeasured || !userInitiated || !chatChanged) return;
+      openMeasured = true;
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        if (requestToken === chatRequestToken) recordUiMetric('chat_open_ms', kind, Date.now() - openStarted);
+      }));
+    };
     if (userInitiated) chatNavigationToken = requestToken;
     if (userInitiated || chatChanged) ++historyNavigationEpoch;
     let displayedCachedConversation = false;
@@ -6187,13 +6507,20 @@
       if (cached) {
         const visiblePayload = stateChat ? { ...cached, chat: { ...cached.chat, ...stateChat } } : cached;
         const restoredView = restoreConversationView(chatId);
-        renderMessages(visiblePayload, restoredView, !restoredView);
+        if (!restoredView || conversationDirty.has(chatId)) renderMessages(visiblePayload, restoredView, !restoredView);
+        else {
+          messagesById.clear();
+          cached.messages.forEach((message) => messagesById.set(String(message.id), message));
+          observeConversationGeometry();
+          messageArea.removeAttribute('aria-busy');
+        }
         displayedCachedConversation = true;
       } else renderConversationPlaceholder(chatId);
       applyDraft(chatId);
       if (reveal) {
         setChatPanelOpen(true, { userInitiated });
         if (!mobileLayoutPreference.matches) focusComposer({ force: true });
+        if (displayedCachedConversation) measureOpen('warm');
       }
     } else if (reveal) setChatPanelOpen(true, { userInitiated });
     try {
@@ -6203,7 +6530,7 @@
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
-      if (preserveScroll && !userInitiated) {
+      if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
         const current = conversationCache.get(chatId);
         if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
           payload = mergeHistoryPage(current, payload);
@@ -6212,6 +6539,7 @@
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat, { markRead });
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      measureOpen(displayedCachedConversation ? 'warm' : 'cold');
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
         pendingConversationViewport = null;
         scrollConversationToEnd(false);
@@ -6531,6 +6859,10 @@
   };
 
   const refreshAfterChatRemoval = async (removedChatId) => {
+    discardConversationView(removedChatId);
+    conversationCache.delete(Number(removedChatId));
+    conversationWindows.delete(Number(removedChatId));
+    conversationRenderStart.delete(Number(removedChatId));
     if (Number(activeChatId) === Number(removedChatId)) activeChatId = null;
     await loadState(true);
     if (activeChatId) await openChat(activeChatId, false, !window.matchMedia('(max-width: 820px)').matches);
@@ -6816,6 +7148,20 @@
     } finally { bitmap.close?.(); }
   };
 
+  const encodeUploadPreviews = async (source, width, height) => {
+    const result = {};
+    for (const [name, size, quality] of [['preview', 960, .76], ['thumbnail', 96, .66]]) {
+      const scale = Math.min(1, size / Math.max(width, height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+      if (blob?.size <= 512 * 1024) result[name] = blob;
+      canvas.width = canvas.height = 0;
+    }
+    return result;
+  };
   const readUploadMediaDimensions = async (file) => {
     const type = String(file?.type || '').toLowerCase();
     if (type.startsWith('image/') && type !== 'image/svg+xml') {
@@ -6826,7 +7172,9 @@
         catch { return null; }
       }
       const dimensions = { width: bitmap.width, height: bitmap.height };
-      bitmap.close?.();
+      try { Object.assign(dimensions, await encodeUploadPreviews(bitmap, bitmap.width, bitmap.height)); }
+      catch { /* A preview must never prevent sending the original. */ }
+      finally { bitmap.close?.(); }
       return dimensions;
     }
     if (!type.startsWith('video/')) return null;
@@ -6839,12 +7187,17 @@
           if (settled) return;
           settled = true;
           window.clearTimeout(timer);
-          video.removeAttribute('src');
+          video.pause(); video.removeAttribute('src'); video.load();
           resolve(value);
         };
-        const timer = window.setTimeout(() => finish(null), 4000);
-        video.preload = 'metadata'; video.muted = true; video.playsInline = true;
-        video.addEventListener('loadedmetadata', () => finish({ width: video.videoWidth, height: video.videoHeight }), { once: true });
+        const dimensions = () => video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null;
+        const timer = window.setTimeout(() => finish(dimensions()), 4000);
+        video.preload = 'auto'; video.muted = true; video.playsInline = true;
+        video.addEventListener('loadeddata', async () => {
+          const size = dimensions();
+          try { finish({ ...size, ...await encodeUploadPreviews(video, size.width, size.height) }); }
+          catch { finish(size); }
+        }, { once: true });
         video.addEventListener('error', () => finish(null), { once: true });
         video.src = url;
       });
@@ -6872,6 +7225,7 @@
       clientId: crypto.randomUUID(), file: uploadFile, fileName,
       fileType: uploadFile.type || 'application/octet-stream', fileSize: uploadFile.size,
       width: dimensions?.width || null, height: dimensions?.height || null,
+      preview: dimensions?.preview || null, thumbnail: dimensions?.thumbnail || null,
       kind, transcript,
     };
   };
@@ -7164,7 +7518,7 @@
     const attachments = sharedAttachments(message, kind);
     if (kind === 'media') {
       const mediaItems = attachments.length ? attachments.map((attachment) => ({
-        url: attachment.url, previewUrl: attachment.url,
+        url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
         kind: previewableAttachmentKind(attachment.content_type) || 'image',
         title: attachment.name || attachmentPreviewLabel(attachment), download: attachment.name || '', mime: attachment.content_type || '',
       })) : message.media ? [{
@@ -8487,7 +8841,7 @@
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         appearanceSyncUserId = null; appearanceDirty = false; appearanceSaveRunning = false;
         window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
-        clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
+        clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationWindows.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
@@ -9225,6 +9579,7 @@
   window.addEventListener('pageshow', stabilizeConversationEnd);
   let conversationDateHideTimer = 0;
   messageArea.addEventListener('scroll', () => {
+    scheduleConversationWindow();
     syncConversationDateIndicator();
     window.clearTimeout(conversationDateHideTimer);
     conversationDateHideTimer = window.setTimeout(() => {

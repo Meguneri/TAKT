@@ -16,10 +16,12 @@ class MainActivity : TauriActivity() {
   private val appStateBridge = AppStateBridge()
   private val nativePushBridge = NativePushBridge(this)
   private val appUpdateBridge = AppUpdateBridge(this)
+  private val downloadBridge = DownloadBridge(this)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    downloadBridge.onCreate()
     TaktFirebaseMessagingService.createNotificationChannel(this)
     nativePushBridge.captureIntent(intent)
     installSystemBarInsets()
@@ -72,6 +74,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    downloadBridge.close()
     appUpdateBridge.close()
     super.onDestroy()
   }
@@ -115,7 +118,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(nativeInsetsBridge, "TaktNativeInsets")
     webView.addJavascriptInterface(appStateBridge, "TaktNativeAppState")
     webView.addJavascriptInterface(LauncherIconBridge(this), "TaktLauncherIcons")
-    webView.addJavascriptInterface(DownloadBridge(this), "TaktDownloads")
+    webView.addJavascriptInterface(downloadBridge, "TaktDownloads")
     nativePushBridge.attach(webView)
     webView.addJavascriptInterface(nativePushBridge, "TaktFirebasePush")
     appUpdateBridge.attach(webView)

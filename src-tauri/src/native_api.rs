@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use aes_gcm::{
-    aead::{Aead, Payload},
+    aead::{Aead, AeadInPlace, Payload},
     Aes256Gcm, KeyInit, Nonce,
 };
 use reqwest::{
@@ -17,8 +17,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{Arc, Mutex, Weak, mpsc::{sync_channel, SyncSender}, atomic::{AtomicU64, Ordering}},
+    time::{Duration, SystemTime},
 };
 use tauri::http::{Request, Response, StatusCode};
 
@@ -26,6 +26,7 @@ const PRODUCTION_ORIGIN: &str = "https://151.243.181.177";
 const MAX_REQUEST_BYTES: usize = 105 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 110 * 1024 * 1024;
 const MAX_CACHED_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+const MEDIA_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_BYTES: usize = 96 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_ENTRIES: usize = 64;
 const MAX_DISK_RESOURCE_CACHE_BYTES: u64 = 512 * 1024 * 1024;
@@ -55,7 +56,8 @@ const FORWARDED_RESPONSE_HEADERS: &[&str] = &[
 struct CachedResource {
     status: StatusCode,
     headers: Vec<(String, Vec<u8>)>,
-    body: Vec<u8>,
+    body: Arc<Vec<u8>>,
+    expires_at: SystemTime,
 }
 
 #[derive(Default)]
@@ -78,16 +80,44 @@ pub struct NativeApi {
     cookie_path: Mutex<Option<PathBuf>>,
     persistence_lock: Mutex<()>,
     resource_cache: Mutex<ResourceCache>,
-    resource_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    resource_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    resource_cache_secret: Mutex<[u8; 32]>,
     resource_cache_path: Mutex<Option<PathBuf>>,
     disk_cache_lock: Mutex<()>,
+    disk_cache_sender: Mutex<Option<SyncSender<(ResourceCacheIdentity, CachedResource, u64)>>>,
+    cache_generation: AtomicU64,
 }
 
 impl NativeApi {
+    pub fn download_scope(&self) -> Option<[u8; 32]> {
+        let target = Url::parse(PRODUCTION_ORIGIN).ok()?;
+        let cookies = ReqwestCookieStore::cookies(self.cookie_jar.as_ref(), &target)?;
+        let session = cookies.to_str().ok()?.split(';').find_map(|pair| pair.trim().strip_prefix("session="))?;
+        if session.is_empty() { return None; }
+        let scope = session.rsplitn(3, '.').nth(2).filter(|value| !value.is_empty()).unwrap_or(session);
+        Some(Sha256::digest(scope.as_bytes()).into())
+    }
+
+    pub fn download_response(&self, attachment_id: u64) -> Result<reqwest::blocking::Response, String> {
+        if attachment_id == 0 || attachment_id > i64::MAX as u64 { return Err("Invalid attachment".to_owned()); }
+        let response = self.client.get(format!("{PRODUCTION_ORIGIN}/api/attachments/{attachment_id}?download=1"))
+            .send().map_err(|_| "Attachment is unavailable")?;
+        // A full original is required. Never save a partial response or an error page.
+        if response.status() != reqwest::StatusCode::OK
+            || !response.headers().get("content-disposition").and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.to_ascii_lowercase().starts_with("attachment;")) {
+            return Err("Attachment download was denied or incomplete".to_owned());
+        }
+        if response.headers().contains_key(reqwest::header::SET_COOKIE) { self.persist_cookies()?; }
+        Ok(response)
+    }
+
     pub fn new() -> Result<Arc<Self>, String> {
         let mut token = [0u8; 32];
         getrandom::fill(&mut token)
             .map_err(|error| format!("generate native API token: {error}"))?;
+        let mut cache_secret = [0u8; 32];
+        getrandom::fill(&mut cache_secret).map_err(|error| format!("generate media key: {error}"))?;
         let cookie_jar = Arc::new(CookieStoreMutex::new(CookieStore::new()));
         let client = Client::builder()
             .cookie_provider(cookie_jar.clone())
@@ -105,8 +135,11 @@ impl NativeApi {
             persistence_lock: Mutex::new(()),
             resource_cache: Mutex::new(ResourceCache::default()),
             resource_locks: Mutex::new(HashMap::new()),
+            resource_cache_secret: Mutex::new(cache_secret),
             resource_cache_path: Mutex::new(None),
             disk_cache_lock: Mutex::new(()),
+            disk_cache_sender: Mutex::new(None),
+            cache_generation: AtomicU64::new(0),
         }))
     }
 
@@ -136,6 +169,35 @@ impl NativeApi {
             .lock()
             .map_err(|_| "Native media-cache path lock is poisoned".to_owned())? =
             Some(resource_cache_path);
+        // This app-private key survives cookie renewal and process restarts.
+        // Account/session partitioning is derived separately below.
+        let key_path = directory.join("media-cache.key");
+        let secret: [u8; 32] = match fs::read(&key_path).ok().and_then(|bytes| bytes.try_into().ok()) {
+            Some(secret) => secret,
+            None => {
+                let secret = *self.resource_cache_secret.lock().map_err(|_| "Media key lock is poisoned".to_owned())?;
+                // A damaged disposable cache key must never prevent session restoration.
+                let mut options = OpenOptions::new();
+                options.write(true).create(true).truncate(true);
+                #[cfg(unix)] {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                let temporary = directory.join("media-cache.key.next");
+                let saved = (|| -> Result<(), std::io::Error> {
+                    let mut file = options.open(&temporary)?;
+                    file.write_all(&secret)?; file.sync_all()?; drop(file);
+                    if key_path.exists() { fs::remove_file(&key_path)?; }
+                    fs::rename(&temporary, &key_path)
+                })();
+                if saved.is_err() {
+                    let _ = fs::remove_file(&temporary);
+                    *self.resource_cache_path.lock().map_err(|_| "Media path lock is poisoned".to_owned())? = None;
+                }
+                secret
+            }
+        };
+        *self.resource_cache_secret.lock().map_err(|_| "Media key lock is poisoned".to_owned())? = secret;
         Ok(())
     }
 
@@ -302,18 +364,31 @@ impl NativeApi {
             return None;
         }
         let cookies = ReqwestCookieStore::cookies(self.cookie_jar.as_ref(), target)?;
+        let session = cookies.to_str().ok()?.split(';').find_map(|pair| pair.trim().strip_prefix("session="))?;
+        if session.is_empty() { return None; }
+        // Flask signs payload.timestamp.signature. Renewal changes only the
+        // last two fields. The payload includes the random login CSRF token,
+        // so another login/account still receives a separate private cache.
+        // We do not authenticate a cookie here: this is our server cookie jar.
+        let mut fields = session.rsplitn(3, '.');
+        let _signature = fields.next();
+        let _timestamp = fields.next();
+        let stable_session = fields.next().filter(|value| !value.is_empty()).unwrap_or(session);
+        let secret = *self.resource_cache_secret.lock().ok()?;
         let mut id_digest = Sha256::new();
-        id_digest.update(b"takt-media-cache-id-v1\0");
+        id_digest.update(b"takt-media-cache-id-v2\0");
+        id_digest.update(secret);
         id_digest.update(target.as_str().as_bytes());
         id_digest.update(b"\0");
-        id_digest.update(cookies.as_bytes());
+        id_digest.update(stable_session.as_bytes());
         id_digest.update(b"\0");
         if let Some(range) = request.headers().get("range") {
             id_digest.update(range.as_bytes());
         }
         let mut key_digest = Sha256::new();
-        key_digest.update(b"takt-media-cache-key-v1\0");
-        key_digest.update(cookies.as_bytes());
+        key_digest.update(b"takt-media-cache-key-v2\0");
+        key_digest.update(secret);
+        key_digest.update(stable_session.as_bytes());
         Some(ResourceCacheIdentity {
             id: URL_SAFE_NO_PAD.encode(id_digest.finalize()),
             encryption_key: key_digest.finalize().into(),
@@ -325,18 +400,46 @@ impl NativeApi {
             .resource_locks
             .lock()
             .map_err(|_| "Native resource lock map is poisoned".to_owned())?;
-        Ok(locks
-            .entry(key.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone())
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(key).and_then(Weak::upgrade) { return Ok(lock); }
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(key.to_owned(), Arc::downgrade(&lock));
+        Ok(lock)
+    }
+
+    fn bounded_media_range(request: &Request<Vec<u8>>, target: &Url) -> Option<String> {
+        if request.method() != Method::GET || !target.path().starts_with("/api/attachments/")
+            || target.query_pairs().any(|(key, value)| key == "download" && value == "1") { return None; }
+        let range = request.headers().get("range")?.to_str().ok()?;
+        let start: u64 = range.strip_prefix("bytes=")?.strip_suffix('-')?.parse().ok()?;
+        Some(format!("bytes={start}-{}", start.checked_add(MEDIA_RANGE_CHUNK_BYTES - 1)?))
     }
 
     fn cached_resource(&self, key: &str) -> Option<CachedResource> {
         let mut cache = self.resource_cache.lock().ok()?;
         let resource = cache.entries.get(key)?.clone();
+        if resource.expires_at <= SystemTime::now() {
+            cache.entries.remove(key);
+            cache.bytes = cache.bytes.saturating_sub(resource.body.len());
+            cache.order.retain(|item| item != key);
+            return None;
+        }
         cache.order.retain(|item| item != key);
         cache.order.push_back(key.to_owned());
         Some(resource)
+    }
+
+    fn resource_max_age(headers: &[(String, Vec<u8>)]) -> u64 {
+        let value = headers.iter().find(|(name, _)| name == "cache-control")
+            .and_then(|(_, value)| std::str::from_utf8(value).ok()).unwrap_or("");
+        let mut age = 3600;
+        for directive in value.split(',').map(str::trim) {
+            if directive.eq_ignore_ascii_case("no-store") || directive.eq_ignore_ascii_case("no-cache") { return 0; }
+            if let Some(value) = directive.strip_prefix("max-age=") {
+                age = value.trim_matches('"').parse::<u64>().unwrap_or(0).min(3600);
+            }
+        }
+        age
     }
 
     fn cache_resource(&self, key: String, resource: CachedResource) {
@@ -379,31 +482,26 @@ impl NativeApi {
     ) -> Result<Vec<u8>, String> {
         let headers = serde_json::to_vec(&resource.headers)
             .map_err(|error| format!("serialize native media headers: {error}"))?;
-        let mut plaintext = Vec::with_capacity(2 + 4 + headers.len() + resource.body.len());
-        plaintext.extend_from_slice(&resource.status.as_u16().to_be_bytes());
-        plaintext.extend_from_slice(&(headers.len() as u32).to_be_bytes());
-        plaintext.extend_from_slice(&headers);
-        plaintext.extend_from_slice(&resource.body);
         let mut nonce = [0u8; RESOURCE_CACHE_NONCE_BYTES];
         getrandom::fill(&mut nonce)
             .map_err(|error| format!("generate native media nonce: {error}"))?;
         let cipher = Aes256Gcm::new_from_slice(&identity.encryption_key)
             .map_err(|_| "Invalid native media-cache key".to_owned())?;
-        let ciphertext = cipher
-            .encrypt(
-                Nonce::from_slice(&nonce),
-                Payload {
-                    msg: &plaintext,
-                    aad: identity.id.as_bytes(),
-                },
-            )
-            .map_err(|_| "Encrypt native media cache failed".to_owned())?;
+        let prefix = RESOURCE_CACHE_MAGIC.len() + RESOURCE_CACHE_NONCE_BYTES;
         let mut output = Vec::with_capacity(
-            RESOURCE_CACHE_MAGIC.len() + RESOURCE_CACHE_NONCE_BYTES + ciphertext.len(),
+            prefix + 6 + headers.len() + resource.body.len() + 16,
         );
         output.extend_from_slice(RESOURCE_CACHE_MAGIC);
         output.extend_from_slice(&nonce);
-        output.extend_from_slice(&ciphertext);
+        output.extend_from_slice(&resource.status.as_u16().to_be_bytes());
+        output.extend_from_slice(&(headers.len() as u32).to_be_bytes());
+        output.extend_from_slice(&headers);
+        output.extend_from_slice(&resource.body);
+        // Preserve the file format while encrypting the single output buffer.
+        let tag = cipher.encrypt_in_place_detached(
+            Nonce::from_slice(&nonce), identity.id.as_bytes(), &mut output[prefix..],
+        ).map_err(|_| "Encrypt native media cache failed".to_owned())?;
+        output.extend_from_slice(&tag);
         Ok(output)
     }
 
@@ -420,7 +518,7 @@ impl NativeApi {
         }
         let cipher = Aes256Gcm::new_from_slice(&identity.encryption_key)
             .map_err(|_| "Invalid native media-cache key".to_owned())?;
-        let plaintext = cipher
+        let mut plaintext = cipher
             .decrypt(
                 Nonce::from_slice(&bytes[RESOURCE_CACHE_MAGIC.len()..prefix]),
                 Payload {
@@ -445,23 +543,30 @@ impl NativeApi {
         }
         let headers = serde_json::from_slice(&plaintext[6..6 + header_bytes])
             .map_err(|error| format!("read native media headers: {error}"))?;
+        plaintext.drain(..6 + header_bytes);
         Ok(CachedResource {
             status,
             headers,
-            body: plaintext[6 + header_bytes..].to_vec(),
+            body: Arc::new(plaintext),
+            expires_at: SystemTime::now() + Duration::from_secs(3600),
         })
     }
 
     fn load_disk_resource(&self, identity: &ResourceCacheIdentity) -> Option<CachedResource> {
         let path = self.resource_cache_file(identity)?;
-        let _disk = self.disk_cache_lock.lock().ok()?;
         let file = File::open(&path).ok()?;
+        let modified = file.metadata().ok()?.modified().ok()?;
         let mut bytes = Vec::new();
         file.take((MAX_CACHED_RESOURCE_BYTES + 64 * 1024 + 1) as u64)
             .read_to_end(&mut bytes)
             .ok()?;
         match Self::decode_disk_resource(identity, &bytes) {
-            Ok(resource) => Some(resource),
+            Ok(mut resource) => {
+                let age = Self::resource_max_age(&resource.headers);
+                resource.expires_at = modified + Duration::from_secs(age);
+                if resource.expires_at <= SystemTime::now() { let _ = fs::remove_file(path); return None; }
+                Some(resource)
+            },
             Err(_) => {
                 let _ = fs::remove_file(path);
                 None
@@ -501,6 +606,27 @@ impl NativeApi {
     }
 
     fn store_disk_resource(&self, identity: &ResourceCacheIdentity, resource: &CachedResource) {
+        self.store_disk_resource_at_generation(identity, resource, self.cache_generation.load(Ordering::Acquire));
+    }
+
+    fn queue_disk_resource(self: &Arc<Self>, identity: ResourceCacheIdentity, resource: CachedResource, generation: u64) {
+        let Ok(mut sender) = self.disk_cache_sender.lock() else { return; };
+        if sender.is_none() {
+            let (tx, rx) = sync_channel::<(ResourceCacheIdentity, CachedResource, u64)>(2);
+            let api = Arc::downgrade(self);
+            if std::thread::Builder::new().name("takt-media-cache".into()).spawn(move || {
+                while let Ok((identity, resource, generation)) = rx.recv() {
+                    let Some(api) = api.upgrade() else { break; };
+                    api.store_disk_resource_at_generation(&identity, &resource, generation);
+                }
+            }).is_err() { return; }
+            *sender = Some(tx);
+        }
+        // Disk persistence is best effort. A full queue must not delay playback.
+        let _ = sender.as_ref().unwrap().try_send((identity, resource, generation));
+    }
+
+    fn store_disk_resource_at_generation(&self, identity: &ResourceCacheIdentity, resource: &CachedResource, generation: u64) {
         if resource.body.len() > MAX_CACHED_RESOURCE_BYTES {
             return;
         }
@@ -516,6 +642,7 @@ impl NativeApi {
         let Ok(_disk) = self.disk_cache_lock.lock() else {
             return;
         };
+        if generation != self.cache_generation.load(Ordering::Acquire) { return; }
         let temporary = directory.join(format!("{}.next", identity.id));
         let written = (|| -> Result<(), std::io::Error> {
             let mut file = OpenOptions::new()
@@ -536,6 +663,7 @@ impl NativeApi {
     }
 
     fn clear_resource_cache(&self) {
+        self.cache_generation.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut cache) = self.resource_cache.lock() {
             *cache = ResourceCache::default();
         }
@@ -571,11 +699,12 @@ impl NativeApi {
         }
         response
             .header("x-content-type-options", "nosniff")
-            .body(resource.body)
+            .body(Arc::try_unwrap(resource.body).unwrap_or_else(|shared| (*shared).clone()))
             .expect("cached native API response")
     }
 
-    pub fn handle(&self, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+    pub fn handle(self: &Arc<Self>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let cache_generation = self.cache_generation.load(Ordering::Acquire);
         let local_origin = self.cors_origin(&request);
         if request.method() == tauri::http::Method::OPTIONS {
             let Some(origin) = local_origin else {
@@ -674,6 +803,7 @@ impl NativeApi {
                 return Self::resource_response(resource, local_origin);
             }
         }
+        let bounded_range = Self::bounded_media_range(&request, &target);
         let mut upstream = self.client.request(method, target);
         for name in [
             "accept",
@@ -696,6 +826,7 @@ impl NativeApi {
                 }
             }
         }
+        if let Some(range) = bounded_range { upstream = upstream.header("range", range); }
         if !request.body().is_empty() {
             upstream = upstream.body(request.body().clone());
         }
@@ -755,7 +886,9 @@ impl NativeApi {
                     .map(|value| ((*name).to_owned(), value.as_bytes().to_vec()))
             })
             .collect::<Vec<_>>();
-        if matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT)
+        let cache_max_age = Self::resource_max_age(&cached_headers);
+        if cache_max_age > 0 && cache_generation == self.cache_generation.load(Ordering::Acquire)
+            && body.len() <= MAX_CACHED_RESOURCE_BYTES && matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT)
             && upstream_headers
                 .get("content-type")
                 .and_then(|value| value.to_str().ok())
@@ -768,10 +901,11 @@ impl NativeApi {
                 let resource = CachedResource {
                     status,
                     headers: cached_headers.clone(),
-                    body: body.clone(),
+                    body: Arc::new(body.clone()),
+                    expires_at: SystemTime::now() + Duration::from_secs(cache_max_age),
                 };
                 self.cache_resource(identity.id.clone(), resource.clone());
-                self.store_disk_resource(identity, &resource);
+                self.queue_disk_resource(identity.clone(), resource, cache_generation);
             }
         }
         if clears_resource_cache && status.is_success() {
@@ -816,6 +950,28 @@ pub fn native_transport_token(api: tauri::State<'_, Arc<NativeApi>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_follow_the_authenticated_session_without_cancelling_cookie_renewals() {
+        let api = NativeApi::new().unwrap();
+        let target = Url::parse(PRODUCTION_ORIGIN).unwrap();
+        assert!(api.download_scope().is_none());
+        let set_cookie = |value: &str| api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse(format!("session={value}; Path=/; HttpOnly; Secure")).unwrap().into_owned()].into_iter(), &target,
+        );
+        set_cookie("payload.timestamp.signature");
+        let scope = api.download_scope();
+        assert!(scope.is_some());
+        set_cookie("payload.renewed.newsignature");
+        assert_eq!(api.download_scope(), scope);
+        set_cookie("another-user.timestamp.signature");
+        assert_ne!(api.download_scope(), scope);
+        api.cookie_jar.lock().unwrap().clear();
+        assert!(api.download_scope().is_none());
+        // Invalid identifiers never reach the network, even with a stored session.
+        assert!(api.download_response(0).is_err());
+        assert!(api.download_response(u64::MAX).is_err());
+    }
 
     fn request(uri: &str, origin: Option<&str>, token: Option<&str>) -> Request<Vec<u8>> {
         let mut builder = Request::builder().uri(uri);
@@ -971,6 +1127,22 @@ mod tests {
     }
 
     #[test]
+    fn resource_cache_survives_session_renewal_and_remains_account_scoped() {
+        let api = NativeApi::new().unwrap();
+        let target = Url::parse("https://151.243.181.177/api/attachments/7").unwrap();
+        let request = Request::builder().uri("takt-api://localhost/api/attachments/7").body(Vec::new()).unwrap();
+        let set_cookie = |value: &str| api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse(format!("session={value}; Path=/; Secure")).unwrap().into_owned()].into_iter(), &target);
+        set_cookie("account-and-csrf.dGltZTE.c2lnbmF0dXJlMQ");
+        let first = api.resource_cache_key(&request, &target, &Method::GET).unwrap();
+        set_cookie("account-and-csrf.dGltZTI.c2lnbmF0dXJlMg");
+        let renewed = api.resource_cache_key(&request, &target, &Method::GET).unwrap();
+        assert_eq!(first, renewed, "renewing expiry must retain the cached file and encryption key");
+        set_cookie("different-account.dGltZTI.c2lnbmF0dXJlMg");
+        assert_ne!(first, api.resource_cache_key(&request, &target, &Method::GET).unwrap());
+    }
+
+    #[test]
     fn image_cache_is_bounded_and_scoped_to_the_authenticated_session() {
         let api = NativeApi::new().unwrap();
         let mut random = [0u8; 8];
@@ -1003,17 +1175,41 @@ mod tests {
         let private_resource = CachedResource {
             status: StatusCode::OK,
             headers: vec![("content-type".to_owned(), b"image/png".to_vec())],
-            body: b"private-image".to_vec(),
+            body: Arc::new(b"private-image".to_vec()),
+            expires_at: SystemTime::now() + Duration::from_secs(3600),
         };
         api.cache_resource(
             first_key.id.clone(),
             private_resource.clone(),
         );
         api.store_disk_resource(&first_key, &private_resource);
-        assert_eq!(api.cached_resource(&first_key.id).unwrap().body, b"private-image");
-        assert_eq!(api.load_disk_resource(&first_key).unwrap().body, b"private-image");
+        assert_eq!(api.cached_resource(&first_key.id).unwrap().body.as_slice(), b"private-image");
+        assert_eq!(api.load_disk_resource(&first_key).unwrap().body.as_slice(), b"private-image");
+        assert!(Arc::ptr_eq(&private_resource.body, &api.cached_resource(&first_key.id).unwrap().body));
+        api.persist_cookies().unwrap();
+        let restarted = NativeApi::new().unwrap();
+        restarted.configure_storage(&directory).unwrap();
+        assert_eq!(first_key, restarted.resource_cache_key(&incoming, &target, &Method::GET).unwrap());
+        assert_eq!(restarted.load_disk_resource(&first_key).unwrap().body.as_slice(), b"private-image");
         let encrypted = fs::read(api.resource_cache_file(&first_key).unwrap()).unwrap();
         assert!(!encrypted.windows(b"private-image".len()).any(|value| value == b"private-image"));
+        let old_generation = api.cache_generation.load(Ordering::Acquire);
+        api.clear_resource_cache();
+        api.store_disk_resource_at_generation(&first_key, &private_resource, old_generation);
+        assert!(api.load_disk_resource(&first_key).is_none(), "logout invalidates queued disk writes");
+        let disk_guard = api.disk_cache_lock.lock().unwrap();
+        api.queue_disk_resource(first_key.clone(), private_resource.clone(), api.cache_generation.load(Ordering::Acquire));
+        // Enqueuing completes while the disk writer is blocked.
+        drop(disk_guard);
+        for _ in 0..200 {
+            if api.resource_cache_file(&first_key).unwrap().exists() { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(api.load_disk_resource(&first_key).unwrap().body.as_slice(), b"private-image");
+        let mut expired = private_resource.clone();
+        expired.expires_at = SystemTime::UNIX_EPOCH;
+        api.cache_resource("expired".into(), expired);
+        assert!(api.cached_resource("expired").is_none());
         let ranged = Request::builder()
             .method(Method::GET)
             .uri("takt-api://localhost/api/attachments/7")
@@ -1047,7 +1243,8 @@ mod tests {
                 CachedResource {
                     status: StatusCode::OK,
                     headers: Vec::new(),
-                    body: vec![index as u8],
+                    body: Arc::new(vec![index as u8]),
+                    expires_at: SystemTime::now() + Duration::from_secs(3600),
                 },
             );
         }
@@ -1069,6 +1266,21 @@ mod tests {
                 .is_none());
         }
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn media_ranges_are_bounded_without_changing_explicit_ranges_or_downloads() {
+        let target = Url::parse("https://151.243.181.177/api/attachments/7").unwrap();
+        let request = |range| Request::builder().header("range", range).body(Vec::new()).unwrap();
+        assert_eq!(NativeApi::bounded_media_range(&request("bytes=0-"), &target).as_deref(), Some("bytes=0-2097151"));
+        assert_eq!(NativeApi::bounded_media_range(&request("bytes=4194304-"), &target).as_deref(), Some("bytes=4194304-6291455"));
+        for range in ["bytes=0-1023", "bytes=-512", "bytes=0-1,4-5", "bytes=18446744073709551615-"] {
+            assert!(NativeApi::bounded_media_range(&request(range), &target).is_none());
+        }
+        let download = Url::parse("https://151.243.181.177/api/attachments/7?download=1").unwrap();
+        assert!(NativeApi::bounded_media_range(&request("bytes=0-"), &download).is_none());
+        assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
+        assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store".to_vec())]), 0);
     }
 
     #[test]

@@ -3,9 +3,43 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-function harness(ok=true){
- const button={disabled:false},calls=[];const context=vm.createContext({URL,AbortController,location:{href:'https://takt.test/',origin:'https://takt.test'},viewerItems:[{url:'/api/attachments/7',kind:'video',download:'original.webm'}],viewerIndex:0,mediaViewerDownload:button,tr:ru=>ru,waitForClientOperation:p=>p,fetch:async(url,options)=>{calls.push({url:String(url),options});return {ok,headers:{get:()=>ok?'video/webm':'application/json'}};},window:{TaktDownloads:{download:(...args)=>{calls.push(args);return true;}}},showToast:message=>calls.push(message)});
- const start=source.indexOf('  const downloadViewerMedia =');vm.runInContext(source.slice(start,source.indexOf('  const openMediaViewer =',start))+'globalThis.download=downloadViewerMedia;',context);return {button,calls,download:context.download};
+function harness(ok=true,native=null){
+ const button={disabled:false,title:'Скачать',dataset:{}},secondaryButton={disabled:false,title:'',dataset:{}},calls=[];const context=vm.createContext({URL,AbortController,location:{href:'https://takt.test/',origin:'https://takt.test'},viewerItems:[{url:'/api/attachments/7',kind:'video',download:'original.webm'}],viewerIndex:0,mediaViewerDownload:button,mediaViewerVideoDownload:secondaryButton,tr:ru=>ru,waitForClientOperation:p=>p,fetch:async(url,options)=>{calls.push({url:String(url),options});return {ok,headers:{get:()=>ok?'video/webm':'application/json'}};},window:{TaktNativeDownloads:native,TaktDownloads:{download:(...args)=>{calls.push(args);return true;}}},showToast:message=>calls.push(message)});
+ const start=source.indexOf('  const downloadViewerMedia =');vm.runInContext(source.slice(start,source.indexOf('  const openMediaViewer =',start))+'globalThis.download=downloadViewerMedia;',context);return {button,secondaryButton,calls,download:context.download};
 }
 test('Android receives the original attachment URL, filename and server MIME after authenticated preflight',async()=>{const h=harness();await h.download();assert.equal(h.calls[0].options.credentials,'same-origin');assert.equal(h.calls[0].options.method,'HEAD');assert.equal(h.calls[1][0],'https://takt.test/api/attachments/7?download=1');assert.equal(h.calls[1][1],'original.webm');assert.equal(h.calls[1][2],'video/webm');assert.equal(h.button.disabled,false);});
 test('an authorization error is never handed to the downloader as a video file',async()=>{const h=harness(false);await h.download();assert.equal(h.calls.some(Array.isArray),false);assert.match(h.calls.at(-1),/Не удалось скачать/);assert.equal(h.button.disabled,false);});
+
+test('native documents preserve names and unusual or absent extensions, progress restores the button',async()=>{
+ for(const name of ['README','main.c','данные.parquet','архив.tar.gz','.gitignore']) {
+  let received;
+  const h=harness(true,{download:async(url,fileName,onProgress)=>{
+   received={url,fileName}; onProgress({received:65536,total:131072});
+   assert.equal(h.button.dataset.downloadProgress,'50%'); assert.equal(h.button.disabled,true);
+   return {status:'saved'};
+  }});
+  await h.download({url:'takt-api://localhost/api/attachments/7',kind:'file',download:name,mime:'application/octet-stream'});
+  assert.equal(received.fileName,name); assert.equal(h.calls.length,1);
+  assert.equal(h.button.disabled,false); assert.equal(h.button.title,'Скачать'); assert.equal(h.button.dataset.downloadProgress,undefined);
+ }
+});
+
+test('native cancellation stays silent and an IO failure releases the button without downloading again',async()=>{
+ for(const fails of [false,true]) {
+  const h=harness(true,{download:async()=>{if(fails)throw new Error('disk full');return {status:'cancelled'};}});
+  await h.download(); assert.equal(h.button.disabled,false); assert.equal(h.calls.length,fails?1:0);
+  if(fails) assert.match(h.calls[0],/Не удалось скачать/);
+ }
+});
+
+test('both viewer download controls share progress and prevent duplicate requests until publication completes',async()=>{
+ let complete,calls=0;
+ const h=harness(true,{download:async(_url,_name,onProgress)=>{
+  calls++;onProgress({received:1,total:2});return new Promise(resolve=>complete=resolve);
+ }});
+ const pending=h.download();
+ for(const button of [h.button,h.secondaryButton]) {assert.equal(button.disabled,true);assert.equal(button.dataset.downloadProgress,'50%');}
+ await h.download();assert.equal(calls,1);
+ complete({status:'saved'});await pending;
+ for(const button of [h.button,h.secondaryButton]) {assert.equal(button.disabled,false);assert.equal(button.dataset.downloadBusy,undefined);}
+});

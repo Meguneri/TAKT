@@ -249,7 +249,7 @@ export const schemaStatements = [
   )`,
   `CREATE TABLE IF NOT EXISTS operational_metrics (
     bucket_start INTEGER NOT NULL,
-    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'realtime_reconnect', 'upload_error', 'push_failure')),
+    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'realtime_reconnect', 'upload_error', 'push_failure', 'ui_render_ms', 'ui_long_task_ms', 'chat_open_ms', 'media_preview_ms')),
     dimension TEXT NOT NULL DEFAULT 'none',
     sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
     value_total INTEGER NOT NULL DEFAULT 0 CHECK (value_total >= 0),

@@ -6,6 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN addgroup --system --gid 10001 takt \
     && adduser --system --uid 10001 --ingroup takt --home /app takt
 
@@ -15,6 +18,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py ./
 COPY takt_maintenance.py ./
 COPY takt_release.py ./
+COPY takt_media.py ./
+COPY takt_realtime.py ./
 COPY scripts/takt-data.py ./scripts/takt-data.py
 COPY static ./static
 COPY templates ./templates
@@ -26,4 +31,4 @@ USER takt
 
 EXPOSE 8000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "8", "--timeout", "120", "--access-logfile", "-", "--error-logfile", "-", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--worker-class", "gevent", "--worker-connections", "256", "--timeout", "120", "--access-logfile", "-", "--error-logfile", "-", "app:app"]

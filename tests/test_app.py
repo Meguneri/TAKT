@@ -1532,7 +1532,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'images/cosmos-real-sky-fast.jpg' in page.data
     assert b'data-cosmos-src=' in page.data
     assert b'fetchpriority="high"' in page.data
-    assert b'rel="preload" as="image"' in page.data
+    assert b'data-cosmos-image=' in page.data
     assert b'cosmos-real-sky-preview.jpg' not in page.data
     assert b'data-cosmos-starfield' in page.data
     assert b'data-cosmos-catalog-url' in page.data
@@ -1662,7 +1662,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "has-message-content" in script
     assert "syncEarlierMessagesControl" in script
     assert "revealEarlierMessages" in script
-    assert "combinedMessages.slice(windowStart)" in script
+    assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in script
     assert "video.preload = 'metadata'" in script
     assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
     assert "mediaPreviewLayoutCache" in script
