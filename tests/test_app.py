@@ -168,6 +168,17 @@ def test_private_download_link_keeps_its_bearer_out_of_server_urls(tmp_path):
     assert all(len(item["sha256"]) == 64 for item in items)
     assert "private-source.zip" not in downloads.get_data(as_text=True)
 
+    # Keep direct downloads and access control while showing only the newest
+    # version of each platform. Compare numeric versions, not filenames.
+    (download_folder / "Takt-0.8.9-android-universal-release.apk").write_bytes(b"older")
+    (download_folder / "Takt-0.8.10-android-universal-release.apk").write_bytes(b"latest")
+    (download_folder / "Takt-0.8.2-windows-x64-setup.exe").write_bytes(b"latest-windows")
+    items = client.get("/api/downloads").get_json()["downloads"]
+    assert [(item["platform"], item["version"]) for item in items] == [
+        ("android", "0.8.10"), ("windows", "0.8.2")
+    ]
+    assert items[0]["sha256"] == hashlib.sha256(b"latest").hexdigest().upper()
+
     package = client.get(f"/downloads/files/{apk.name}")
     assert package.status_code == 200
     assert package.data == b"signed-apk"

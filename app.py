@@ -2100,11 +2100,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not folder.is_dir():
             return []
         items: list[dict[str, object]] = []
+        latest = {}
         for path in sorted(folder.iterdir(), key=lambda item: item.name):
             match = PRIVATE_DOWNLOAD_PATTERN.fullmatch(path.name)
             if not path.is_file() or not match:
                 continue
             platform = str(match.group("platform"))
+            version = tuple(int(part) for part in match.group("version").split("."))
+            if platform not in latest or version > latest[platform][0]:
+                latest[platform] = (version, path, match)
+        for platform, (_, path, match) in sorted(latest.items()):
             with path.open("rb") as package_stream:
                 digest = hashlib.file_digest(package_stream, "sha256").hexdigest().upper()
             items.append({
