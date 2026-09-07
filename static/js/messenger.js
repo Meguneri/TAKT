@@ -411,6 +411,7 @@
   let messageSelectionContextRow = null;
   let themeTimer = 0;
   let themeTransitionToken = 0;
+  let activeThemeTransition = null;
   let searchRequestToken = 0;
   let mediaRequestToken = 0;
   let mediaSearchTimer = 0;
@@ -683,6 +684,7 @@
   let viewerSource = null;
   let viewerPointerStart = null;
   let viewerSuppressClick = false;
+  let viewerClickMedia = null;
   let viewerScale = 1;
   let viewerTranslateX = 0;
   let viewerTranslateY = 0;
@@ -8145,6 +8147,7 @@
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
+      if (transitionToken !== themeTransitionToken) return;
       applyThemeAttributes(nextTheme);
       if (nextTheme === 'cosmos') {
         if (!mobileLayoutPreference.matches) void loadCosmosPanorama();
@@ -8160,6 +8163,8 @@
     };
 
     window.clearTimeout(themeTimer);
+    try { activeThemeTransition?.skipTransition?.(); } catch {}
+    activeThemeTransition = null;
     root.classList.remove('theme-gradient-transition');
     if (!animate || previousTheme === nextTheme) {
       applyTheme();
@@ -8169,7 +8174,11 @@
       if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
         root.classList.add('theme-gradient-transition');
         const transition = document.startViewTransition(applyTheme);
-        transition.finished.catch(() => {}).finally(finishThemeTransition);
+        activeThemeTransition = transition;
+        transition.finished.catch(() => {}).finally(() => {
+          if (activeThemeTransition === transition) activeThemeTransition = null;
+          finishThemeTransition();
+        });
         themeTimer = window.setTimeout(finishThemeTransition, 620);
       } else {
         applyTheme();
@@ -8308,8 +8317,6 @@
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'set-theme') {
       setTheme(target.dataset.themeChoice || target.dataset.mobileThemeChoice);
-      setThemePickerOpen(false, { restoreFocus: Boolean(target.dataset.themeChoice) });
-      if (target.dataset.mobileThemeChoice) profilePopover.hidden = true;
     }
     if (action === 'set-message-color') setMessageColor(target.dataset.messageColorChoice);
     if (action === 'set-launcher-icon') setLauncherIcon(target.dataset.launcherIconChoice);
@@ -9283,6 +9290,7 @@
     viewerLastTap = null;
     viewerPointerStart = null;
     viewerSuppressClick = false;
+    viewerClickMedia = null;
     mediaViewerStage.classList.remove('is-interacting');
     applyViewerTransform(1, 0, 0);
   };
@@ -9312,13 +9320,15 @@
   };
   const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play');
   mediaViewer.addEventListener('click', (event) => {
+    const pressedMedia = viewerClickMedia;
+    viewerClickMedia = null;
     if (viewerSuppressClick) { viewerSuppressClick = false; return; }
     if (viewerControlTarget(event.target)) return;
-    if (event.target === mediaViewerImage && viewerPointHitsMedia(event, mediaViewerImage)) {
+    if ((event.target === mediaViewerImage || pressedMedia === mediaViewerImage) && viewerPointHitsMedia(event, mediaViewerImage)) {
       if (viewerPointerType !== 'touch') toggleViewerZoom(event);
       return;
     }
-    if (event.target === mediaViewerVideo && viewerPointHitsMedia(event, mediaViewerVideo)) {
+    if ((event.target === mediaViewerVideo || pressedMedia === mediaViewerVideo) && viewerPointHitsMedia(event, mediaViewerVideo)) {
       if (mobileLayoutPreference.matches) {
         if (mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls();
         else mediaViewer.classList.add('video-controls-hidden');
@@ -9359,6 +9369,7 @@
   });
   mediaViewer.addEventListener('pointerdown', (event) => {
     viewerSuppressClick = false;
+    viewerClickMedia = null;
     viewerPointerType = event.pointerType || 'mouse';
     if (event.button !== 0 || viewerControlTarget(event.target)) {
       viewerSuppressClick = true;
@@ -9370,6 +9381,7 @@
       x: event.clientX, y: event.clientY, id: event.pointerId, moved: false,
       startX: event.clientX, startY: event.clientY, inStage,
       mediaHit: event.target === activeViewerMedia && viewerPointHitsMedia(event, activeViewerMedia),
+      media: activeViewerMedia,
       startScale: viewerScale, startTranslateX: viewerTranslateX, startTranslateY: viewerTranslateY,
     };
     viewerPointers.set(event.pointerId, pointer);
@@ -9430,11 +9442,13 @@
     const moved = pointer.moved || Math.hypot(dx, dy) > 8;
     const inStage = pointer.inStage;
     const wasPinching = Boolean(viewerGesture?.pinching);
+    viewerClickMedia = !moved && inStage && pointer.mediaHit ? pointer.media : null;
     viewerPointers.delete(event.pointerId);
     mediaViewer.releasePointerCapture?.(event.pointerId);
     if (viewerPointerStart?.id === event.pointerId) viewerPointerStart = null;
     if (!viewerPointers.size) mediaViewerStage.classList.remove('is-interacting');
     if (wasPinching) {
+      viewerClickMedia = null;
       viewerSuppressClick = true;
       if (viewerPointers.size === 1) {
         const remaining = [...viewerPointers.values()][0];
@@ -9469,6 +9483,7 @@
     viewerPointerStart = null;
     viewerGesture = null;
     viewerSuppressClick = true;
+    viewerClickMedia = null;
     mediaViewerStage.classList.remove('is-interacting');
   });
   window.addEventListener('pointermove', updateCosmosParallax, { passive: true });

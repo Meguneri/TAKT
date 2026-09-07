@@ -364,7 +364,7 @@ h1, h2, h3, p { margin-top: 0; }
 .message-receipt .ui-icon { width: 15px; height: 15px; stroke-width: 2.25; filter: drop-shadow(0 1px 1px rgba(14,10,39,.48)); }
 .message-receipt[data-status="sending"] { color: var(--faint); }
 .message-receipt[data-status="queued"] { color: var(--faint); }
-.message-receipt[data-status="sent"] { color: #dbe4ff; opacity: .94; }
+.message-receipt[data-status="sent"],
 .message-receipt[data-status="delivered"] { color: #8fc5ff; }
 .message-receipt[data-status="read"] { color: #65ead6; }
 .message-receipt[data-status="failed"] { color: #c24053; font-size: 12px; }

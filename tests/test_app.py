@@ -1514,7 +1514,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     token = demo_login(client)
     page = client.get("/")
     assert b'rel="icon" type="image/svg+xml"' in page.data
-    assert page.data.count(b"icons/favicon.svg") == 1
+    assert page.data.count(b"icons/favicon.svg") == 2
     assert page.data.count(b'data-takt-icon="meeting"') == 4
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
@@ -1588,8 +1588,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert '@font-face' in css and 'font-family: "Onest"' in css
     assert ".message-quote-copy" in css
     assert 'id="icon-reply"' in page.get_data(as_text=True)
-    assert '.message-receipt[data-status="delivered"] { color: #6688d1; }' in css
-    assert '.message-receipt[data-status="read"] { color: #2aa89e; }' in css
+    assert '.message-receipt[data-status="sent"],\n.message-receipt[data-status="delivered"] { color: #8fc5ff; }' in css
+    assert '.message-receipt[data-status="read"] { color: #65ead6; }' in css
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
     assert "retry-message" in script

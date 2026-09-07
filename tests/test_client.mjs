@@ -330,7 +330,7 @@ function viewerHarness({ mobile = false } = {}) {
     showViewerVideoControls: () => { controlsShown += 1; classes.delete('video-controls-hidden'); }, mobileLayoutPreference: { matches: mobile },
     window: { setTimeout: () => 1 }, tr: (ru) => ru, performance: { now: () => 1000 },
   });
-  vm.runInContext(`let viewerSuppressClick = false, viewerPointerStart = null;
+  vm.runInContext(`let viewerSuppressClick = false, viewerClickMedia = null, viewerPointerStart = null;
     let viewerScale = 1, viewerTranslateX = 0, viewerTranslateY = 0;
     let viewerGesture = null, viewerLastTap = null, viewerPointerType = '';
     const viewerPointers = new Map();
@@ -352,6 +352,15 @@ test('portrait image letterboxing closes the viewer, actual pixels still zoom', 
   assert.equal(h.counts.zoomed, 1);
   h.emit('click', h.stage, 110, 100);
   assert.equal(h.counts.closed, 2);
+});
+
+test('captured image clicks still zoom instead of dismissing the viewer', () => {
+  const h = viewerHarness();
+  h.emit('pointerdown', h.image, 600, 300);
+  h.emit('pointerup', h.image, 600, 300);
+  h.emit('click', { closest: () => null }, 600, 300);
+  assert.equal(h.counts.zoomed, 1);
+  assert.equal(h.counts.closed, 0);
 });
 
 test('landscape video letterboxing closes without starting playback', () => {
@@ -1985,8 +1994,7 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
 
 test('outgoing delivery receipts stay legible on every chosen message color', () => {
   assert.match(css, /\.message-receipt \.ui-icon \{[^}]*width: 15px;[^}]*height: 15px;[^}]*stroke-width: 2\.25;[^}]*drop-shadow/);
-  assert.match(css, /\.message-receipt\[data-status="sent"\] \{ color: #dbe4ff; opacity: \.94; \}/);
-  assert.match(css, /\.message-receipt\[data-status="delivered"\] \{ color: #8fc5ff; \}/);
+  assert.match(css, /\.message-receipt\[data-status="sent"\],\s*\.message-receipt\[data-status="delivered"\] \{ color: #8fc5ff; \}/);
   assert.match(css, /\.message-receipt\[data-status="read"\] \{ color: #65ead6; \}/);
   assert.doesNotMatch(css, /\.message-receipt\[data-status="sent"\][^}]*opacity: \.72/);
   assert.match(script, /receiptStatus === 'sent' \|\| receiptStatus === 'delivered'[^;]*iconMarkup\('mail'\)/);
@@ -2083,11 +2091,25 @@ test('privacy opens a real security dialog and links to active sessions', () => 
 test('theme changes keep the diagonal reveal without forcing viewport geometry', () => {
   const source = section('  const setTheme =', '  const syncMessageColorControls =');
   assert.match(source, /document\.startViewTransition\(applyTheme\)/);
+  assert.match(source, /activeThemeTransition\?\.skipTransition\?\.\(\)/);
+  assert.match(source, /if \(transitionToken !== themeTransitionToken\) return;[\s\S]*?applyThemeAttributes\(nextTheme\)/);
   assert.doesNotMatch(source, /offsetWidth/);
   assert.match(css, /animation: theme-diagonal-reveal 460ms cubic-bezier\(\.22, \.7, \.18, 1\) both/);
   const transitionCss = css.slice(css.indexOf('@supports (view-transition-name: root)'), css.indexOf('@media (max-width: 820px)', css.indexOf('@supports (view-transition-name: root)')));
   assert.ok(transitionCss.length > 0);
   assert.doesNotMatch(transitionCss, /object-fit|width: 100%|height: 100%|inset: 0/);
+});
+
+test('choosing themes keeps the picker open for rapid comparisons', () => {
+  const source = section("    if (action === 'set-theme')", "    if (action === 'set-message-color')");
+  assert.match(source, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
+  assert.doesNotMatch(source, /setThemePickerOpen\(false/);
+  assert.doesNotMatch(source, /profilePopover\.hidden = true/);
+});
+
+test('sent and delivered unread receipts have one visual color', () => {
+  assert.match(css, /\.message-receipt\[data-status="sent"\],\s*\.message-receipt\[data-status="delivered"\] \{ color: #8fc5ff; \}/);
+  assert.doesNotMatch(css, /#dbe4ff|opacity: \.94/);
 });
 
 test('phone video taps alternate control visibility without changing playback', () => {
