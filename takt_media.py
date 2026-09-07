@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 _lock = threading.Lock()
 _jobs: dict[str, object] = {}
 _pool = None
+_subprocess_hub = None
 _failures: dict[str, float] = {}
 _last_prune = 0.0
 MAX_PREVIEW_BYTES = 512 * 1024
@@ -80,6 +81,33 @@ def _prune(root: Path) -> None:
             continue
 
 
+def _run_video_decoder(command):
+    def run():
+        return subprocess.run(command, capture_output=True, timeout=8, check=True,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if _subprocess_hub is None:
+        return run()
+    # ffmpeg's cooperative subprocess belongs to the main gevent loop. Only
+    # decoding/encoding stays in the real worker thread. The native queue blocks
+    # that worker, never the HTTP loop; no global monkey patches are reverted.
+    from _queue import SimpleQueue, Empty
+    from gevent import spawn
+    result = SimpleQueue()
+    def complete():
+        try:
+            result.put((True, run()))
+        except Exception as error:
+            result.put((False, error))
+    _subprocess_hub.loop.run_callback_threadsafe(lambda: spawn(complete))
+    try:
+        success, value = result.get(timeout=9)
+    except Empty:
+        raise subprocess.TimeoutExpired(command, 9) from None
+    if not success:
+        raise value
+    return value
+
+
 def _generate(source: Path, content_type: str, directory: Path) -> None:
     if content_type.startswith('image/'):
         with Image.open(source) as image:
@@ -96,8 +124,7 @@ def _generate(source: Path, content_type: str, directory: Path) -> None:
                    '-ss', '0.08', '-i', str(source.resolve()), '-frames:v', '1',
                    '-vf', 'scale=960:960:force_original_aspect_ratio=decrease',
                    '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1']
-        completed = subprocess.run(command, capture_output=True, timeout=8, check=True,
-                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        completed = _run_video_decoder(command)
         with Image.open(BytesIO(completed.stdout)) as image:
             _write_previews(image, directory)
     else:
@@ -119,13 +146,16 @@ def _normalize_uploaded_preview(source: Path, data: bytes) -> bool:
 
 
 def _executor():
-    global _pool
+    global _pool, _subprocess_hub
     if _pool is None:
         executor = ThreadPoolExecutor
         try:
             from gevent import monkey
             if monkey.is_module_patched('threading'):
                 from gevent.threadpool import ThreadPoolExecutor as executor
+                if monkey.is_module_patched('subprocess'):
+                    from gevent import get_hub
+                    _subprocess_hub = get_hub()
         except ImportError:
             pass
         _pool = executor(max_workers=2)
@@ -133,10 +163,17 @@ def _executor():
 
 
 def _completed(key, done):
+    # gevent's Future.exception() re-raises the job error; Future.result() has
+    # consistent behaviour with both executor implementations.
+    try:
+        done.result()
+        failed = False
+    except Exception:
+        failed = True
     with _lock:
         if _jobs.get(key) is done:
             _jobs.pop(key, None)
-        if done.exception() is not None:
+        if failed:
             _failures[key] = time.monotonic() + 60
             while len(_failures) > 512:
                 _failures.pop(next(iter(_failures)))

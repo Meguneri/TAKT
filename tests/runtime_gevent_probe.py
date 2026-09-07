@@ -57,12 +57,23 @@ if not ffmpeg:
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     except ImportError:
         pass
+video_state_ms = None
 if ffmpeg:
     video = directory / 'uploads' / 'movie.mp4'
     subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10',
                     '-t', '1', '-c:v', 'mpeg4', str(video)], check=True, capture_output=True,
                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     takt_media.shutil.which = lambda name: ffmpeg if name == 'ffmpeg' else None
-    assert takt_media.attachment_preview(video, 'video/mp4', 'display') is not None
+    original = video.read_bytes()
+    video_jobs = [gevent.spawn(takt_media.attachment_preview, video, 'video/mp4', 'display') for _ in range(4)]
+    gevent.sleep(.01)
+    started_video = time.monotonic()
+    assert request('/api/state')['current_user']['id'] == 1
+    video_state_ms = (time.monotonic() - started_video) * 1000
+    assert video_state_ms < 500
+    gevent.joinall(video_jobs, timeout=10, raise_error=True)
+    assert all(job.ready() and job.value for job in video_jobs)
+    assert video.read_bytes() == original
 server.stop()
-print(json.dumps({'long_polls': 40, 'state_ms': round(elapsed * 1000, 2), 'coalesced_previews': 8}))
+print(json.dumps({'long_polls': 40, 'state_ms': round(elapsed * 1000, 2), 'coalesced_previews': 8,
+                  'video_previews': 4 if ffmpeg else 0, 'video_state_ms': video_state_ms}))

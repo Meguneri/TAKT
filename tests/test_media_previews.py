@@ -6,6 +6,25 @@ from PIL import Image
 from test_app import make_test_app, demo_login, auth_headers
 
 
+def test_failed_gevent_future_is_removed_and_negatively_cached():
+    import takt_media
+    class FailedFuture:
+        def result(self):
+            raise ValueError('invalid media')
+        def exception(self):
+            raise ValueError('gevent re-raises errors here')
+    key = 'failed-gevent-preview-regression'
+    future = FailedFuture()
+    takt_media._jobs[key] = future
+    try:
+        takt_media._completed(key, future)
+        assert key not in takt_media._jobs
+        assert takt_media._failures[key] > takt_media.time.monotonic()
+    finally:
+        takt_media._jobs.pop(key, None)
+        takt_media._failures.pop(key, None)
+
+
 def test_private_previews_keep_original_and_download_bytes(tmp_path):
     app = make_test_app(tmp_path)
     client = app.test_client()
