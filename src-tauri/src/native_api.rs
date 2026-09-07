@@ -771,7 +771,8 @@ impl NativeApi {
                 local_origin,
             );
         };
-        let clears_resource_cache = method == Method::POST && target.path() == "/api/auth/logout";
+        let clears_resource_cache = method == Method::POST
+            && matches!(target.path(), "/api/auth/logout" | "/api/cache/clear");
         let cache_identity = self.resource_cache_key(&request, &target, &method);
         let resource_lock = match cache_identity
             .as_ref()
@@ -1195,6 +1196,8 @@ mod tests {
         assert!(!encrypted.windows(b"private-image".len()).any(|value| value == b"private-image"));
         let old_generation = api.cache_generation.load(Ordering::Acquire);
         api.clear_resource_cache();
+        assert!(api.cached_resource(&first_key.id).is_none());
+        assert_eq!(first_key, api.resource_cache_key(&incoming, &target, &Method::GET).unwrap(), "clearing cached media must preserve authentication");
         api.store_disk_resource_at_generation(&first_key, &private_resource, old_generation);
         assert!(api.load_disk_resource(&first_key).is_none(), "logout invalidates queued disk writes");
         let disk_guard = api.disk_cache_lock.lock().unwrap();

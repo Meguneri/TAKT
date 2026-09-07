@@ -8843,7 +8843,12 @@
         showToast(tr('Кэш очищен. Сообщения и черновики сохранены.', 'Cache cleared. Messages and drafts are kept.'));
       })().catch(error => showToast(error.message)).finally(() => { target.disabled = false; });
     }
-    if (action === 'settings') { closeFloatingMenus(); openAppDialog(settingsDialog); }
+    if (action === 'settings') {
+      if (app.dataset.appShell === 'native') app.querySelector('[data-cache-settings-hint]').textContent = tr(
+        'Медиакэш: до 512 МБ на диске и 96 МБ в памяти. Быстрые превью: ещё до 16 МБ в памяти. Файлы хранятся закодированными и зашифрованными. Очистка сохраняет сообщения и черновики.',
+        'Media cache: up to 512 MB on disk and 96 MB in memory. Ready previews: up to another 16 MB in memory. Files remain encoded and encrypted. Clearing keeps messages and drafts.');
+      closeFloatingMenus(); openAppDialog(settingsDialog);
+    }
     if (action === 'close-settings') settingsDialog.close();
     if (action === 'install-app') void installApp();
     if (action === 'profile-settings') openProfileSettings();

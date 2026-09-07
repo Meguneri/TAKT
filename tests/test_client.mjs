@@ -2375,7 +2375,7 @@ test('the interface polish package keeps compact states attached to their surfac
   assert.match(html, /<dialog data-settings-dialog aria-labelledby="settings-title">/);
   assert.match(html, /class="profile-popover profile-popover-compact"/);
   assert.match(html, /data-action="settings"[^>]*>[\s\S]*?Все настройки/);
-  assert.match(script, /if \(action === 'settings'\) \{ closeFloatingMenus\(\); openAppDialog\(settingsDialog\); \}/);
+  assert.match(script, /if \(action === 'settings'\) \{[\s\S]*?closeFloatingMenus\(\); openAppDialog\(settingsDialog\);\s*\}/);
   assert.match(script, /\['Мой профиль', 'My profile'\], \['Все настройки', 'All settings'\]/);
   assert.match(css, /\.settings-shell \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(html, /class="profile-popover-close"[^>]*data-action="close-profile-popover"/);
