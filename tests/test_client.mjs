@@ -1743,6 +1743,8 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(shell, /takt-api\.localhost/);
   assert.match(shell, /X-Takt-Native-Token/);
   assert.match(shell, /__takt_native_token/);
+  assert.match(shell, /const url = apiUrl\(raw, true\)/);
+  assert.match(shell, /const rewritten = apiUrl\(url, true\)/);
   assert.match(shell, /await loadScript\('private-messaging\.js'\)/);
   assert.match(privateMessaging, /invoke\('private_mls_encrypt'/);
   assert.match(privateMessaging, /invoke\('private_relay_put'/);
@@ -1818,7 +1820,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(nativeBuild, /"set_unread_badge"/);
   assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeApiLib, /OPAQUE_WEBVIEW_ORIGIN: &str = "null"/);
-  assert.match(nativeApiLib, /LOCAL_ORIGINS\.contains\(value\) \|\| \*value == OPAQUE_WEBVIEW_ORIGIN/);
+  assert.match(nativeApiLib, /LOCAL_ORIGINS\.contains\(value\)[\s\S]*?OPAQUE_WEBVIEW_ORIGIN[\s\S]*?supplied_query_token/);
   assert.match(nativeLib, /fn set_unread_badge\(window: tauri::Window, count: u32\)/);
   assert.match(nativeLib, /\.set_overlay_icon\(\(count > 0\)\.then/);
   assert.match(nativeLib, /\.set_badge_count\(badge\)/);
@@ -1827,6 +1829,10 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(nativeLib, /fn request_native_notification_permission/);
   assert.match(nativeLib, /fn show_native_notification/);
   assert.match(script, /dataset\.appShell === 'native'\) return;[\s\S]*?if \(!crypto\.subtle/);
+  assert.match(script, /const packaged = document\.documentElement\.dataset\.appShell === 'native';/);
+  assert.match(script, /packaged \? 'Takt'/);
+  assert.match(script, /return `\$\{browser\} \/ \$\{system\}`/);
+  assert.match(script, /dataset\?\.appShell === 'native' && error instanceof Error/);
   assert.match(iconGenerator, /nativeIconOptions = \{ artScale: 1\.16 \}/);
   assert.ok(tauriConfig.bundle.icon.includes('icons/icon.icns'));
   assert.equal(tauriConfig.bundle.macOS.minimumSystemVersion, '12.0');

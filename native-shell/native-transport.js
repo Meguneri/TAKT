@@ -28,7 +28,7 @@
     window.taktNativeApiResourceUrl = (value) => apiUrl(value, true);
     window.fetch = (input, init = {}) => {
       const raw = input instanceof Request ? input.url : input;
-      const url = apiUrl(raw);
+      const url = apiUrl(raw, true);
       if (url === raw) return originalFetch(input, init);
       const rewritten = input instanceof Request ? new Request(url, input) : null;
       const headers = new Headers(init.headers || rewritten?.headers || {});
@@ -36,7 +36,7 @@
       return originalFetch(rewritten || url, { ...init, headers });
     };
     XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-      const rewritten = apiUrl(url);
+      const rewritten = apiUrl(url, true);
       originalOpen.call(this, method, rewritten, ...rest);
       if (rewritten !== url) this.setRequestHeader('X-Takt-Native-Token', token);
     };

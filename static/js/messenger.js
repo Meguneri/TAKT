@@ -1327,9 +1327,11 @@
 
   const deviceLabel = (() => {
     const ua = navigator.userAgent;
-    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : tr('Браузер', 'Browser');
-    const system = /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : tr('устройство', 'device');
-    return `${browser} · ${system}`;
+    const packaged = document.documentElement.dataset.appShell === 'native';
+    const browser = packaged ? 'Takt' : /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+    const system = /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : 'device';
+    // Fetch header values must remain ASCII in every WebView implementation.
+    return `${browser} / ${system}`;
   })();
 
   const staticViews = () => ({
@@ -3567,7 +3569,11 @@
     console.error('Takt startup failed', error);
     beginInitialBoot();
     const message = document.createElement('p');
-    message.textContent = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');
+    const genericMessage = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');
+    const nativeReason = document.documentElement?.dataset?.appShell === 'native' && error instanceof Error
+      ? String(error.message || '').trim().slice(0, 240)
+      : '';
+    message.textContent = nativeReason ? `${genericMessage} ${nativeReason}` : genericMessage;
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.dataset.action = 'retry-startup';

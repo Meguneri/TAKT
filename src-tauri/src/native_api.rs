@@ -32,6 +32,7 @@ pub struct NativeApi {
     client: Client,
     cookie_jar: Arc<CookieStoreMutex>,
     cookie_path: Mutex<Option<PathBuf>>,
+    persistence_lock: Mutex<()>,
 }
 
 impl NativeApi {
@@ -53,6 +54,7 @@ impl NativeApi {
             client,
             cookie_jar,
             cookie_path: Mutex::new(None),
+            persistence_lock: Mutex::new(()),
         }))
     }
 
@@ -78,6 +80,10 @@ impl NativeApi {
     }
 
     fn persist_cookies(&self) -> Result<(), String> {
+        let _persistence = self
+            .persistence_lock
+            .lock()
+            .map_err(|_| "Native session persistence lock is poisoned".to_owned())?;
         let path = self
             .cookie_path
             .lock()
@@ -120,16 +126,20 @@ impl NativeApi {
         Ok(())
     }
 
-    fn local_origin(request: &Request<Vec<u8>>) -> Option<&str> {
+    fn request_origin(request: &Request<Vec<u8>>) -> Option<&str> {
         request
             .headers()
             .get("origin")
             .and_then(|value| value.to_str().ok())
-            .filter(|value| {
-                // WKWebView gives cross-scheme requests an opaque origin. The
-                // per-launch token still authenticates every non-OPTIONS request.
-                LOCAL_ORIGINS.contains(value) || *value == OPAQUE_WEBVIEW_ORIGIN
-            })
+            .filter(|value| value.len() <= 256 && !value.chars().any(char::is_control))
+    }
+
+    fn cors_origin<'a>(&self, request: &'a Request<Vec<u8>>) -> Option<&'a str> {
+        Self::request_origin(request).filter(|value| {
+            LOCAL_ORIGINS.contains(value)
+                || *value == OPAQUE_WEBVIEW_ORIGIN
+                || Self::supplied_query_token(request).as_deref() == Some(self.token.as_str())
+        })
     }
 
     fn local_referrer(request: &Request<Vec<u8>>) -> bool {
@@ -152,6 +162,10 @@ impl NativeApi {
         {
             return Some(value.to_owned());
         }
+        Self::supplied_query_token(request)
+    }
+
+    fn supplied_query_token(request: &Request<Vec<u8>>) -> Option<String> {
         Url::parse(&request.uri().to_string())
             .ok()?
             .query_pairs()
@@ -199,7 +213,7 @@ impl NativeApi {
     }
 
     pub fn handle(&self, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-        let local_origin = Self::local_origin(&request);
+        let local_origin = self.cors_origin(&request);
         if request.method() == tauri::http::Method::OPTIONS {
             let Some(origin) = local_origin else {
                 return Self::response(StatusCode::FORBIDDEN, "Forbidden", None);
@@ -232,6 +246,7 @@ impl NativeApi {
                 .get(TOKEN_HEADER)
                 .and_then(|value| value.to_str().ok())
                 .is_some()
+            && Self::supplied_query_token(&request).as_deref() != Some(self.token.as_str())
         {
             return Self::response(StatusCode::FORBIDDEN, "Forbidden", None);
         }
@@ -470,6 +485,58 @@ mod tests {
     }
 
     #[test]
+    fn a_webkit_origin_variant_requires_the_query_launch_token() {
+        let api = NativeApi::new().unwrap();
+        let unknown_origin = "takt-webview://localhost";
+        let denied = api.handle(
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri("takt-api://localhost/api/session")
+                .header("origin", unknown_origin)
+                .body(Vec::new())
+                .unwrap(),
+        );
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let allowed = api.handle(
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri(format!(
+                    "takt-api://localhost/api/session?{TOKEN_QUERY}={}",
+                    api.token
+                ))
+                .header("origin", unknown_origin)
+                .body(Vec::new())
+                .unwrap(),
+        );
+        assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            allowed.headers().get("access-control-allow-origin").unwrap(),
+            unknown_origin
+        );
+    }
+
+    #[test]
+    fn query_token_survives_missing_origin_and_header() {
+        let api = NativeApi::new().unwrap();
+        let incoming = Request::builder()
+            .uri(format!(
+                "takt-api://localhost/api/session?{TOKEN_QUERY}={}",
+                api.token
+            ))
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(
+            NativeApi::supplied_token(&incoming).as_deref(),
+            Some(api.token.as_str())
+        );
+        assert_eq!(
+            NativeApi::supplied_query_token(&incoming).as_deref(),
+            Some(api.token.as_str())
+        );
+    }
+
+    #[test]
     fn launch_token_is_removed_before_the_upstream_request() {
         let incoming = Url::parse(
             "https://takt-api.localhost/api/attachments/7?download=1&__takt_native_token=secret",
@@ -522,6 +589,56 @@ mod tests {
         assert_eq!(
             values,
             vec![("session".to_owned(), "private-session".to_owned())]
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn concurrent_session_updates_share_one_atomic_writer() {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "takt-native-session-race-test-{}",
+            URL_SAFE_NO_PAD.encode(random)
+        ));
+        let upstream = Url::parse(PRODUCTION_ORIGIN).unwrap();
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(&directory).unwrap();
+        api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse(
+                "session=concurrent-session; Path=/; HttpOnly; Secure",
+            )
+            .unwrap()
+            .into_owned()]
+            .into_iter(),
+            &upstream,
+        );
+
+        let workers = 12;
+        let barrier = Arc::new(std::sync::Barrier::new(workers));
+        let handles = (0..workers)
+            .map(|_| {
+                let api = api.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    api.persist_cookies()
+                })
+            })
+            .collect::<Vec<_>>();
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+
+        let snapshot = File::open(directory.join("native-session-cookies.json")).unwrap();
+        let restored = cookie_store::serde::json::load_all(BufReader::new(snapshot)).unwrap();
+        let values = restored
+            .get_request_values(&upstream)
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            values,
+            vec![("session".to_owned(), "concurrent-session".to_owned())]
         );
         fs::remove_dir_all(directory).unwrap();
     }
