@@ -1409,22 +1409,55 @@
     url.searchParams.set('preview', variant === 'thumb' ? 'thumb' : 'display');
     return url.href;
   };
+  const readyMediaPreviews = new Map();
+  let readyMediaPreviewBytes = 0;
+  let readyMediaPreviewEpoch = 0;
+  const clearReadyMediaPreviews = () => {
+    readyMediaPreviews.clear(); readyMediaPreviewBytes = 0; readyMediaPreviewEpoch += 1;
+  };
+  const cachedMediaPreview = (url) => {
+    const cached = readyMediaPreviews.get(url);
+    if (!cached) return null;
+    readyMediaPreviews.delete(url);
+    if (Date.now() - cached.at > 3600000) { readyMediaPreviewBytes -= cached.bytes; return null; }
+    readyMediaPreviews.set(url, cached);
+    return cached.image;
+  };
+  const rememberMediaPreview = (url, image, epoch) => {
+    const bytes = image.naturalWidth * image.naturalHeight * 4;
+    if (epoch !== readyMediaPreviewEpoch || !bytes || bytes > 16 * 1024 * 1024) return;
+    const previous = readyMediaPreviews.get(url);
+    if (previous) readyMediaPreviewBytes -= previous.bytes;
+    readyMediaPreviews.delete(url);
+    // Never retain a message DOM node (or an animated original) through this cache.
+    const retained = new Image(); retained.decoding = 'async'; retained.src = url;
+    readyMediaPreviews.set(url, { image: retained, bytes, at: Date.now() });
+    readyMediaPreviewBytes += bytes;
+    while (readyMediaPreviewBytes > 16 * 1024 * 1024 || readyMediaPreviews.size > 64) {
+      const oldest = readyMediaPreviews.keys().next().value;
+      readyMediaPreviewBytes -= readyMediaPreviews.get(oldest).bytes;
+      readyMediaPreviews.delete(oldest);
+    }
+  };
   const attachmentPreviewImage = (attachment, variant, onLoad, onUnavailable, videoFallback) => {
+    const cacheEpoch = readyMediaPreviewEpoch;
     const image = document.createElement('img');
     image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
     if (previewableAttachmentKind(attachment.content_type) === 'video') image.className = 'video-thumbnail';
     const previewUrl = attachmentPreviewUrl(attachment, variant);
-    const initialUrl = variant === 'display' ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
+    const initialUrl = variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
     image.addEventListener('load', () => {
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
       onLoad?.(image);
+      if (image.src === previewUrl && image.dataset.previewQuality === 'display') rememberMediaPreview(previewUrl, image, cacheEpoch);
       if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') {
         const display = new Image();
         display.decoding = 'async';
         display.addEventListener('load', async () => {
           try { await display.decode?.(); } catch {}
+          rememberMediaPreview(previewUrl, display, cacheEpoch);
           // A visible animated GIF may already have upgraded to its original.
           if (image.getAttribute('src') !== attachment.url) image.src = previewUrl;
           image.dataset.previewQuality = 'display';
@@ -2238,6 +2271,7 @@
     const normalizedUserId = Number(userId);
     if (!normalizedUserId) return;
     if (conversationCacheUserId !== normalizedUserId) {
+      clearReadyMediaPreviews();
       clearConversationViewCache();
       conversationCache.clear();
       conversationRenderStart.clear();
@@ -8852,6 +8886,7 @@
     }
     if (action === 'logout') {
       if (outboxSessionPaused) return;
+      clearReadyMediaPreviews();
       outboxSessionPaused = true;
       activeUploadRequests.forEach(request => request.abort());
       if (currentCall) void endCurrentCall();
