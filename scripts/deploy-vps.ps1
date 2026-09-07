@@ -44,7 +44,12 @@ if (Test-Path -LiteralPath $agentStatePath) {
     }
 }
 
-if (-not $agentReady) { throw 'An existing authenticated SSH agent is required; server access is never modified by this script.' }
+if (-not $agentReady) {
+    # An existing key can authenticate without an agent. Probe it without prompting
+    # or changing authorized_keys, SSH settings, or server permissions.
+    & $sshPath -T -o BatchMode=yes -o ConnectTimeout=15 -i $keyPath -o IdentitiesOnly=yes -o PreferredAuthentications=publickey $Target true
+    if ($LASTEXITCODE -ne 0) { throw 'Existing SSH credentials are unavailable; server access is never modified by this script.' }
+}
 
 $remoteScript = @'
 set -euo pipefail
