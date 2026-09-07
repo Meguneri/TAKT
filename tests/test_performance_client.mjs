@@ -41,6 +41,9 @@ test('attachment previews preserve native credentials, originals and legacy vide
   context.api.attachmentPreviewImage({url,content_type:'video/mp4'},'display');
   assert.equal(nodes.filter(node=>node.tag==='video').length,0,'a ready poster does not fetch any video bytes');
   loads[0].options.onError();
+  assert.equal(new URL(loads[1].url).searchParams.get('preview'),'display');
+  assert.equal(captured.length,0,'a missing thumbnail must try the display poster before the full video');
+  loads[1].options.onError();
   assert.equal(captured[0].src,url);
   assert.equal(captured[0].preload,'metadata');
 });

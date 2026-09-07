@@ -1375,13 +1375,17 @@
     image.dataset.imageLoadToken = token;
     let retries = Math.max(0, Number(options.retries ?? 2));
     const attempt = () => {
+      if (image.dataset.imageLoadToken !== token) return;
+      const loaded = () => image.removeEventListener?.('error', failed);
       const failed = () => {
+        image.removeEventListener?.('load', loaded);
         if (image.dataset.imageLoadToken !== token) return;
         if (retries > 0) {
           retries -= 1;
           window.setTimeout(attempt, 240 * (3 - retries));
         } else options.onError?.();
       };
+      image.addEventListener('load', loaded, { once: true });
       image.addEventListener('error', failed, { once: true });
       image.src = String(value || '');
     };
@@ -1416,7 +1420,7 @@
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
       onLoad?.(image);
-      if (initialUrl !== previewUrl) {
+      if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') {
         const display = new Image();
         display.decoding = 'async';
         display.addEventListener('load', async () => {
@@ -1428,7 +1432,7 @@
         loadImageSource(display, previewUrl);
       }
     }, { once: true });
-    loadImageSource(image, initialUrl, { retries: 0, onError: () => {
+    const useOriginal = () => {
       image.dataset.previewQuality = 'display';
       if (previewableAttachmentKind(attachment.content_type) === 'video') {
         const video = document.createElement('video');
@@ -1439,6 +1443,13 @@
         video.src = attachment.url;
         prepareVideoThumbnail(video);
       } else loadImageSource(image, attachment.url, { onError: onUnavailable });
+    };
+    loadImageSource(image, initialUrl, { retries: 0, onError: () => {
+      image.dataset.previewQuality = 'display';
+      // A missing tiny thumbnail does not imply the display preview is absent.
+      // Try that bounded image before downloading a potentially huge original.
+      if (initialUrl !== previewUrl) loadImageSource(image, previewUrl, { retries: 1, onError: useOriginal });
+      else useOriginal();
     } });
     return image;
   };
@@ -4043,6 +4054,24 @@
     return element;
   };
 
+  const appendMediaRetry = (figure, message) => {
+    const retry = make('button', 'media-load-retry', tr('Повторить загрузку', 'Retry loading'));
+    retry.type = 'button';
+    retry.addEventListener('click', (event) => {
+      event.stopPropagation();
+      releaseObservedMedia(figure);
+      figure.querySelectorAll('video').forEach((video) => { video.pause(); video.removeAttribute('src'); video.load(); });
+      const replacement = messageAttachment(message);
+      if (figure.classList.contains('message-media-album-item')) {
+        replacement.classList.add('message-media-album-item');
+        replacement.dataset.albumPosition = figure.dataset.albumPosition;
+      }
+      figure.replaceWith(replacement);
+    });
+    figure.append(retry);
+    return figure;
+  };
+
   const messageAttachment = (message) => {
     if (message.deleted || !message.attachment) return null;
     if (message.attachment.kind === 'voice') {
@@ -4078,7 +4107,7 @@
       }
       prepareAdaptiveMedia(figure, message);
       open.append(image); figure.append(open);
-      return appendAttachmentUploadState(figure, message.attachment);
+      return appendAttachmentUploadState(appendMediaRetry(figure, message), message.attachment);
     }
     if (previewKind === 'video') {
       const figure = make('figure', 'message-media attachment-video is-loading');
@@ -4101,7 +4130,7 @@
       const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
       open.append(image, play); figure.append(open);
-      return appendAttachmentUploadState(figure, message.attachment);
+      return appendAttachmentUploadState(appendMediaRetry(figure, message), message.attachment);
     }
     const link = make('a', 'file-card');
     link.href = attachmentDownloadUrl(message.attachment.url);

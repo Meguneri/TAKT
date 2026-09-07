@@ -2181,6 +2181,8 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .message-row.has-media .attachment-image.is-unavailable img,
 .message-row.has-media .attachment-video.is-unavailable video { opacity: 0; }
 .message-row.has-media .attachment-video video { transition: opacity var(--motion-fast) ease; }
+.message-media > .media-load-retry { display: none; position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 24px); padding: 10px 14px; border: 1px solid currentColor; border-radius: 12px; background: var(--surface-solid); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.message-media.is-unavailable > .media-load-retry { display: block; }
 .message-row.has-media .provider-media.is-sticker {
   contain: paint;
 }

@@ -227,6 +227,40 @@ try {
   await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
   assert.equal(await page.locator('[data-media-viewer-counter]').textContent(),'1 / 4');
   await context.close();
+  for (const [name,width,height] of [['desktop',1440,900],['mobile',390,844]]) {
+    const recoveryContext=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
+    await recoveryContext.request.post(base+'api/auth/demo');
+    const recoveryPage=await recoveryContext.newPage();let mode='thumb-failed',originals=0;
+    await recoveryPage.route(/\/api\/attachments\/[1-4](?:\?|$)/,async route=>{
+      const variant=new URL(route.request().url()).searchParams.get('preview');
+      if(!variant) originals++;
+      if(mode==='all-failed'||(mode==='thumb-failed'&&variant==='thumb')) return route.fulfill({status:503,body:'Unavailable',headers:{'cache-control':'no-store'}});
+      return route.continue();
+    });
+    await recoveryPage.goto(base,{waitUntil:'load'});
+    await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
+    await recoveryPage.waitForFunction(()=>{
+      const images=[...document.querySelectorAll('.message-area .attachment-image img')];
+      return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&!image.closest('figure').classList.contains('is-loading'));
+    },null,{timeout:30000});
+    assert.equal(originals,0,'A failed thumbnail fetched an original despite an available display preview');
+    mode='all-failed';await recoveryPage.reload({waitUntil:'load'});
+    const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
+    if(await chat.isVisible())await chat.click();
+    const retry=recoveryPage.locator('.message-area .media-load-retry:visible').first();
+    await retry.waitFor({timeout:15000});
+    const before=await retry.locator('..').boundingBox();
+    await recoveryPage.screenshot({path:resolve(output,`${name}-media-retry.png`)});
+    mode='healthy';await retry.click();
+    await recoveryPage.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image')].some(figure=>!figure.classList.contains('is-unavailable')&&!figure.classList.contains('is-loading')),null,{timeout:15000});
+    const loaded=recoveryPage.locator('.message-area .attachment-image:not(.is-unavailable):not(.is-loading)').first();
+    const after=await loaded.boundingBox();
+    assert.ok(Math.abs(before.height-after.height)<1,'Retry changed reserved media height');
+    await loaded.locator('.message-media-open').click();
+    await recoveryPage.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:30000});
+    report.scenarios.push({name:`${name}-media-recovery`,displayFallback:true,retry:true,originalViewer:true});
+    await recoveryContext.close();
+  }
   assert.doesNotMatch(readFileSync(resolve(output,'server.log'),'utf8'), /"event":"server_error"|Traceback/);
   assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');
 } catch(error) {report.error=error.stack;process.exitCode=1;}
