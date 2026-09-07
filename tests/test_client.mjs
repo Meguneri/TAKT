@@ -1692,7 +1692,7 @@ test('native Android back closes the top app surface before leaving the root scr
   assert.equal(calls.at(-1), 'prevented');
 });
 
-test('the installable Android and Windows app keeps private API data out of Cache Storage', () => {
+test('the installable Android, Windows and macOS app keeps private API data out of Cache Storage', () => {
   const manifest = JSON.parse(readFileSync(new URL('../static/manifest.webmanifest', import.meta.url), 'utf8'));
   const serviceWorker = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
   const shell = readFileSync(new URL('../native-shell/native-transport.js', import.meta.url), 'utf8');
@@ -1702,10 +1702,13 @@ test('the installable Android and Windows app keeps private API data out of Cach
   const badgeCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/remote-unread-badge.json', import.meta.url), 'utf8'));
   const privateVaultCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-vault.json', import.meta.url), 'utf8'));
   const nativeTransportCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-native-transport.json', import.meta.url), 'utf8'));
+  const nativeSystemCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-native-system.json', import.meta.url), 'utf8'));
   const privateRelayCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-relay.json', import.meta.url), 'utf8'));
   const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
   const nativeBuild = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+  const macInfoPlist = readFileSync(new URL('../src-tauri/Info.plist', import.meta.url), 'utf8');
+  const macBuildScript = readFileSync(new URL('../scripts/build-macos.sh', import.meta.url), 'utf8');
   const nsisHooks = readFileSync(new URL('../src-tauri/windows/nsis-hooks.nsh', import.meta.url), 'utf8');
   const androidActivity = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/MainActivity.kt', import.meta.url), 'utf8');
   const androidAppStateBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/AppStateBridge.kt', import.meta.url), 'utf8');
@@ -1753,7 +1756,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.equal(capability.remote, undefined);
   assert.equal(tauriConfig.app.withGlobalTauri, true);
   assert.deepEqual(badgeCapability.remote.urls, ['https://151.243.181.177/*']);
-  assert.deepEqual(badgeCapability.platforms, ['android', 'windows']);
+  assert.deepEqual(badgeCapability.platforms, ['android', 'macOS', 'windows']);
   assert.deepEqual(badgeCapability.permissions, [
     'allow-set-unread-badge',
     'allow-native-notification-permission',
@@ -1763,7 +1766,7 @@ test('the installable Android and Windows app keeps private API data out of Cach
   ]);
   assert.equal(privateVaultCapability.local, true);
   assert.equal(privateVaultCapability.remote, undefined);
-  assert.deepEqual(privateVaultCapability.platforms, ['android', 'windows']);
+  assert.deepEqual(privateVaultCapability.platforms, ['android', 'macOS', 'windows']);
   assert.deepEqual(privateVaultCapability.permissions, [
     'allow-unlock-private-vault',
     'allow-lock-private-vault',
@@ -1782,11 +1785,16 @@ test('the installable Android and Windows app keeps private API data out of Cach
   }
   assert.equal(nativeTransportCapability.local, true);
   assert.equal(nativeTransportCapability.remote, undefined);
+  assert.deepEqual(nativeTransportCapability.platforms, ['android', 'macOS', 'windows']);
   assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token']);
   assert.equal(badgeCapability.permissions.includes('allow-native-transport-token'), false);
+  assert.equal(nativeSystemCapability.local, true);
+  assert.equal(nativeSystemCapability.remote, undefined);
+  assert.deepEqual(nativeSystemCapability.platforms, ['android', 'macOS', 'windows']);
+  assert.deepEqual(nativeSystemCapability.permissions, badgeCapability.permissions);
   assert.equal(privateRelayCapability.local, true);
   assert.equal(privateRelayCapability.remote, undefined);
-  assert.deepEqual(privateRelayCapability.platforms, ['android', 'windows']);
+  assert.deepEqual(privateRelayCapability.platforms, ['android', 'macOS', 'windows']);
   assert.deepEqual(privateRelayCapability.permissions, [
     'allow-private-relay-create-mailbox',
     'allow-private-relay-put',
@@ -1816,6 +1824,14 @@ test('the installable Android and Windows app keeps private API data out of Cach
   assert.match(nativeLib, /fn request_native_notification_permission/);
   assert.match(nativeLib, /fn show_native_notification/);
   assert.match(iconGenerator, /nativeIconOptions = \{ artScale: 1\.16 \}/);
+  assert.ok(tauriConfig.bundle.icon.includes('icons/icon.icns'));
+  assert.equal(tauriConfig.bundle.macOS.minimumSystemVersion, '12.0');
+  assert.equal(tauriConfig.bundle.macOS.signingIdentity, '-');
+  assert.match(macInfoPlist, /NSCameraUsageDescription/);
+  assert.match(macInfoPlist, /NSMicrophoneUsageDescription/);
+  assert.match(macBuildScript, /tauri build --bundles app,dmg/);
+  assert.match(macBuildScript, /codesign --verify --deep --strict/);
+  assert.match(macBuildScript, /hdiutil verify/);
   assert.equal(tauriConfig.bundle.windows.nsis.installMode, 'currentUser');
   assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);

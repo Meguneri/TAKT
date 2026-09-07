@@ -60,8 +60,8 @@
   })();
   const tr = (ru, en) => currentLocale === 'en' ? en : ru;
   const uiTranslations = new Map([
-    ['Такт — спокойный мессенджер, где важное остаётся, а лишнее не шумит.', 'Takt is a calm messenger where important things stay and noise does not.'],
-    ['Спокойный мессенджер с важными сообщениями, отложенными ответами и приватным поиском.', 'A calm messenger with important messages, reminders, and private search.'],
+    ['Такт — анонимный мессенджер без лишнего.', 'Takt is an anonymous messenger without the clutter.'],
+    ['Анонимный мессенджер без лишнего.', 'An anonymous messenger without the clutter.'],
     ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
     ['Режим тишины', 'Quiet mode'], ['Сменить тему', 'Change theme'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
     ['Загрузка переписок', 'Loading conversations'], ['Загружаем ваши чаты…', 'Loading your chats…'],
@@ -113,7 +113,7 @@
     ['Шифрование переписки', 'Message encryption'], ['Сквозное шифрование ещё не включено. Не отправляйте данные, которым нужна такая защита.', 'End-to-end encryption is not enabled yet. Do not send data that requires this protection.'],
     ['Проверить активные сеансы', 'Review active sessions'],
     ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
-    ['Спокойный мессенджер', 'A calm messenger'], ['Войти в Такт', 'Sign in to Takt'],
+    ['Анонимный мессенджер', 'An anonymous messenger'], ['Войти в Такт', 'Sign in to Takt'],
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],

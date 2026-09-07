@@ -1,7 +1,7 @@
 [package]
 name = "takt"
-version = "0.8.12"
-description = "Takt messenger for Android and Windows"
+version = "0.8.13"
+description = "Takt anonymous messenger for Android, Windows and macOS"
 authors = ["Meguneri"]
 edition = "2021"
 

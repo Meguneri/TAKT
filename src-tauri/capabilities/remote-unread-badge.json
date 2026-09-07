@@ -6,7 +6,7 @@
   "remote": {
     "urls": ["https://151.243.181.177/*"]
   },
-  "platforms": ["android", "windows"],
+  "platforms": ["android", "macOS", "windows"],
   "permissions": [
     "allow-set-unread-badge",
     "allow-native-notification-permission",

@@ -4,7 +4,7 @@
   "description": "Only the UI bundled and signed with Takt may unlock or update local MLS state.",
   "windows": ["main"],
   "local": true,
-  "platforms": ["android", "windows"],
+  "platforms": ["android", "macOS", "windows"],
   "permissions": [
     "allow-unlock-private-vault",
     "allow-lock-private-vault",

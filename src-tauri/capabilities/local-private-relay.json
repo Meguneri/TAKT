@@ -4,7 +4,7 @@
   "description": "Only the signed local Takt client may use the independent private envelope relay.",
   "windows": ["main"],
   "local": true,
-  "platforms": ["android", "windows"],
+  "platforms": ["android", "macOS", "windows"],
   "permissions": [
     "allow-private-relay-create-mailbox",
     "allow-private-relay-put",

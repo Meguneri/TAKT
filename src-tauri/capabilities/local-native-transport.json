@@ -4,6 +4,6 @@
   "description": "Only the bundled Takt UI may obtain the per-launch API transport token.",
   "windows": ["main"],
   "local": true,
-  "platforms": ["android", "windows"],
+  "platforms": ["android", "macOS", "windows"],
   "permissions": ["allow-native-transport-token"]
 }

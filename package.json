@@ -1,13 +1,14 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.6",
+  "version": "0.8.13",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_client.mjs tests/test_shared_client.mjs tests/test_history_search_client.mjs tests/test_composer_client.mjs tests/test_calls_client.mjs tests/test_links_client.mjs tests/test_youtube_client.mjs",
     "build": "node scripts/build.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
     "app:dev": "cargo tauri dev",
+    "app:build:macos": "sh scripts/build-macos.sh",
     "app:build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
     "app:android:init": "cargo tauri android init",
     "app:android:dev": "cargo tauri android dev",
