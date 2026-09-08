@@ -1014,7 +1014,7 @@ test('chat and inbox refreshes reuse decoded avatar elements', () => {
   }
 });
 
-test('native macOS avatar resources remain images instead of visible transport URLs', () => {
+test('native avatar resources on all platforms remain images instead of visible transport URLs', () => {
   const context = vm.createContext({});
   vm.runInContext(`
     ${section('  const isAvatarImage =', '  const previewableAttachmentTypes =')}
@@ -1025,9 +1025,14 @@ test('native macOS avatar resources remain images instead of visible transport U
       isAvatarImage('takt-api://localhost/api/users/3/avatar?v=178803&__takt_native_token=secret'),
       isAvatarImage('takt-api://elsewhere/api/users/3/avatar'),
       isAvatarImage('takt-api://localhost/api/attachments/3'),
+      isAvatarImage('https://takt-api.localhost/api/users/3/avatar?v=1&__takt_native_token=secret'),
+      isAvatarImage('http://takt-api.localhost/api/users/3/avatar?v=1&__takt_native_token=secret'),
+      isAvatarImage('https://takt-api.localhost.evil.test/api/users/3/avatar'),
+      isAvatarImage('https://elsewhere/api/users/3/avatar'),
+      isAvatarImage('https://takt-api.localhost/api/attachments/3'),
     ];
   `, context);
-  assert.deepEqual(Array.from(context.results), [true, true, true, true, false, false]);
+  assert.deepEqual(Array.from(context.results), [true, true, true, true, false, false, true, true, false, false, false]);
   assert.match(script, /image\.alt = ''/);
 });
 

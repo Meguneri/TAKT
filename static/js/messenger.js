@@ -1369,7 +1369,7 @@
     return node;
   };
 
-  const isAvatarImage = (value) => /^(?:blob:|data:image\/|\/api\/users\/\d+\/avatar(?:\?|$)|takt-api:\/\/localhost\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const isAvatarImage = (value) => /^(?:blob:|data:image\/|(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
   const loadImageSource = (image, value, options = {}) => {
     const token = crypto.randomUUID();
     image.dataset.imageLoadToken = token;
