@@ -2718,15 +2718,35 @@ test('settings download link keeps the current updater and opens the production 
   assert.match(html, /data-native-update-settings hidden/);
 });
 
+test('native settings download stops a late grant and reports grant failures accurately', async () => {
+  const notices = [], calls = [], pending = {};
+  const link = { href: 'https://151.243.181.177/downloads/access', hasAttribute: () => false,
+    matches: (selector) => selector === 'a.settings-download-link' };
+  const context = vm.createContext({ URL, Promise, AbortController,
+    window: { __TAURI__: { core: { invoke: async (...args) => calls.push(args) } } },
+    tr: (ru) => ru, showToast: (value) => notices.push(value),
+    requestJson: (_url, options) => { pending.signal = options.signal; return new Promise(() => {}); },
+    waitForClientOperation: (_promise, _timeout, cancel) => { cancel(); return Promise.reject(new Error('timeout')); } });
+  vm.runInContext(`${section('  const safeMessageUrl =', '  const firstMessageUrl =')}
+    ${section('  const handleExternalMessageLink =', '  const youtubeVideoId =')}
+    globalThis.open = handleExternalMessageLink;`, context);
+  context.open({ button: 0, target: { closest: () => link }, preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.equal(pending.signal.aborted, true);
+  assert.equal(calls.length, 0);
+  assert.match(notices[0], /страницу скачивания/);
+});
+
 test('reading a chat clears only Android notifications through the read watermark', () => {
   assert.match(script, /supportsReadSync\?\.\(\) === true/);
   assert.match(script, /read_sync: readSync/);
   assert.match(script, /const clearNativeReadNotifications =/);
-  assert.match(script, /bridge\.clearReadNotifications\(String\(userId\), String\(chatId\), String\(readThrough\), unreadTotal\)/);
+  assert.match(script, /bridge\.clearReadNotifications\(String\(userId\), String\(chatId\), String\(readThrough\), -1\)/);
   assert.match(script, /if \(markRead\) clearNativeReadNotifications\(chatId, payload\.messages\)/);
   assert.match(androidPushService, /data\["type"\] == "read_sync"/);
   assert.match(androidPushService, /NotificationReadState\.clear\(this, user, chat, through/);
   assert.match(androidPushService, /NotificationReadState\.alreadyRead/);
   assert.match(androidPushService, /putLong\(NotificationReadState\.MESSAGE, messageId/);
   assert.match(androidPushBridge, /fun clearReadNotifications/);
+  assert.doesNotMatch(readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NotificationReadState.kt', import.meta.url), 'utf8'), /unreadTotal == 0/);
 });

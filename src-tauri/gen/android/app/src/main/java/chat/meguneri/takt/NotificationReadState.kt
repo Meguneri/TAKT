@@ -14,6 +14,7 @@ object NotificationReadState {
   fun alreadyRead(context: Context, user: Long, chat: Long, message: Long): Boolean =
     user > 0 && chat > 0 && message > 0 && message <= preferences(context).getLong(key(user, chat), 0)
 
+  @Suppress("UNUSED_PARAMETER")
   @Synchronized fun clear(context: Context, user: Long, chat: Long, through: Long, unreadTotal: Int) {
     if (user <= 0 || chat <= 0 || through <= 0) return
     val preferences = preferences(context)
@@ -27,12 +28,11 @@ object NotificationReadState {
       val notification = item.notification
       if (android.os.Build.VERSION.SDK_INT >= 26 && notification.channelId != CHANNEL) continue
       val extras = notification.extras
-      val notificationUser = extras.getLong(USER, 0)
-      val matches = ReadNotificationPolicy.shouldDismiss(user, chat, watermark, notificationUser,
+      val matches = ReadNotificationPolicy.shouldDismiss(user, chat, watermark, extras.getLong(USER, 0),
         extras.getLong(CHAT, 0), extras.getLong(MESSAGE, 0))
-      // Older APKs did not tag notifications with chat IDs. They can safely be
-      // removed when the whole account is read, never just because one chat is.
-      if (matches || (unreadTotal == 0 && notificationUser == 0L)) manager.cancel(item.tag, item.id)
+      // Untagged notifications may belong to calls, updates or native diagnostics.
+      // Only an exact message watermark is safe to dismiss automatically.
+      if (matches) manager.cancel(item.tag, item.id)
     }
   }
 }

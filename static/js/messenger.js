@@ -4713,20 +4713,28 @@
     event.preventDefault();
     const url = safeMessageUrl(link.href);
     if (!url || url.username || url.password) { showToast(tr('Эту ссылку открыть нельзя', 'This link cannot be opened')); return; }
-    const prepare = link.matches?.('a.settings-download-link')
-      ? requestJson('/api/downloads/link', { method: 'POST', body: '{}' }).then((grant) => {
+    const isDownloadLink = link.matches?.('a.settings-download-link') === true;
+    const controller = isDownloadLink ? new AbortController() : null;
+    let openingBrowser = false;
+    const prepare = isDownloadLink
+      ? requestJson('/api/downloads/link', { method: 'POST', body: '{}', signal: controller.signal }).then((grant) => {
           if (typeof grant.token !== 'string' || !grant.token) throw new Error(tr('Не удалось создать ссылку', 'Could not create a link'));
           url.pathname = '/downloads';
           url.hash = grant.token;
           return url.href;
         })
       : Promise.resolve(url.href);
-    void waitForClientOperation(prepare.then((externalUrl) => invoke('open_external_url', { url: externalUrl })), 8000)
+    void waitForClientOperation(prepare.then((externalUrl) => {
+      openingBrowser = true;
+      return invoke('open_external_url', { url: externalUrl });
+    }), 8000, () => controller?.abort())
       .catch((error) => {
-        const unsupported = /not found|unknown command|not allowed|not permitted/i.test(String(error?.message || error));
+        const unsupported = openingBrowser && /not found|unknown command|not allowed|not permitted/i.test(String(error?.message || error));
         showToast(unsupported
           ? tr('Для открытия ссылок обновите приложение «Такт» до 0.8.6 или новее.', 'Update the Takt app to 0.8.6 or newer to open links.')
-          : tr('Не удалось открыть браузер. Попробуйте ещё раз или скопируйте ссылку.', 'Could not open the browser. Retry or copy the link.'));
+          : isDownloadLink
+            ? tr('Не удалось открыть страницу скачивания. Проверьте соединение и попробуйте ещё раз.', 'Could not open the download page. Check your connection and retry.')
+            : tr('Не удалось открыть браузер. Попробуйте ещё раз или скопируйте ссылку.', 'Could not open the browser. Retry or copy the link.'));
       });
   };
 
@@ -6525,8 +6533,9 @@
     const readThrough = Math.max(0, ...messages.map((message) => Number(message.id) || 0));
     if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(chatId) || !Number.isSafeInteger(readThrough)
       || userId <= 0 || chatId <= 0 || readThrough <= 0) return;
-    const unreadTotal = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
-    try { bridge.clearReadNotifications(String(userId), String(chatId), String(readThrough), unreadTotal); } catch {}
+    // Keep the fourth argument for compatibility with 0.8.28, but never ask that
+    // build to remove legacy untagged notifications.
+    try { bridge.clearReadNotifications(String(userId), String(chatId), String(readThrough), -1); } catch {}
   };
 
   const renderNoActiveChat = ({ preserveViews = true } = {}) => {

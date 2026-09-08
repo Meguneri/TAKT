@@ -1902,14 +1902,18 @@ def deliver_notification_read_sync(config: dict[str, Any], user_id: int, chat_id
             (user_id,),
         ).fetchall()
         payload = {"type": "read_sync", "user_id": user_id, "chat_id": chat_id,
-                   "read_through": read_through, "badge_count": unread_count_for_user(connection, user_id)}
+                   "read_through": read_through}
         for subscription in subscriptions:
             try:
                 send_fcm_push(config, str(subscription["token"]), payload)
-            except Exception:
+            except Exception as error:
                 # Reading must succeed even when a device or FCM is unreachable.
                 # Active clients reconcile the same watermark from /api/state.
-                pass
+                expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
+                record_operational_metric(connection, "push_failure", "expired" if expired else "rejected", 1)
+                if expired:
+                    connection.execute("DELETE FROM native_push_subscriptions WHERE token = ?", (str(subscription["token"]),))
+        connection.commit()
     finally:
         connection.close()
 

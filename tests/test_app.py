@@ -2276,14 +2276,20 @@ def test_terminal_call_cannot_be_reactivated_or_signaled(tmp_path, terminal):
 def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypatch):
     sent, scheduled = [], []
     monkeypatch.setattr(app_module, 'fcm_configured', lambda config: True)
-    monkeypatch.setattr(app_module, 'send_fcm_push', lambda config, token, payload: sent.append((token, payload)))
+    class UnregisteredError(Exception):
+        pass
+    def send(config, token, payload):
+        sent.append((token, payload))
+        if token.startswith('fcm:stale'):
+            raise UnregisteredError()
+    monkeypatch.setattr(app_module, 'send_fcm_push', send)
     monkeypatch.setattr(app_module, 'schedule_notification_read_sync', lambda config, *args: scheduled.append(args))
     application = make_test_app(tmp_path)
     client = application.test_client()
     csrf = demo_login(client)
     state = client.get('/api/state').get_json()
     user_id, chat_id = state['current_user']['id'], state['chats'][0]['id']
-    for label, capable in [('legacy', False), ('modern', True)]:
+    for label, capable in [('legacy', False), ('modern', True), ('stale', True)]:
         result = client.put('/api/push/native', headers=auth_headers(csrf) | {'X-Takt-Device-Id': label + '0'*24},
                             json={'token': 'fcm:' + label + 'A'*64, 'read_sync': capable})
         assert result.status_code == 200
@@ -2301,7 +2307,9 @@ def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypa
     client.get(f'/api/chats/{chat_id}/messages?read=1')
     assert len(scheduled) == 1
     app_module.deliver_notification_read_sync(application.config, *scheduled[0])
-    assert len(sent) == 1 and sent[0][0] == 'fcm:modern'+'A'*64
-    assert sent[0][1]['type'] == 'read_sync' and sent[0][1]['user_id'] == user_id
+    assert {item[0] for item in sent} == {'fcm:modern'+'A'*64, 'fcm:stale'+'A'*64}
+    assert all(payload['type'] == 'read_sync' and payload['user_id'] == user_id for _, payload in sent)
+    assert all('badge_count' not in payload for _, payload in sent)
     with application.app_context():
         assert app_module.get_db().execute('SELECT COUNT(*) FROM messages WHERE chat_id=?',(chat_id,)).fetchone()[0] == count
+        assert app_module.get_db().execute("SELECT COUNT(*) FROM native_push_subscriptions WHERE token LIKE 'fcm:stale%'").fetchone()[0] == 0
