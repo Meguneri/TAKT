@@ -108,7 +108,8 @@ def test_native_shell_is_marked_before_mobile_layout_is_painted(tmp_path):
     browser_page = client.get("/").get_data(as_text=True)
     native_page = client.get("/?source=native").get_data(as_text=True)
     assert 'data-app-shell="native"' not in browser_page
-    assert '<html lang="ru" data-theme="dark" data-app-shell="native">' in native_page
+    assert '<html lang="ru" data-theme="dark" data-shell-version="' in native_page
+    assert 'data-app-shell="native">' in native_page
     assert "__APP_SHELL_ATTRIBUTE__" not in browser_page
     assert "__APP_SHELL_ATTRIBUTE__" not in native_page
 
@@ -260,6 +261,21 @@ def test_android_update_metadata_handles_empty_catalog_and_refreshes_hash(tmp_pa
     assert second["sha256"] == hashlib.sha256(b"replacement").hexdigest()
     apk.unlink()
     assert client.get(second["url"]).status_code == 404
+
+
+def test_windows_update_metadata_shows_only_the_latest_installer(tmp_path):
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    for version in ["0.8.9", "0.8.30", "0.9.0"]:
+        (folder / f"Takt-{version}-windows-x64-setup.exe").write_bytes(version.encode())
+    (folder / "Takt-9.0.0-android-universal-release.apk").write_bytes(b"android")
+    client = make_test_app(tmp_path, PRIVATE_DOWNLOAD_FOLDER=str(folder)).test_client()
+    assert client.get("/api/app-updates/windows").status_code == 401
+    demo_login(client)
+    response = client.get("/api/app-updates/windows")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "private, no-store"
+    assert response.get_json()["update"]["version"] == "0.9.0"
 
 
 def test_api_errors_are_traceable_without_logging_private_content(tmp_path, caplog):
@@ -1543,7 +1559,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert page.data.count(b'data-takt-icon="meeting"') == 4
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
-    assert b'<html lang="ru" data-theme="dark">' in page.data
+    assert b'<html lang="ru" data-theme="dark" data-shell-version="' in page.data
     assert b'<meta name="theme-color" content="#0d1525">' in page.data
     assert b'data-theme-toggle' in page.data
     assert b'data-theme-label' in page.data

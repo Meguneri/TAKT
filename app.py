@@ -42,7 +42,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
-from takt_media import attachment_preview, store_uploaded_preview, MAX_PREVIEW_BYTES
+from takt_media import attachment_playback, attachment_preview, store_uploaded_preview, warm_video_playback, MAX_PREVIEW_BYTES
 from takt_realtime import EventWakeups, RealtimeConnection
 
 
@@ -439,6 +439,15 @@ INLINE_ATTACHMENT_TYPES = {
     "audio/mpeg", "audio/mp4", "audio/ogg",
     "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp",
     "video/mp4", "video/webm", "video/quicktime",
+}
+VIDEO_EXTENSION_TYPES = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".webm": "video/webm", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+    ".mpeg": "video/mpeg", ".mpg": "video/mpeg", ".3gp": "video/3gpp",
+    ".3g2": "video/3gpp2", ".ts": "video/mp2t", ".mts": "video/mp2t",
+    ".m2ts": "video/mp2t", ".flv": "video/x-flv", ".ogv": "video/ogg",
+    ".wmv": "video/x-ms-wmv", ".asf": "video/x-ms-asf", ".vob": "video/x-ms-vob",
+    ".rm": "video/vnd.rn-realvideo", ".rmvb": "video/vnd.rn-realvideo",
 }
 DEFAULT_SECRET_KEY = "takt-local-development-secret-change-me"
 NEXT_SESSION_REMINDER_PREFIX = "next-session:"
@@ -2392,6 +2401,28 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         return response
 
+    @app.get("/api/app-updates/windows")
+    @login_required
+    def windows_app_update() -> Response:
+        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"]))
+        candidates = []
+        for entry in folder.iterdir() if folder.is_dir() else []:
+            match = re.fullmatch(r"Takt-([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})-windows-x64-setup\.exe", entry.name)
+            if not match or entry.is_symlink() or not entry.is_file():
+                continue
+            parts = tuple(int(part) for part in match.group(1).split("."))
+            stat = entry.stat()
+            if 0 < stat.st_size <= 150 * 1024 * 1024:
+                candidates.append((parts, match.group(1), entry, stat))
+        update = None
+        if candidates:
+            _, version, path, stat = max(candidates, key=lambda item: item[0])
+            update = {"version": version, "size": stat.st_size,
+                      "sha256": update_package_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)}
+        response = jsonify({"update": update})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     @app.get("/api/version")
     def api_version() -> Response:
         response = jsonify({"release": APP_RELEASE})
@@ -3771,6 +3802,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         candidate_content_type = (upload.mimetype or "").lower().strip()
         content_type = candidate_content_type if re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", candidate_content_type) else "application/octet-stream"
         safe_name = secure_filename(upload.filename) or "attachment"
+        inferred_video_type = VIDEO_EXTENSION_TYPES.get(Path(safe_name).suffix.lower())
+        if inferred_video_type and not content_type.startswith(("image/", "audio/")):
+            content_type = inferred_video_type
         key_seed = hashlib.sha256(f"{user_id}:{client_id}".encode()).hexdigest() if client_id else uuid.uuid4().hex
         storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
@@ -3834,6 +3868,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         elif not message_created and attachment_cursor.rowcount:
             emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True}, user_id)
         connection.commit()
+        warm_video_playback(target, content_type)
         if message_created:
             schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
@@ -3859,6 +3894,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
         force_download = request.args.get("download") == "1"
+        if request.args.get("playback") == "1" and not force_download:
+            if not str(row["content_type"]).lower().startswith("video/"):
+                return jsonify({"error": "Файл не является видео"}), 400
+            playable = attachment_playback(path, str(row["content_type"]))
+            if playable is None:
+                response = jsonify({"error": "Видео подготавливается", "code": "PLAYBACK_PREPARING"})
+                response.status_code = 503
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Retry-After"] = "3"
+                return response
+            response = make_response(send_file(playable, mimetype="video/mp4", conditional=True))
+            response.headers["Cache-Control"] = "private, max-age=86400"
+            response.headers["Vary"] = "Cookie"
+            return response
         preview_variant = request.args.get("preview")
         if preview_variant and not force_download:
             if preview_variant not in {"thumb", "display"}:
@@ -3870,6 +3919,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 response.headers["Cache-Control"] = "no-store"
                 response.headers["Retry-After"] = "2"
                 return response
+            warm_video_playback(path, str(row["content_type"]))
             response = make_response(send_file(preview, mimetype="image/webp", conditional=True))
             response.headers["Cache-Control"] = "private, max-age=3600"
             response.headers["Vary"] = "Cookie"

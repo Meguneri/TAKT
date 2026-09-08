@@ -3142,12 +3142,15 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 .composer-spoiler-toggle[aria-pressed="true"] { background:#655092; }
 .message-media.is-spoiler .message-media-open { filter:blur(32px); transform:scale(1.16); pointer-events:none; user-select:none; }
 .message-media.is-spoiler > .media-load-retry { display:none; }
-.media-spoiler-cover { position:absolute; inset:0; z-index:4; width:100%; height:100%; border:0; border-radius:inherit; background:transparent; cursor:pointer; }
+.media-spoiler-cover { position:absolute; inset:0; z-index:4; display:grid; place-items:center; width:100%; height:100%; border:0; border-radius:inherit; background:linear-gradient(180deg,#09061108,#09061120); color:#fff; cursor:pointer; }
+.media-spoiler-label { display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border:1px solid #ffffff2e; border-radius:999px; background:#110d1c78; box-shadow:0 2px 12px #08050e24; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); font-size:11px; font-weight:650; line-height:1; letter-spacing:.045em; text-shadow:0 1px 3px #0009; opacity:.8; transition:opacity .16s ease,transform .16s ease,background-color .16s ease; }
+.media-spoiler-label .ui-icon { width:13px; height:13px; stroke-width:1.7; opacity:.82; }
+.media-spoiler-cover:is(:hover,:focus-visible) .media-spoiler-label { opacity:1; transform:translateY(-1px); background:#110d1ca8; }
 .media-spoiler-cover:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
 .is-spoiler-preview { display:grid; place-items:center; color:var(--muted); background:var(--soft); }
 .is-spoiler-revealing .message-media-open, .is-spoiler-revealing .shared-preview { animation:spoiler-reveal .24s ease-out; }
 @keyframes spoiler-reveal { from { filter:blur(32px); transform:scale(1.16); } to { filter:blur(0); transform:scale(1); } }
-@media (prefers-reduced-motion:reduce) { .is-spoiler-revealing .message-media-open,.is-spoiler-revealing .shared-preview { animation:none; } }
+@media (prefers-reduced-motion:reduce) { .is-spoiler-revealing .message-media-open,.is-spoiler-revealing .shared-preview { animation:none; } .media-spoiler-label { transition:none; } }
 
 .shared-spoiler-frame { position:relative; overflow:hidden; border-radius:12px; min-width:0; }
 .shared-spoiler-frame .shared-preview { width:100%; height:100%; }

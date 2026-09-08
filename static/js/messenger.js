@@ -550,6 +550,9 @@
     }
   };
   const nativeUpdateBridge = () => window.TaktAppUpdates;
+  const packagedDesktop = document.documentElement.dataset.appShell === 'native' && !/Android/i.test(navigator.userAgent);
+  const packagedVersion = packagedDesktop ? String(document.documentElement.dataset.shellVersion || '') : '';
+  let desktopUpdateState = { status: 'idle', installed_version: packagedVersion, version: '' };
   const nativeUpdateState = () => {
     try { return JSON.parse(nativeUpdateBridge()?.getState() || 'null'); } catch { return null; }
   };
@@ -587,10 +590,13 @@
   };
   const syncNativeUpdateUI = () => {
     const state = nativeUpdateState();
-    nativeUpdateSettings.hidden = !state;
-    if (!state) return;
+    nativeUpdateSettings.hidden = !state && !packagedDesktop;
+    if (!state) {
+      if (packagedDesktop) nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${packagedVersion}`;
+      return;
+    }
     const view = nativeUpdatePresentation(state);
-    nativeUpdateVersion.textContent = state.version || state.installed_version || '';
+    nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${state.installed_version || state.version || ''}`.trim();
     nativeUpdateStatus.textContent = view.message;
     nativeUpdateApply.textContent = view.label;
     nativeUpdateApply.disabled = view.busy;
@@ -610,13 +616,56 @@
     if (!serverState?.current_user || document.hidden) return;
     try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retried on the next foreground event */ }
   };
+  const desktopVersionParts = (value) => String(value || '').split('.').map(Number);
+  const newerDesktopVersion = (candidate, installed) => {
+    const left = desktopVersionParts(candidate), right = desktopVersionParts(installed);
+    if (left.length !== 3 || right.length !== 3 || !left.every(Number.isSafeInteger) || !right.every(Number.isSafeInteger)) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index] !== right[index]) return left[index] > right[index];
+    }
+    return false;
+  };
+  const renderDesktopUpdate = () => {
+    const state = desktopUpdateState;
+    nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${state.installed_version}`;
+    nativeUpdateProgress.hidden = true;
+    nativeUpdateApply.disabled = state.status === 'checking';
+    nativeUpdateApply.dataset.updateAction = state.status === 'available' ? 'downloads' : 'desktop-check';
+    nativeUpdateApply.textContent = state.status === 'checking' ? tr('Проверяем…', 'Checking…')
+      : state.status === 'available' ? tr(`Скачать ${state.version}`, `Download ${state.version}`)
+        : state.status === 'error' ? tr('Повторить', 'Retry') : tr('Проверить обновления', 'Check for updates');
+    nativeUpdateStatus.textContent = state.status === 'checking' ? tr('Проверяем новую версию…', 'Checking for a new version…')
+      : state.status === 'available' ? tr(`Доступна версия ${state.version}.`, `Version ${state.version} is available.`)
+        : state.status === 'current' ? tr(`У вас актуальная версия ${state.installed_version}.`, `You have the latest version, ${state.installed_version}.`)
+          : state.status === 'error' ? tr('Не удалось проверить обновления. Проверьте соединение.', 'Could not check for updates. Check your connection.')
+            : tr(`Установлена версия ${state.installed_version}.`, `Version ${state.installed_version} is installed.`);
+  };
+  const checkDesktopAppUpdate = async () => {
+    if (!packagedDesktop || desktopUpdateState.status === 'checking') return;
+    desktopUpdateState = { ...desktopUpdateState, status: 'checking' }; renderDesktopUpdate();
+    try {
+      const payload = await requestJson('/api/app-updates/windows');
+      const version = String(payload.update?.version || '');
+      desktopUpdateState = { installed_version: packagedVersion, version,
+        status: newerDesktopVersion(version, packagedVersion) ? 'available' : 'current' };
+    } catch { desktopUpdateState = { ...desktopUpdateState, status: 'error' }; }
+    renderDesktopUpdate();
+  };
+  const openDesktopDownload = async () => {
+    const controller = new AbortController();
+    const grant = await waitForClientOperation(requestJson('/api/downloads/link', { method: 'POST', body: '{}', signal: controller.signal }), 8000, () => controller.abort());
+    if (typeof grant.token !== 'string' || !grant.token) throw new Error('Invalid download grant');
+    const url = new URL('https://151.243.181.177/downloads'); url.hash = grant.token;
+    await waitForClientOperation(window.__TAURI__?.core?.invoke('open_external_url', { url: url.href }), 8000);
+  };
   const openNativeUpdate = () => {
-    if (!nativeUpdateState()) return;
+    if (!nativeUpdateState() && !packagedDesktop) return;
     profilePopover.hidden = true;
     dismissMobileKeyboard();
-    syncNativeUpdateUI();
+    if (packagedDesktop && !nativeUpdateState()) renderDesktopUpdate(); else syncNativeUpdateUI();
     if (!nativeUpdateDialog.open) openAppDialog(nativeUpdateDialog);
-    if (['idle', 'current', 'error'].includes(nativeUpdateState()?.status)) checkNativeAppUpdate(true);
+    if (packagedDesktop && !nativeUpdateState()) void checkDesktopAppUpdate();
+    else if (['idle', 'current', 'error'].includes(nativeUpdateState()?.status)) checkNativeAppUpdate(true);
   };
   let lastTypingSentAt = 0;
   const remoteTypingByChat = new Map();
@@ -1398,8 +1447,9 @@
   ]);
   const previewableAttachmentKind = (contentType) => {
     const normalized = String(contentType || '').toLowerCase().split(';', 1)[0].trim();
+    if (normalized.startsWith('video/')) return 'video';
     if (!previewableAttachmentTypes.has(normalized)) return '';
-    return normalized.startsWith('video/') ? 'video' : 'image';
+    return 'image';
   };
   const videoThumbnailCache = new Map();
   const attachmentPreviewUrl = (attachment, variant = 'display') => {
@@ -1407,6 +1457,13 @@
     if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
     const url = new URL(value, location.href);
     url.searchParams.set('preview', variant === 'thumb' ? 'thumb' : 'display');
+    return url.href;
+  };
+  const attachmentPlaybackUrl = (attachment) => {
+    const value = String(attachment?.url || '');
+    if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
+    const url = new URL(value, location.href);
+    url.searchParams.set('playback', '1');
     return url.href;
   };
   const readyMediaPreviews = new Map();
@@ -1473,7 +1530,7 @@
         video.addEventListener('error', () => onUnavailable?.(), { once: true });
         image.replaceWith(video);
         videoFallback?.(video);
-        video.src = attachment.url;
+        video.src = attachmentPlaybackUrl(attachment);
         prepareVideoThumbnail(video);
       } else loadImageSource(image, attachment.url, { onError: onUnavailable });
     };
@@ -4104,7 +4161,11 @@
     if (open) open.disabled = true;
     const cover = make('button', 'media-spoiler-cover');
     cover.type = 'button';
-    cover.setAttribute('aria-label', tr('Показать фото', 'Reveal photo'));
+    cover.setAttribute('aria-label', tr('Спойлер. Показать фото', 'Spoiler. Reveal photo'));
+    const label = make('span', 'media-spoiler-label');
+    label.innerHTML = iconMarkup('shield');
+    label.append(make('span', '', tr('Спойлер', 'Spoiler')));
+    cover.append(label);
     cover.addEventListener('click', (event) => {
       event.stopPropagation();
       revealedSpoilers.add(spoilerKey(attachment));
@@ -4177,7 +4238,8 @@
     if (previewKind === 'video') {
       const figure = make('figure', 'message-media attachment-video is-loading');
       const open = make('button', 'message-media-open');
-      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
+      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = attachmentPlaybackUrl(message.attachment);
+      open.dataset.mediaOriginalUrl = message.attachment.url;
       open.dataset.mediaPreviewUrl = attachmentPreviewUrl(message.attachment); open.dataset.mediaKind = 'video';
       open.dataset.mediaTitle = message.attachment.name || tr('Видео', 'Video');
       open.dataset.mediaDownload = message.attachment.name || 'takt-video';
@@ -4276,6 +4338,7 @@
   const mediaItemsIn = (container) => [...container.querySelectorAll('[data-open-media]')].filter(trigger => !trigger.closest('.is-spoiler')).map((trigger) => ({
     trigger,
     url: trigger.dataset.mediaUrl,
+    originalUrl: trigger.dataset.mediaOriginalUrl || trigger.dataset.mediaUrl,
     previewUrl: trigger.dataset.mediaPreviewUrl || trigger.dataset.mediaUrl,
     posterUrl: trigger.querySelector('img.video-thumbnail')?.currentSrc || trigger.querySelector('img.video-thumbnail')?.src || '',
     kind: trigger.dataset.mediaKind || 'image',
@@ -4295,7 +4358,8 @@
       if (message.deleted) return [];
       const items = (message.attachments?.length ? message.attachments : [message.attachment].filter(Boolean))
         .filter((attachment) => previewableAttachmentKind(attachment.content_type) && !concealedSpoiler(attachment))
-        .map((attachment) => ({ url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
+        .map((attachment) => ({ url: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPlaybackUrl(attachment) : attachment.url,
+          originalUrl: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
           posterUrl: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPreviewUrl(attachment) : '',
           kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
           width: attachment.width, height: attachment.height, mime: attachment.content_type, download: attachment.name || '' }));
@@ -4416,7 +4480,7 @@
         : item.providerId
           ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
           : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
-    mediaViewerOpen.href = item.url;
+    mediaViewerOpen.href = item.originalUrl || item.url;
     mediaViewerDownload.disabled = Boolean(mediaViewerDownload.dataset.downloadBusy);
     mediaViewerFavorite.hidden = !item.providerId;
     if (item.providerId) {
@@ -4494,7 +4558,7 @@
     const originalTitles = downloadButtons.map((button) => button.title);
     downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });
     try {
-      const sourceUrl = new URL(item.url, location.href);
+      const sourceUrl = new URL(item.originalUrl || item.url, location.href);
       const extensionByMime = {
         'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png',
         'video/mp4': 'mp4', 'video/webm': 'webm',
@@ -4867,8 +4931,9 @@
     actionToggle.innerHTML = iconMarkup('more');
     const actions = make('div', 'message-youtube-actions');
     actions.setAttribute('role', 'menu');
+    const originalUrl = nativeVideo ? (safeMessageUrl(card.dataset?.mediaOriginalUrl || '') || url) : url;
     const external = make('a', 'message-link', nativeVideo ? tr('Открыть ↗', 'Open ↗') : 'YouTube ↗');
-    external.href = url.href;
+    external.href = originalUrl.href;
     external.target = '_blank';
     external.rel = 'noopener noreferrer';
     external.setAttribute('data-youtube-external', '');
@@ -4935,7 +5000,7 @@
       frame.setAttribute('controlslist', 'nodownload');
       const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
       download.setAttribute('role', 'menuitem');
-      download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, kind: 'video', download: card.dataset.mediaDownload || '', title: card.dataset.mediaTitle || 'takt-video', mime: card.dataset.mediaMime || '' }, download); });
+      download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, originalUrl: originalUrl.href, kind: 'video', download: card.dataset.mediaDownload || '', title: card.dataset.mediaTitle || 'takt-video', mime: card.dataset.mediaMime || '' }, download); });
       actions.insertBefore(download, fullscreen);
     }
     actionMenu.append(actionToggle, actions);
@@ -7664,15 +7729,16 @@
       const gallery = make('div', `shared-preview-grid count-${Math.min(mediaItems.length, 4)}`);
       mediaItems.slice(0, 4).forEach((item, index) => {
         const preview = make('button', 'shared-preview'); preview.type = 'button';
-        preview.dataset.openMedia = ''; preview.dataset.mediaUrl = item.url;
+        preview.dataset.openMedia = ''; preview.dataset.mediaUrl = item.kind === 'video' && item.attachment ? attachmentPlaybackUrl(item.attachment) : item.url;
+        if (item.kind === 'video' && item.attachment) preview.dataset.mediaOriginalUrl = item.url;
         preview.dataset.mediaPreviewUrl = item.previewUrl || item.url; preview.dataset.mediaKind = item.kind;
         preview.dataset.mediaTitle = item.title || ''; preview.dataset.mediaDownload = item.download || '';
         preview.dataset.mediaMime = item.mime || ''; preview.dataset.providerId = item.providerId || '';
         if (item.width) preview.dataset.mediaWidth = item.width; if (item.height) preview.dataset.mediaHeight = item.height;
         preview.setAttribute('aria-label', tr(`Открыть ${item.title || 'медиа'}`, `Open ${item.title || 'media'}`));
         if (item.kind === 'video') {
-          const video = make('video'); video.src = item.previewUrl || item.url; video.muted = true; video.playsInline = true; video.preload = 'metadata';
-          preview.append(video, make('span', 'video-play-indicator'));
+          const image = make('img', 'video-thumbnail'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+          preview.append(image, make('span', 'video-play-indicator'));
         } else if (item.previewUrl || item.url) {
           const image = make('img'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
         } else preview.innerHTML = iconMarkup('file');
@@ -8945,7 +9011,10 @@
           else if (view.action === 'install') nativeUpdateBridge().installUpdate();
           else checkNativeAppUpdate(true);
         }
-      }
+      } else if (packagedDesktop && target.dataset.updateAction === 'downloads') {
+        target.disabled = true;
+        void openDesktopDownload().catch(() => showToast(tr('Не удалось открыть страницу скачивания. Проверьте соединение и попробуйте ещё раз.', 'Could not open the download page. Check your connection and retry.'))).finally(() => { target.disabled = false; });
+      } else if (packagedDesktop) void checkDesktopAppUpdate();
     }
     if (action === 'open-peer-profile') {
       const messageId = target.dataset.profileMessageId;

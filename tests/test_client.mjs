@@ -1979,7 +1979,7 @@ test('mobile app surfaces share one safe shell during keyboard resizing', () => 
   assert.match(css, /\.chat-panel \{\s*position: absolute;\s*inset: 0;/);
   assert.match(css, /\.nav-rail \{\s*position: absolute;\s*right: 0;\s*left: 0;/);
   assert.match(css, /\.media-viewer-shell \{\s*padding: env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\);/);
-  assert.match(html, /<html lang="ru" data-theme="dark"__APP_SHELL_ATTRIBUTE__>/);
+  assert.match(html, /<html lang="ru" data-theme="dark" data-shell-version="__RELEASE_VERSION__"__APP_SHELL_ATTRIBUTE__>/);
   assert.match(css, /--takt-native-safe-top: max\(env\(safe-area-inset-top, 0px\), 28px\)/);
   assert.match(css, /--takt-native-safe-bottom: max\(env\(safe-area-inset-bottom, 0px\), 24px\)/);
   assert.match(css, /html\[data-app-shell="native"\],\s*html\[data-app-shell="native"\] body \{ background: var\(--native-chrome-bg\); \}/);
@@ -2570,6 +2570,8 @@ test('native updates preserve the bottom button without automatically opening a 
 
 test('photo spoilers use a strong image blur without animated decorative backgrounds', () => {
   assert.match(css, /\.message-media\.is-spoiler \.message-media-open\s*\{[^}]*filter:\s*blur\(32px\)/);
+  assert.match(section('  const applyMediaSpoiler =', '  const appendMediaRetry ='), /make\('span', 'media-spoiler-label'\)/);
+  assert.match(css, /\.media-spoiler-label \{[^}]*background:#110d1c78;[^}]*opacity:\.8;/);
   assert.doesNotMatch(css, /@keyframes spoiler-(?:drift|sheen)/);
   const spoiler = section('  const applyMediaSpoiler =', '  const appendMediaRetry =');
   assert.match(spoiler, /open\.disabled = true/);
@@ -2716,6 +2718,18 @@ test('settings download link keeps the current updater and opens the production 
   assert.match(section('  const handleExternalMessageLink =', '  const youtubeVideoId ='), /a\.settings-download-link/);
   assert.match(section('  const handleExternalMessageLink =', '  const youtubeVideoId ='), /requestJson\('\/api\/downloads\/link'/);
   assert.match(html, /data-native-update-settings hidden/);
+  assert.match(html, /data-action="native-update" data-native-update-settings hidden[^>]*>[\s\S]*?Проверить обновления <b data-native-update-version>/);
+  assert.match(html, /data-shell-version="__RELEASE_VERSION__"/);
+  assert.match(script, /api\/app-updates\/windows/);
+  assert.match(script, /nativeUpdateVersion\.textContent = `\$\{tr\('Версия', 'Version'\)\} \$\{packagedVersion\}`/);
+});
+
+test('uploaded videos use a compatible playback stream while downloads keep the original', () => {
+  assert.match(script, /const attachmentPlaybackUrl =/);
+  assert.match(script, /url\.searchParams\.set\('playback', '1'\)/);
+  assert.match(script, /open\.dataset\.mediaUrl = attachmentPlaybackUrl\(message\.attachment\)/);
+  assert.match(script, /open\.dataset\.mediaOriginalUrl = message\.attachment\.url/);
+  assert.match(script, /new URL\(item\.originalUrl \|\| item\.url, location\.href\)/);
 });
 
 test('native settings download stops a late grant and reports grant failures accurately', async () => {

@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import pytest
 from PIL import Image
+import app as app_module
 from test_app import make_test_app, demo_login, auth_headers
 
 
@@ -54,6 +55,7 @@ def test_private_previews_keep_original_and_download_bytes(tmp_path):
 
 
 def test_uploaded_video_poster_is_used_without_decoding_original(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, 'warm_video_playback', lambda *_: None)
     app = make_test_app(tmp_path)
     client = app.test_client()
     token = demo_login(client)
@@ -90,3 +92,35 @@ def test_legacy_video_poster_is_generated_once_and_original_is_preserved(tmp_pat
     assert takt_media.attachment_preview(source, 'video/mp4', 'thumb') is not None
     assert display.stat().st_mtime_ns == timestamp
     assert source.read_bytes() == original
+
+
+def test_every_video_is_served_as_browser_compatible_mp4_without_rewriting_original(tmp_path, monkeypatch):
+    import takt_media
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        ffmpeg = pytest.importorskip('imageio_ffmpeg').get_ffmpeg_exe()
+    monkeypatch.setattr(takt_media.shutil, 'which', lambda name: ffmpeg if name == 'ffmpeg' else None)
+    source = tmp_path / 'source.avi'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=321x181:rate=12',
+                    '-t', '1', '-c:v', 'mpeg4', str(source)], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    original = source.read_bytes()
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={
+        'file': (io.BytesIO(original), 'camera-export.avi', 'application/octet-stream'),
+    })
+    assert sent.status_code == 201
+    attachment = sent.get_json()['message']['attachment']
+    assert attachment['content_type'] == 'video/x-msvideo'
+    playback = client.get(attachment['url'] + '?playback=1')
+    assert playback.status_code == 200 and playback.mimetype == 'video/mp4'
+    assert playback.data != original and client.get(attachment['url'] + '?download=1').data == original
+    converted = tmp_path / 'converted.mp4'
+    converted.write_bytes(playback.data)
+    probe = subprocess.run([ffmpeg, '-hide_banner', '-i', str(converted), '-f', 'null', '-'],
+                           capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    details = probe.stderr.decode(errors='replace')
+    assert probe.returncode == 0 and 'Video: h264' in details and 'yuv420p' in details
+    assert client.get(attachment['url'] + '?playback=1', headers={'If-None-Match': playback.headers['ETag']}).status_code == 304
