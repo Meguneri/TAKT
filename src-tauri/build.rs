@@ -23,6 +23,9 @@ fn main() {
             "private_relay_delete",
             "native_transport_token",
             "native_download_attachment",
+            "native_request_start",
+            "native_request_chunk",
+            "native_request_cancel",
         ]),
     ))
     .expect("failed to build Takt")

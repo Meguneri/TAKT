@@ -66,6 +66,7 @@
       script.addEventListener('error', reject, { once: true });
       document.body.append(script);
     });
+    await loadScript('android-requests.js');
     await loadScript('downloads.js');
     await loadScript('private-messaging.js');
     await loadScript(`static/js/messenger.js?v=${encodeURIComponent(document.querySelector('#messenger-app')?.dataset.release || 'native')}`);

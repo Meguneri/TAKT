@@ -23,6 +23,7 @@ fn set_titlebar_icon(window: &tauri::Window) -> tauri::Result<()> {
 
 mod native_api;
 mod native_download;
+mod native_request;
 mod private_mls;
 mod private_relay;
 mod private_vault;
@@ -279,6 +280,7 @@ pub fn run() {
             },
         )
         .manage(native_api)
+        .manage(native_request::NativeRequests::default())
         .manage(private_relay)
         .manage(PrivateMls::default())
         .manage(PrivateVault::default())
@@ -330,6 +332,9 @@ pub fn run() {
             private_relay_delete,
             native_transport_token,
             native_download::native_download_attachment,
+            native_request::native_request_start,
+            native_request::native_request_chunk,
+            native_request::native_request_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");

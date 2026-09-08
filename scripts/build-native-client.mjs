@@ -35,4 +35,5 @@ cpSync(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-wo
 cpSync(resolve(root, 'native-shell/native-transport.js'), resolve(output, 'native-transport.js'));
 cpSync(resolve(root, 'native-shell/private-messaging.js'), resolve(output, 'private-messaging.js'));
 cpSync(resolve(root, 'native-shell/downloads.js'), resolve(output, 'downloads.js'));
+cpSync(resolve(root, 'native-shell/android-requests.js'), resolve(output, 'android-requests.js'));
 writeFileSync(resolve(output, 'index.html'), html);

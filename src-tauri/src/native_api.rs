@@ -704,6 +704,10 @@ impl NativeApi {
     }
 
     pub fn handle(self: &Arc<Self>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+        self.handle_stream(request, None)
+    }
+
+    pub(crate) fn handle_stream(self: &Arc<Self>, request: Request<Vec<u8>>, body: Option<reqwest::blocking::Body>) -> Response<Vec<u8>> {
         let cache_generation = self.cache_generation.load(Ordering::Acquire);
         let local_origin = self.cors_origin(&request);
         if request.method() == tauri::http::Method::OPTIONS {
@@ -828,7 +832,9 @@ impl NativeApi {
             }
         }
         if let Some(range) = bounded_range { upstream = upstream.header("range", range); }
-        if !request.body().is_empty() {
+        if let Some(body) = body {
+            upstream = upstream.body(body);
+        } else if !request.body().is_empty() {
             upstream = upstream.body(request.body().clone());
         }
         let mut upstream = match upstream.send() {
@@ -938,7 +944,7 @@ impl NativeApi {
             })
     }
 
-    fn token(&self) -> String {
+    pub(crate) fn token(&self) -> String {
         self.token.clone()
     }
 }
