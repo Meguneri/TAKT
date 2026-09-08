@@ -839,12 +839,16 @@ impl NativeApi {
         }
         let mut upstream = match upstream.send() {
             Ok(response) => response,
-            Err(_) => {
-                return Self::response(
+            Err(error) => {
+                // Return a bounded category, never URLs, cookies or raw errors.
+                let kind = if error.is_timeout() { "timeout" } else if error.is_connect() { "connect" } else { "network" };
+                let mut response = Self::response(
                     StatusCode::BAD_GATEWAY,
                     "Upstream unavailable",
                     local_origin,
                 );
+                response.headers_mut().insert("x-takt-transport-error", tauri::http::HeaderValue::from_static(kind));
+                return response;
             }
         };
         if upstream

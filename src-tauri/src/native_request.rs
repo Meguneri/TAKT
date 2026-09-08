@@ -56,7 +56,7 @@ impl Read for UploadReader {
 }
 
 fn request_url(path: &str, method: &str) -> Result<String, String> {
-    if !["POST", "PUT", "PATCH", "DELETE"].contains(&method) || !path.starts_with("/api/") || path.contains('#') || path.contains('\\') {
+    if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method) || !path.starts_with("/api/") || path.contains('#') || path.contains('\\') {
         return Err("Invalid native request".into());
     }
     let url = reqwest::Url::parse(&format!("https://takt-api.localhost{path}")).map_err(|_| "Invalid path")?;
@@ -70,7 +70,7 @@ pub fn native_request_start(
     id: String, path: String, method: String, headers: HashMap<String, String>, total: u64,
     events: tauri::ipc::Channel<Value>,
 ) -> Result<(), String> {
-    if total > LIMIT || id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("Invalid request size or ID".into()); }
+    if total > LIMIT || (method == "GET" && total != 0) || id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("Invalid request size or ID".into()); }
     let url = request_url(&path, &method)?;
     let mut builder = tauri::http::Request::builder().uri(url).method(method.as_str())
         .header("origin", "https://tauri.localhost").header("x-takt-native-token", api.token());
@@ -92,7 +92,8 @@ pub fn native_request_start(
     let api = api.inner().clone();
     let requests = requests.inner().clone();
     std::thread::spawn(move || {
-        let response = api.handle_stream(request, Some(reqwest::blocking::Body::sized(reader, total)));
+        let body = if method == "GET" { None } else { Some(reqwest::blocking::Body::sized(reader, total)) };
+        let response = api.handle_stream(request, body);
         if let Ok(mut active) = requests.0.lock() { active.remove(&id); }
         if !cancelled.load(Ordering::Acquire) {
             let headers: HashMap<_, _> = response.headers().iter().filter_map(|(key, value)| value.to_str().ok().map(|value| (key.to_string(), value.to_owned()))).collect();
@@ -133,10 +134,11 @@ mod tests {
     use super::*;
     #[test]
     fn mutation_paths_cannot_escape_the_api() {
-        for (path, method) in [("//evil.test/api/login", "POST"), ("/api/../../secret", "POST"), ("/api/auth/login", "GET"), ("/api/\\evil", "POST")] {
+        for (path, method) in [("//evil.test/api/login", "POST"), ("/api/../../secret", "POST"), ("/api/auth/login", "CONNECT"), ("/api/\\evil", "POST")] {
             assert!(request_url(path, method).is_err());
         }
         assert!(request_url("/api/auth/login", "POST").is_ok());
+        assert!(request_url("/api/session", "GET").is_ok());
     }
     #[test]
     fn streams_exact_binary_chunks_and_honors_cancellation() {

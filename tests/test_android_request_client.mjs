@@ -4,16 +4,19 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source = readFileSync(new URL('../native-shell/android-requests.js', import.meta.url), 'utf8');
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
-function harness({android = true, hold = false} = {}) {
+function harness({android = true, hold = false, brokenReads = false, stalledReads = false} = {}) {
   const calls = [], pending = new Map();
   class XHR extends EventTarget {
     constructor() { super(); this.upload = new EventTarget(); }
     open() {} setRequestHeader() {} send() { throw Error('body sent through broken WebView path'); } abort() {}
   }
-  const fallback = async () => new Response('fallback');
+  const fallback = async () => { if (stalledReads) return new Promise(() => {}); if (brokenReads) throw new TypeError('Failed to fetch'); return new Response('fallback'); };
   const invoke = async (command, args) => {
     calls.push({command, args});
-    if (command === 'native_request_start') pending.set(args.id, {...args, chunks:[], loaded:0});
+    if (command === 'native_request_start') {
+      pending.set(args.id, {...args, chunks:[], loaded:0});
+      if (args.total === 0 && !hold) args.events.onmessage({type:'response', status:200, headers:{'content-type':'application/json'}, body:Buffer.from('{"ok":true}').toString('base64')});
+    }
     if (command === 'native_request_cancel') pending.delete(args.id);
     if (command === 'native_request_chunk') {
       const request = pending.get(args.id), bytes = Buffer.from(args.body, 'base64');
@@ -28,7 +31,7 @@ function harness({android = true, hold = false} = {}) {
   return {window, calls, pending, XHR, fallback};
 }
 test('Android forwards exact login JSON and headers through IPC rather than bodyless interception', async () => {
-  const h = harness(), body = JSON.stringify({username:'Meguneri', password:'fixture-only-💕'});
+  const h = harness(), body = JSON.stringify({username:'Meguneri', password:'fixture-only-рџ’•'});
   const response = await h.window.fetch('/api/auth/login', {method:'POST',headers:{'Content-Type':'application/json'},body});
   assert.deepEqual(await response.json(), {ok:true});
   const request = [...h.pending.values()][0];
@@ -69,4 +72,33 @@ test('already aborted login never reaches native transport', async () => {
   const h=harness(),controller=new AbortController();controller.abort();
   await assert.rejects(h.window.fetch('/api/auth/login',{method:'POST',body:'{}',signal:controller.signal}),{name:'AbortError'});
   assert.equal(h.calls.length,0);
+});
+
+
+test('Android recovers failed WebView API reads through native IPC without changing media transport', async () => {
+  const h=harness({brokenReads:true});
+  assert.deepEqual(await (await h.window.fetch('/api/session')).json(),{ok:true});
+  assert.deepEqual(await (await h.window.fetch('/api/state')).json(),{ok:true});
+  assert.equal(h.calls.filter(call=>call.command==='native_request_start').length,2);
+  assert.ok(h.calls.every(call=>call.command==='native_request_start' && call.args.method==='GET' && call.args.total===0));
+  await assert.rejects(h.window.fetch('/api/attachments/7?preview=thumb'),TypeError);
+  await assert.rejects(h.window.fetch('/api/users/1/avatar'),TypeError);
+  assert.equal(h.calls.length,2);
+});
+
+
+test('stalled Android startup retries before the connection deadline', async () => {
+  const h=harness({stalledReads:true});
+  assert.deepEqual(await (await h.window.fetch('/api/version?connection=fixture')).json(),{ok:true});
+  assert.equal(h.calls[0].args.path,'/api/version?connection=fixture');
+});
+test('cancelled Android read never falls back and native fallback remains cancellable', async () => {
+  const h=harness({brokenReads:true,hold:true}),controller=new AbortController();
+  const read=h.window.fetch('/api/session',{signal:controller.signal});
+  await new Promise(setImmediate);controller.abort();
+  await assert.rejects(read,{name:'AbortError'});
+  assert.ok(h.calls.some(call=>call.command==='native_request_cancel'));
+  const before=h.calls.length;
+  await assert.rejects(h.window.fetch('/api/state',{signal:controller.signal}),{name:'AbortError'});
+  assert.equal(h.calls.length,before);
 });

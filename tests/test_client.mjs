@@ -2707,3 +2707,10 @@ test('development placeholders never cause an update loop', async () => {
   await h.check();
   assert.ok(h.banners.every((banner) => banner.hidden));
 });
+
+
+test('settings download link keeps the current updater and opens the production download page', () => {
+  assert.match(html, /class="settings-download-link" href="https:\/\/151\.243\.181\.177\/downloads" target="_blank" rel="noopener noreferrer"/);
+  assert.match(section('  const handleExternalMessageLink =', '  const youtubeVideoId ='), /a\.settings-download-link/);
+  assert.match(html, /data-native-update-settings hidden/);
+});

@@ -155,7 +155,7 @@
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
     ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'],
     ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
-    ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
+    ['Скачать новую версию', 'Download latest version'], ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
     ['Ответ Антону', 'Reply to Anton'], ['Демо:', 'Demo:'], ['· пароль', '· password'],
@@ -4703,7 +4703,7 @@
 
   const handleExternalMessageLink = (event) => {
     if (event.defaultPrevented || (event.button !== undefined && ![0, 1].includes(event.button))) return;
-    const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a');
+    const link = event.target.closest?.('a.message-link, a.message-link-preview, .shared-links a, a.settings-download-link');
     if (!link || link.hasAttribute('download')) return;
     if (typeof hasSelectedTextWithin === 'function' && hasSelectedTextWithin(link.closest?.('.message-row') || link)) return;
     const invoke = window.__TAURI__?.core?.invoke;
@@ -8884,7 +8884,7 @@
     }
     if (action === 'retry-connection') void checkConnection();
     if (action === 'copy-diagnostics') {
-      const info = JSON.stringify({ web: app.dataset.release, shell: nativeUpdateState()?.installed_version || (document.documentElement.dataset.appShell === 'native' ? 'unknown' : 'browser'), platform: navigator.userAgentData?.platform || navigator.platform, connection: connectionState, viewport: `${window.innerWidth}×${window.innerHeight}` }, null, 2);
+      const info = JSON.stringify({ web: app.dataset.release, shell: nativeUpdateState()?.installed_version || (document.documentElement.dataset.appShell === 'native' ? 'unknown' : 'browser'), platform: navigator.userAgentData?.platform || navigator.platform, connection: connectionState, nativeConnection: window.taktNativeConnectionInfo || null, viewport: `${window.innerWidth}×${window.innerHeight}` }, null, 2);
       void Promise.resolve().then(() => navigator.clipboard.writeText(info)).then(() => showToast(tr('Техническая информация скопирована', 'Technical information copied'))).catch(() => showToast(tr('Не удалось скопировать информацию', 'Could not copy information')));
     }
     if (action === 'retry-startup') {

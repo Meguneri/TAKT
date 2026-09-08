@@ -40,6 +40,12 @@
       if (event.type === 'progress') progress?.(event);
       if (event.type === 'response') {
         try {
+          const transportError = event.headers?.['x-takt-transport-error'];
+          if (['timeout', 'connect', 'network'].includes(transportError)) {
+            window.taktNativeConnectionInfo = {readTransport:nativeReads ? 'ipc' : 'webview', error:transportError};
+          } else if (event.status >= 200 && event.status < 300) {
+            window.taktNativeConnectionInfo = {readTransport:nativeReads ? 'ipc' : 'webview'};
+          }
           const response = new Response([204, 205, 304].includes(event.status) ? null : decode(event.body), {status:event.status, headers:event.headers});
           settled = true; resolveResult(response);
         } catch (error) { fail(error); }
@@ -58,8 +64,36 @@
     })();
     try { return await result; } finally { signal.removeEventListener('abort', abort); }
   };
-  window.fetch = (input, init = {}) => apiPath(input) && mutation(init.method || (input instanceof Request ? input.method : 'GET'))
-    ? send(input, init) : originalFetch(input, init);
+  let nativeReads = false;
+  window.fetch = async (input, init = {}) => {
+    const path = apiPath(input);
+    const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    if (path && mutation(method)) return send(input, init);
+    // Keep images/video on the cached resource transport. Only API reads may
+    // retry; mutations must never be sent twice after an ambiguous failure.
+    if (!path || method !== 'GET' || /^\/api\/(?:attachments\/\d+|users\/\d+\/avatar)(?:\?|$)/.test(path)) return originalFetch(input, init);
+    const signal = init.signal || (input instanceof Request ? input.signal : null);
+    if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+    if (!nativeReads) {
+      const controller = new AbortController();
+      const abort = () => controller.abort(signal.reason);
+      signal?.addEventListener('abort', abort, {once:true});
+      let timer;
+      try {
+        const result = originalFetch(input, {...init, signal:controller.signal});
+        // Leave enough of startup's deadline for the independent native path.
+        if (!/^\/api\/(?:version|session|state)(?:\?|$)/.test(path)) return await result;
+        return await Promise.race([result, new Promise((_, reject) => {
+          timer = setTimeout(() => { reject(new TypeError('WebView request timed out')); controller.abort(); }, 3500);
+        })]);
+      } catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError') throw error;
+        nativeReads = true;
+        window.taktNativeConnectionInfo = {readTransport:'ipc'};
+      } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+    }
+    return send(input, init);
+  };
 
   // Preserve the upload XHR interface used by the outbox, including progress,
   // cancellation and JSON error responses. Ordinary GETs retain native XHR.
