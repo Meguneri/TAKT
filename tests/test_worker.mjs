@@ -679,7 +679,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /toggleReaction/);
   assert.match(script, /takt\.locale/);
   assert.match(script, /English interface enabled/);
-  assert.match(script, /api\.giphy\.com\/v1/);
+  assert.match(script, /\/api\/media\/giphy\?/);
   assert.match(script, /takt\.emoji\.recent/);
   assert.match(script, /sendGiphyMedia/);
   assert.match(script, /\/api\/media\/favorites/);

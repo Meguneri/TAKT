@@ -88,7 +88,7 @@ self.addEventListener('push', (event) => {
     }
     await self.registration.showNotification(payload.title || 'Такт', {
       body: payload.body || 'Новое сообщение',
-      icon: '/assets/icons/app-icon-192.png?v=20260905meeting',
+      icon: payload.avatar_url || '/assets/icons/app-icon-192.png?v=20260905meeting',
       badge: '/assets/icons/app-icon-192.png?v=20260905meeting',
       tag: payload.chat_id ? 'takt-chat-' + payload.chat_id : 'takt-message',
       renotify: true,

@@ -550,7 +550,9 @@
     }
   };
   const nativeUpdateBridge = () => window.TaktAppUpdates;
-  const packagedDesktop = document.documentElement.dataset.appShell === 'native' && !/Android/i.test(navigator.userAgent);
+  const nativeShellDetected = document.documentElement.dataset.appShell === 'native'
+    || Boolean(window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke);
+  const packagedDesktop = nativeShellDetected && !/Android/i.test(navigator.userAgent);
   const packagedVersion = packagedDesktop ? String(document.documentElement.dataset.shellVersion || '') : '';
   let desktopUpdateState = { status: 'idle', installed_version: packagedVersion, version: '' };
   const nativeUpdateState = () => {
@@ -3011,16 +3013,31 @@
     if (!interactive || permission === 'granted') return permission;
     return waitForNotification(invoke('request_native_notification_permission'), 60000);
   };
-  const showNativeNotification = async (title, body) => {
+  const nativeNotificationAvatar = async (avatarUrl) => {
+    if (!avatarUrl) return '';
+    const response = await fetch(avatarUrl, { cache: 'force-cache' });
+    if (!response.ok) return '';
+    const blob = await response.blob();
+    if (!blob.type.startsWith('image/') || blob.size > 768 * 1024) return '';
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(blob);
+    });
+  };
+  const showNativeNotification = async (title, body, avatarUrl = '') => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function' || nativeNotificationsOptedOut()) return false;
     const permission = await nativeNotificationPermission(false);
     if (permission !== 'granted') return false;
+    const avatar = await nativeNotificationAvatar(avatarUrl).catch(() => '');
     await waitForNotification(invoke('show_native_notification', {
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
+      avatar,
     }));
     return true;
   };
@@ -3660,17 +3677,11 @@
     mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем каталог…', 'Loading catalog…')));
     try {
       mediaConfig ||= await requestJson('/api/media/config');
-      if (!mediaConfig.enabled || !mediaConfig.api_key) throw new Error(tr('Каталог GIPHY пока не подключён', 'The GIPHY catalog is not connected yet'));
+      if (!mediaConfig.enabled) throw new Error(tr('Каталог GIPHY пока не подключён', 'The GIPHY catalog is not connected yet'));
       const query = mediaSearch.value.trim().slice(0, 50);
-      const endpoint = query ? 'search' : 'trending';
-      const url = new URL(`https://api.giphy.com/v1/${requestedTab === 'sticker' ? 'stickers' : 'gifs'}/${endpoint}`);
-      url.searchParams.set('api_key', mediaConfig.api_key);
-      url.searchParams.set('limit', String(mediaConfig.limit || 18));
-      url.searchParams.set('rating', mediaConfig.rating || 'g');
-      if (query) { url.searchParams.set('q', query); url.searchParams.set('lang', currentLocale); }
-      const response = await fetch(url);
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(response.status === 429 ? tr('Лимит тестового каталога исчерпан. Попробуйте позже', 'The beta catalog limit has been reached. Try again later') : tr('GIPHY сейчас не отвечает', 'GIPHY is not responding right now'));
+      const parameters = new URLSearchParams({ kind: requestedTab === 'sticker' ? 'sticker' : 'gif', lang: currentLocale });
+      if (query) parameters.set('q', query);
+      const data = await requestJson(`/api/media/giphy?${parameters}`);
       if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
       renderGiphyResults(Array.isArray(data.data) ? data.data : [], requestedTab);
     } catch (error) {
@@ -6231,7 +6242,7 @@
     if (conversationRefresh) await conversationRefresh;
     if (incomingMessage) { playSound('incoming'); animateBrandMessage(); }
     if (incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()) {
-      void showNativeNotification(incomingNotification.sender, incomingNotification.body).catch(() => {});
+      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url).catch(() => {});
     }
     if (stateRefresh) await stateRefresh;
     if (callSignal && currentCall) void pollCallSignals();
@@ -7160,7 +7171,7 @@
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
       if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, {
         body: incoming.body || tr('Новое сообщение', 'New message'),
-        icon: appIconUrl,
+        icon: incoming.notification_avatar || appIconUrl,
         badge: appIconUrl,
       });
     }

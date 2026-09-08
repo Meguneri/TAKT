@@ -5057,13 +5057,14 @@ dependencies = [
 
 [[package]]
 name = "takt"
-version = "0.8.30"
+version = "0.8.31"
 dependencies = [
  "aes-gcm",
  "argon2",
  "base64 0.22.1",
  "cookie_store",
  "getrandom 0.3.4",
+ "notify-rust",
  "reqwest 0.12.28",
  "reqwest_cookie_store",
  "serde",

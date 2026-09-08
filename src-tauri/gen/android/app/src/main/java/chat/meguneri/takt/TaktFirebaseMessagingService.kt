@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -14,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
@@ -102,7 +105,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val title = data["title"].orEmpty().ifBlank { "Такт" }.take(120)
     val body = data["body"].orEmpty().ifBlank { "Новое сообщение" }.take(500)
     val badgeCount = data["badge_count"]?.toIntOrNull()?.coerceIn(0, 999) ?: 0
-    val notification = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
+    val builder = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
       .addExtras(metadata)
       .setSmallIcon(R.drawable.ic_takt_notification)
       .setColor(ContextCompat.getColor(this, R.color.takt_notification))
@@ -115,8 +118,39 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       .setOnlyAlertOnce(false)
       .setContentIntent(pendingIntent)
       .setNumber(badgeCount)
-      .build()
+    notificationAvatar(data["avatar_url"])?.let(builder::setLargeIcon)
+    val notification = builder.build()
     NotificationManagerCompat.from(this).notify(messageId?.hashCode() ?: requestCode, notification)
+  }
+
+  private fun notificationAvatar(value: String?): Bitmap? {
+    val path = value.orEmpty()
+    if (!path.matches(Regex("/api/notification-avatars/[1-9][0-9]{0,18}\\?token=[A-Za-z0-9_.-]{16,512}"))) return null
+    var connection: HttpsURLConnection? = null
+    return try {
+      connection = URL(PRODUCTION_ORIGIN + path).openConnection() as HttpsURLConnection
+      connection.connectTimeout = 3_000
+      connection.readTimeout = 4_000
+      connection.setRequestProperty("Accept", "image/*")
+      if (connection.responseCode != 200) return null
+      val output = ByteArrayOutputStream()
+      connection.inputStream.use { input ->
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+          val read = input.read(buffer)
+          if (read < 0) break
+          total += read
+          if (total > 768 * 1024) return null
+          output.write(buffer, 0, read)
+        }
+      }
+      output.toByteArray().let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    } catch (_: Exception) {
+      null
+    } finally {
+      connection?.disconnect()
+    }
   }
 
   companion object {

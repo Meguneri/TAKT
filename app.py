@@ -13,12 +13,13 @@ import threading
 import time
 import unicodedata
 import uuid
+from io import BytesIO
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, wraps
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -39,6 +40,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from PIL import Image, ImageDraw, ImageFont
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
@@ -815,6 +817,31 @@ def normalize_reminder(value: object) -> str | None:
 def avatar_for(name: str) -> str:
     words = [word for word in re.split(r"\s+", name.strip()) if word]
     return "".join(word[0].upper() for word in words[:2]) or "Т"
+
+
+def notification_avatar_token(secret: str, user_id: int) -> str:
+    return URLSafeTimedSerializer(secret, salt="takt-notification-avatar").dumps({"user_id": int(user_id)})
+
+
+def notification_avatar_url(secret: str, user_id: int) -> str:
+    return f"/api/notification-avatars/{int(user_id)}?token={notification_avatar_token(secret, user_id)}"
+
+
+@lru_cache(maxsize=256)
+def generated_notification_avatar(user_id: int, name: str) -> bytes:
+    colors = ((91, 76, 171), (44, 112, 170), (132, 65, 150), (42, 133, 117), (170, 76, 111))
+    image = Image.new("RGB", (128, 128), colors[int(user_id) % len(colors)])
+    draw = ImageDraw.Draw(image)
+    label = avatar_for(name)[:2]
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", 48)
+    except OSError:
+        font = ImageFont.load_default(size=40)
+    box = draw.textbbox((0, 0), label, font=font)
+    draw.text(((128 - (box[2] - box[0])) / 2, (128 - (box[3] - box[1])) / 2 - box[1]), label, font=font, fill=(255, 255, 255))
+    output = BytesIO()
+    image.save(output, format="PNG", optimize=True)
+    return output.getvalue()
 
 
 def normalize_username(value: str) -> str:
@@ -1655,6 +1682,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     emit_chat_event(connection, chat_id, "message", {
         "message_id": message_id, "sender_id": sender_id,
         "sender": sender["display_name"] if sender else "", "body": body,
+        "avatar_url": notification_avatar_url(str(current_app.config["SECRET_KEY"]), sender_id),
     }, sender_id)
 
 
@@ -1860,6 +1888,7 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
         payload = {
             "title": title, "body": body, "chat_id": chat_id, "message_id": message_id,
             "url": f"/#chat={chat_id}",
+            "avatar_url": notification_avatar_url(str(config["SECRET_KEY"]), sender_id),
         }
         for subscription in web_subscriptions:
             if subscription["notification_mode"] == "muted" or quiet_hours_active(subscription):
@@ -1944,6 +1973,7 @@ def schedule_push_for_message(config: dict[str, Any], chat_id: int, message_id: 
         "VAPID_PRIVATE_KEY": str(config["VAPID_PRIVATE_KEY"]),
         "VAPID_SUBJECT": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com"),
         "FCM_SERVICE_ACCOUNT_B64": str(config.get("FCM_SERVICE_ACCOUNT_B64") or ""),
+        "SECRET_KEY": str(config["SECRET_KEY"]),
     }
     threading.Thread(
         target=deliver_push_for_message,
@@ -2594,7 +2624,75 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_media_config() -> Response:
         api_key = str(current_app.config.get("GIPHY_API_KEY", "")).strip()
-        return jsonify({"provider": "giphy", "enabled": bool(api_key), "api_key": api_key, "rating": "g", "limit": 18})
+        return jsonify({"provider": "giphy", "enabled": bool(api_key), "rating": "g", "limit": 18})
+
+    @app.get("/api/media/giphy")
+    @login_required
+    def api_media_giphy() -> Response | tuple[Response, int]:
+        api_key = str(current_app.config.get("GIPHY_API_KEY", "")).strip()
+        if not api_key:
+            return jsonify({"error": "Каталог GIPHY пока не подключён"}), 503
+        kind = str(request.args.get("kind") or "gif").strip().lower()
+        if kind not in {"gif", "sticker"}:
+            return jsonify({"error": "Неизвестный раздел каталога"}), 400
+        query = str(request.args.get("q") or "").strip()[:50]
+        language = "ru" if str(request.args.get("lang") or "").lower().startswith("ru") else "en"
+        endpoint = "search" if query else "trending"
+        parameters = {"api_key": api_key, "limit": 18, "rating": "g"}
+        if query:
+            parameters.update({"q": query, "lang": language})
+        catalog = "stickers" if kind == "sticker" else "gifs"
+        upstream = f"https://api.giphy.com/v1/{catalog}/{endpoint}?{urlencode(parameters)}"
+        try:
+            upstream_request = UrlRequest(upstream, headers={"Accept": "application/json", "User-Agent": "Takt/1"})
+            with urlopen(upstream_request, timeout=8) as upstream_response:
+                raw = upstream_response.read(3 * 1024 * 1024 + 1)
+            if len(raw) > 3 * 1024 * 1024:
+                raise ValueError("GIPHY response is too large")
+            data = json.loads(raw)
+            items = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                raise ValueError("Invalid GIPHY response")
+        except HTTPError as error:
+            status = 429 if error.code == 429 else 502
+            message = "Лимит каталога исчерпан. Попробуйте позже" if status == 429 else "GIPHY сейчас не отвечает"
+            return jsonify({"error": message}), status
+        except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+            return jsonify({"error": "GIPHY сейчас не отвечает"}), 502
+        response = jsonify({"data": items[:18]})
+        response.headers["Cache-Control"] = "private, max-age=30"
+        return response
+
+    @app.get("/api/notification-avatars/<int:profile_user_id>")
+    def api_notification_avatar(profile_user_id: int) -> Response | tuple[Response, int]:
+        token = str(request.args.get("token") or "")
+        try:
+            payload = URLSafeTimedSerializer(
+                str(current_app.config["SECRET_KEY"]), salt="takt-notification-avatar"
+            ).loads(token, max_age=172800)
+        except (BadSignature, SignatureExpired):
+            return jsonify({"error": "Ссылка на аватар недействительна"}), 403
+        if not isinstance(payload, dict) or int(payload.get("user_id") or 0) != profile_user_id:
+            return jsonify({"error": "Ссылка на аватар недействительна"}), 403
+        connection = get_db()
+        user = connection.execute("SELECT display_name FROM users WHERE id = ?", (profile_user_id,)).fetchone()
+        if not user:
+            return jsonify({"error": "Пользователь не найден"}), 404
+        stored = connection.execute(
+            "SELECT storage_key, content_type FROM profile_avatars WHERE user_id = ?", (profile_user_id,),
+        ).fetchone()
+        if stored:
+            path = Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars" / str(stored["storage_key"])
+            if path.is_file():
+                response = make_response(send_file(path, mimetype=str(stored["content_type"]), conditional=True))
+            else:
+                stored = None
+        if not stored:
+            response = make_response(generated_notification_avatar(profile_user_id, str(user["display_name"])))
+            response.headers["Content-Type"] = "image/png"
+        response.headers["Cache-Control"] = "private, max-age=86400, stale-while-revalidate=3600"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.get("/api/push/config")
     @login_required
@@ -3077,11 +3175,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         inbox = connection.execute(
             """
             SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
-                   c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at
+                   c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at,
+                   sender.id AS sender_id
             FROM inbox_items i JOIN chats c ON c.id = i.chat_id
             JOIN chat_members cm ON cm.chat_id = i.chat_id AND cm.user_id = i.user_id
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = i.message_id
+            LEFT JOIN users sender ON sender.id = m.sender_id
             WHERE i.user_id = ? AND i.status IN ('active', 'later')
             ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
             """, (user_id,),
@@ -3092,6 +3192,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             chat_row = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
             chat = chat_for_user(connection, chat_row, user_id)
             data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            if data.get("sender_id"):
+                data["notification_avatar"] = notification_avatar_url(
+                    str(current_app.config["SECRET_KEY"]), int(data["sender_id"])
+                )
             item_label = system_event_label(str(data.get("body") or ""), user_id)
             item_media = provider_media_from_body(str(data.get("body") or ""))
             if item_label:

@@ -410,7 +410,11 @@ impl NativeApi {
     fn bounded_media_range(request: &Request<Vec<u8>>, target: &Url) -> Option<String> {
         if request.method() != Method::GET || !target.path().starts_with("/api/attachments/")
             || target.query_pairs().any(|(key, value)| key == "download" && value == "1") { return None; }
-        let range = request.headers().get("range")?.to_str().ok()?;
+        let range = match request.headers().get("range") {
+            Some(value) => value.to_str().ok()?,
+            None if target.query_pairs().any(|(key, value)| key == "playback" && value == "1") => "bytes=0-",
+            None => return None,
+        };
         let start: u64 = range.strip_prefix("bytes=")?.strip_suffix('-')?.parse().ok()?;
         Some(format!("bytes={start}-{}", start.checked_add(MEDIA_RANGE_CHUNK_BYTES - 1)?))
     }
@@ -822,6 +826,7 @@ impl NativeApi {
             "x-takt-device-label",
             "x-takt-device-key",
         ] {
+            if name == "range" && bounded_range.is_some() { continue; }
             if let Some(value) = request.headers().get(name) {
                 if let (Ok(name), Ok(value)) = (
                     HeaderName::from_bytes(name.as_bytes()),
@@ -1292,6 +1297,9 @@ mod tests {
         }
         let download = Url::parse("https://151.243.181.177/api/attachments/7?download=1").unwrap();
         assert!(NativeApi::bounded_media_range(&request("bytes=0-"), &download).is_none());
+        let playback = Url::parse("https://151.243.181.177/api/attachments/7?playback=1").unwrap();
+        let initial = Request::builder().body(Vec::new()).unwrap();
+        assert_eq!(NativeApi::bounded_media_range(&initial, &playback).as_deref(), Some("bytes=0-2097151"));
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store".to_vec())]), 0);
     }

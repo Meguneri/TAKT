@@ -1404,12 +1404,40 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert torrent_download.headers["Content-Disposition"].startswith("attachment")
 
 
-def test_giphy_catalog_config_and_provider_messages(tmp_path):
+def test_giphy_catalog_config_and_provider_messages(tmp_path, monkeypatch):
     app = make_test_app(tmp_path, GIPHY_API_KEY="public-test-key")
     client = app.test_client()
     token = demo_login(client)
     config = client.get("/api/media/config").get_json()
-    assert config == {"provider": "giphy", "enabled": True, "api_key": "public-test-key", "rating": "g", "limit": 18}
+    assert config == {"provider": "giphy", "enabled": True, "rating": "g", "limit": 18}
+
+    class GiphyResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, _limit):
+            return b'{"data":[{"id":"gif-1"}]}'
+
+    requested = []
+    monkeypatch.setattr(app_module, "urlopen", lambda request, timeout: requested.append((request.full_url, timeout)) or GiphyResponse())
+    catalog = client.get("/api/media/giphy?kind=sticker&q=hello&lang=ru")
+    assert catalog.status_code == 200
+    assert catalog.get_json() == {"data": [{"id": "gif-1"}]}
+    assert "api_key=public-test-key" in requested[0][0]
+    assert "stickers/search" in requested[0][0]
+    assert "q=hello" in requested[0][0]
+    assert client.get("/api/media/giphy?kind=unknown").status_code == 400
+
+    avatar_url = app_module.notification_avatar_url("test-secret", 1)
+    avatar = app.test_client().get(avatar_url)
+    assert avatar.status_code == 200
+    assert avatar.content_type == "image/png"
+    assert avatar.data.startswith(b"\x89PNG")
+    assert "max-age=86400" in avatar.headers["Cache-Control"]
+    assert app.test_client().get(avatar_url.replace("/1?", "/2?")).status_code == 403
 
     media_payload = {
         "provider": "giphy",
@@ -1646,7 +1674,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "data-media-viewer" in page.get_data(as_text=True)
     assert "data-media-viewer-video" in page.get_data(as_text=True)
     assert "data-media-viewer-video-controls" in page.get_data(as_text=True)
-    assert "api.giphy.com/v1" in script
+    assert "/api/media/giphy?" in script
     assert "/api/media/favorites" in script
     assert "openMediaViewer" in script
     assert "syncViewerVideoControls" in script

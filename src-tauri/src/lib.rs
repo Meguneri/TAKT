@@ -3,6 +3,34 @@ use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(target_os = "windows")]
+fn notification_avatar_file(app: &tauri::AppHandle, value: &str) -> Option<std::path::PathBuf> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let (metadata, encoded) = value.split_once(',')?;
+    let extension = match metadata {
+        "data:image/png;base64" => "png",
+        "data:image/jpeg;base64" => "jpg",
+        "data:image/webp;base64" => "webp",
+        _ => return None,
+    };
+    if encoded.len() > 1024 * 1024 { return None; }
+    let bytes = STANDARD.decode(encoded).ok()?;
+    if bytes.is_empty() || bytes.len() > 768 * 1024 { return None; }
+    let directory = app.path().app_cache_dir().ok()?.join("notification-avatars");
+    fs::create_dir_all(&directory).ok()?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let path = directory.join(format!("{digest}.{extension}"));
+    if !path.is_file() { fs::write(&path, bytes).ok()?; }
+    let mut files = fs::read_dir(&directory).ok()?.filter_map(Result::ok).collect::<Vec<_>>();
+    files.sort_by_key(|entry| entry.metadata().and_then(|data| data.modified()).ok());
+    let excess = files.len().saturating_sub(32);
+    for entry in files.into_iter().take(excess) { let _ = fs::remove_file(entry.path()); }
+    Some(path)
+}
+
+#[cfg(target_os = "windows")]
 fn set_titlebar_icon(window: &tauri::Window) -> tauri::Result<()> {
     let requested = (16.0 * window.scale_factor()?).round() as u32;
     let variants: &[(u32, &[u8])] = &[
@@ -242,10 +270,26 @@ async fn show_native_notification(
     app: tauri::AppHandle,
     title: String,
     body: String,
+    avatar: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let title = title.trim().chars().take(120).collect::<String>();
         let body = body.trim().chars().take(500).collect::<String>();
+        #[cfg(target_os = "windows")]
+        {
+            let mut notification = notify_rust::Notification::new();
+            notification
+                .summary(if title.is_empty() { "Такт" } else { title.as_str() })
+                .body(if body.is_empty() { "Новое сообщение" } else { body.as_str() })
+                .app_id(&app.config().identifier);
+            if let Some(path) = avatar.as_deref().and_then(|value| notification_avatar_file(&app, value)) {
+                notification.image_path(&path.to_string_lossy());
+            }
+            return notification.show().map(|_| ()).map_err(|error| error.to_string());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+        let _ = avatar;
         app.notification()
             .builder()
             .title(if title.is_empty() {
@@ -260,6 +304,7 @@ async fn show_native_notification(
             })
             .show()
             .map_err(|error| error.to_string())
+        }
     })
     .await
     .map_err(|error| error.to_string())?

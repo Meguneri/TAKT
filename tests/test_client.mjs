@@ -1139,7 +1139,9 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /incomingNotification = event\.payload/);
   assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !nativeFcmSupported\(\) && !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url\)/);
+  assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
+  assert.match(androidPushService, /notificationAvatar\(data\["avatar_url"\]\)/);
   assert.match(script, /runNotificationOperation\(\(\) => syncPushSubscription\(false\)\)/);
   assert.match(script, /consumePendingChatId/);
   assert.match(script, /takt-open-chat/);
@@ -2721,6 +2723,12 @@ test('settings download link keeps the current updater and opens the production 
   assert.match(html, /data-action="native-update" data-native-update-settings hidden[^>]*>[\s\S]*?Проверить обновления <b data-native-update-version>/);
   assert.match(html, /data-shell-version="__RELEASE_VERSION__"/);
   assert.match(script, /api\/app-updates\/windows/);
+  assert.match(script, /nativeUpdateVersion\.textContent = `\$\{tr\('Версия', 'Version'\)\} \$\{packagedVersion\}`/);
+});
+
+test('desktop settings detect the installed shell and keep the current version visible', () => {
+  assert.match(script, /const nativeShellDetected = [\s\S]*window\.__TAURI_INTERNALS__\?\.invoke/);
+  assert.match(script, /nativeUpdateSettings\.hidden = !state && !packagedDesktop/);
   assert.match(script, /nativeUpdateVersion\.textContent = `\$\{tr\('Версия', 'Version'\)\} \$\{packagedVersion\}`/);
 });
 
