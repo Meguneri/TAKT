@@ -585,8 +585,6 @@
     }
     return { message, label, action, busy, offered: Boolean(version) && !['idle', 'current'].includes(state.status) };
   };
-  let nativeUpdatePromptedVersion = '';
-  const shouldOfferNativeUpdate = (state, previous, canPresent) => Boolean(canPresent && state?.status === 'available' && state.version && state.version !== previous);
   const syncNativeUpdateUI = () => {
     const state = nativeUpdateState();
     nativeUpdateSettings.hidden = !state;
@@ -607,15 +605,9 @@
       button.setAttribute('aria-label', view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
       button.title = tr('Доступно обновление', 'Update available');
     }
-    if (shouldOfferNativeUpdate(state, nativeUpdatePromptedVersion,
-      serverState?.current_user && !document.hidden && !document.querySelector('dialog[open]'))) {
-      nativeUpdatePromptedVersion = state.version;
-      queueMicrotask(openNativeUpdate);
-    }
   };
   const checkNativeAppUpdate = (force = false) => {
     if (!serverState?.current_user || document.hidden) return;
-    syncNativeUpdateUI();
     try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retried on the next foreground event */ }
   };
   const openNativeUpdate = () => {

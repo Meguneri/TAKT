@@ -2550,16 +2550,20 @@ test('native update actions follow download, verification, permission and instal
   assert.match(context.present({ ...state, status: 'downloading', progress: 1000 }).message, /100%/);
 });
 
-test('a newer native version is offered once when the foreground UI can show it', () => {
-  const context = vm.createContext({});
-  vm.runInContext(`${section('  const shouldOfferNativeUpdate =', '  const syncNativeUpdateUI =')} globalThis.offer = shouldOfferNativeUpdate;`, context);
-  const state = {status:'available', version:'0.8.27'};
-  assert.equal(context.offer(state, '', true), true);
-  assert.equal(context.offer(state, '0.8.27', true), false);
-  assert.equal(context.offer(state, '0.8.26', true), true);
-  assert.equal(context.offer(state, '', false), false);
-  for (const status of ['idle', 'current', 'checking', 'error', 'downloading', 'ready']) assert.equal(context.offer({...state, status}, '', true), false);
-  assert.equal(context.offer({status:'available', version:''}, '', true), false);
+test('native updates preserve the bottom button without automatically opening a dialog', () => {
+  const button = {dataset:{}, setAttribute() {}}, banner = {hidden:true, querySelector:()=>button};
+  const context = vm.createContext({tr:ru=>ru, state:{status:'available',version:'0.8.27',installed_version:'0.8.26'},
+    nativeUpdateSettings:{}, nativeUpdateVersion:{}, nativeUpdateStatus:{}, nativeUpdateApply:{dataset:{}}, nativeUpdateProgress:{removeAttribute(){}},
+    updateBanners:[banner], webUpdateAvailable:false,
+    openNativeUpdate:()=>{throw Error('Must wait for a click');}, queueMicrotask:()=>{throw Error('Must not schedule a dialog');}});
+  vm.runInContext(`const nativeUpdateState=()=>state;
+    ${section('  const nativeUpdatePresentation =', '  const checkNativeAppUpdate =')}
+    globalThis.refresh=syncNativeUpdateUI;`, context);
+  for (const status of ['available','downloading','ready']) {
+    context.state.status=status;context.refresh();assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'native-update');
+  }
+  context.state={status:'current',version:'',installed_version:'0.8.26'};context.refresh();assert.equal(banner.hidden,true);
+  context.webUpdateAvailable=true;context.refresh();assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'reload-app');
 });
 
 test('native updater uses a narrow provider and verifies APKs before installation', () => {
