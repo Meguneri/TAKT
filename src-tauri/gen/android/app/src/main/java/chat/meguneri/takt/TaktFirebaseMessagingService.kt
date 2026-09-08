@@ -28,9 +28,16 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     super.onMessageReceived(message)
     val data = message.data
+    if (data["type"] == "read_sync") {
+      val user = ReadNotificationPolicy.id(data["user_id"]) ?: return
+      val chat = ReadNotificationPolicy.id(data["chat_id"]) ?: return
+      val through = ReadNotificationPolicy.id(data["read_through"]) ?: return
+      NotificationReadState.clear(this, user, chat, through, data["badge_count"]?.toIntOrNull() ?: -1)
+      return
+    }
     val forceShow = data["force_show"] == "true"
     if (appForeground && !forceShow) return
-    showNotification(data)
+    synchronized(NotificationReadState) { showNotification(data) }
   }
 
   override fun onDeletedMessages() {
@@ -74,6 +81,13 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     createNotificationChannel(this)
     val chatId = data["chat_id"].orEmpty().takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }
     val messageId = data["message_id"].orEmpty().toLongOrNull()
+    val userId = ReadNotificationPolicy.id(data["user_id"]) ?: 0L
+    if (NotificationReadState.alreadyRead(this, userId, chatId?.toLongOrNull() ?: 0L, messageId ?: 0L)) return
+    val metadata = android.os.Bundle().apply {
+      putLong(NotificationReadState.USER, userId)
+      putLong(NotificationReadState.CHAT, chatId?.toLongOrNull() ?: 0L)
+      putLong(NotificationReadState.MESSAGE, messageId ?: 0L)
+    }
     val intent = Intent(this, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       if (chatId != null) putExtra(NativePushBridge.EXTRA_CHAT_ID, chatId)
@@ -89,6 +103,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val body = data["body"].orEmpty().ifBlank { "Новое сообщение" }.take(500)
     val badgeCount = data["badge_count"]?.toIntOrNull()?.coerceIn(0, 999) ?: 0
     val notification = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
+      .addExtras(metadata)
       .setSmallIcon(R.drawable.ic_takt_notification)
       .setColor(ContextCompat.getColor(this, R.color.takt_notification))
       .setContentTitle(title)

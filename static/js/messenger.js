@@ -2913,10 +2913,12 @@
       throw new Error(tr('FCM ещё не подключён на сервере', 'FCM is not configured on the server yet'));
     }
     const token = await requestNativeFcmToken();
+    const bridge = nativeFcmBridge();
+    const readSync = bridge?.supportsReadSync?.() === true;
     const registration = await requestNotificationJson('/api/push/native', {
-      method: 'PUT', body: JSON.stringify({ platform: 'android', token }),
+      method: 'PUT', body: JSON.stringify({ platform: 'android', token, read_sync: readSync }),
     });
-    const remembered = nativeFcmBridge()?.rememberRegistration?.(deviceId, token, registration.registration_key);
+    const remembered = bridge?.rememberRegistration?.(deviceId, token, registration.registration_key);
     if (remembered !== true) throw new Error(tr('Не удалось сохранить FCM-регистрацию', 'Could not save the FCM registration'));
     setStoredNativeFcmToken(token);
     return true;
@@ -4711,7 +4713,15 @@
     event.preventDefault();
     const url = safeMessageUrl(link.href);
     if (!url || url.username || url.password) { showToast(tr('Эту ссылку открыть нельзя', 'This link cannot be opened')); return; }
-    void waitForClientOperation(Promise.resolve().then(() => invoke('open_external_url', { url: url.href })), 8000)
+    const prepare = link.matches?.('a.settings-download-link')
+      ? requestJson('/api/downloads/link', { method: 'POST', body: '{}' }).then((grant) => {
+          if (typeof grant.token !== 'string' || !grant.token) throw new Error(tr('Не удалось создать ссылку', 'Could not create a link'));
+          url.pathname = '/downloads';
+          url.hash = grant.token;
+          return url.href;
+        })
+      : Promise.resolve(url.href);
+    void waitForClientOperation(prepare.then((externalUrl) => invoke('open_external_url', { url: externalUrl })), 8000)
       .catch((error) => {
         const unsupported = /not found|unknown command|not allowed|not permitted/i.test(String(error?.message || error));
         showToast(unsupported
@@ -6508,6 +6518,17 @@
     chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
   };
 
+  const clearNativeReadNotifications = (chatId, messages) => {
+    const bridge = nativeFcmBridge();
+    if (bridge?.supportsReadSync?.() !== true) return;
+    const userId = Number(serverState?.current_user?.id);
+    const readThrough = Math.max(0, ...messages.map((message) => Number(message.id) || 0));
+    if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(chatId) || !Number.isSafeInteger(readThrough)
+      || userId <= 0 || chatId <= 0 || readThrough <= 0) return;
+    const unreadTotal = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
+    try { bridge.clearReadNotifications(String(userId), String(chatId), String(readThrough), unreadTotal); } catch {}
+  };
+
   const renderNoActiveChat = ({ preserveViews = true } = {}) => {
     if (chatPanel.finishClose) return;
     ++chatRequestToken;
@@ -6633,6 +6654,7 @@
       }
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat, { markRead });
+      if (markRead) clearNativeReadNotifications(chatId, payload.messages);
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {

@@ -159,6 +159,20 @@ def test_private_download_link_keeps_its_bearer_out_of_server_urls(tmp_path):
     assert client.get("/api/downloads").status_code == 401
     assert client.post("/api/downloads/session", json={"token": "wrong-token-that-is-long-enough"}).status_code == 403
 
+    csrf = demo_login(client)
+    assert client.get("/api/downloads").status_code == 401
+    browser_grant = client.get("/downloads/access")
+    assert browser_grant.status_code == 303 and browser_grant.headers["Location"] == "/downloads"
+    assert client.get("/api/downloads").status_code == 200
+    temporary = client.post("/api/downloads/link", headers=auth_headers(csrf), json={})
+    assert temporary.status_code == 200
+    assert temporary.headers["Cache-Control"] == "no-store"
+    temporary_token = temporary.get_json()["token"]
+    external = app.test_client()
+    assert external.post("/api/downloads/session", json={"token": temporary_token}).status_code == 204
+    assert external.get("/api/downloads").status_code == 200
+    client.post("/api/auth/logout", headers=auth_headers(csrf))
+
     granted = client.post("/api/downloads/session", json={"token": token})
     assert granted.status_code == 204
     downloads = client.get("/api/downloads")
@@ -1977,6 +1991,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "CREATE TABLE IF NOT EXISTS native_push_subscriptions" in native_push_migration
     assert "refresh_secret_hash" in native_push_migration
     assert "0023_native_fcm_push" in native_push_migration
+    read_sync_migration = (ROOT / "drizzle" / "0027_notification_read_sync.sql").read_text(encoding="utf-8")
+    assert "ADD COLUMN read_sync INTEGER NOT NULL DEFAULT 0" in read_sync_migration
+    assert "0027_notification_read_sync" in read_sync_migration
     appearance_migration = (ROOT / "drizzle" / "0024_appearance_preferences.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS user_appearance_settings" in appearance_migration
     assert "message_color" in appearance_migration
@@ -2255,3 +2272,36 @@ def test_terminal_call_cannot_be_reactivated_or_signaled(tmp_path, terminal):
     assert (after['status'], after['ended_at']) == (terminal, original['ended_at'])
     with sqlite3.connect(app.config['DATABASE']) as db:
         assert db.execute('SELECT COUNT(*) FROM messages WHERE client_id = ?', (f'call-{call_id}',)).fetchone()[0] == 1
+
+def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypatch):
+    sent, scheduled = [], []
+    monkeypatch.setattr(app_module, 'fcm_configured', lambda config: True)
+    monkeypatch.setattr(app_module, 'send_fcm_push', lambda config, token, payload: sent.append((token, payload)))
+    monkeypatch.setattr(app_module, 'schedule_notification_read_sync', lambda config, *args: scheduled.append(args))
+    application = make_test_app(tmp_path)
+    client = application.test_client()
+    csrf = demo_login(client)
+    state = client.get('/api/state').get_json()
+    user_id, chat_id = state['current_user']['id'], state['chats'][0]['id']
+    for label, capable in [('legacy', False), ('modern', True)]:
+        result = client.put('/api/push/native', headers=auth_headers(csrf) | {'X-Takt-Device-Id': label + '0'*24},
+                            json={'token': 'fcm:' + label + 'A'*64, 'read_sync': capable})
+        assert result.status_code == 200
+    with application.app_context():
+        db = app_module.get_db()
+        other_id = db.execute('SELECT id FROM users WHERE id != ? LIMIT 1', (user_id,)).fetchone()[0]
+        db.execute("INSERT INTO native_push_subscriptions (user_id,device_id,platform,token,refresh_secret_hash,read_sync,created_at,last_used_at) VALUES (?,?,'android',?,?,1,?,?)",
+                   (other_id, 'otherdevice'+'0'*20, 'fcm:other'+'B'*64, 'fixture', app_module.utc_now(), app_module.utc_now()))
+        db.execute('DELETE FROM chat_read_state WHERE user_id = ? AND chat_id = ?', (user_id,chat_id))
+        count = db.execute('SELECT COUNT(*) FROM messages WHERE chat_id=?',(chat_id,)).fetchone()[0]
+        db.commit()
+    response = client.get(f'/api/chats/{chat_id}/messages?read=1')
+    assert response.status_code == 200
+    assert len(scheduled) == 1
+    client.get(f'/api/chats/{chat_id}/messages?read=1')
+    assert len(scheduled) == 1
+    app_module.deliver_notification_read_sync(application.config, *scheduled[0])
+    assert len(sent) == 1 and sent[0][0] == 'fcm:modern'+'A'*64
+    assert sent[0][1]['type'] == 'read_sync' and sent[0][1]['user_id'] == user_id
+    with application.app_context():
+        assert app_module.get_db().execute('SELECT COUNT(*) FROM messages WHERE chat_id=?',(chat_id,)).fetchone()[0] == count

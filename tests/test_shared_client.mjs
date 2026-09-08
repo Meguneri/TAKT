@@ -125,7 +125,7 @@ function focusedChatHarness() {
     requestStartupJson: (url) => new Promise((resolve) => requests.push({ url, resolve })),
     chatPanel: { classList: { remove() {} } },
     messageArea: { removeAttribute() {}, querySelector: () => ({ scrollIntoView: (value) => scrolls.push(value), querySelector() {} }) },
-    rememberConversation: (payload) => cache.set(7, payload), syncOpenChatChrome() {},
+    rememberConversation: (payload) => cache.set(7, payload), syncOpenChatChrome() {}, clearNativeReadNotifications() {},
     renderMessages: (payload) => rendered.push(payload), syncActiveConversationCard() {},
     setChatPanelOpen() {}, releaseConversationEnd() {}, playMotion() {}, showToast() {},
   });

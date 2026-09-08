@@ -8,6 +8,8 @@ const html = readFileSync(new URL('../templates/messenger.html', import.meta.url
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const downloadsScript = readFileSync(new URL('../static/js/downloads.js', import.meta.url), 'utf8');
 const downloadsHtml = readFileSync(new URL('../templates/downloads.html', import.meta.url), 'utf8');
+const androidPushService = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt', import.meta.url), 'utf8');
+const androidPushBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativePushBridge.kt', import.meta.url), 'utf8');
 
 // Execute the production functions, not a duplicate of the scrolling algorithm.
 // The geometry model reproduces clamped scrollTop and delayed layout changes
@@ -2710,7 +2712,21 @@ test('development placeholders never cause an update loop', async () => {
 
 
 test('settings download link keeps the current updater and opens the production download page', () => {
-  assert.match(html, /class="settings-download-link" href="https:\/\/151\.243\.181\.177\/downloads" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /class="settings-download-link" href="https:\/\/151\.243\.181\.177\/downloads\/access" target="_blank" rel="noopener noreferrer"/);
   assert.match(section('  const handleExternalMessageLink =', '  const youtubeVideoId ='), /a\.settings-download-link/);
+  assert.match(section('  const handleExternalMessageLink =', '  const youtubeVideoId ='), /requestJson\('\/api\/downloads\/link'/);
   assert.match(html, /data-native-update-settings hidden/);
+});
+
+test('reading a chat clears only Android notifications through the read watermark', () => {
+  assert.match(script, /supportsReadSync\?\.\(\) === true/);
+  assert.match(script, /read_sync: readSync/);
+  assert.match(script, /const clearNativeReadNotifications =/);
+  assert.match(script, /bridge\.clearReadNotifications\(String\(userId\), String\(chatId\), String\(readThrough\), unreadTotal\)/);
+  assert.match(script, /if \(markRead\) clearNativeReadNotifications\(chatId, payload\.messages\)/);
+  assert.match(androidPushService, /data\["type"\] == "read_sync"/);
+  assert.match(androidPushService, /NotificationReadState\.clear\(this, user, chat, through/);
+  assert.match(androidPushService, /NotificationReadState\.alreadyRead/);
+  assert.match(androidPushService, /putLong\(NotificationReadState\.MESSAGE, messageId/);
+  assert.match(androidPushBridge, /fun clearReadNotifications/);
 });

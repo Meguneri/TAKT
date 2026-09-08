@@ -29,6 +29,7 @@ from flask import (
     g,
     jsonify,
     make_response,
+    redirect,
     render_template,
     request,
     send_file,
@@ -37,6 +38,7 @@ from flask import (
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
@@ -98,7 +100,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 26
+DATABASE_SCHEMA_VERSION = 27
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
@@ -253,6 +255,7 @@ CREATE TABLE IF NOT EXISTS native_push_subscriptions (
     platform TEXT NOT NULL CHECK (platform IN ('android')),
     token TEXT NOT NULL UNIQUE,
     refresh_secret_hash TEXT NOT NULL,
+    read_sync INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     last_used_at TEXT NOT NULL,
     UNIQUE(device_id, platform)
@@ -850,6 +853,8 @@ def sql_statements(script: str) -> list[str]:
 
 
 def migrate_database(connection: sqlite3.Connection) -> None:
+    if "read_sync" not in table_columns(connection, "native_push_subscriptions"):
+        connection.execute("ALTER TABLE native_push_subscriptions ADD COLUMN read_sync INTEGER NOT NULL DEFAULT 0")
     metrics_schema = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='operational_metrics'").fetchone()
     if metrics_schema and 'ui_render_ms' not in metrics_schema[0]:
         connection.execute('ALTER TABLE operational_metrics RENAME TO operational_metrics_v24')
@@ -1003,7 +1008,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0026_attachment_spoilers", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0027_notification_read_sync", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1768,7 +1773,7 @@ def send_fcm_push(config: dict[str, Any], token: str, payload: dict[str, Any]) -
         android=firebase_messaging.AndroidConfig(
             priority="high",
             ttl=timedelta(hours=24),
-            collapse_key=f"chat-{data.get('chat_id', 'general')}",
+            collapse_key=f"{'read' if data.get('type') == 'read_sync' else 'chat'}-{data.get('chat_id', 'general')}",
         ),
     )
     firebase_messaging.send(message, app=firebase_app_for_config(config))
@@ -1855,7 +1860,7 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
             user_id = int(subscription["user_id"])
             unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
             try:
-                send_web_push(config, subscription, payload | {"badge_count": unread_counts[user_id]})
+                send_web_push(config, subscription, payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
                 connection.execute("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?", (utc_now(), int(subscription["id"])))
             except Exception as error:
                 response = getattr(error, "response", None)
@@ -1873,7 +1878,7 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
                 user_id = int(subscription["user_id"])
                 unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
                 try:
-                    send_fcm_push(config, str(subscription["token"]), payload | {"badge_count": unread_counts[user_id]})
+                    send_fcm_push(config, str(subscription["token"]), payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
                     connection.execute(
                         "UPDATE native_push_subscriptions SET last_used_at = ? WHERE id = ?",
                         (utc_now(), int(subscription["id"])),
@@ -1886,6 +1891,35 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
         connection.commit()
     finally:
         connection.close()
+
+
+def deliver_notification_read_sync(config: dict[str, Any], user_id: int, chat_id: int, read_through: int) -> None:
+    connection = sqlite3.connect(str(config["DATABASE"]), timeout=15)
+    connection.row_factory = sqlite3.Row
+    try:
+        subscriptions = connection.execute(
+            "SELECT token FROM native_push_subscriptions WHERE user_id = ? AND platform = 'android' AND read_sync = 1",
+            (user_id,),
+        ).fetchall()
+        payload = {"type": "read_sync", "user_id": user_id, "chat_id": chat_id,
+                   "read_through": read_through, "badge_count": unread_count_for_user(connection, user_id)}
+        for subscription in subscriptions:
+            try:
+                send_fcm_push(config, str(subscription["token"]), payload)
+            except Exception:
+                # Reading must succeed even when a device or FCM is unreachable.
+                # Active clients reconcile the same watermark from /api/state.
+                pass
+    finally:
+        connection.close()
+
+
+def schedule_notification_read_sync(config: dict[str, Any], user_id: int, chat_id: int, read_through: int) -> None:
+    if not fcm_configured(config):
+        return
+    snapshot = {"DATABASE": str(config["DATABASE"]), "FCM_SERVICE_ACCOUNT_B64": str(config.get("FCM_SERVICE_ACCOUNT_B64") or "")}
+    threading.Thread(target=deliver_notification_read_sync, args=(snapshot, user_id, chat_id, read_through),
+                     name=f"takt-read-sync-{chat_id}", daemon=True).start()
 
 
 def schedule_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> bool:
@@ -2239,15 +2273,42 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         token = str(payload.get("token", ""))
         if not (24 <= len(token) <= 256):
             return jsonify({"error": "Ссылка недействительна"}), 403
-        received_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         expected_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
+        received_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         if not hmac.compare_digest(expected_hash, received_hash):
-            return jsonify({"error": "Ссылка недействительна"}), 403
+            try:
+                grant = URLSafeTimedSerializer(app.secret_key, salt="takt-download-link").loads(token, max_age=300)
+                if not isinstance(grant, dict) or not isinstance(grant.get("user_id"), int):
+                    raise BadSignature("invalid download grant")
+            except (BadSignature, SignatureExpired):
+                return jsonify({"error": "Ссылка недействительна"}), 403
         session["private_download_access"] = {
             "token_hash": expected_hash,
             "expires_at": int(time.time()) + PRIVATE_DOWNLOAD_SESSION_SECONDS,
         }
         return make_response("", 204)
+
+    @app.post("/api/downloads/link")
+    @login_required
+    @csrf_required
+    def create_private_download_link() -> Response | tuple[Response, int]:
+        if not private_downloads_enabled():
+            return jsonify({"error": "Ссылка недоступна"}), 404
+        token = URLSafeTimedSerializer(app.secret_key, salt="takt-download-link").dumps({"user_id": int(current_user_id())})
+        response = jsonify({"token": token, "expires_in": 300})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/downloads/access")
+    @login_required
+    def grant_private_download_access() -> Response:
+        if not private_downloads_enabled():
+            return make_response("Not found", 404)
+        session["private_download_access"] = {
+            "token_hash": str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"]),
+            "expires_at": int(time.time()) + PRIVATE_DOWNLOAD_SESSION_SECONDS,
+        }
+        return redirect("/downloads", code=303)
 
     @app.get("/api/downloads")
     def list_private_downloads() -> Response | tuple[Response, int]:
@@ -2534,13 +2595,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.execute(
             """
             INSERT INTO native_push_subscriptions
-              (user_id, device_id, platform, token, refresh_secret_hash, created_at, last_used_at)
-            VALUES (?, ?, 'android', ?, ?, ?, ?)
+              (user_id, device_id, platform, token, refresh_secret_hash, read_sync, created_at, last_used_at)
+            VALUES (?, ?, 'android', ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, platform) DO UPDATE SET
-              user_id = excluded.user_id, token = excluded.token, refresh_secret_hash = excluded.refresh_secret_hash,
+              user_id = excluded.user_id, token = excluded.token, refresh_secret_hash = excluded.refresh_secret_hash, read_sync = excluded.read_sync,
               last_used_at = excluded.last_used_at
             """,
-            (user_id, device_id, token, refresh_secret_hash, now, now),
+            (user_id, device_id, token, refresh_secret_hash, int(payload.get("read_sync") is True), now, now),
         )
         connection.commit()
         return jsonify({"ok": True, "enabled": True, "registration_key": refresh_secret})
@@ -3464,6 +3525,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                     "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
                 }, user_id)
             connection.commit()
+            if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
+                schedule_notification_read_sync(current_app.config, user_id, chat_id, int(latest["id"]))
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if focus_id:
             rows = connection.execute(message_select("m.chat_id = ? AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]

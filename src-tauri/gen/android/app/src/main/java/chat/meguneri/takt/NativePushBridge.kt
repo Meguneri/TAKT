@@ -16,6 +16,19 @@ class NativePushBridge(private val context: Context) {
   }
 
   @JavascriptInterface
+  fun supportsReadSync(): Boolean = true
+
+  @JavascriptInterface
+  fun clearReadNotifications(userId: String, chatId: String, readThrough: String, unreadTotal: Int) {
+    val user = ReadNotificationPolicy.id(userId) ?: return
+    val chat = ReadNotificationPolicy.id(chatId) ?: return
+    val through = ReadNotificationPolicy.id(readThrough) ?: return
+    webView?.post {
+      if (AppUpdatePolicy.isUpdatePage(webView?.url ?: "")) NotificationReadState.clear(context, user, chat, through, unreadTotal)
+    }
+  }
+
+  @JavascriptInterface
   fun isConfigured(): Boolean = BuildConfig.TAKT_FCM_CONFIGURED && FirebaseApp.getApps(context).isNotEmpty()
 
   @JavascriptInterface
