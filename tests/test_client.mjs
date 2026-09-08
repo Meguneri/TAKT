@@ -2566,6 +2566,16 @@ test('native updates preserve the bottom button without automatically opening a 
   context.webUpdateAvailable=true;context.refresh();assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'reload-app');
 });
 
+test('photo spoilers use a strong image blur without animated decorative backgrounds', () => {
+  assert.match(css, /\.message-media\.is-spoiler \.message-media-open\s*\{[^}]*filter:\s*blur\(32px\)/);
+  assert.doesNotMatch(css, /@keyframes spoiler-(?:drift|sheen)/);
+  const spoiler = section('  const applyMediaSpoiler =', '  const appendMediaRetry =');
+  assert.match(spoiler, /open\.disabled = true/);
+  assert.match(spoiler, /open\.disabled = false/);
+  assert.match(spoiler, /cover\.setAttribute\('aria-label'/);
+  assert.match(spoiler, /revealedSpoilers\.add/);
+});
+
 test('native updater uses a narrow provider and verifies APKs before installation', () => {
   const root = '../src-tauri/gen/android/app/src/main/';
   const bridge = readFileSync(new URL(root + 'java/chat/meguneri/takt/AppUpdateBridge.kt', import.meta.url), 'utf8');

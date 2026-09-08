@@ -4100,8 +4100,9 @@
     figure.classList.add('is-spoiler');
     const open = figure.querySelector('.message-media-open, .shared-preview');
     if (open) open.disabled = true;
-    const cover = make('button', 'media-spoiler-cover', tr('Показать фото', 'Reveal photo'));
+    const cover = make('button', 'media-spoiler-cover');
     cover.type = 'button';
+    cover.setAttribute('aria-label', tr('Показать фото', 'Reveal photo'));
     cover.addEventListener('click', (event) => {
       event.stopPropagation();
       revealedSpoilers.add(spoilerKey(attachment));

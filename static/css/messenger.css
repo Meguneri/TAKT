@@ -3138,23 +3138,20 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 }
 .cache-settings-hint { grid-column:1 / -1; color:var(--muted); padding:0 4px; line-height:1.5; }
 .composer-attachment .composer-spoiler-toggle { position:absolute; z-index:2; bottom:5px; left:5px; right:5px; border:1px solid #ffffff60; border-radius:9px; background:#171326dd; color:white; padding:5px 7px; font-size:11px; cursor:pointer; }
-.composer-attachment.has-spoiler > img { filter:blur(8px); }
+.composer-attachment.has-spoiler > img { filter:blur(14px); transform:scale(1.15); }
 .composer-spoiler-toggle[aria-pressed="true"] { background:#655092; }
-.message-media.is-spoiler .message-media-open { visibility:hidden; }
+.message-media.is-spoiler .message-media-open { filter:blur(32px); transform:scale(1.16); pointer-events:none; user-select:none; }
 .message-media.is-spoiler > .media-load-retry { display:none; }
-.media-spoiler-cover { position:absolute; inset:0; z-index:4; display:grid; place-items:center; width:100%; height:100%; overflow:hidden; isolation:isolate; border:0; border-radius:inherit; color:#fff; background:linear-gradient(145deg,#37334e,#696080); font:inherit; font-size:13px; text-shadow:0 1px 4px #0008; cursor:pointer; }
-.media-spoiler-cover::before { content:""; position:absolute; z-index:-1; inset:-20%; background-image:radial-gradient(circle,#ffffffc0 .7px,transparent 1.5px),radial-gradient(circle,#ffffff50 1px,transparent 2px); background-size:17px 19px,29px 31px; animation:spoiler-drift 8s linear infinite; opacity:.65; }
-.media-spoiler-cover::after { content:""; position:absolute; z-index:-1; inset:-50%; background:linear-gradient(110deg,transparent 35%,#ffffff18 50%,transparent 65%); animation:spoiler-sheen 5s ease-in-out infinite; }
-.is-spoiler-preview { display:grid; place-items:center; color:#eee; background:linear-gradient(135deg,#4f466a,#8a7caa); }
-.is-spoiler-revealing .message-media-open { animation:spoiler-reveal .24s ease-out; }
-@keyframes spoiler-drift { to { transform:translate(17px,19px); } }
-@keyframes spoiler-sheen { 0%,100% { transform:translateX(-20%); } 50% { transform:translateX(20%); } }
-@keyframes spoiler-reveal { from { opacity:0; } to { opacity:1; } }
-@media (prefers-reduced-motion:reduce) { .media-spoiler-cover::before,.media-spoiler-cover::after,.is-spoiler-revealing .message-media-open { animation:none; } }
+.media-spoiler-cover { position:absolute; inset:0; z-index:4; width:100%; height:100%; border:0; border-radius:inherit; background:transparent; cursor:pointer; }
+.media-spoiler-cover:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
+.is-spoiler-preview { display:grid; place-items:center; color:var(--muted); background:var(--soft); }
+.is-spoiler-revealing .message-media-open, .is-spoiler-revealing .shared-preview { animation:spoiler-reveal .24s ease-out; }
+@keyframes spoiler-reveal { from { filter:blur(32px); transform:scale(1.16); } to { filter:blur(0); transform:scale(1); } }
+@media (prefers-reduced-motion:reduce) { .is-spoiler-revealing .message-media-open,.is-spoiler-revealing .shared-preview { animation:none; } }
 
 .shared-spoiler-frame { position:relative; overflow:hidden; border-radius:12px; min-width:0; }
 .shared-spoiler-frame .shared-preview { width:100%; height:100%; }
-.shared-spoiler-frame.is-spoiler .shared-preview { visibility:hidden; }
+.shared-spoiler-frame.is-spoiler .shared-preview { filter:blur(24px); transform:scale(1.16); pointer-events:none; user-select:none; }
 html .message-row.is-single-emoji:not(.is-editing):not(.is-failed) .message-bubble { background:transparent; border-color:transparent; box-shadow:none; padding:6px 10px; }
 html .message-row.is-single-emoji:not(.is-editing) .message-body { font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif; font-size:56px; line-height:1.2; text-align:center; padding:2px 0 6px; }
 html .message-row.is-single-emoji.has-reactions:not(.is-editing):not(.is-failed) .message-bubble-stack { background:transparent; border-color:transparent; box-shadow:none; }
