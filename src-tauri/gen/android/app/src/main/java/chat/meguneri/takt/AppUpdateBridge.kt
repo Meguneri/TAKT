@@ -13,6 +13,7 @@ import android.webkit.WebView
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -33,6 +34,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
   @Volatile private var lastCheck = 0L
   private var awaitingPermission = false
   private var installerOpened = false
+  @Volatile private var bundledPage = false
   private val directory get() = File(activity.cacheDir, "app-updates")
   private val apk get() = File(directory, "update.apk")
   private val flags get() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
@@ -60,9 +62,11 @@ class AppUpdateBridge(private val activity: MainActivity) {
   private fun onPage(action: () -> Unit) {
     webView?.post {
       if (closed || activity.isFinishing || activity.isDestroyed) return@post
-      val uri = Uri.parse(webView?.url ?: "")
-      if (uri.scheme == "https" && uri.host == "151.243.181.177" && uri.port in listOf(-1, 443)
-          && uri.path in listOf("/", "/messenger")) action()
+      val page = webView?.url ?: ""
+      if (AppUpdatePolicy.isUpdatePage(page)) {
+        bundledPage = AppUpdatePolicy.isBundledPage(page)
+        action()
+      }
     }
   }
 
@@ -74,7 +78,8 @@ class AppUpdateBridge(private val activity: MainActivity) {
     request.connectTimeout = 15_000; request.readTimeout = 30_000
     request.setRequestProperty("Accept-Encoding", "identity")
     request.setRequestProperty("Cache-Control", "no-cache")
-    CookieManager.getInstance().getCookie(AppUpdatePolicy.ORIGIN)?.let { request.setRequestProperty("Cookie", it) }
+    val cookie = if (bundledPage) nativeSessionCookie() else CookieManager.getInstance().getCookie(AppUpdatePolicy.ORIGIN)
+    cookie?.let { request.setRequestProperty("Cookie", it) }
     val code = request.responseCode
     if (code == 401 || code == 403) throw UpdateFailure("auth")
     if (code != 200) throw UpdateFailure("network")
@@ -82,6 +87,41 @@ class AppUpdateBridge(private val activity: MainActivity) {
   }
 
   private class UpdateFailure(val reason: String) : Exception()
+
+  /** Read the same atomically persisted cookie jar as Rust, never exposing it to JS.
+   * Tauri Android getDataDir resolves to applicationInfo.dataDir, not filesDir.
+   * No fallback to the old WebView session: logout must remain effective.
+   */
+  private fun nativeSessionCookie(): String? = try {
+    val file = File(activity.applicationInfo.dataDir, "native-session-cookies.json")
+    if (!file.isFile || file.length() > 256 * 1024) null else {
+      val records = JSONArray(file.readText(Charsets.UTF_8))
+      val now = System.currentTimeMillis()
+      val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC"); isLenient = false
+      }
+      var cookie: String? = null
+      for (index in 0 until records.length()) {
+        val record = records.optJSONObject(index) ?: continue
+        val domain = record.optJSONObject("domain") ?: continue
+        val expires = record.optJSONObject("expires")
+        val expiry = if (expires != null) {
+          val text = expires.optString("AtUtc")
+          val position = java.text.ParsePosition(0)
+          val parsed = dateFormat.parse(text, position)
+          if (parsed == null || position.index != text.length) continue
+          parsed.time
+        } else {
+          if (record.optString("expires") != "SessionEnd") continue
+          null
+        }
+        val candidate = AppUpdatePolicy.sessionCookie(record.optString("raw_cookie"),
+          domain.optString("HostOnly", domain.optString("Suffix")), record.optJSONArray("path")?.optString(0) ?: "", expiry, now)
+        if (candidate != null) cookie = candidate
+      }
+      cookie
+    }
+  } catch (_: Exception) { null }
   private fun work(action: () -> Unit) {
     executor.execute {
       try { action() }

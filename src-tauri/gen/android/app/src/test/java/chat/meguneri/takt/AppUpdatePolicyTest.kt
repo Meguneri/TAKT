@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdatePolicyTest {
+  @Test fun allowsOnlyTrustedUpdatePagesIncludingTheBundledClient() {
+    for (url in listOf("http://tauri.localhost/", "https://tauri.localhost/index.html", "https://151.243.181.177/", "https://151.243.181.177/messenger?source=native")) {
+      assertTrue(url, AppUpdatePolicy.isUpdatePage(url))
+    }
+    for (url in listOf("http://151.243.181.177/", "https://tauri.localhost.evil.test/", "https://evil.test/", "https://tauri.localhost:9000/", "https://user@tauri.localhost/", "https://tauri.localhost/api/state", "https://151.243.181.177/downloads")) {
+      assertFalse(url, AppUpdatePolicy.isUpdatePage(url))
+    }
+    assertFalse(AppUpdatePolicy.isBundledPage("https://151.243.181.177/"))
+  }
+
+  @Test fun nativeUpdateSessionKeepsCookieScopeExpiryAndHeaderSafety() {
+    assertEquals("session=.signed_value-123", AppUpdatePolicy.sessionCookie("session=.signed_value-123; Secure; HttpOnly; Path=/", "151.243.181.177", "/", 2000, 1000))
+    assertNotNull(AppUpdatePolicy.sessionCookie("session=valid", "151.243.181.177", "/", null, 1000))
+    assertNull(AppUpdatePolicy.sessionCookie("session=valid", "evil.test", "/", 2000, 1000))
+    assertNull(AppUpdatePolicy.sessionCookie("session=valid", "151.243.181.177", "/other", 2000, 1000))
+    assertNull(AppUpdatePolicy.sessionCookie("session=valid", "151.243.181.177", "/", 1000, 1000))
+    assertNull(AppUpdatePolicy.sessionCookie("session=x\r\nInjected: yes", "151.243.181.177", "/", 2000, 1000))
+    assertNull(AppUpdatePolicy.sessionCookie("other=valid", "151.243.181.177", "/", 2000, 1000))
+  }
   private val hash = "a".repeat(64)
   private val path = "/api/app-updates/android/Takt-0.8.5-android-universal-release.apk"
 

@@ -4,6 +4,25 @@ internal object AppUpdatePolicy {
   const val ORIGIN = "https://151.243.181.177"
   const val MAX_BYTES = 150L * 1024 * 1024
 
+  fun isBundledPage(value: String): Boolean = try {
+    val uri = java.net.URI(value)
+    uri.userInfo == null && uri.host == "tauri.localhost"
+      && ((uri.scheme == "http" && uri.port in listOf(-1, 80)) || (uri.scheme == "https" && uri.port in listOf(-1, 443)))
+      && uri.rawPath in listOf("", "/", "/index.html")
+  } catch (_: Exception) { false }
+
+  fun isUpdatePage(value: String): Boolean = isBundledPage(value) || try {
+    val uri = java.net.URI(value)
+    uri.userInfo == null && uri.scheme == "https" && uri.host == "151.243.181.177"
+      && uri.port in listOf(-1, 443) && uri.rawPath in listOf("/", "/messenger")
+  } catch (_: Exception) { false }
+
+  fun sessionCookie(raw: String, domain: String, path: String, expiresAt: Long?, now: Long): String? {
+    if (domain != "151.243.181.177" || path != "/" || (expiresAt != null && expiresAt <= now)) return null
+    val pair = raw.substringBefore(';').trim()
+    return pair.takeIf { it.matches(Regex("session=[A-Za-z0-9_.-]{1,16384}")) }
+  }
+
   fun validMetadata(version: String, code: Long, size: Long, sha256: String, path: String): Boolean {
     if (!version.matches(Regex("[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}"))) return false
     val parts = version.split('.').map(String::toLong)

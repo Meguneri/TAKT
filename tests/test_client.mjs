@@ -2550,6 +2550,18 @@ test('native update actions follow download, verification, permission and instal
   assert.match(context.present({ ...state, status: 'downloading', progress: 1000 }).message, /100%/);
 });
 
+test('a newer native version is offered once when the foreground UI can show it', () => {
+  const context = vm.createContext({});
+  vm.runInContext(`${section('  const shouldOfferNativeUpdate =', '  const syncNativeUpdateUI =')} globalThis.offer = shouldOfferNativeUpdate;`, context);
+  const state = {status:'available', version:'0.8.27'};
+  assert.equal(context.offer(state, '', true), true);
+  assert.equal(context.offer(state, '0.8.27', true), false);
+  assert.equal(context.offer(state, '0.8.26', true), true);
+  assert.equal(context.offer(state, '', false), false);
+  for (const status of ['idle', 'current', 'checking', 'error', 'downloading', 'ready']) assert.equal(context.offer({...state, status}, '', true), false);
+  assert.equal(context.offer({status:'available', version:''}, '', true), false);
+});
+
 test('native updater uses a narrow provider and verifies APKs before installation', () => {
   const root = '../src-tauri/gen/android/app/src/main/';
   const bridge = readFileSync(new URL(root + 'java/chat/meguneri/takt/AppUpdateBridge.kt', import.meta.url), 'utf8');
