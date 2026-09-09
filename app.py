@@ -1432,7 +1432,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
             })
     return {
         "id": row["id"], "chat_id": row["chat_id"],
-        "body": "Сообщение удалено" if row["deleted_at"] else ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else row["body"]), "kind": row["kind"],
+        "body": "" if row["deleted_at"] else ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else row["body"]), "kind": row["kind"],
         "reply_to_id": row["reply_to_id"], "created_at": row["created_at"], "delivered_at": row["delivered_at"], "read_at": row["read_at"],
         "edited_at": row["edited_at"], "deleted_at": row["deleted_at"], "deleted": bool(row["deleted_at"]),
         "transcript": "" if row["deleted_at"] else (row["transcript"] or ""),
@@ -1443,12 +1443,12 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "forward": {"id": row["forwarded_from_id"], "sender": row["forwarded_sender"]} if row["forwarded_from_id"] else None,
         "reply": {
             "id": row["reply_to_id"],
-            "body": "Сообщение удалено" if row["reply_deleted_at"] else ("Стикер" if reply_media and reply_media["kind"] == "sticker" else "GIF" if reply_media else row["reply_body"]),
+            "body": "Стикер" if reply_media and reply_media["kind"] == "sticker" else "GIF" if reply_media else row["reply_body"],
             "sender": row["reply_sender"],
             "attachment": reply_attachments[0] if reply_attachments else None,
             "attachments": reply_attachments,
             "media": reply_media,
-        } if row["reply_to_id"] else None,
+        } if row["reply_to_id"] and not row["reply_deleted_at"] else None,
     }
 
 
@@ -3195,12 +3195,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
-                   (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
-                   (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
+                   (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
+                   (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
                    COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
                    COALESCE((
                        SELECT COUNT(*) FROM messages unread
-                       WHERE unread.chat_id = c.id AND unread.sender_id != ?
+                       WHERE unread.chat_id = c.id AND unread.sender_id != ? AND unread.deleted_at IS NULL
                          AND unread.id > COALESCE((
                              SELECT state.last_read_message_id FROM chat_read_state state
                              WHERE state.user_id = ? AND state.chat_id = c.id
@@ -3208,7 +3208,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                    ), 0) AS unread_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
+            LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
             """, (user_id, user_id, user_id, user_id, user_id, user_id),
@@ -3247,7 +3247,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         drafts = connection.execute(
             """
             SELECT d.chat_id, d.body, d.reply_to_id, d.updated_at,
-                   quoted.body AS reply_body, sender.display_name AS reply_sender
+                   quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
+                   sender.display_name AS reply_sender
             FROM drafts d
             LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
             LEFT JOIN users sender ON sender.id = quoted.sender_id
@@ -3283,7 +3284,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "appearance": appearance_for_user(connection, user_id),
             "chats": [chat_for_user(connection, row, user_id, summaries) for row in chats],
             "inbox": serialized_inbox,
-            "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] else None} for item in drafts],
+            "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] and not item["reply_deleted_at"] else None} for item in drafts],
             "calls": serialized_calls,
             "incoming_call": incoming_call,
             "session_count": session_count,
@@ -3504,7 +3505,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
               AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = (
-              SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
+              SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1
             )
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             ORDER BY cm.trashed_at DESC, c.id DESC
@@ -3709,12 +3710,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 schedule_notification_read_sync(current_app.config, user_id, chat_id, int(latest["id"]))
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if focus_id:
-            rows = connection.execute(message_select("m.chat_id = ? AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
-            rows += connection.execute(message_select("m.chat_id = ? AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
+            rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
+            rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
         else:
-            rows = connection.execute(message_select("m.chat_id = ? AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT 500", (chat_id, before_id, before_id)).fetchall()[::-1]
+            rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT 500", (chat_id, before_id, before_id)).fetchall()[::-1]
         next_before = int(rows[0]["id"]) if rows and connection.execute(
-            "SELECT 1 FROM messages WHERE chat_id = ? AND id < ? LIMIT 1", (chat_id, rows[0]["id"])
+            "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1", (chat_id, rows[0]["id"])
         ).fetchone() else None
         return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows], "focus_message_id": focus_id, "next_before": next_before})
 
@@ -3767,7 +3768,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id is not None:
-            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
+            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
         cursor = connection.execute(
@@ -3920,7 +3921,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         except ValueError:
             return jsonify({"error": "Некорректное исходное сообщение"}), 400
         if reply_to_id is not None:
-            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
+            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
         try:
@@ -4029,7 +4030,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             JOIN message_attachments ma ON ma.attachment_id = a.id
             JOIN messages m ON m.id = ma.message_id
             JOIN chat_members cm ON cm.chat_id = m.chat_id
-            WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+            WHERE a.id = ? AND m.deleted_at IS NULL
+              AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             """,
             (attachment_id, user_id),
         ).fetchone()
@@ -4101,7 +4103,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             JOIN message_attachments ma ON ma.attachment_id = a.id
             JOIN messages m ON m.id = ma.message_id
             JOIN chat_members cm ON cm.chat_id = m.chat_id
-            WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+            WHERE a.id = ? AND m.deleted_at IS NULL
+              AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             """,
             (attachment_id, user_id),
         ).fetchone()
@@ -4306,7 +4309,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Черновик длиннее 4000 символов"}), 400
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id:
-            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ?", (reply_to_id,)).fetchone()
+            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено"}), 400
         if not body.strip() and not reply_to_id:
@@ -4825,7 +4828,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         user = connection.execute("SELECT id, username, display_name, avatar, bio, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute("SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? ORDER BY chats.id", (user_id,)).fetchall()
-        messages = connection.execute(message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?)") + " ORDER BY m.id", (user_id,)).fetchall()
+        messages = connection.execute(message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND m.deleted_at IS NULL") + " ORDER BY m.id", (user_id,)).fetchall()
         inbox = connection.execute("SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
         drafts = connection.execute("SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at", (user_id,)).fetchall()
         favorites = connection.execute("SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at", (user_id,)).fetchall()

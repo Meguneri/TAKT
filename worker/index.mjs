@@ -804,7 +804,7 @@ const messageJson = (row, userId) => {
   return ({
   id: row.id,
   chat_id: row.chat_id,
-  body: row.deleted_at ? 'Сообщение удалено' : (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : row.body),
+  body: row.deleted_at ? '' : (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : row.body),
   kind: row.kind,
   reply_to_id: row.reply_to_id,
   created_at: row.created_at,
@@ -824,9 +824,9 @@ const messageJson = (row, userId) => {
   avatar: row.avatar,
   client_id: row.client_id || null,
   forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
-  reply: row.reply_to_id ? {
+  reply: row.reply_to_id && !row.reply_deleted_at ? {
     id: row.reply_to_id,
-    body: row.reply_deleted_at ? 'Сообщение удалено' : (replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body),
+    body: replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body,
     sender: row.reply_sender,
     attachment: replyAttachments[0] || null,
     attachments: replyAttachments,
@@ -1120,12 +1120,12 @@ async function state(db, user) {
            (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
            m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
-           (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
-           (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
+           (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
+           (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
            COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
            COALESCE((
              SELECT COUNT(*) FROM messages unread
-             WHERE unread.chat_id = c.id AND unread.sender_id != ?
+             WHERE unread.chat_id = c.id AND unread.sender_id != ? AND unread.deleted_at IS NULL
                AND unread.id > COALESCE((
                  SELECT state.last_read_message_id FROM chat_read_state state
                  WHERE state.user_id = ? AND state.chat_id = c.id
@@ -1133,7 +1133,7 @@ async function state(db, user) {
            ), 0) AS unread_count
     FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
       AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-    LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1)
+    LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
     ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
   `).bind(user.id, user.id, user.id, user.id, user.id, user.id).all();
@@ -1149,7 +1149,8 @@ async function state(db, user) {
   `).bind(user.id).all();
   const drafts = await db.prepare(`
     SELECT d.chat_id, d.body, d.reply_to_id, d.updated_at,
-           quoted.body AS reply_body, sender.display_name AS reply_sender
+           quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
+           sender.display_name AS reply_sender
     FROM drafts d
     LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
     LEFT JOIN users sender ON sender.id = quoted.sender_id
@@ -1192,7 +1193,7 @@ async function state(db, user) {
     appearance,
     chats: chatItems,
     inbox: inboxItems,
-    drafts: drafts.results.map((draft) => ({ ...draft, reply: draft.reply_to_id ? { id: draft.reply_to_id, body: draft.reply_body, sender: draft.reply_sender } : null })),
+    drafts: drafts.results.map((draft) => ({ ...draft, reply: draft.reply_to_id && !draft.reply_deleted_at ? { id: draft.reply_to_id, body: draft.reply_body, sender: draft.reply_sender } : null })),
     calls: callItems,
     incoming_call: incomingCall,
     session_count: sessionCount.total,
@@ -1312,14 +1313,14 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
   let rows;
   if (focusId) {
-    const before = await db.prepare(`${messageSql('m.chat_id = ? AND m.id <= ?')} ORDER BY m.id DESC LIMIT 31`).bind(chatId, focusId).all();
-    const after = await db.prepare(`${messageSql('m.chat_id = ? AND m.id > ?')} ORDER BY m.id LIMIT 30`).bind(chatId, focusId).all();
+    const before = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?')} ORDER BY m.id DESC LIMIT 31`).bind(chatId, focusId).all();
+    const after = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?')} ORDER BY m.id LIMIT 30`).bind(chatId, focusId).all();
     rows = [...before.results.reverse(), ...after.results];
   } else {
-    const latest = await db.prepare(`${messageSql('m.chat_id = ? AND (? = 0 OR m.id < ?)')} ORDER BY m.id DESC LIMIT 500`).bind(chatId, beforeId, beforeId).all();
+    const latest = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)')} ORDER BY m.id DESC LIMIT 500`).bind(chatId, beforeId, beforeId).all();
     rows = latest.results.reverse();
   }
-  const nextBefore = rows.length && await db.prepare('SELECT 1 FROM messages WHERE chat_id = ? AND id < ? LIMIT 1').bind(chatId, rows[0].id).first() ? rows[0].id : null;
+  const nextBefore = rows.length && await db.prepare('SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1').bind(chatId, rows[0].id).first() ? rows[0].id : null;
   return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.map((row) => messageJson(row, user.id)), focus_message_id: focusId, next_before: nextBefore });
 }
 
@@ -1338,7 +1339,7 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
   }
   const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
   if (replyToId !== null) {
-    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ?').bind(replyToId).first();
+    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
   }
   const createdAt = new Date().toISOString();
@@ -1838,7 +1839,7 @@ async function trashedChats(db, user) {
     JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
       AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
     LEFT JOIN messages m ON m.id = (
-      SELECT id FROM messages WHERE chat_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1
+      SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1
     )
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
     ORDER BY cm.trashed_at DESC, c.id DESC
@@ -1948,7 +1949,7 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const replyToId = replyValue && /^\d+$/.test(replyValue) ? Number(replyValue) : null;
   if (replyValue && !replyToId) return json({ error: 'Некорректное исходное сообщение' }, 400);
   if (replyToId !== null) {
-    const reply = await env.DB.prepare('SELECT chat_id FROM messages WHERE id = ?').bind(replyToId).first();
+    const reply = await env.DB.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || Number(reply.chat_id) !== Number(chatId)) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
   }
   const position = Number(form.get('position') || 0);
@@ -2038,7 +2039,8 @@ async function getAttachment(request, env, attachmentId, user) {
     JOIN message_attachments ma ON ma.attachment_id = a.id
     JOIN messages m ON m.id = ma.message_id
     JOIN chat_members cm ON cm.chat_id = m.chat_id
-    WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+    WHERE a.id = ? AND m.deleted_at IS NULL
+      AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
   if (!row) return json({ error: 'Файл не найден' }, 404);
   const previewVariant = new URL(request.url).searchParams.get('preview');
@@ -2095,7 +2097,8 @@ async function updateAttachmentDimensions(request, db, attachmentId, user) {
     JOIN message_attachments ma ON ma.attachment_id = a.id
     JOIN messages m ON m.id = ma.message_id
     JOIN chat_members cm ON cm.chat_id = m.chat_id
-    WHERE a.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+    WHERE a.id = ? AND m.deleted_at IS NULL
+      AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
   if (!visible) return json({ error: 'Файл не найден' }, 404);
   await db.prepare('UPDATE attachments SET width = COALESCE(width, ?), height = COALESCE(height, ?) WHERE id = ?')
@@ -2228,7 +2231,7 @@ async function saveDraft(request, db, chatId, user) {
   const body = String(payload.body || '').slice(0, 4000);
   const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
   if (replyToId) {
-    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ?').bind(replyToId).first();
+    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено' }, 400);
   }
   if (!body.trim() && !replyToId) {
@@ -2584,7 +2587,7 @@ async function revokeSession(db, sessionId, user) {
 
 async function exportUserData(db, user) {
   const chats = await db.prepare('SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? ORDER BY chats.id').bind(user.id).all();
-  const messages = await db.prepare(`${messageSql('m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?)')} ORDER BY m.id`).bind(user.id).all();
+  const messages = await db.prepare(`${messageSql('m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND m.deleted_at IS NULL')} ORDER BY m.id`).bind(user.id).all();
   const inbox = await db.prepare('SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id').bind(user.id).all();
   const drafts = await db.prepare('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at').bind(user.id).all();
   const favorites = await db.prepare('SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at').bind(user.id).all();

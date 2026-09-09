@@ -1570,34 +1570,59 @@ test('deleted messages cannot render stale attachments, albums, voice or provide
   }
 });
 
-test('optimistic deletion clears message content immediately without mutating the original', async () => {
+test('optimistic deletion removes the message and deleted reply preview from local snapshots', async () => {
   const original = { id: 9, mine: true, body: 'caption', kind: 'file', attachment: { id: 1 },
     attachments: [{ id: 1 }, { id: 2 }], media: { url: '/gif' }, reply: { id: 2 },
     forward: { id: 3 }, transcript: 'voice text', reactions: [{ emoji: 'heart' }] };
+  const reply = { id: 10, mine: false, body: 'reply', reply_to_id: 9, reply: { id: 9, body: 'caption' } };
   const messages = new Map([['9', original]]);
+  const cache = new Map([[1, { chat: { id: 1, kind: 'direct' }, messages: [original, reply], focus_message_id: 9 }]]);
   const requests = [];
-  let rendered;
-  const row = { dataset: {}, replaceWith: (value) => { rendered = value; } };
+  let rendered; let discarded = 0;
   const context = vm.createContext({
     menuMessage: original, activeChatId: 1, window: { confirm: () => true }, tr: (ru) => ru,
     closeFloatingMenus: () => {}, messagesById: messages,
-    messageArea: { querySelector: () => row }, serverState: { chats: [{ id: 1, kind: 'direct' }] },
-    messageRow: (message) => message, enqueueOutboxOperation: async (request) => requests.push(request),
+    conversationCache: cache, discardConversationView: () => { discarded += 1; },
+    rememberConversation: (payload) => cache.set(1, payload),
+    renderMessages: (payload, preserve) => { rendered = { payload, preserve }; },
+    messageArea: { querySelector: () => null }, releaseObservedMedia: () => {},
+    enqueueOutboxOperation: async (request) => requests.push(request),
   });
-  vm.runInContext(`${section('  const deleteSelectedMessage =', '  const openReportMessage =')}
+  vm.runInContext(`${section('  const removeConversationMessage =', '  const handleRealtimeEvents =')}
+    ${section('  const deleteSelectedMessage =', '  const openReportMessage =')}
     globalThis.remove = deleteSelectedMessage;`, context);
   await context.remove();
-  assert.equal(rendered.deleted, true);
-  assert.equal(rendered.kind, 'text');
-  for (const field of ['attachment', 'media', 'reply', 'forward']) assert.equal(rendered[field], null);
-  for (const field of ['body', 'transcript']) assert.equal(rendered[field], '');
-  assert.equal(rendered.attachments.length, 0);
-  assert.equal(rendered.reactions.length, 0);
-  assert.equal(messages.get('9'), rendered);
+  assert.deepEqual(Array.from(cache.get(1).messages, (message) => message.id), [10]);
+  assert.equal(cache.get(1).messages[0].reply, null);
+  assert.equal(cache.get(1).messages[0].reply_to_id, null);
+  assert.equal(cache.get(1).focus_message_id, 0);
+  assert.equal(rendered.payload, cache.get(1));
+  assert.equal(rendered.preserve, true);
+  assert.equal(discarded, 1);
   assert.equal(original.body, 'caption');
   assert.equal(original.attachments.length, 2);
   assert.equal(requests[0].method, 'DELETE');
   assert.equal(requests[0].url, '/api/messages/9');
+});
+
+test('rendering filters server tombstones and pending deletes from cached conversations', () => {
+  const source = section('  const applyOutboxOperations =', '  const outboxMessage =');
+  assert.match(source, /if \(item\.operation === 'delete'\) return null/);
+  const render = section('  const renderMessages =', '  const mergeHistoryPage =');
+  assert.match(render, /\.filter\(\(message\) => message && !message\.deleted\)/);
+  assert.doesNotMatch(render, /Сообщение удалено/);
+  const realtime = section('  const handleRealtimeEvents =', '  const startRealtime =');
+  assert.match(realtime, /removeConversationMessage\(event\.chat_id, event\.payload\.message_id\)/);
+});
+
+test('transient outbox failures keep retrying safely after the visible retry state', () => {
+  const flush = section('  async function flushOutbox()', '  const restoreOutbox =');
+  assert.match(flush, /item\.status === 'failed' && !item\.autoRetry/);
+  assert.match(flush, /item\.autoRetry = retryable/);
+  assert.match(flush, /if \(retryable\) scheduleOutboxFlush/);
+  assert.match(flush, /clientId/);
+  const cancel = section('  const cancelOutboxItem =', '  const discardOutboxItem =');
+  assert.match(cancel, /item\.autoRetry = false/);
 });
 
 test('delivery and read receipts update immediately without confusing the reader with the sender', () => {

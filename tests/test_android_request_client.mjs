@@ -30,14 +30,16 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
     URL, Request, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array, setTimeout, clearTimeout});
   return {window, calls, pending, XHR, fallback};
 }
-test('Android forwards exact login JSON and headers through IPC rather than bodyless interception', async () => {
-  const h = harness(), body = JSON.stringify({username:'Meguneri', password:'fixture-only-рџ’•'});
-  const response = await h.window.fetch('/api/auth/login', {method:'POST',headers:{'Content-Type':'application/json'},body});
-  assert.deepEqual(await response.json(), {ok:true});
-  const request = [...h.pending.values()][0];
-  assert.equal(Buffer.concat(request.chunks).toString(),body);
-  assert.equal(request.path,'/api/auth/login'); assert.equal(request.headers['content-type'],'application/json');
-});
+for (const platform of ['Android', 'Macintosh', 'Windows']) {
+  test(`${platform} forwards exact message JSON and headers through IPC`, async () => {
+    const h = harness({platform}), body = JSON.stringify({body:'Сообщение с macOS', client_id:'fixture-id'});
+    const response = await h.window.fetch('/api/chats/1/messages', {method:'POST',headers:{'Content-Type':'application/json'},body});
+    assert.deepEqual(await response.json(), {ok:true});
+    const request = [...h.pending.values()][0];
+    assert.equal(Buffer.concat(request.chunks).toString(),body);
+    assert.equal(request.path,'/api/chats/1/messages'); assert.equal(request.headers['content-type'],'application/json');
+  });
+}
 for (const platform of ['Android', 'Macintosh', 'Windows']) {
   test(`${platform} multipart upload preserves every byte, boundary, spoiler, progress and JSON response`, async () => {
     const h = harness({platform}), xhr = new h.XHR(), progress=[];

@@ -2511,7 +2511,7 @@
       const messageId = Number(item.url.match(/\/api\/messages\/(\d+)/)?.[1] || 0);
       if (messageId !== Number(message.id)) continue;
       if (item.operation === 'edit') result = { ...result, body: item.payload.body, edited_at: item.createdAt };
-      if (item.operation === 'delete') result = { ...result, body: '', deleted: true, deleted_at: item.createdAt, reactions: [] };
+      if (item.operation === 'delete') return null;
       if (item.operation === 'reaction') {
         const reactions = (result.reactions || []).map((reaction) => ({ ...reaction }));
         const index = reactions.findIndex((reaction) => reaction.emoji === item.payload.emoji);
@@ -2773,7 +2773,8 @@
       for (const item of items) {
         if (!ownsSession()) return;
         if (cancelledUploadIds.has(item.clientId)) continue;
-        if (blockedChats.has(item.chatId) || item.status === 'failed' || Number(item.nextAttemptAt || 0) > Date.now()) continue;
+        if (blockedChats.has(item.chatId) || (item.status === 'failed' && !item.autoRetry)
+          || Number(item.nextAttemptAt || 0) > Date.now()) continue;
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false);
         if (!ownsSession()) return;
@@ -2793,6 +2794,7 @@
           }
           item.attempts = Number(item.attempts || 0) + 1;
           const retryable = transientOutboxError(error);
+          item.autoRetry = retryable;
           if (item.type === 'operation' && !retryable) {
             await deleteOutboxItem(item, false); removeOutboxOperation(item); changed = true;
             showToast(error.message); blockedChats.add(item.chatId); continue;
@@ -2807,7 +2809,7 @@
           item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + retryDelay(item.attempts) : 0;
           await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
           blockedChats.add(item.chatId);
-          if (item.status === 'queued') scheduleOutboxFlush(retryDelay(item.attempts));
+          if (retryable) scheduleOutboxFlush(retryDelay(item.attempts));
         } finally {
           const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
@@ -2871,7 +2873,7 @@
     cancelledUploadIds.delete(clientId);
     const item = (await listOutboxItems(Number(serverState?.current_user?.id || 0))).find((candidate) => candidate.clientId === clientId);
     if (!item) return;
-    item.status = 'queued'; item.attempts = 0; item.nextAttemptAt = 0; item.error = ''; item.progress = 0;
+    item.status = 'queued'; item.attempts = 0; item.nextAttemptAt = 0; item.error = ''; item.progress = 0; item.autoRetry = true;
     item.uploadState = 'queued'; item.uploadProgress = 0;
     item.attachments?.forEach((attachment) => { attachment.uploadState = 'queued'; attachment.uploadProgress = 0; });
     await putOutboxItem(item); renderOutboxItem(item); scheduleOutboxFlush();
@@ -2883,7 +2885,7 @@
     if (!item) return;
     cancelledUploadIds.add(clientId);
     activeUploadRequests.get(clientId)?.abort();
-    item.status = 'failed'; item.error = tr('Отменено — можно повторить', 'Cancelled — ready to retry'); item.nextAttemptAt = 0;
+    item.status = 'failed'; item.autoRetry = false; item.error = tr('Отменено — можно повторить', 'Cancelled — ready to retry'); item.nextAttemptAt = 0;
     item.uploadState = 'failed';
     if (item.attachments?.length) {
       const current = item.attachments[Math.max(0, Number(item.uploadIndex || 1) - 1)];
@@ -5395,7 +5397,7 @@
     const stateSignature = JSON.stringify([currentLocale, chatKind, typeof navigator === 'undefined' ? true : navigator.onLine, message]);
     if (signatures.get(row) === stateSignature) return;
     signatures.set(row, stateSignature);
-    const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
+    const visibleBody = message.body;
     row.dataset.messageId = message.id;
     row.dataset.messageSignature = messageSignature(message);
     row.dataset.messageCreatedAt = message.created_at || row.dataset.messageCreatedAt || '';
@@ -5449,7 +5451,7 @@
   };
 
   const messageRow = (message, chatKind = 'direct', showIdentity = true) => {
-    const visibleBody = message.deleted ? tr('Сообщение удалено', 'Message deleted') : message.body;
+    const visibleBody = message.body;
     if (message.kind === 'system' && String(message.body || '').startsWith('__TAKT_CALL__:')) {
       const [, , mode = 'audio'] = String(message.body).split(':');
       const row = make('article', 'message-row is-system');
@@ -5530,7 +5532,7 @@
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
       quote.setAttribute('aria-label', tr('Перейти к исходному сообщению', 'Go to original message'));
-      const replyBody = message.reply.body === 'Сообщение удалено' ? tr('Сообщение удалено', 'Message deleted') : message.reply.body;
+      const replyBody = message.reply.body;
       const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
       const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
       const quoteCopy = make('span', 'message-quote-copy');
@@ -5839,7 +5841,9 @@
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     const renderStarted = Date.now();
     messageArea.removeAttribute('aria-busy');
-    payload = { ...payload, messages: payload.messages.map((message) => applyOutboxOperations(message, Number(payload.chat.id))) };
+    payload = { ...payload, messages: payload.messages
+      .map((message) => applyOutboxOperations(message, Number(payload.chat.id)))
+      .filter((message) => message && !message.deleted) };
     const nearBottom = conversationFollowsEnd;
     const oldTop = messageArea.scrollTop;
     const anchor = preserveScroll && !nearBottom ? captureReadingAnchor() : null;
@@ -6204,6 +6208,31 @@
     }
   };
 
+  const removeConversationMessage = (chatId, messageId) => {
+    const normalizedChatId = Number(chatId), normalizedMessageId = Number(messageId);
+    if (!normalizedChatId || !normalizedMessageId) return false;
+    const cached = conversationCache.get(normalizedChatId);
+    if (!cached) {
+      if (Number(activeChatId) !== normalizedChatId) return false;
+      const row = messageArea.querySelector(`[data-message-id="${normalizedMessageId}"]`);
+      if (row) { releaseObservedMedia(row); row.remove(); }
+      messagesById.delete(String(normalizedMessageId));
+      return Boolean(row);
+    }
+    const messages = cached.messages
+      .filter((message) => Number(message.id) !== normalizedMessageId)
+      .map((message) => Number(message.reply?.id) === normalizedMessageId
+        ? { ...message, reply: null, reply_to_id: null } : message);
+    if (messages.length === cached.messages.length
+      && !cached.messages.some((message) => Number(message.reply?.id) === normalizedMessageId)) return false;
+    const updated = { ...cached, messages,
+      focus_message_id: Number(cached.focus_message_id) === normalizedMessageId ? 0 : cached.focus_message_id };
+    discardConversationView(normalizedChatId);
+    rememberConversation(updated);
+    if (Number(activeChatId) === normalizedChatId) renderMessages(updated, true);
+    return true;
+  };
+
   const handleRealtimeEvents = async (events) => {
     if (!events.length || !serverState) return;
     let refreshState = false;
@@ -6230,6 +6259,9 @@
         latestTabSender = String(event.payload?.sender || '');
         incomingMessage = true;
         incomingNotification = event.payload || incomingNotification;
+      }
+      if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
+        removeConversationMessage(event.chat_id, event.payload.message_id);
       }
       if (event.kind === 'delivery' || event.kind === 'read') applyRealtimeReceipt(event);
       if (event.chat_id && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
@@ -8268,10 +8300,7 @@
   const deleteSelectedMessage = async () => {
     if (!menuMessage?.mine || !window.confirm(tr('Удалить это сообщение у всех участников?', 'Delete this message for everyone?'))) return;
     const id = Number(menuMessage.id); const chatId = Number(activeChatId); closeFloatingMenus();
-    const optimistic = { ...menuMessage, body: '', kind: 'text', deleted: true, deleted_at: new Date().toISOString(), reactions: [], attachment: null, attachments: [], media: null, reply: null, forward: null, transcript: '' };
-    messagesById.set(String(id), optimistic);
-    const row = messageArea.querySelector(`[data-message-id="${id}"]`);
-    row?.replaceWith(messageRow(optimistic, serverState?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', row.dataset.messageGroupStart !== 'false'));
+    removeConversationMessage(chatId, id);
     await enqueueOutboxOperation({ key: `delete-${id}`, chatId, method: 'DELETE', url: `/api/messages/${id}`, operation: 'delete' });
   };
 

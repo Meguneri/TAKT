@@ -579,6 +579,36 @@ def test_registration_login_and_user_search(tmp_path):
     assert wrong.status_code == 401
 
 
+def test_deleted_message_disappears_and_chat_summary_falls_back(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    alice, bob = app.test_client(), app.test_client()
+    alice_token = alice.post("/api/auth/register", json={
+        "display_name": "Алиса", "username": "alice_silent_delete", "password": "strong-pass",
+    }).get_json()["csrf_token"]
+    bob_token = bob.post("/api/auth/register", json={
+        "display_name": "Боб", "username": "bob_silent_delete", "password": "strong-pass",
+    }).get_json()["csrf_token"]
+    chat_id = alice.post("/api/chats", headers=auth_headers(alice_token), json={
+        "kind": "direct", "usernames": ["bob_silent_delete"],
+    }).get_json()["chat"]["id"]
+    first = alice.post(f"/api/chats/{chat_id}/messages", headers=auth_headers(alice_token), json={
+        "body": "Предыдущее сообщение", "client_id": "silent-delete-first",
+    }).get_json()["message"]
+    removed = alice.post(f"/api/chats/{chat_id}/messages", headers=auth_headers(alice_token), json={
+        "body": "Это сообщение исчезнет", "client_id": "silent-delete-second",
+    }).get_json()["message"]
+    before = next(chat for chat in bob.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)
+    assert before["last_message"] == "Это сообщение исчезнет"
+    assert before["unread_count"] == 2
+
+    assert alice.delete(f"/api/messages/{removed['id']}", headers=auth_headers(alice_token)).status_code == 200
+    after = next(chat for chat in bob.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)
+    assert after["last_message_id"] == first["id"]
+    assert after["last_message"] == "Предыдущее сообщение"
+    assert after["unread_count"] == 1
+    assert [message["id"] for message in bob.get(f"/api/chats/{chat_id}/messages?peek=1").get_json()["messages"]] == [first["id"]]
+
+
 def test_chat_trash_is_private_restorable_and_permanent_only_for_current_user(tmp_path):
     app = make_test_app(tmp_path, DEMO_MODE=False)
     alice = app.test_client()
@@ -1320,6 +1350,15 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         if message["id"] == album_message["id"]
     )
     assert [item["id"] for item in stored_album["attachments"]] == [item["id"] for item in album_message["attachments"]]
+    assert client.delete(
+        f"/api/messages/{uploaded.get_json()['message']['id']}", headers=auth_headers(token)
+    ).status_code == 200
+    assert client.get(attachment["url"]).status_code == 404
+    refreshed_album = next(
+        message for message in client.get("/api/chats/1/messages").get_json()["messages"]
+        if message["id"] == album_message["id"]
+    )
+    assert refreshed_album["reply"] is None
 
     bad_reply = client.post(
         "/api/chats/1/attachments",
@@ -2099,12 +2138,19 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     preserved = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
     assert preserved["body"] == "Синхронизируемый черновик"
 
+    reply = client.post("/api/chats/1/messages", headers=headers, json={
+        "body": "Ответ останется без удалённой цитаты", "reply_to_id": message_id,
+        "client_id": "stable-reply-to-deleted-message-1",
+    })
+    assert reply.status_code == 201
+    reply_id = reply.get_json()["message"]["id"]
+
     deleted = client.delete(f"/api/messages/{message_id}", headers=headers)
     assert deleted.status_code == 200
     thread = client.get("/api/chats/1/messages").get_json()["messages"]
-    removed = next(item for item in thread if item["id"] == message_id)
-    assert removed["deleted"] is True
-    assert removed["body"] == "Сообщение удалено"
+    assert all(item["id"] != message_id for item in thread)
+    assert next(item for item in thread if item["id"] == reply_id)["reply"] is None
+    assert all(item["id"] != message_id for item in client.get("/api/export").get_json()["messages"])
 
 
 def test_group_management_sessions_invites_and_export(tmp_path):
@@ -2213,9 +2259,7 @@ def test_message_reports_group_moderation_and_invite_revocation(tmp_path):
     assert reviewed.status_code == 200
     assert reviewed.get_json()["resolution"] == "message_removed"
     assert alice.get(f"/api/chats/{chat_id}/moderation").get_json()["reports"] == []
-    removed = next(item for item in bob.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if item["id"] == message_id)
-    assert removed["deleted"] is True
-    assert removed["body"] == "Сообщение удалено"
+    assert all(item["id"] != message_id for item in bob.get(f"/api/chats/{chat_id}/messages").get_json()["messages"])
 
     invite = alice.post(f"/api/chats/{chat_id}/invites", headers=auth_headers(alice_token))
     assert invite.status_code == 201

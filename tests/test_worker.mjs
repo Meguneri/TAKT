@@ -82,7 +82,7 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     assert.equal(latest.data.messages.at(-1).id, 620);
     const previous = await context.api.messages(db, 1, { id: 1 }, true, 0, latest.data.next_before);
     assert.equal(previous.data.next_before, null);
-    assert.equal(previous.data.messages.length + latest.data.messages.length, 620);
+    assert.equal(previous.data.messages.length + latest.data.messages.length, 619);
     assert.equal(previous.data.messages.at(-1).id + 1, latest.data.messages[0].id);
     assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 50, 40)).status, 400);
     for (const kind of ['media', 'files']) {
