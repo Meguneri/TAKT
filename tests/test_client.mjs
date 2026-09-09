@@ -1823,6 +1823,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(privateMessaging, /paddingClasses = Object\.freeze\(\[1024, 4096, 16384, 65536, 262144, 1048576\]\)/);
   assert.match(nativeBuildScript, /templates\/messenger\.html/);
   assert.match(nativeBuildScript, /data-app-shell=\"native\"/);
+  assert.match(tauriConfig.app.security.csp, /frame-src[^;]*https:\/\/151\.243\.181\.177[^;]*https:\/\/www\.youtube\.com/);
   assert.equal(tauriConfig.build.frontendDist, '../native-client-dist');
   assert.equal(tauriConfig.build.beforeBuildCommand, 'node scripts/build-native-client.mjs');
   assert.equal(capability.remote, undefined);

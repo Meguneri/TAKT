@@ -59,6 +59,33 @@ const woff2 = (base64) => new Response(Uint8Array.from(atob(base64), (character)
   }
 });
 
+const youtubeEmbedDocument = (url, videoId) => {
+  if (!/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) return new Response('', { status: 404 });
+  const rawStart = url.searchParams.get('start') || '';
+  const start = /^\d+$/.test(rawStart) && Number(rawStart) > 0 && Number(rawStart) <= 2147483647
+    ? String(Number(rawStart)) : '';
+  const player = new URL(`https://www.youtube.com/embed/${videoId}`);
+  for (const [key, value] of Object.entries({
+    playsinline: '1', autoplay: '1', controls: '1', fs: '1',
+    origin: url.origin, widget_referrer: 'https://chat.meguneri.takt',
+  })) player.searchParams.set(key, value);
+  if (start) player.searchParams.set('start', start);
+  const html = '<!doctype html><html><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+    + '<meta name="referrer" content="strict-origin-when-cross-origin">'
+    + '<style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#000;overflow:hidden}iframe{display:block}</style>'
+    + `</head><body><iframe title="YouTube video player" src="${player.href}" `
+    + 'allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe></body></html>';
+  return new Response(html, { headers: {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'public, max-age=3600',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-src https://www.youtube.com; frame-ancestors http://tauri.localhost https://tauri.localhost tauri:; base-uri 'none'; form-action 'none'",
+    'permissions-policy': 'autoplay=(self "https://www.youtube.com"), fullscreen=(self "https://www.youtube.com")',
+    'x-content-type-options': 'nosniff',
+  } });
+};
+
 const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || 'Т';
 const normalizeUsername = (value) => String(value || '').trim().toLowerCase().replace(/^@/, '');
 const validUsername = (value) => /^[\p{L}\p{N}_]{3,32}$/u.test(value);
@@ -2703,6 +2730,8 @@ async function search(db, query, user, params = new URLSearchParams()) {
 
 async function handleRequest(request, env, context) {
   const url = new URL(request.url);
+    const youtubeEmbedMatch = url.pathname.match(/^\/embed\/youtube\/([A-Za-z0-9_-]+)$/);
+    if (youtubeEmbedMatch && request.method === 'GET') return youtubeEmbedDocument(url, youtubeEmbedMatch[1]);
     const assetCache = url.searchParams.has('v')
       ? 'public, max-age=31536000, immutable'
       : 'public, max-age=3600';

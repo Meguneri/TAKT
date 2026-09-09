@@ -44,7 +44,8 @@ test('attachment previews preserve native credentials, originals and legacy vide
   assert.equal(new URL(loads[1].url).searchParams.get('preview'),'display');
   assert.equal(captured.length,0,'a missing thumbnail must try the display poster before the full video');
   loads[1].options.onError();
-  assert.equal(captured[0].src,url);
+  assert.equal(new URL(captured[0].src).searchParams.get('__takt_native_token'),'secret');
+  assert.equal(new URL(captured[0].src).searchParams.get('playback'),'1');
   assert.equal(captured[0].preload,'metadata');
 });
 
@@ -60,6 +61,7 @@ test('windowing keeps every cached album and provider item in the media gallery'
       {id:4,deleted:true,attachment:{url:'/deleted',content_type:'image/png'}}]}]]),
     previewableAttachmentKind:type=>type.startsWith('video/')?'video':type.startsWith('image/')?'image':'',
     attachmentPreviewUrl:attachment=>attachment.url+'?preview=display',tr:value=>value,
+    attachmentPlaybackUrl:attachment=>attachment.url+'?playback=1',
   });
   vm.runInContext(section('  const mediaItemsInConversation =','  const viewerFavoriteItem =')+'globalThis.items=mediaItemsInConversation();',context);
   assert.equal(context.items.length,4);

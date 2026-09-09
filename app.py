@@ -114,6 +114,8 @@ PRIVATE_DOWNLOAD_PATTERN = re.compile(
     r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe)$"
 )
 YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,15}$")
+NATIVE_YOUTUBE_ORIGIN = "https://151.243.181.177"
+NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "light"}
 MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite"}
@@ -2457,6 +2459,45 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_version() -> Response:
         response = jsonify({"release": APP_RELEASE})
         response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/embed/youtube/<video_id>")
+    def native_youtube_embed(video_id: str) -> Response:
+        if not YOUTUBE_VIDEO_ID_PATTERN.fullmatch(video_id):
+            return make_response("", 404)
+        raw_start = request.args.get("start", "")
+        start = int(raw_start) if raw_start.isdigit() and len(raw_start) <= 10 and 0 < int(raw_start) <= 2147483647 else None
+        parameters = {
+            "playsinline": "1",
+            "autoplay": "1",
+            "controls": "1",
+            "fs": "1",
+            "origin": NATIVE_YOUTUBE_ORIGIN,
+            "widget_referrer": NATIVE_APP_IDENTITY,
+        }
+        if start is not None:
+            parameters["start"] = str(start)
+        player_url = f"https://www.youtube.com/embed/{video_id}?{urlencode(parameters)}"
+        page = (
+            "<!doctype html><html><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
+            "<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"
+            "<style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#000;overflow:hidden}"
+            "iframe{display:block}</style></head><body>"
+            f"<iframe title=\"YouTube video player\" src=\"{player_url}\" "
+            "allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" allowfullscreen></iframe>"
+            "</body></html>"
+        )
+        response = make_response(page)
+        response.headers["Content-Type"] = "text/html; charset=utf-8"
+        response.headers["Cache-Control"] = "public, max-age=3600"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; frame-src https://www.youtube.com; "
+            "frame-ancestors http://tauri.localhost https://tauri.localhost tauri:; base-uri 'none'; form-action 'none'"
+        )
+        response.headers["Permissions-Policy"] = "autoplay=(self \"https://www.youtube.com\"), fullscreen=(self \"https://www.youtube.com\")"
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @app.get("/api/link-preview/youtube/<video_id>")

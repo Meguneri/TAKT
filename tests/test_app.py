@@ -103,6 +103,28 @@ def test_authenticated_youtube_preview_uses_bounded_trusted_proxy(tmp_path, monk
     assert client.get("/api/link-preview/youtube/abcde").status_code == 404
 
 
+def test_native_youtube_embed_document_identifies_takt_without_exposing_app_access(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+
+    response = client.get("/embed/youtube/M7lc1UVf-VE?start=90", base_url="https://151.243.181.177")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert response.content_type == "text/html; charset=utf-8"
+    assert response.headers["Cache-Control"] == "public, max-age=3600"
+    assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "frame-src https://www.youtube.com" in response.headers["Content-Security-Policy"]
+    assert "frame-ancestors http://tauri.localhost https://tauri.localhost tauri:" in response.headers["Content-Security-Policy"]
+    assert "https://www.youtube.com/embed/M7lc1UVf-VE?" in html
+    assert "start=90" in html
+    assert "origin=https%3A%2F%2F151.243.181.177" in html
+    assert "widget_referrer=https%3A%2F%2Fchat.meguneri.takt" in html
+    assert "__takt_native_token" not in html
+    assert client.get("/embed/youtube/abcde").status_code == 404
+    assert "start=" not in client.get("/embed/youtube/M7lc1UVf-VE?start=invalid").get_data(as_text=True)
+    assert "start=" not in client.get(f"/embed/youtube/M7lc1UVf-VE?start={'9' * 5000}").get_data(as_text=True)
+
+
 def test_native_shell_is_marked_before_mobile_layout_is_painted(tmp_path):
     client = make_test_app(tmp_path).test_client()
     browser_page = client.get("/").get_data(as_text=True)

@@ -4856,12 +4856,20 @@
   const youtubeEmbedUrl = (url) => {
     const videoId = youtubeVideoId(url);
     if (!videoId) return '';
-    const embed = new URL(`https://www.youtube.com/embed/${videoId}`);
-    embed.searchParams.set('playsinline', '1');
-    embed.searchParams.set('autoplay', '1');
-    embed.searchParams.set('controls', '1');
-    embed.searchParams.set('fs', '1');
-    embed.searchParams.set('origin', window.location.origin);
+    // YouTube requires a meaningful HTTPS Referer for WebView embeds. The native
+    // bundle has a local Tauri origin, so it uses the narrowly scoped production
+    // embed document; the browser keeps its direct, already working iframe.
+    const nativeEmbed = nativeShellDetected;
+    const embed = new URL(nativeEmbed
+      ? `https://151.243.181.177/embed/youtube/${videoId}`
+      : `https://www.youtube.com/embed/${videoId}`);
+    if (!nativeEmbed) {
+      embed.searchParams.set('playsinline', '1');
+      embed.searchParams.set('autoplay', '1');
+      embed.searchParams.set('controls', '1');
+      embed.searchParams.set('fs', '1');
+      embed.searchParams.set('origin', window.location.origin);
+    }
     const time = url.searchParams.get('t') || url.searchParams.get('start') || url.hash.match(/^#t=(.+)$/)?.[1] || '';
     const parts = time.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
     const seconds = /^\d+$/.test(time) ? Number(time) : parts ? Number(parts[1] || 0) * 3600 + Number(parts[2] || 0) * 60 + Number(parts[3] || 0) : 0;

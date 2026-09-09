@@ -337,6 +337,21 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.doesNotMatch(html, /<div class="date-divider"/);
 });
 
+test('built Sites worker serves the constrained native YouTube embed document', async () => {
+  const response = await worker.fetch(new Request('https://takt.test/embed/youtube/M7lc1UVf-VE?start=90'), {});
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-security-policy'), /frame-src https:\/\/www\.youtube\.com/);
+  assert.match(response.headers.get('content-security-policy'), /frame-ancestors http:\/\/tauri\.localhost https:\/\/tauri\.localhost tauri:/);
+  assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(html, /https:\/\/www\.youtube\.com\/embed\/M7lc1UVf-VE\?/);
+  assert.match(html, /start=90/);
+  assert.match(html, /origin=https%3A%2F%2Ftakt\.test/);
+  assert.match(html, /widget_referrer=https%3A%2F%2Fchat\.meguneri\.takt/);
+  assert.equal((await worker.fetch(new Request('https://takt.test/embed/youtube/abcde'), {})).status, 404);
+});
+
 test('Sites worker includes private chat trash lifecycle and visibility guards', () => {
   assert.match(workerSource, /cm\.trashed_at IS NULL AND cm\.removed_at IS NULL/);
   assert.match(workerSource, /async function trashedChats/);

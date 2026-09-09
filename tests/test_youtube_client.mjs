@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
-function harness(saved = null, storageFails = false, mobile = false) {
+function harness(saved = null, storageFails = false, mobile = false, native = false) {
   const storage = new Map(saved ? [['takt-youtube-opening', saved]] : []);
   const opened = [];
   const elements = new Map();
@@ -20,7 +20,7 @@ function harness(saved = null, storageFails = false, mobile = false) {
     return elements.get(key);
   };
   const body = element('body');
-  const context = vm.createContext({ URL, app: { querySelector: element }, document: { body, fullscreenElement: null, addEventListener() {} }, mobileLayoutPreference: { matches: mobile }, window: { location: { origin: 'https://takt.example' }, setTimeout, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
+  const context = vm.createContext({ URL, app: { querySelector: element }, document: { body, documentElement: { dataset: native ? { appShell: 'native' } : {} }, fullscreenElement: null, addEventListener() {} }, mobileLayoutPreference: { matches: mobile }, nativeShellDetected: native, window: { location: { origin: native ? 'http://tauri.localhost' : 'https://takt.example' }, setTimeout, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => { if (storageFails) throw Error('quota'); storage.set(key, value); } },
     waitForClientOperation: promise => promise,
     make: (tag) => ({ tag }), tr: (ru) => ru, openAppDialog: (dialog) => { dialog.open = true; } });
@@ -99,6 +99,23 @@ test('embed copies only a validated video ID and numeric start time', () => {
     assert.equal(result.searchParams.get('origin'), 'https://takt.example');
     assert.equal(result.searchParams.get('autoplay'), '1');
   }
+});
+
+test('native YouTube playback uses the trusted HTTPS embed document while browser playback stays direct', () => {
+  const browser = harness();
+  const native = harness(null, false, false, true);
+  const source = new URL('https://youtu.be/M7lc1UVf-VE?t=45');
+
+  const browserEmbed = new URL(browser.context.api.youtubeEmbedUrl(source));
+  assert.equal(browserEmbed.origin, 'https://www.youtube.com');
+  assert.equal(browserEmbed.pathname, '/embed/M7lc1UVf-VE');
+  assert.equal(browserEmbed.searchParams.get('origin'), 'https://takt.example');
+
+  const nativeEmbed = new URL(native.context.api.youtubeEmbedUrl(source));
+  assert.equal(nativeEmbed.origin, 'https://151.243.181.177');
+  assert.equal(nativeEmbed.pathname, '/embed/youtube/M7lc1UVf-VE');
+  assert.equal(nativeEmbed.searchParams.get('start'), '45');
+  assert.equal(nativeEmbed.searchParams.has('origin'), false);
 });
 
 
