@@ -233,6 +233,9 @@ try {
     const recoveryContext=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
     await recoveryContext.request.post(base+'api/auth/demo');
     const recoveryPage=await recoveryContext.newPage();let mode='thumb-failed',originals=0;
+    const recoveryCdp=await recoveryContext.newCDPSession(recoveryPage);
+    await recoveryCdp.send('Network.enable');
+    await recoveryCdp.send('Network.setCacheDisabled',{cacheDisabled:true});
     recoveryPage.on('pageerror',error=>(report.pageErrors ||= []).push(error.message));
     await recoveryPage.route(/\/api\/attachments\/[1-4](?:\?|$)/,async route=>{
       const variant=new URL(route.request().url()).searchParams.get('preview');
@@ -249,7 +252,11 @@ try {
     assert.equal(originals,0,'A failed thumbnail fetched an original despite an available display preview');
     mode='all-failed';await recoveryPage.reload({waitUntil:'load'});
     const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
-    if(await chat.isVisible())await chat.click();
+    await chat.waitFor({state:'attached',timeout:15000});
+    await chat.evaluate(card=>card.click());
+    const failingMedia=recoveryPage.locator('.message-area .attachment-image').first();
+    await failingMedia.waitFor({timeout:15000});
+    await failingMedia.scrollIntoViewIfNeeded();
     const retry=recoveryPage.locator('.message-area .media-load-retry:visible').first();
     await retry.waitFor({timeout:15000});
     const before=await retry.locator('..').boundingBox();
@@ -273,7 +280,9 @@ try {
     const cover=recoveryPage.locator('.message-row:not([data-message-id^="pending"]) .media-spoiler-cover').last();
     await cover.waitFor({timeout:30000});
     const concealed=await cover.locator('..').boundingBox();
-    assert.equal(await cover.locator('..').locator('.message-media-open').isVisible(),false);
+    const concealedOpen=cover.locator('..').locator('.message-media-open');
+    assert.equal(await concealedOpen.isDisabled(),true,'Concealed spoiler media remains interactive');
+    assert.equal(await concealedOpen.evaluate(element=>{element.focus();return document.activeElement===element;}),false,'Concealed spoiler media remains focusable');
     await recoveryPage.screenshot({path:resolve(output,`${name}-spoiler.png`)});
     await cover.click();
     const revealed=recoveryPage.locator('.message-media.is-spoiler-revealing').last();

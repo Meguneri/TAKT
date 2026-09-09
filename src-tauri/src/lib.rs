@@ -280,15 +280,29 @@ async fn show_native_notification(
         let body = body.trim().chars().take(500).collect::<String>();
         #[cfg(target_os = "windows")]
         {
-            let mut notification = notify_rust::Notification::new();
-            notification
-                .summary(if title.is_empty() { "Такт" } else { title.as_str() })
-                .body(if body.is_empty() { "Новое сообщение" } else { body.as_str() })
-                .app_id(&app.config().identifier);
-            if let Some(path) = avatar.as_deref().and_then(|value| notification_avatar_file(&app, value)) {
-                notification.image_path(&path.to_string_lossy());
+            use std::path::Path;
+            use winrt_notification::{IconCrop, Toast};
+
+            let mut notification = Toast::new(&app.config().identifier)
+                .title(if title.is_empty() {
+                    "Такт"
+                } else {
+                    title.as_str()
+                })
+                .text2(if body.is_empty() {
+                    "Новое сообщение"
+                } else {
+                    body.as_str()
+                });
+            if let Some(path) = avatar
+                .as_deref()
+                .and_then(|value| notification_avatar_file(&app, value))
+            {
+                // appLogoOverride is the compact sender portrait beside the text.
+                // A regular toast image is rendered as a large card below the body.
+                notification = notification.icon(Path::new(&path), IconCrop::Circular, "");
             }
-            return notification.show().map(|_| ()).map_err(|error| error.to_string());
+            return notification.show().map_err(|error| error.to_string());
         }
         #[cfg(not(target_os = "windows"))]
         {

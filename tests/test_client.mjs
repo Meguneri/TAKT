@@ -1233,7 +1233,9 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !nativeFcmSupported\(\) && !presenceSurfaceActive\(\)/);
   assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
-  assert.match(androidPushService, /notificationAvatar\(data\["avatar_url"\]\)/);
+  assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
+  assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
+  assert.match(androidPushService, /notificationAvatar\(data\["avatar_url"\]\)\?\.let\(builder::setLargeIcon\)/);
   assert.match(script, /runNotificationOperation\(\(\) => syncPushSubscription\(false\)\)/);
   assert.match(script, /consumePendingChatId/);
   assert.match(script, /takt-open-chat/);
