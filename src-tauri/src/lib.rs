@@ -32,7 +32,10 @@ fn notification_avatar_file(app: &tauri::AppHandle, value: &str) -> Option<std::
 
 #[cfg(target_os = "windows")]
 fn set_titlebar_icon(window: &tauri::Window) -> tauri::Result<()> {
-    let requested = (16.0 * window.scale_factor()?).round() as u32;
+    // Windows can reuse ICON_SMALL on compact taskbars. Supplying the exact
+    // 16px caption raster makes Explorer enlarge that tiny bitmap and exposes
+    // jagged edges, so retain enough source pixels for both consumers.
+    let requested = ((16.0 * window.scale_factor()?).round() as u32).max(32);
     let variants: &[(u32, &[u8])] = &[
         (16, include_bytes!("../icons/caption-16.rgba")),
         (20, include_bytes!("../icons/caption-20.rgba")),
@@ -44,8 +47,8 @@ fn set_titlebar_icon(window: &tauri::Window) -> tauri::Result<()> {
         (64, include_bytes!("../icons/caption-64.rgba")),
     ];
     let (size, pixels) = variants.iter().min_by_key(|(size, _)| size.abs_diff(requested)).unwrap();
-    // Tauri/tao set_icon updates ICON_SMALL only; the taskbar and unread overlay
-    // retain their existing, independent high resolution icons.
+    // Tauri/tao updates ICON_SMALL only; keep that source at least 32px while
+    // the executable's multi-size ICO remains the independent ICON_BIG.
     window.set_icon(tauri::image::Image::new_owned(pixels.to_vec(), *size, *size))
 }
 

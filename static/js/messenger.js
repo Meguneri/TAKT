@@ -2619,6 +2619,26 @@
     }
   };
 
+  const applyConfirmedOutboxResponse = (item, response) => {
+    const confirmed = [response?.message, response?.reply]
+      .filter((message) => message?.id && Number(message.chat_id || item.chatId) === Number(item.chatId));
+    if (!confirmed.length) return false;
+    const chatId = Number(item.chatId);
+    const current = conversationCache.get(chatId) || {
+      chat: serverState?.chats?.find((chat) => Number(chat.id) === chatId) || { id: chatId, kind: 'direct' },
+      messages: [], next_before: null, focus_message_id: 0,
+    };
+    const confirmedIds = new Set(confirmed.map((message) => String(message.id)));
+    const confirmedClientIds = new Set(confirmed.map((message) => message.client_id).filter(Boolean));
+    const messages = current.messages.filter((message) =>
+      !confirmedIds.has(String(message.id)) && !confirmedClientIds.has(message.client_id));
+    messages.push(...confirmed);
+    const next = { ...current, messages: messages.sort(compareMessagesChronologically) };
+    rememberConversation(next);
+    if (Number(activeChatId) === chatId && Number(renderedChatId) === chatId) renderMessages(next, true);
+    return true;
+  };
+
   const retryDelay = (attempts) => Math.min(30000, 800 * (2 ** Math.min(5, Math.max(0, attempts - 1))));
   const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
 
@@ -2781,10 +2801,14 @@
         if (item.type !== 'operation') renderOutboxItem(item);
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
         try {
-          await sendOutboxItem(item);
+          const response = await sendOutboxItem(item);
           if (!ownsSession()) return;
           markComposerDraftSynced(item);
           if (item.type !== 'operation') playSound('sent');
+          if (item.type !== 'operation') {
+            removeOutboxVisual(item);
+            applyConfirmedOutboxResponse(item, response);
+          }
           await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
         } catch (error) {
           if (!ownsSession()) return;
@@ -2818,7 +2842,8 @@
       if (changed && ownsSession()) {
         outboxChannel?.postMessage({ type: 'settled', userId, source: outboxTabId });
         await loadState(true).catch(() => {});
-        if (activeChatId) await openChat(activeChatId, true).catch(() => {});
+        const refreshChatId = Number(activeChatId);
+        if (refreshChatId) await openChat(refreshChatId, true, app.classList.contains('chat-open')).catch(() => {});
       }
     }).finally(() => {
       outboxFlushPromise = null;
@@ -5317,6 +5342,25 @@
 
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
 
+  const retainMessageAvatar = (currentRow, nextRow, message) => {
+    const current = currentRow?.querySelector?.(':scope > .message-author-avatar');
+    const replacement = nextRow?.querySelector?.(':scope > .message-author-avatar');
+    if (!current || !replacement || currentRow.dataset.messageAuthorKey !== messageAuthorKey(message)) return;
+    current.className = replacement.className;
+    current.type = replacement.type;
+    for (const name of ['action', 'profileMessageId']) {
+      if (replacement.dataset[name]) current.dataset[name] = replacement.dataset[name];
+      else delete current.dataset[name];
+    }
+    const label = replacement.getAttribute('aria-label');
+    if (label) current.setAttribute('aria-label', label); else current.removeAttribute('aria-label');
+    const senderName = message.mine ? tr('Вы', 'You') : (message.sender || tr('Собеседник', 'Contact'));
+    const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
+    const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;
+    setAvatar(current, avatarValue, avatarFallback);
+    replacement.replaceWith(current);
+  };
+
   const compareMessagesChronologically = (left, right) => {
     const leftTime = Date.parse(left?.created_at || '');
     const rightTime = Date.parse(right?.created_at || '');
@@ -5955,6 +5999,7 @@
           row = messageRow(message, payload.chat.kind, showIdentity);
           if (existing) {
             const replacesCursor = existing === cursor;
+            retainMessageAvatar(existing, row, message);
             releaseObservedMedia(existing);
             existing.replaceWith(row);
             if (replacesCursor) cursor = row;
@@ -6019,6 +6064,58 @@
       && Number(current.messages[0].id) < Number(incoming.messages[0].id);
     return { ...incoming, messages: [...messages.values()].sort(compareMessagesChronologically),
       next_before: keepsEarlierCursor ? current.next_before : incoming.next_before };
+  };
+
+  const mergeLatestChatSummary = (payload, chat, currentUser = serverState?.current_user) => {
+    const messageId = Number(chat?.last_message_id);
+    if (!payload?.chat || !messageId || payload.messages.some((message) => Number(message.id) === messageId)) {
+      return { payload, added: false };
+    }
+    const newestKnownId = Math.max(0, ...payload.messages.map((message) => Number(message.id) || 0));
+    if (messageId <= newestKnownId) return { payload, added: false };
+    const mine = Number(chat.last_sender_id) === Number(currentUser?.id);
+    const attachment = chat.last_attachment || null;
+    const message = {
+      id: messageId, chat_id: Number(chat.id), body: String(chat.last_message || ''),
+      kind: chat.last_kind || 'text', created_at: chat.updated_at, mine,
+      sender_id: chat.last_sender_id, sender: mine ? currentUser?.display_name : chat.last_sender,
+      avatar: mine ? currentUser?.avatar : chat.kind === 'direct' ? chat.avatar : (chat.last_avatar || ''),
+      attachment, attachments: attachment ? [attachment] : [], media: chat.last_media || null,
+      reactions: [], reply: null, forward: null, provisional: true,
+    };
+    return {
+      payload: { ...payload, chat: { ...payload.chat, ...chat },
+        messages: [...payload.messages, message].sort(compareMessagesChronologically) },
+      added: true,
+    };
+  };
+
+  const applyRealtimeMessagePreview = (event) => {
+    const chatId = Number(event?.chat_id);
+    const messageId = Number(event?.payload?.message_id);
+    if (!chatId || !messageId) return false;
+    const stateChat = serverState?.chats?.find((chat) => Number(chat.id) === chatId);
+    const previewChat = {
+      ...(stateChat || { id: chatId, kind: 'direct' }),
+      last_message_id: messageId,
+      last_message: String(event.payload.body || ''),
+      last_kind: 'text',
+      last_sender_id: Number(event.payload.sender_id) || null,
+      last_sender: String(event.payload.sender || ''),
+      last_avatar: String(event.payload.avatar_url || ''),
+      updated_at: event.created_at || new Date().toISOString(),
+    };
+    if (stateChat) Object.assign(stateChat, previewChat);
+    const current = conversationCache.get(chatId) || {
+      chat: previewChat, messages: [], next_before: null, focus_message_id: 0,
+    };
+    const merged = mergeLatestChatSummary(current, previewChat);
+    if (!merged.added) return false;
+    rememberConversation(merged.payload);
+    if (Number(activeChatId) === chatId && Number(renderedChatId) === chatId) {
+      renderMessages(merged.payload, true);
+    }
+    return true;
   };
 
   const loadEarlierHistory = async (chatId) => {
@@ -6256,6 +6353,7 @@
         continue;
       }
       if (event.kind === 'message') {
+        applyRealtimeMessagePreview(event);
         latestTabSender = String(event.payload?.sender || '');
         incomingMessage = true;
         incomingNotification = event.payload || incomingNotification;
@@ -6745,13 +6843,17 @@
       chatPanel.classList.remove('has-no-chat');
       if (stateChat) syncOpenChatChrome(stateChat, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
       const cached = conversationCache.get(chatId);
-      if (cached) {
-        const visiblePayload = stateChat ? { ...cached, chat: { ...cached.chat, ...stateChat } } : cached;
+      const summaryBase = cached || (stateChat?.last_message_id
+        ? { chat: stateChat, messages: [], next_before: null, focus_message_id: 0 } : null);
+      if (summaryBase) {
+        const summary = stateChat ? mergeLatestChatSummary(summaryBase, stateChat) : { payload: summaryBase, added: false };
+        const visiblePayload = summary.payload;
+        if (summary.added) conversationCache.set(chatId, visiblePayload);
         const restoredView = restoreConversationView(chatId);
-        if (!restoredView || conversationDirty.has(chatId)) renderMessages(visiblePayload, restoredView, !restoredView);
+        if (!restoredView || conversationDirty.has(chatId) || summary.added) renderMessages(visiblePayload, restoredView, !restoredView);
         else {
           messagesById.clear();
-          cached.messages.forEach((message) => messagesById.set(String(message.id), message));
+          visiblePayload.messages.forEach((message) => messagesById.set(String(message.id), message));
           observeConversationGeometry();
           messageArea.removeAttribute('aria-busy');
         }
@@ -10319,7 +10421,8 @@
   void checkConnection();
   outboxChannel?.addEventListener('message', (event) => {
     if (event.data?.source === outboxTabId || Number(event.data?.userId) !== Number(serverState?.current_user?.id || 0)) return;
-    void restoreOutbox().then(() => activeChatId ? openChat(activeChatId, true).catch(() => {}) : null).then(() => scheduleOutboxFlush());
+    void restoreOutbox().then(() => activeChatId
+      ? openChat(activeChatId, true, app.classList.contains('chat-open')).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', (event) => {
     suspendYoutubePlayback();

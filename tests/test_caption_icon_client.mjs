@@ -10,3 +10,7 @@ test('Windows caption icons have exact DPI dimensions and partial-alpha edges',(
   assert.ok(alpha.filter(value=>value>0&&value<255).length>=size,'the contour must contain antialiased coverage');
  }
 });
+test('Windows never feeds Explorer a caption icon smaller than 32px',()=>{
+ const source=readFileSync(new URL('../src-tauri/src/lib.rs',import.meta.url),'utf8');
+ assert.match(source,/let requested = \(\(16\.0 \* window\.scale_factor\(\)\?\)\.round\(\) as u32\)\.max\(32\);/);
+});

@@ -209,6 +209,98 @@ test('dimension backfills and receipts do not reconstruct media rows, content ch
   assert.equal(h.messageSignature(gif), h.messageSignature({ media: { ...gif.media, width: 480, height: 360 } }));
 });
 
+test('a newer chat-card preview is shown immediately while the full conversation refreshes', () => {
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7, display_name: 'Me', avatar: '/me' } },
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.mergeLatest = mergeLatestChatSummary;`, context);
+  const cached = { chat: { id: 3, title: 'Old' }, messages: [{ id: 10, body: 'old' }] };
+  const chat = {
+    id: 3, title: 'Peer', kind: 'direct', avatar: '/peer', last_message_id: 11,
+    last_message: 'already in preview', last_kind: 'text', last_sender_id: 9,
+    last_sender: 'Peer', updated_at: '2026-09-09T20:00:00Z', last_attachment: null, last_media: null,
+  };
+  const first = context.mergeLatest(cached, chat);
+  assert.equal(first.added, true);
+  assert.deepEqual(Array.from(first.payload.messages, (message) => message.id), [10, 11]);
+  assert.equal(first.payload.messages[1].body, 'already in preview');
+  assert.equal(first.payload.messages[1].avatar, '/peer');
+  const second = context.mergeLatest(first.payload, chat);
+  assert.equal(second.added, false);
+  assert.equal(second.payload.messages.length, 2);
+});
+
+test('an incoming realtime message is rendered before the history request finishes', () => {
+  let rendered;
+  const chat = { id: 3, kind: 'group', title: 'Room' };
+  const cache = new Map([[3, { chat, messages: [{ id: 10, body: 'old' }] }]]);
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7 }, chats: [chat] }, conversationCache: cache,
+    activeChatId: 3, renderedChatId: 3,
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+    rememberConversation: (payload) => cache.set(3, payload),
+    renderMessages: (payload, preserve) => { rendered = { payload, preserve }; },
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
+  assert.equal(context.applyRealtime({
+    chat_id: 3, created_at: '2026-09-09T20:01:00Z',
+    payload: { message_id: 11, sender_id: 9, sender: 'Peer', body: 'now', avatar_url: '/avatar-token' },
+  }), true);
+  assert.equal(rendered.payload.messages.at(-1).body, 'now');
+  assert.equal(rendered.payload.messages.at(-1).avatar, '/avatar-token');
+  assert.equal(rendered.preserve, true);
+});
+
+test('a successful send replaces the pending message from the response without waiting for another fetch', () => {
+  let rendered;
+  const cache = new Map([[3, { chat: { id: 3 }, messages: [{ id: 10, body: 'old' }] }]]);
+  const context = vm.createContext({
+    conversationCache: cache, activeChatId: 3, renderedChatId: 3,
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+    rememberConversation: (payload) => cache.set(3, payload),
+    renderMessages: (payload, preserve) => { rendered = { payload, preserve }; },
+  });
+  vm.runInContext(`${section('  const applyConfirmedOutboxResponse =', '  const retryDelay =')}
+    globalThis.applyConfirmed = applyConfirmedOutboxResponse;`, context);
+  const confirmed = { id: 11, chat_id: 3, client_id: 'send-1', body: 'sent' };
+  assert.equal(context.applyConfirmed({ chatId: 3 }, { message: confirmed }), true);
+  assert.equal(cache.get(3).messages.at(-1).body, 'sent');
+  assert.equal(rendered.payload.messages.at(-1).client_id, 'send-1');
+  assert.equal(rendered.preserve, true);
+});
+
+test('settling media in the background never reopens a hidden mobile conversation', () => {
+  const flush = section('  async function flushOutbox()', '  const restoreOutbox =');
+  assert.match(flush, /openChat\(refreshChatId, true, app\.classList\.contains\('chat-open'\)\)/);
+  assert.doesNotMatch(flush, /openChat\(activeChatId, true\)/);
+  const channel = section("  outboxChannel?.addEventListener('message'", "  window.addEventListener('pagehide'");
+  assert.match(channel, /openChat\(activeChatId, true, app\.classList\.contains\('chat-open'\)\)/);
+});
+
+test('message-row replacement retains its decoded avatar node', () => {
+  const currentAvatar = { dataset: { avatarValue: '/peer' }, className: '', type: '', setAttribute() {}, removeAttribute() {} };
+  let retained;
+  const replacement = {
+    dataset: { action: 'open-peer-profile', profileMessageId: '15' }, className: 'message-author-avatar', type: 'button',
+    getAttribute: () => 'Open peer', replaceWith: (node) => { retained = node; },
+  };
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7 } }, tr: (ru) => ru,
+    messageAuthorKey: (message) => String(message.sender_id),
+    setAvatar: (node, value) => { node.nextValue = value; return node; },
+  });
+  vm.runInContext(`${section('  const retainMessageAvatar =', '  const compareMessagesChronologically =')}
+    globalThis.retainAvatar = retainMessageAvatar;`, context);
+  const currentRow = { dataset: { messageAuthorKey: '9' }, querySelector: () => currentAvatar };
+  const nextRow = { querySelector: () => replacement };
+  context.retainAvatar(currentRow, nextRow, { sender_id: 9, sender: 'Peer', avatar: '/peer' });
+  assert.equal(retained, currentAvatar);
+  assert.equal(currentAvatar.nextValue, '/peer');
+});
+
 test('a reading anchor survives prepending, replaced DOM nodes and an already adjusted scrollTop', () => {
   let top = 500;
   let rows = [];
