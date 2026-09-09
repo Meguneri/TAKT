@@ -1,5 +1,5 @@
-//! Android WebResourceRequest has no body. Send mutation bodies through bounded
-//! IPC chunks and stream them to the existing authenticated native transport.
+//! Native WebViews do not preserve mutation bodies consistently. Send them
+//! through bounded IPC chunks and stream them to the authenticated transport.
 use crate::native_api::NativeApi;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};

@@ -1,9 +1,19 @@
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
 from takt_release import compute_release
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_production_http_stack_pins_known_good_multipart_parser():
+    requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    assert "Flask==3.1.2" in requirements
+    assert "Werkzeug==3.1.5" in requirements
 
 
 @pytest.fixture

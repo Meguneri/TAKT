@@ -1,5 +1,4 @@
 (() => {
-  if (!/Android/i.test(navigator.userAgent)) return;
   const {invoke, Channel} = window.__TAURI__.core;
   const originalFetch = window.fetch.bind(window);
   const mutation = (method) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(method).toUpperCase());
