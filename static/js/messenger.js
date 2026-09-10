@@ -2643,7 +2643,29 @@
   const retryDelay = (attempts) => Math.min(30000, 800 * (2 ** Math.min(5, Math.max(0, attempts - 1))));
   const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
 
-  const uploadOutboxAttachment = (item, onProgress, attachment = item, position = 0, total = 1) => new Promise((resolve, reject) => {
+  const appleWebKitUpload = /(?:Macintosh|iPhone|iPad|iPod)/i.test(navigator.userAgent);
+  const materializeUploadBlob = async (value, fileName = '') => {
+    if (!appleWebKitUpload || !(value instanceof Blob)) return value;
+    // Safari/WebKit can restore a File from IndexedDB with the right metadata,
+    // then serialize the containing FormData as an empty HTTP body. Reading it
+    // into a fresh in-memory Blob detaches the upload from that backing store.
+    const bytes = await value.arrayBuffer();
+    if (bytes.byteLength !== value.size) {
+      throw new Error(tr('Не удалось восстановить файл для отправки. Черновик сохранён.', 'The file could not be restored for upload. The draft is retained.'));
+    }
+    const options = { type: value.type || 'application/octet-stream' };
+    return fileName
+      ? new File([bytes], fileName, { ...options, lastModified: Number(value.lastModified) || Date.now() })
+      : new Blob([bytes], options);
+  };
+
+  const uploadOutboxAttachment = async (item, onProgress, attachment = item, position = 0, total = 1) => {
+    if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
+    const uploadFile = await materializeUploadBlob(attachment.file, attachment.fileName);
+    const uploadPreview = await materializeUploadBlob(attachment.preview);
+    const uploadThumbnail = await materializeUploadBlob(attachment.thumbnail);
+    if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
+    return new Promise((resolve, reject) => {
     if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; reject(error); return; }
     const request = new XMLHttpRequest();
     let stalled = false;
@@ -2678,9 +2700,9 @@
       reject(error);
     });
     const form = new FormData();
-    form.append('file', attachment.file, attachment.fileName);
-    if (attachment.preview) form.append('preview', attachment.preview, 'preview.webp');
-    if (attachment.thumbnail) form.append('thumbnail', attachment.thumbnail, 'thumbnail.webp');
+    form.append('file', uploadFile, attachment.fileName);
+    if (uploadPreview) form.append('preview', uploadPreview, 'preview.webp');
+    if (uploadThumbnail) form.append('thumbnail', uploadThumbnail, 'thumbnail.webp');
     form.append('kind', attachment.kind);
     if (attachment.spoiler) form.append('spoiler', '1');
     form.append('client_id', attachment.clientId || item.clientId);
@@ -2694,7 +2716,8 @@
     if (attachment.transcript) form.append('transcript', attachment.transcript);
     resetIdleTimer();
     try { request.send(form); } catch (error) { window.clearTimeout(idleTimer); activeUploadRequests.delete(item.clientId); reject(error); }
-  });
+    });
+  };
 
   const requestOutboxJson = (url, options) => {
     const controller = new AbortController();

@@ -75,9 +75,19 @@ test('reply and chat previews render real media instead of raw attachment names'
 });
 test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=vm.createContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 
+test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',async()=>{
+ const context=vm.createContext({navigator:{userAgent:'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15'},Blob,File,Date,tr:(_ru,en)=>en});
+ vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
+ const original=new File([Uint8Array.from([1,2,3,4])],'photo.png',{type:'image/png',lastModified:123});
+ const copied=await context.materialize(original,'photo.png');
+ assert.notEqual(copied,original);assert.equal(copied.name,'photo.png');assert.equal(copied.type,'image/png');assert.equal(copied.size,4);
+ assert.deepEqual([...new Uint8Array(await copied.arrayBuffer())],[1,2,3,4]);
+ assert.match(section('  const uploadOutboxAttachment =','  const requestOutboxJson ='),/const uploadFile = await materializeUploadBlob\(attachment\.file, attachment\.fileName\)/);
+});
+
 test('cancellation between album files prevents the next network upload',async()=>{
  let requests=0;const cancelled=new Set(['album']);
- const context=vm.createContext({cancelledUploadIds:cancelled,XMLHttpRequest:class{constructor(){requests++;}}});
+ const context=vm.createContext({cancelledUploadIds:cancelled,XMLHttpRequest:class{constructor(){requests++;}},navigator:{userAgent:'Android'},Blob,File});
  vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
  await assert.rejects(context.upload({clientId:'album'},()=>{},{},1,3),e=>e.cancelled===true);assert.equal(requests,0);
 });

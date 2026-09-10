@@ -4,23 +4,24 @@ import test from 'node:test';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
-function uploadHarness(){
+async function uploadHarness(){
  const timers=new Map();let id=0;let request;
  class Target{listeners={};addEventListener(n,f){this.listeners[n]=f;}emit(n,e={}){this.listeners[n]?.(e);}}
  class Xhr extends Target{upload=new Target();constructor(){super();request=this;}open(){}setRequestHeader(){}send(){}abort(){this.emit('abort');this.emit('loadend');}}
- const active=new Map();const context=vm.createContext({XMLHttpRequest:Xhr,FormData:class{append(){}},activeUploadRequests:active,cancelledUploadIds:new Set(),csrfToken:'',deviceId:'device',deviceLabel:'test',devicePublicKey:'',tr:ru=>ru,window:{setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(i){timers.delete(i);}}});
+ const active=new Map();const context=vm.createContext({XMLHttpRequest:Xhr,FormData:class{append(){}},materializeUploadBlob:async value=>value,activeUploadRequests:active,cancelledUploadIds:new Set(),csrfToken:'',deviceId:'device',deviceLabel:'test',devicePublicKey:'',tr:ru=>ru,window:{setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(i){timers.delete(i);}}});
  vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
  const progress=[];const promise=context.upload({clientId:'one',chatId:1,fileName:'file'},p=>progress.push(p));
+ await new Promise(resolve=>setImmediate(resolve));
  return {request,promise,timers,active,progress,expire(){const fn=[...timers.values()][0];timers.clear();fn();}};
 }
 test('stalled upload aborts and becomes retryable, not a user cancellation',async()=>{
- const h=uploadHarness();const rejection=assert.rejects(h.promise,e=>e.status===408&&!e.cancelled);h.expire();await rejection;assert.equal(h.active.size,0);assert.equal(h.timers.size,0);
+ const h=await uploadHarness();const rejection=assert.rejects(h.promise,e=>e.status===408&&!e.cancelled);h.expire();await rejection;assert.equal(h.active.size,0);assert.equal(h.timers.size,0);
 });
 test('upload progress renews idle deadline and successful upload clears it',async()=>{
- const h=uploadHarness();const previous=[...h.timers.keys()][0];h.request.upload.emit('progress',{lengthComputable:true,loaded:5,total:10});assert.equal(h.timers.has(previous),false);assert.deepEqual(h.progress,[50]);h.request.status=201;h.request.response={ok:true};h.request.emit('load');h.request.emit('loadend');assert.equal((await h.promise).ok,true);assert.equal(h.timers.size,0);assert.equal(h.active.size,0);
+ const h=await uploadHarness();const previous=[...h.timers.keys()][0];h.request.upload.emit('progress',{lengthComputable:true,loaded:5,total:10});assert.equal(h.timers.has(previous),false);assert.deepEqual(h.progress,[50]);h.request.status=201;h.request.response={ok:true};h.request.emit('load');h.request.emit('loadend');assert.equal((await h.promise).ok,true);assert.equal(h.timers.size,0);assert.equal(h.active.size,0);
 });
 test('manual upload cancellation never schedules an automatic retry',async()=>{
- const h=uploadHarness();const rejection=assert.rejects(h.promise,e=>e.cancelled===true&&!e.status);h.request.abort();await rejection;assert.equal(h.timers.size,0);
+ const h=await uploadHarness();const rejection=assert.rejects(h.promise,e=>e.cancelled===true&&!e.status);h.request.abort();await rejection;assert.equal(h.timers.size,0);
 });
 test('notification operations serialize startup and manual changes and recover after failure',async()=>{
  let finish;const calls=[];const context=vm.createContext({});vm.runInContext(section('  let notificationOperation =','  let notificationToggleBusy =')+'globalThis.run=runNotificationOperation;',context);
