@@ -1200,6 +1200,17 @@ test('chat chrome is visible before cached messages are measured', () => {
   assert.match(openChat, /if \(markRead\) manuallyUnreadChats\.delete\(chatId\)/);
 });
 
+test('profile pointer focus stays quiet and keyboard navigation restores its indicator', () => {
+  const handlers = {}, trigger = { dataset: {}, addEventListener: (name, handler) => { handlers[name] = handler; } };
+  vm.runInNewContext(section('  const profileTrigger =', '  const authDialog ='), {
+    app: { querySelector: () => trigger }, document: { addEventListener: (name, handler) => { handlers[name] = handler; } },
+  });
+  handlers.pointerdown();
+  assert.equal(trigger.dataset.pointerFocus, 'true');
+  handlers.keydown();
+  assert.equal(trigger.dataset.pointerFocus, undefined);
+});
+
 test('background tabs neither stay online nor mark a preloaded mobile chat as read', () => {
   assert.match(script, /const hasNativeAppStateBridge = \(\) => typeof window\.TaktNativeAppState\?\.isForeground === 'function'/);
   assert.match(script, /const presenceSurfaceActive = \(\) => !document\.hidden && nativeAppIsForeground\(\)[\s\S]*hasNativeAppStateBridge\(\) \|\| document\.hasFocus\(\)/);

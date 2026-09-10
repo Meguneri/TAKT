@@ -297,6 +297,13 @@
   const headerAvatar = app.querySelector('.chat-header .avatar');
   const headerName = app.querySelector('.chat-person strong');
   const headerStatus = app.querySelector('.chat-person span');
+  const profileTrigger = app.querySelector('.chat-profile-trigger');
+  profileTrigger?.addEventListener('pointerdown', () => {
+    profileTrigger.dataset.pointerFocus = 'true';
+  });
+  document.addEventListener('keydown', () => {
+    if (profileTrigger) delete profileTrigger.dataset.pointerFocus;
+  }, { capture: true });
   const authDialog = app.querySelector('[data-auth-dialog]');
   const authForm = app.querySelector('[data-auth-form]');
   const authError = app.querySelector('[data-auth-error]');
@@ -2817,8 +2824,9 @@
       for (const item of items) {
         if (!ownsSession()) return;
         if (cancelledUploadIds.has(item.clientId)) continue;
-        if (blockedChats.has(item.chatId) || (item.status === 'failed' && !item.autoRetry)
-          || Number(item.nextAttemptAt || 0) > Date.now()) continue;
+        if (blockedChats.has(item.chatId) || (item.status === 'failed' && !item.autoRetry)) continue;
+        const retryIn = Number(item.nextAttemptAt || 0) - Date.now();
+        if (retryIn > 0) { scheduleOutboxFlush(retryIn); continue; }
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false);
         if (!ownsSession()) return;

@@ -968,6 +968,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn restart_restores_session_cookie_but_rotates_process_transport_token() {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!("takt-session-test-{}", URL_SAFE_NO_PAD.encode(random)));
+        let target = Url::parse(PRODUCTION_ORIGIN).unwrap();
+        let original = NativeApi::new().unwrap();
+        original.configure_storage(&directory).unwrap();
+        original.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse("session=account.csrf.signature; Path=/; HttpOnly; Secure").unwrap().into_owned()].into_iter(), &target,
+        );
+        original.persist_cookies().unwrap();
+        let scope = original.download_scope();
+        let token = original.token();
+        drop(original);
+        let restored = NativeApi::new().unwrap();
+        restored.configure_storage(&directory).unwrap();
+        assert_eq!(restored.download_scope(), scope);
+        assert_eq!(ReqwestCookieStore::cookies(restored.cookie_jar.as_ref(), &target).unwrap().to_str().unwrap(), "session=account.csrf.signature");
+        assert_ne!(restored.token(), token);
+        restored.cookie_jar.lock().unwrap().clear();
+        restored.persist_cookies().unwrap();
+        drop(restored);
+        let logged_out = NativeApi::new().unwrap();
+        logged_out.configure_storage(&directory).unwrap();
+        assert!(logged_out.download_scope().is_none());
+        drop(logged_out);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn downloads_follow_the_authenticated_session_without_cancelling_cookie_renewals() {
         let api = NativeApi::new().unwrap();
         let target = Url::parse(PRODUCTION_ORIGIN).unwrap();
