@@ -1584,7 +1584,7 @@ test('a late chat response cannot replace text typed while it was loading', asyn
   const input = { value: 'saved draft' };
   const context = vm.createContext({
     activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, pendingConversationViewport: null,
-    conversationCache: new Map(),
+    conversationCache: new Map(), serverState: { chats: [{ id: 7 }] },
     conversationCanMarkRead: () => false,
     requestStartupJson: () => new Promise((resolve) => { finish = resolve; }),
     chatPanel: { classList: { remove: () => {} } }, messageArea: { removeAttribute: () => {} },

@@ -11,7 +11,8 @@ const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-au
 mkdirSync(output,{recursive:true});
 const python=process.env.TAKT_PYTHON || resolve(root,process.platform==='win32'?'.venv/Scripts/python.exe':'.venv/bin/python');
 const playwright=process.env.TAKT_PLAYWRIGHT_PATH
-  ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright') : await import('playwright');
+  ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
+  : await import('playwright').catch(()=>import('playwright-core'));
 const executable=process.env.TAKT_BROWSER || (process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined);
 const port=await new Promise(resolvePort=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>resolvePort(port));});});
 const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),
@@ -48,8 +49,23 @@ try {
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
     const result={name,viewport:[width,height],cpu};report.scenarios.push(result);
     await page.goto(base,{waitUntil:'load'});
+    await page.waitForFunction(()=>{
+      const avatars=[...document.querySelectorAll('[data-avatar-value^="/api/users/"]')];
+      return avatars.length>=3&&avatars.every(node=>{const image=node.querySelector('img');return image?.complete&&image.naturalWidth>0;});
+    },null,{timeout:15000});
+    result.loadedProfileAvatars=await page.locator('[data-avatar-value^="/api/users/"] img').count();
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.waitForSelector('.message-row');await delay(400);
+    await page.waitForFunction(()=>[...document.querySelectorAll('.message-area [data-avatar-value^="/api/users/"]')]
+      .every(node=>{const image=node.querySelector('img');return image?.complete&&image.naturalWidth>0;}),null,{timeout:15000});
+    if(process.env.TAKT_AUDIT_AVATARS_ONLY==='1') {
+      result.loadedMessageAvatars=await page.locator('.message-area [data-avatar-value^="/api/users/"] img').count();
+      result.errors=await page.evaluate(()=>window.auditErrors);
+      assert.deepEqual(result.errors,[]);
+      await page.screenshot({path:resolve(output,`${name}-avatars.png`)});
+      await context.close();
+      continue;
+    }
     // A voice message must keep playing when its row leaves the rendered window.
     await page.locator('.message-area audio').evaluate(async audio=>{window.auditAudio=audio;audio.loop=true;await audio.play();});
     const started=await page.evaluate(()=>performance.now());

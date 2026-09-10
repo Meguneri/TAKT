@@ -1437,15 +1437,27 @@
   };
 
   const isAvatarImage = (value) => /^(?:blob:|data:image\/|(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const isNativeApiImageSource = (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || ''));
   const loadImageSource = (image, value, options = {}) => {
     const token = crypto.randomUUID();
     image.dataset.imageLoadToken = token;
     let retries = Math.max(0, Number(options.retries ?? 2));
     const attempt = () => {
       if (image.dataset.imageLoadToken !== token) return;
-      const loaded = () => image.removeEventListener?.('error', failed);
+      let objectUrl = '';
+      const releaseObjectUrl = () => {
+        if (!objectUrl) return;
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = '';
+      };
+      const loaded = () => {
+        image.removeEventListener?.('error', failed);
+        if (objectUrl) window.setTimeout(releaseObjectUrl, 0);
+      };
       const failed = () => {
         image.removeEventListener?.('load', loaded);
+        image.removeEventListener?.('error', failed);
+        releaseObjectUrl();
         if (image.dataset.imageLoadToken !== token) return;
         if (retries > 0) {
           retries -= 1;
@@ -1454,7 +1466,25 @@
       };
       image.addEventListener('load', loaded, { once: true });
       image.addEventListener('error', failed, { once: true });
-      image.src = String(value || '');
+      const source = String(value || '');
+      if (!options.protectedBlob || (!isNativeApiImageSource(source) && !/^\/api\/users\/\d+\/avatar(?:\?|$)/i.test(source))) {
+        image.src = source;
+        return;
+      }
+      void fetch(source, { cache: 'force-cache', credentials: 'include' }).then(async (response) => {
+        if (!response.ok) throw new Error(`Image request failed (${response.status})`);
+        const blob = await response.blob();
+        if (!String(blob.type || '').toLowerCase().startsWith('image/') || !Number(blob.size) || Number(blob.size) > 4 * 1024 * 1024) {
+          throw new Error('Invalid protected image response');
+        }
+        if (image.dataset.imageLoadToken !== token) return;
+        objectUrl = URL.createObjectURL(blob);
+        if (image.dataset.imageLoadToken !== token) {
+          releaseObjectUrl();
+          return;
+        }
+        image.src = objectUrl;
+      }).catch(failed);
     };
     attempt();
     return image;
@@ -1727,7 +1757,7 @@
       node.replaceChildren(image);
       if (dot) node.append(dot);
     }, { once: true });
-    loadImageSource(image, avatarValue, { onError: () => {
+    loadImageSource(image, avatarValue, { protectedBlob: true, onError: () => {
       if (node.dataset.avatarLoadToken !== token) return;
       delete node.dataset.avatarValue;
       node.classList.remove('has-avatar-image');
@@ -6907,7 +6937,9 @@
     if (userInitiated) chatNavigationToken = requestToken;
     if (userInitiated || chatChanged) ++historyNavigationEpoch;
     let displayedCachedConversation = false;
+    let stateChat = null;
     if (chatChanged) {
+      stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
       cancelInlineMessageEdit();
       cacheConversationView(renderedChatId);
       if (previousChatId) stopTyping(previousChatId);
@@ -6921,7 +6953,6 @@
       }
       messageArea.setAttribute('aria-busy', 'true');
       syncActiveConversationCard(chatId, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
-      const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
       // Show the header/composer before measuring a cached conversation.
       chatPanel.classList.remove('has-no-chat');
       if (stateChat) syncOpenChatChrome(stateChat, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
@@ -6957,6 +6988,7 @@
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
       if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
+        stateChat ||= serverState?.chats.find((chat) => Number(chat.id) === chatId);
         const current = conversationCache.get(chatId);
         if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
           payload = mergeHistoryPage(current, payload);

@@ -43,10 +43,11 @@ test('returning from back-forward cache resumes realtime, polling and queued sen
 });
 
 test('restored selection cannot overwrite its saved draft before the composer renders',async()=>{
- let saved='caption before update',input='';let writes=0;
+ let saved='caption before update',input='';let writes=0,mergedLatestId=-1;
  const noop=()=>{};
- const context=vm.createContext({activeChatId:7,renderedChatId:null,chatRequestToken:0,chatNavigationToken:0,historyNavigationEpoch:0,pendingConversationViewport:null,conversationCache:new Map(),serverState:{current_user:{id:1},chats:[{id:7}]},cancelInlineMessageEdit:noop,cacheConversationView:noop,stopTyping:noop,persistDraft:async()=>{writes++;saved=input;},writeConversationViewport:noop,messageArea:{setAttribute:noop,removeAttribute:noop},syncActiveConversationCard:noop,conversationCanMarkRead:()=>false,chatPanel:{classList:{remove:noop}},syncOpenChatChrome:noop,renderConversationPlaceholder:noop,applyDraft:()=>{input=saved;},requestStartupJson:async()=>({chat:{id:7},messages:[]}),rememberConversation:noop,renderMessages:noop,showToast:message=>{throw Error(message);}});
+ const context=vm.createContext({activeChatId:7,renderedChatId:null,chatRequestToken:0,chatNavigationToken:0,historyNavigationEpoch:0,pendingConversationViewport:null,conversationCache:new Map(),serverState:{current_user:{id:1},chats:[{id:7,last_message_id:19}]},cancelInlineMessageEdit:noop,cacheConversationView:noop,stopTyping:noop,persistDraft:async()=>{writes++;saved=input;},writeConversationViewport:noop,messageArea:{setAttribute:noop,removeAttribute:noop},syncActiveConversationCard:noop,conversationCanMarkRead:()=>false,chatPanel:{classList:{remove:noop}},syncOpenChatChrome:noop,renderConversationPlaceholder:noop,applyDraft:()=>{input=saved;},requestStartupJson:async()=>({chat:{id:7},messages:[]}),rememberConversation:noop,renderMessages:noop,mergeLatestChatSummary:(payload)=>({payload,added:false}),restoreConversationView:()=>null,conversationDirty:new Set(),mergePendingMessagePreviews:(current,payload,latestId)=>{mergedLatestId=latestId;return payload;},showToast:message=>{throw Error(message);}});
  vm.runInContext(section('  const openChat =','  const navigateToChat =')+'globalThis.open=openChat;',context);await context.open(7,false,false);assert.equal(writes,0);assert.equal(input,'caption before update');assert.equal(saved,'caption before update');
+ await context.open(7,true,false);assert.equal(mergedLatestId,19);
 });
 
 test('state snapshots never roll the chat list back after a newer request or realtime event',()=>{

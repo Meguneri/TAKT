@@ -4,12 +4,17 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 function harness(){
-  const timers=[];let token=0;
-  const context=vm.createContext({crypto:{randomUUID:()=>String(++token)},window:{setTimeout:fn=>timers.push(fn)}});
-  const start=source.indexOf('  const loadImageSource =');
+  const timers=[];const fetches=[];const revoked=[];let token=0;let objectUrl=0;
+  const context=vm.createContext({
+    crypto:{randomUUID:()=>String(++token)},
+    window:{setTimeout:fn=>timers.push(fn)},
+    URL:{createObjectURL:()=>`blob:native-avatar-${++objectUrl}`,revokeObjectURL:value=>revoked.push(value)},
+    fetch:(value,options)=>new Promise((resolve,reject)=>fetches.push({value,options,resolve,reject})),
+  });
+  const start=source.indexOf('  const isNativeApiImageSource =');
   vm.runInContext(source.slice(start,source.indexOf('  const previewableAttachmentTypes =',start))+'globalThis.load=loadImageSource;',context);
   const image=new EventTarget();image.dataset={};image.src='';
-  return {load:context.load,image,timers};
+  return {load:context.load,image,timers,fetches,revoked};
 }
 test('a delayed image retry cannot replace a newer successfully loaded source',()=>{
   const {load,image,timers}=harness();
@@ -24,6 +29,42 @@ test('a successful preview removes its error handler before a later source upgra
   image.dispatchEvent(new Event('load'));
   image.src='full-image';image.dispatchEvent(new Event('error'));
   assert.equal(failed,0);assert.equal(timers.length,0);
+});
+
+test('a protected native avatar is fetched and assigned through a revocable blob URL',async()=>{
+  const {load,image,timers,fetches,revoked}=harness();
+  load(image,'takt-api://localhost/api/users/7/avatar?token=secret',{protectedBlob:true,retries:0});
+  assert.equal(image.src,'');
+  assert.equal(fetches.length,1);
+  assert.equal(fetches[0].value,'takt-api://localhost/api/users/7/avatar?token=secret');
+  assert.equal(fetches[0].options.cache,'force-cache');
+  fetches[0].resolve({ok:true,status:200,blob:async()=>({type:'image/webp',size:25010})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,'blob:native-avatar-1');
+  image.dispatchEvent(new Event('load'));
+  assert.equal(timers.length,1);
+  timers.shift()();
+  assert.deepEqual(revoked,['blob:native-avatar-1']);
+});
+
+test('a protected browser avatar is fetched with its authenticated session',async()=>{
+  const {load,image,fetches}=harness();
+  load(image,'/api/users/7/avatar',{protectedBlob:true,retries:0});
+  assert.equal(image.src,'');
+  assert.equal(fetches.length,1);
+  assert.equal(fetches[0].options.credentials,'include');
+  fetches[0].resolve({ok:true,status:200,blob:async()=>({type:'image/webp',size:90})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,'blob:native-avatar-1');
+});
+
+test('a delayed protected avatar cannot replace a newer avatar',async()=>{
+  const {load,image,fetches}=harness();
+  load(image,'https://takt-api.localhost/api/users/7/avatar',{protectedBlob:true,retries:0});
+  load(image,'data:image/png;base64,AA==',{protectedBlob:true,retries:0});
+  fetches[0].resolve({ok:true,status:200,blob:async()=>({type:'image/png',size:100})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,'data:image/png;base64,AA==');
 });
 
 test('retrying an album item preserves its position and album layout',()=>{
