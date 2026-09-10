@@ -35,7 +35,7 @@ if (-not $vcvars) {
     throw "Microsoft Visual C++ x64 build tools are not installed."
 }
 
-$command = "call `"$vcvars`" && `"$cargoPath`" tauri build --bundles nsis"
+$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml -q && `"$cargoPath`" tauri build --bundles nsis"
 Push-Location $repoRoot
 try {
     & $env:ComSpec /d /c $command

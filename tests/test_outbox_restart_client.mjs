@@ -51,4 +51,8 @@ test('restart restores a pending retry timer without sending early or touching p
   assert.deepEqual(h.sent, []);
   assert.deepEqual(h.scheduled, [5000]);
   assert.equal(h.stored.size, 2);
+  const due = boot([...h.stored.values()], {now: 6000});
+  await due.restoreOutbox(); await due.flushOutbox();
+  assert.deepEqual(due.sent, ['same-id-after-restart']);
+  assert.deepEqual([...due.stored.keys()], ['permanent']);
 });

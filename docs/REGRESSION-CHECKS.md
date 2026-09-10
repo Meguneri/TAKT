@@ -2,7 +2,8 @@
 
 Нативная сборка запускает все `tests/test_*client.mjs` через
 `scripts/check-client-regressions.mjs` до упаковки интерфейса. Ошибка любого теста
-останавливает сборку. Rust: `cargo test --manifest-path src-tauri/Cargo.toml`.
+останавливает сборку. Windows/Android release-скрипты также запускают
+`cargo test --manifest-path src-tauri/Cargo.toml` перед упаковкой.
 Android release-скрипт дополнительно выполняет Gradle unit-тесты и проверку подписи.
 
 Постоянные сценарии перезапуска:
@@ -12,6 +13,10 @@ Android release-скрипт дополнительно выполняет Gradl
   завершение отправки не открывает закрытый мобильный чат.
 - Rust `restart_restores_session_cookie_but_rotates_process_transport_token`:
   cookie сессии переживает перезапуск, процессный токен меняется, выход сохраняется.
+- `scripts/test-windows-upgrade.ps1 -BaselineInstaller <старый.exe>
+  -CandidateInstaller <новый.exe> -ExpectedVersion <версия>`: при закрытом Такте
+  устанавливает старый пакет, блокирует EXE на 3 секунды, запускает обновление,
+  освобождает файл и проверяет фактическую версию. Данные приложения сохраняются.
 - `scripts/check-installed-windows.mjs`: проверяет реально запущенную сборку через
   локальный WebView2 CDP-порт (`TAKT_TEST_CDP_PORT`, по умолчанию 9237). Проверяет
   восстановленную авторизацию, GET состояния и POST через IPC с CSRF. POST содержит

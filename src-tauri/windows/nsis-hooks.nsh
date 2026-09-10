@@ -6,6 +6,27 @@
   SetOutPath "$INSTDIR"
   ; A reinstall must replace the executable even when timestamps are misleading.
   SetOverwrite on
+  ; The process can exit before WebView2/antivirus releases its EXE handle.
+  ; Silent NSIS extraction can otherwise skip that file and leave the old build.
+  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    StrCpy $R8 40
+    takt_wait_executable:
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${MAINBINARYNAME}.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+      ${If} $0 P<> -1
+        System::Call 'kernel32::CloseHandle(p r0)'
+        Goto takt_executable_ready
+      ${EndIf}
+      IntOp $R8 $R8 - 1
+      ${If} $R8 > 0
+        Sleep 250
+        Goto takt_wait_executable
+      ${EndIf}
+      MessageBox MB_OK|MB_ICONSTOP "Файл Такта ещё занят. Закройте приложение и повторите обновление." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    takt_executable_ready:
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL

@@ -82,6 +82,8 @@ if (-not (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
 }
 
 try {
+    & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') -q
+    if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."
         $savedErrorActionPreference = $ErrorActionPreference
