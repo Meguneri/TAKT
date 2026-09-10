@@ -71,7 +71,11 @@ printf '%s\n' "$manifest" | while read -r expected name temporary; do
   test "$(sha256sum "$temporary" | awk '{print $1}')" = "$expected"
   staged="/data/downloads/.${name}.__DEPLOYMENT_ID__.uploading"
   docker cp "$temporary" "$container:$staged"
-  docker exec "$container" sh -c 'set -eu; chmod 0644 "$1"; mv -f -- "$1" "/data/downloads/$2"' sh "$staged" "$name"
+  # docker cp creates the staged file as root inside the bind-mounted directory,
+  # while the application container itself runs as the unprivileged takt user.
+  # Run only the atomic chmod/move step as root; the application remains
+  # unprivileged and receives a read-only package afterwards.
+  docker exec -u 0 "$container" sh -c 'set -eu; chmod 0644 "$1"; mv -f -- "$1" "/data/downloads/$2"' sh "$staged" "$name"
   test "$(docker exec "$container" sha256sum "/data/downloads/$name" | awk '{print $1}')" = "$expected"
 done
 '@.Replace('__MANIFEST__', $payload).Replace('__DEPLOYMENT_ID__', $deploymentId)
