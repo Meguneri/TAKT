@@ -2499,7 +2499,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 continue
             if not 64 <= len(raw_signature) <= 16384 or not decoded_signature.startswith(DESKTOP_UPDATE_SIGNATURE_PREFIX):
                 continue
-            if any(character not in "\r\n\t" and not " " <= character <= "~" for character in decoded_signature):
+            if any(character not in "\r\n\t" and (ord(character) < 32 or ord(character) == 127)
+                   for character in decoded_signature):
                 continue
             version = str(match.group("version"))
             parts = tuple(int(part) for part in version.split("."))

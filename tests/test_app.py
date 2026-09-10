@@ -303,7 +303,12 @@ def test_windows_update_metadata_shows_only_the_latest_installer(tmp_path):
 def test_desktop_updater_serves_only_newer_signed_platform_artifacts_to_the_app(tmp_path):
     folder = tmp_path / "downloads"
     folder.mkdir()
-    decoded_signature = "untrusted comment: signature from minisign secret key\n" + "A" * 128
+    decoded_signature = (
+        "untrusted comment: signature from minisign secret key\n"
+        + "A" * 64
+        + "\ntrusted comment: timestamp:1789074000 file:Такт.exe\n"
+        + "B" * 64
+    )
     signature = base64.b64encode(decoded_signature.encode()).decode()
     packages = {
         "Takt-0.8.40-windows-x64-setup.exe": b"windows-update",
