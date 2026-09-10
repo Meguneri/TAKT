@@ -53,6 +53,8 @@ fn set_titlebar_icon(window: &tauri::Window) -> tauri::Result<()> {
 }
 
 mod native_api;
+#[cfg(desktop)]
+mod desktop_update;
 mod native_download;
 mod native_request;
 mod private_mls;
@@ -347,6 +349,17 @@ pub fn run() {
         .manage(PrivateMls::default())
         .manage(PrivateVault::default())
         .setup(move |app| {
+            #[cfg(desktop)]
+            {
+                let updater = tauri_plugin_updater::Builder::new();
+                let updater = if let Some(public_key) = option_env!("TAKT_UPDATER_PUBLIC_KEY") {
+                    updater.pubkey(public_key)
+                } else {
+                    updater
+                };
+                app.handle().plugin(updater.build())?;
+                app.manage(desktop_update::PendingUpdate::default());
+            }
             let directory = app.path().app_local_data_dir()?;
             setup_api
                 .configure_storage(&directory)
@@ -397,6 +410,10 @@ pub fn run() {
             native_request::native_request_start,
             native_request::native_request_chunk,
             native_request::native_request_cancel,
+            #[cfg(desktop)]
+            desktop_update::desktop_update_check,
+            #[cfg(desktop)]
+            desktop_update::desktop_update_install,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Takt");

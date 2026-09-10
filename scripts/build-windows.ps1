@@ -2,6 +2,10 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
+& node (Join-Path $repoRoot 'scripts\check-stability.mjs')
+if ($LASTEXITCODE -ne 0) {
+    throw "Shared stability checks failed; Windows packaging stopped."
+}
 $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
 if ($cargoCommand) {
     $cargoPath = $cargoCommand.Source
@@ -35,7 +39,42 @@ if (-not $vcvars) {
     throw "Microsoft Visual C++ x64 build tools are not installed."
 }
 
-$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml -q && `"$cargoPath`" tauri build --bundles nsis"
+$signingDirectory = Join-Path $env:LOCALAPPDATA 'Takt\signing'
+$privateKeyPath = Join-Path $signingDirectory 'takt-updater.key'
+$publicKeyPath = "$privateKeyPath.pub"
+$credentialPath = Join-Path $signingDirectory 'takt-updater-signing.xml'
+foreach ($required in @($privateKeyPath, $publicKeyPath, $credentialPath)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+        throw "Missing desktop updater signing material: $required. Run npm run app:updater:signing:init once."
+    }
+}
+$credential = Import-Clixml -LiteralPath $credentialPath
+$signingPassword = $credential.GetNetworkCredential().Password
+$publicKey = (Get-Content -LiteralPath $publicKeyPath -Raw -Encoding UTF8).Trim()
+try {
+    $decodedPublicKey = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($publicKey))
+}
+catch {
+    throw 'The updater public key is not valid base64.'
+}
+if ($decodedPublicKey -notmatch '^untrusted comment: minisign public key:') {
+    throw 'The updater public key has an unexpected Minisign payload.'
+}
+$env:TAURI_SIGNING_PRIVATE_KEY = $privateKeyPath
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $signingPassword
+$env:TAKT_UPDATER_PUBLIC_KEY = $publicKey
+$buildTempDirectory = Join-Path $repoRoot '.build-temp'
+$updaterConfigPath = Join-Path $buildTempDirectory "tauri-updater-$PID.json"
+New-Item -ItemType Directory -Path $buildTempDirectory -Force | Out-Null
+[ordered]@{
+    plugins = [ordered]@{
+        updater = [ordered]@{
+            pubkey = $publicKey
+        }
+    }
+} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $updaterConfigPath -Encoding UTF8
+
+$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q && `"$cargoPath`" tauri build --bundles nsis --config `"$updaterConfigPath`""
 Push-Location $repoRoot
 try {
     & $env:ComSpec /d /c $command
@@ -45,6 +84,11 @@ try {
 }
 finally {
     Pop-Location
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:TAKT_UPDATER_PUBLIC_KEY -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $updaterConfigPath -Force -ErrorAction SilentlyContinue
+    $signingPassword = $null
 }
 
 $config = Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -52,6 +96,10 @@ $version = $config.version
 $cargoTargetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $repoRoot) } else { Join-Path $tauriRoot 'target' }
 $installerPath = Join-Path $cargoTargetRoot "release\bundle\nsis\$($config.productName)_$($version)_x64-setup.exe"
 $installer = Get-Item -LiteralPath $installerPath -ErrorAction Stop
+$installerSignaturePath = "$installerPath.sig"
+if (-not (Test-Path -LiteralPath $installerSignaturePath -PathType Leaf)) {
+    throw "Tauri did not produce the signed updater artifact $installerSignaturePath."
+}
 if ($installer.VersionInfo.FileVersion -ne $version) {
     throw "Installer metadata does not match requested version $version."
 }
@@ -59,6 +107,8 @@ $appsDirectory = Join-Path $repoRoot "artifacts\apps"
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $output = Join-Path $appsDirectory "Takt-$version-windows-x64-setup.exe"
 Copy-Item -LiteralPath $installer.FullName -Destination $output -Force
+$signatureOutput = "$output.sig"
+Copy-Item -LiteralPath $installerSignaturePath -Destination $signatureOutput -Force
 
 $sha256 = [System.Security.Cryptography.SHA256]::Create()
 $stream = [System.IO.File]::OpenRead($output)
@@ -70,4 +120,5 @@ finally {
     $sha256.Dispose()
 }
 Write-Host "Installer: $output"
+Write-Host "Updater signature: $signatureOutput"
 Write-Host "SHA256: $hash"

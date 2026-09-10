@@ -1,4 +1,22 @@
 fn main() {
+    use base64::Engine as _;
+
+    println!("cargo:rerun-if-env-changed=TAKT_UPDATER_PUBLIC_KEY");
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let release = std::env::var("PROFILE").is_ok_and(|profile| profile == "release");
+    if release && matches!(target_os.as_str(), "windows" | "macos" | "linux") {
+        let public_key = std::env::var("TAKT_UPDATER_PUBLIC_KEY").unwrap_or_default();
+        if public_key.trim().is_empty() {
+            panic!("release desktop builds require TAKT_UPDATER_PUBLIC_KEY");
+        }
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(public_key.trim())
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        if !decoded.is_some_and(|key| key.starts_with("untrusted comment: minisign public key:")) {
+            panic!("TAKT_UPDATER_PUBLIC_KEY must contain the Base64-encoded Minisign public key");
+        }
+    }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "set_unread_badge",
@@ -26,6 +44,8 @@ fn main() {
             "native_request_start",
             "native_request_chunk",
             "native_request_cancel",
+            "desktop_update_check",
+            "desktop_update_install",
         ]),
     ))
     .expect("failed to build Takt")

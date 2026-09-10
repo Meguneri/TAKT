@@ -4,6 +4,34 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tauri_root="$repo_root/src-tauri"
 
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || [ -z "${TAKT_UPDATER_PUBLIC_KEY:-}" ]; then
+  echo "Desktop updater signing variables are missing. Set TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD and TAKT_UPDATER_PUBLIC_KEY." >&2
+  exit 1
+fi
+decoded_updater_key=$(printf '%s' "$TAKT_UPDATER_PUBLIC_KEY" | base64 -D 2>/dev/null) || {
+  echo "TAKT_UPDATER_PUBLIC_KEY is not valid base64." >&2
+  exit 1
+}
+case "$decoded_updater_key" in
+  'untrusted comment: minisign public key:'*) ;;
+  *) echo "TAKT_UPDATER_PUBLIC_KEY does not contain a Minisign public key." >&2; exit 1 ;;
+esac
+unset decoded_updater_key
+
+build_tmp=$(mktemp -d "${TMPDIR:-/tmp}/takt-build.XXXXXX")
+updater_config="$build_tmp/tauri-updater.json"
+cleanup_build_tmp() {
+  rm -rf -- "$build_tmp"
+}
+trap cleanup_build_tmp EXIT
+TAKT_UPDATER_CONFIG_PATH="$updater_config" node -e '
+  const fs = require("fs");
+  fs.writeFileSync(
+    process.env.TAKT_UPDATER_CONFIG_PATH,
+    JSON.stringify({ plugins: { updater: { pubkey: process.env.TAKT_UPDATER_PUBLIC_KEY } } })
+  );
+'
+
 case "$(uname -m)" in
   arm64) artifact_arch="arm64"; rust_arch="aarch64" ;;
   x86_64) artifact_arch="x64"; rust_arch="x86_64" ;;
@@ -32,12 +60,16 @@ icon_output="$tauri_root/icons/icon.icns"
 sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
 
 cd "$repo_root"
-"$cargo_bin" tauri build --bundles app,dmg
+node scripts/check-stability.mjs
+"$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q
+"$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")
 app_path="$tauri_root/target/release/bundle/macos/Такт.app"
+updater_path="$app_path.tar.gz"
+updater_signature_path="$updater_path.sig"
 dmg_path=$(find "$tauri_root/target/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
-if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$dmg_path" ]; then
+if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$dmg_path" ] || [ ! -f "$updater_path" ] || [ ! -f "$updater_signature_path" ]; then
   echo "Tauri did not produce the expected macOS bundles." >&2
   exit 1
 fi
@@ -46,10 +78,14 @@ artifacts="$repo_root/artifacts/apps"
 mkdir -p "$artifacts"
 dmg_output="$artifacts/Takt-$version-macos-$artifact_arch.dmg"
 zip_output="$artifacts/Takt-$version-macos-$artifact_arch.app.zip"
+updater_output="$artifacts/Takt-$version-macos-$artifact_arch.app.tar.gz"
+updater_signature_output="$updater_output.sig"
 cp "$dmg_path" "$dmg_output"
+cp "$updater_path" "$updater_output"
+cp "$updater_signature_path" "$updater_signature_output"
 ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_output"
 
 codesign --verify --deep --strict "$app_path"
 hdiutil verify "$dmg_output" >/dev/null
-shasum -a 256 "$dmg_output" "$zip_output"
-printf 'Application: %s\nDisk image: %s\nArchive: %s\n' "$app_path" "$dmg_output" "$zip_output"
+shasum -a 256 "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
+printf 'Application: %s\nDisk image: %s\nArchive: %s\nUpdater: %s\nUpdater signature: %s\n' "$app_path" "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"

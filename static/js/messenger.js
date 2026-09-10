@@ -560,6 +560,7 @@
   const nativeShellDetected = document.documentElement.dataset.appShell === 'native'
     || Boolean(window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke);
   const packagedDesktop = nativeShellDetected && !/Android/i.test(navigator.userAgent);
+  const packagedMac = packagedDesktop && /Macintosh|Mac OS X/i.test(navigator.userAgent);
   const packagedVersion = packagedDesktop ? String(document.documentElement.dataset.shellVersion || '') : '';
   let desktopUpdateState = { status: 'idle', installed_version: packagedVersion, version: '' };
   const nativeUpdateState = () => {
@@ -582,7 +583,7 @@
     if (state.status === 'verifying') message = tr('Проверяем загруженное обновление…', 'Verifying the downloaded update…');
     if (state.status === 'ready') { message = tr(`Версия ${version} готова к установке.`, `Version ${version} is ready to install.`); label = tr('Установить обновление', 'Install update'); action = 'install'; }
     if (state.status === 'permission') { message = tr('Разрешите «Такту» устанавливать обновления в настройках Android, затем вернитесь в приложение.', 'Allow Takt to install updates in Android settings, then return to the app.'); label = tr('Разрешить установку', 'Allow installation'); action = 'install'; }
-    if (state.status === 'installing') message = tr('Подтвердите обновление в системном окне Android.', 'Confirm the update in the Android system dialog.');
+    if (state.status === 'installing') message = tr('Устанавливаем обновление. Приложение может перезапуститься или попросить подтверждение.', 'Installing the update. The app may restart or ask for confirmation.');
     if (state.status === 'error') {
       const messages = {
         auth: tr('Войдите в аккаунт, чтобы скачать обновление.', 'Sign in to download the update.'),
@@ -642,15 +643,22 @@
     nativeUpdateApply.dataset.updateAction = state.status === 'available' ? 'downloads' : 'desktop-check';
     nativeUpdateApply.textContent = state.status === 'checking' ? tr('Проверяем…', 'Checking…')
       : state.status === 'available' ? tr(`Скачать ${state.version}`, `Download ${state.version}`)
+        : state.status === 'manual' ? tr('Скачать переходную версию', 'Download bridge version')
         : state.status === 'error' ? tr('Повторить', 'Retry') : tr('Проверить обновления', 'Check for updates');
     nativeUpdateStatus.textContent = state.status === 'checking' ? tr('Проверяем новую версию…', 'Checking for a new version…')
       : state.status === 'available' ? tr(`Доступна версия ${state.version}.`, `Version ${state.version} is available.`)
+        : state.status === 'manual' ? tr('Для этой версии macOS нужен один ручной переход. Дальше обновления будут устанавливаться внутри приложения.', 'This macOS version needs one manual bridge update. Later updates will install in the app.')
         : state.status === 'current' ? tr(`У вас актуальная версия ${state.installed_version}.`, `You have the latest version, ${state.installed_version}.`)
           : state.status === 'error' ? tr('Не удалось проверить обновления. Проверьте соединение.', 'Could not check for updates. Check your connection.')
             : tr(`Установлена версия ${state.installed_version}.`, `Version ${state.installed_version} is installed.`);
   };
   const checkDesktopAppUpdate = async () => {
     if (!packagedDesktop || desktopUpdateState.status === 'checking') return;
+    if (packagedMac) {
+      desktopUpdateState = { ...desktopUpdateState, status: 'manual' };
+      renderDesktopUpdate();
+      return;
+    }
     desktopUpdateState = { ...desktopUpdateState, status: 'checking' }; renderDesktopUpdate();
     try {
       const payload = await requestJson('/api/app-updates/windows');
@@ -6098,7 +6106,7 @@
       messageArea.append(empty);
     }
     renderedChatId = Number(payload.chat.id);
-    lastMessageId = payload.messages.at(-1)?.id || 0;
+    lastMessageId = latestConfirmedMessageId(payload.messages);
     const restoredStoredViewport = restoreStoredConversationViewport(chatId);
     if (restoredStoredViewport) { /* reload has already positioned the chat at its end */ }
     else if (loadingEarlierMessages) { /* revealEarlierMessages restores the exact visual anchor */ }
@@ -6145,6 +6153,25 @@
       added: true,
     };
   };
+
+  const mergePendingMessagePreviews = (current, incoming, expectedLatestMessageId = 0) => {
+    if (!current?.chat || !incoming?.chat || Number(current.chat.id) !== Number(incoming.chat.id)) return incoming;
+    const latestExpectedId = Number(expectedLatestMessageId) || 0;
+    const newestIncomingId = Math.max(0, ...incoming.messages.map((message) => Number(message.id) || 0));
+    const previews = current.messages.filter((message) => {
+      const messageId = Number(message.id) || 0;
+      return message.provisional && messageId > newestIncomingId
+        && (!latestExpectedId || messageId <= latestExpectedId);
+    });
+    if (!previews.length) return incoming;
+    const messages = new Map(incoming.messages.map((message) => [Number(message.id), message]));
+    previews.forEach((message) => messages.set(Number(message.id), message));
+    return { ...incoming, messages: [...messages.values()].sort(compareMessagesChronologically) };
+  };
+
+  const latestConfirmedMessageId = (messages = []) => messages.reduce(
+    (latest, message) => message.provisional ? latest : (Number(message.id) || latest), 0,
+  );
 
   const applyRealtimeMessagePreview = (event) => {
     const chatId = Number(event?.chat_id);
@@ -6934,6 +6961,7 @@
         if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
           payload = mergeHistoryPage(current, payload);
         }
+        payload = mergePendingMessagePreviews(current, payload, stateChat?.last_message_id);
       }
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat, { markRead });
@@ -7349,10 +7377,27 @@
     } finally { remove.disabled = false; }
   };
 
+  let stateRequestSequence = 0;
+  let stateCommittedSequence = 0;
+  const beginStateRequest = () => ++stateRequestSequence;
+  const resetStateSynchronization = () => {
+    stateCommittedSequence = ++stateRequestSequence;
+    realtimeCursor = 0;
+  };
+  const stateSnapshotCanCommit = (requestSequence, eventCursor) => {
+    if (requestSequence < stateCommittedSequence) return false;
+    if (serverState && Number(eventCursor || 0) < realtimeCursor) return false;
+    stateCommittedSequence = requestSequence;
+    return true;
+  };
+
   const loadState = async (renderCurrent = true) => {
-    const previousSignature = listStateSignature(serverState);
+    const requestSequence = beginStateRequest();
     const nextState = await requestStartupJson('/api/state');
-    realtimeCursor = Math.max(realtimeCursor, Number(nextState.event_cursor || 0));
+    const nextEventCursor = Number(nextState.event_cursor || 0);
+    if (!stateSnapshotCanCommit(requestSequence, nextEventCursor)) return serverState;
+    const previousSignature = listStateSignature(serverState);
+    realtimeCursor = Math.max(realtimeCursor, nextEventCursor);
     const activeChatIsVisible = conversationCanMarkRead(activeChatId);
     if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
       const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);
@@ -9219,6 +9264,9 @@
           else if (view.action === 'install') nativeUpdateBridge().installUpdate();
           else checkNativeAppUpdate(true);
         }
+      } else if (packagedDesktop && ['downloads', 'desktop-check'].includes(target.dataset.updateAction) && desktopUpdateState.status === 'manual') {
+        target.disabled = true;
+        void openDesktopDownload().catch(() => showToast(tr('Не удалось открыть страницу скачивания. Проверьте соединение и попробуйте ещё раз.', 'Could not open the download page. Check your connection and retry.'))).finally(() => { target.disabled = false; });
       } else if (packagedDesktop && target.dataset.updateAction === 'downloads') {
         target.disabled = true;
         void openDesktopDownload().catch(() => showToast(tr('Не удалось открыть страницу скачивания. Проверьте соединение и попробуйте ещё раз.', 'Could not open the download page. Check your connection and retry.'))).finally(() => { target.disabled = false; });
@@ -9270,7 +9318,7 @@
         ++sharedRequestToken; sharedController?.abort(); sharedController = null;
         searchDialog.close(); sharedDialog.close(); mediaViewer.close(); suspendYoutubePlayback();
         retainedSearch = retainedShared = null; searchResults.replaceChildren(); sharedResults.replaceChildren();
-        realtimeRunning = false; realtimeAbort?.abort();
+        realtimeRunning = false; realtimeAbort?.abort(); resetStateSynchronization();
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         appearanceSyncUserId = null; appearanceDirty = false; appearanceSaveRunning = false;
         window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
@@ -9282,8 +9330,8 @@
         profilePopover.hidden = true; showAuth();
       }).catch((error) => { outboxSessionPaused = false; scheduleOutboxFlush(); showToast(error.message); });
     }
-    if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
-    if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
+    if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { resetStateSynchronization(); app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
+    if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { resetStateSynchronization(); csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
     if (action === 'reply') {
       const card = target.closest('.inbox-card');
       const item = serverState?.inbox.find((candidate) => candidate.id === Number(card?.dataset.inboxId));
@@ -9727,7 +9775,7 @@
     if (authMode === 'register') payload.display_name = authForm.elements.display_name.value;
     try {
       const data = await requestJson(`/api/auth/${authMode}`, { method: 'POST', body: JSON.stringify(payload) });
-      csrfToken = data.csrf_token || ''; authForm.reset(); hideAuth(); await bootAuthenticated();
+      resetStateSynchronization(); csrfToken = data.csrf_token || ''; authForm.reset(); hideAuth(); await bootAuthenticated();
     } catch (error) { authError.textContent = error.message; authError.hidden = false; }
     finally { submit.disabled = false; }
   });

@@ -216,7 +216,9 @@ test('a newer chat-card preview is shown immediately while the full conversation
     compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
   });
   vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
-    globalThis.mergeLatest = mergeLatestChatSummary;`, context);
+    globalThis.mergeLatest = mergeLatestChatSummary;
+    globalThis.mergePending = mergePendingMessagePreviews;
+    globalThis.latestConfirmed = latestConfirmedMessageId;`, context);
   const cached = { chat: { id: 3, title: 'Old' }, messages: [{ id: 10, body: 'old' }] };
   const chat = {
     id: 3, title: 'Peer', kind: 'direct', avatar: '/peer', last_message_id: 11,
@@ -231,6 +233,21 @@ test('a newer chat-card preview is shown immediately while the full conversation
   const second = context.mergeLatest(first.payload, chat);
   assert.equal(second.added, false);
   assert.equal(second.payload.messages.length, 2);
+
+  const staleRefresh = context.mergePending(first.payload, {
+    chat: { id: 3, title: 'Peer' }, messages: [{ id: 10, body: 'old from response' }],
+  }, 11);
+  assert.deepEqual(Array.from(staleRefresh.messages, (message) => message.id), [10, 11]);
+  assert.equal(staleRefresh.messages[1].body, 'already in preview');
+  assert.equal(context.latestConfirmed(staleRefresh.messages), 10);
+
+  const settledRefresh = context.mergePending(first.payload, {
+    chat: { id: 3, title: 'Peer' }, messages: [{ id: 10, body: 'old' }, { id: 11, body: 'full message' }],
+  }, 11);
+  assert.equal(settledRefresh.messages.length, 2);
+  assert.equal(settledRefresh.messages[1].body, 'full message');
+  assert.equal(settledRefresh.messages[1].provisional, undefined);
+  assert.equal(context.latestConfirmed(settledRefresh.messages), 11);
 });
 
 test('an incoming realtime message is rendered before the history request finishes', () => {

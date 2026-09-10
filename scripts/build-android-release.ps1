@@ -82,7 +82,9 @@ if (-not (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
 }
 
 try {
-    & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') -q
+    & node (Join-Path $repoRoot 'scripts\check-stability.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'Shared stability checks failed; Android packaging stopped.' }
+    & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
     if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."
@@ -183,7 +185,8 @@ try {
     }
 
     $releaseFiles = @($signedApk, $signedAab)
-    $releaseFiles += Get-ChildItem -LiteralPath $appsDirectory -Filter 'Takt-*-windows-*-setup.exe' -File |
+    $releaseFiles += Get-ChildItem -LiteralPath $appsDirectory -File |
+        Where-Object { $_.Name -match '^Takt-\d+\.\d+\.\d+-(?:windows-x64-setup\.exe(?:\.sig)?|macos-(?:x64|arm64)\.(?:dmg|app\.tar\.gz(?:\.sig)?))$' } |
         Select-Object -ExpandProperty FullName
     $checksumLines = $releaseFiles | Sort-Object -Unique | ForEach-Object {
         "$(Get-Sha256 $_)  $([IO.Path]::GetFileName($_))"

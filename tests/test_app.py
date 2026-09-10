@@ -300,6 +300,74 @@ def test_windows_update_metadata_shows_only_the_latest_installer(tmp_path):
     assert response.get_json()["update"]["version"] == "0.9.0"
 
 
+def test_desktop_updater_serves_only_newer_signed_platform_artifacts_to_the_app(tmp_path):
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    decoded_signature = "untrusted comment: signature from minisign secret key\n" + "A" * 128
+    signature = base64.b64encode(decoded_signature.encode()).decode()
+    packages = {
+        "Takt-0.8.40-windows-x64-setup.exe": b"windows-update",
+        "Takt-0.8.40-macos-x64.app.tar.gz": b"macos-x64-update",
+        "Takt-0.8.41-macos-arm64.app.tar.gz": b"macos-arm64-update",
+    }
+    for name, content in packages.items():
+        (folder / name).write_bytes(content)
+        (folder / f"{name}.sig").write_text(signature, encoding="ascii")
+    # A package without its detached updater signature is never publishable.
+    (folder / "Takt-0.9.0-windows-x64-setup.exe").write_bytes(b"unsigned")
+
+    client = make_test_app(tmp_path, PRIVATE_DOWNLOAD_FOLDER=str(folder)).test_client()
+    endpoint = "/api/app-updates/desktop/windows/x86_64/0.8.39"
+    assert client.get(endpoint).status_code == 401
+    demo_login(client)
+
+    response = client.get(endpoint)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "private, no-store"
+    update = response.get_json()
+    assert update["version"] == "0.8.40"
+    assert update["signature"] == signature
+    assert update["url"] == "https://151.243.181.177/api/app-updates/desktop/files/Takt-0.8.40-windows-x64-setup.exe"
+    package = client.get("/api/app-updates/desktop/files/Takt-0.8.40-windows-x64-setup.exe")
+    assert package.data == packages["Takt-0.8.40-windows-x64-setup.exe"]
+    assert package.headers["Cache-Control"] == "private, no-store, max-age=0"
+    ranged = client.get(update["url"].removeprefix("https://151.243.181.177"), headers={"Range": "bytes=0-6"})
+    assert ranged.status_code == 206 and ranged.data == b"windows"
+
+    assert client.get("/api/app-updates/desktop/windows/x86_64/0.8.40").status_code == 204
+    assert client.get("/api/app-updates/desktop/windows/x86_64/9.0.0").status_code == 204
+    arm = client.get("/api/app-updates/desktop/darwin/aarch64/0.8.40").get_json()
+    assert arm["version"] == "0.8.41" and "macos-arm64" in arm["url"]
+    intel = client.get("/api/app-updates/desktop/darwin/x86_64/0.8.39").get_json()
+    assert intel["version"] == "0.8.40" and "macos-x64" in intel["url"]
+
+    for path in [
+        "/api/app-updates/desktop/linux/x86_64/0.8.39",
+        "/api/app-updates/desktop/windows/armv7/0.8.39",
+        "/api/app-updates/desktop/windows/x86_64/not-a-version",
+        "/api/app-updates/desktop/files/Takt-0.8.40-windows-x64-setup.exe.sig",
+        "/api/app-updates/desktop/files/../secret.txt",
+    ]:
+        assert client.get(path).status_code == 404
+
+
+def test_desktop_updater_rejects_invalid_or_oversized_signature_files(tmp_path):
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    package = folder / "Takt-0.8.40-windows-x64-setup.exe"
+    package.write_bytes(b"windows-update")
+    client = make_test_app(tmp_path, PRIVATE_DOWNLOAD_FOLDER=str(folder)).test_client()
+    demo_login(client)
+    endpoint = "/api/app-updates/desktop/windows/x86_64/0.8.39"
+    for invalid in [
+        "not a base64 minisign signature!",
+        base64.b64encode(("untrusted comment: signature from key\n" + "A" * 13000).encode()).decode(),
+        base64.b64encode(b"unexpected decoded payload").decode(),
+    ]:
+        package.with_name(package.name + ".sig").write_text(invalid, encoding="ascii")
+        assert client.get(endpoint).status_code == 204
+
+
 def test_api_errors_are_traceable_without_logging_private_content(tmp_path, caplog):
     app = make_test_app(tmp_path)
 

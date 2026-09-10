@@ -111,10 +111,17 @@ PROFILE_AVATAR_TYPES = {
     "image/webp": (".webp", b"RIFF"),
 }
 PRIVATE_DOWNLOAD_PATTERN = re.compile(
-    r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe)$"
+    r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe|macos-(?:x64|arm64)\.dmg)$"
 )
+DESKTOP_UPDATE_PACKAGES = {
+    ("windows", "x86_64"): re.compile(r"^Takt-(?P<version>\d+\.\d+\.\d+)-windows-x64-setup\.exe$"),
+    ("darwin", "x86_64"): re.compile(r"^Takt-(?P<version>\d+\.\d+\.\d+)-macos-x64\.app\.tar\.gz$"),
+    ("darwin", "aarch64"): re.compile(r"^Takt-(?P<version>\d+\.\d+\.\d+)-macos-arm64\.app\.tar\.gz$"),
+}
+DESKTOP_UPDATE_SIGNATURE_PREFIX = "untrusted comment: signature from"
 YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,15}$")
-NATIVE_YOUTUBE_ORIGIN = "https://151.243.181.177"
+PRODUCTION_APP_ORIGIN = "https://151.243.181.177"
+NATIVE_YOUTUBE_ORIGIN = PRODUCTION_APP_ORIGIN
 NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "light"}
@@ -2185,17 +2192,25 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if not path.is_file() or not match:
                 continue
             platform = str(match.group("platform"))
+            if platform.startswith("android"):
+                platform_key, label = "android", "Android · APK"
+            elif platform.startswith("windows"):
+                platform_key, label = "windows", "Windows · установщик"
+            elif "arm64" in platform:
+                platform_key, label = "macos-arm64", "macOS · Apple Silicon"
+            else:
+                platform_key, label = "macos-x64", "macOS · Intel"
             version = tuple(int(part) for part in match.group("version").split("."))
-            if platform not in latest or version > latest[platform][0]:
-                latest[platform] = (version, path, match)
-        for platform, (_, path, match) in sorted(latest.items()):
+            if platform_key not in latest or version > latest[platform_key][0]:
+                latest[platform_key] = (version, path, match, label)
+        for platform, (_, path, match, label) in sorted(latest.items()):
             with path.open("rb") as package_stream:
                 digest = hashlib.file_digest(package_stream, "sha256").hexdigest().upper()
             items.append({
                 "name": path.name,
                 "version": match.group("version"),
-                "platform": "android" if platform.startswith("android") else "windows",
-                "label": "Android · APK" if platform.startswith("android") else "Windows · установщик",
+                "platform": platform,
+                "label": label,
                 "size": path.stat().st_size,
                 "sha256": digest,
             })
@@ -2453,6 +2468,84 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                       "sha256": update_package_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)}
         response = jsonify({"update": update})
         response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    def desktop_update_path(target: str, arch: str, filename: str | None = None) -> tuple[Path, str, tuple[int, int, int]] | None:
+        pattern = DESKTOP_UPDATE_PACKAGES.get((target, arch))
+        if pattern is None:
+            return None
+        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"])).resolve()
+        candidates: list[tuple[tuple[int, int, int], str, Path]] = []
+        for entry in folder.iterdir() if folder.is_dir() else []:
+            match = pattern.fullmatch(entry.name)
+            if not match or (filename is not None and entry.name != filename):
+                continue
+            if entry.is_symlink() or not entry.is_file() or entry.resolve().parent != folder:
+                continue
+            try:
+                package_size = entry.stat().st_size
+            except OSError:
+                continue
+            if not 0 < package_size <= 250 * 1024 * 1024:
+                continue
+            signature = folder / f"{entry.name}.sig"
+            if signature.is_symlink() or not signature.is_file() or signature.resolve().parent != folder:
+                continue
+            try:
+                raw_signature = signature.read_bytes()
+                signature_text = raw_signature.decode("ascii").strip()
+                decoded_signature = base64.b64decode(signature_text, validate=True).decode("utf-8")
+            except (OSError, UnicodeDecodeError, ValueError):
+                continue
+            if not 64 <= len(raw_signature) <= 16384 or not decoded_signature.startswith(DESKTOP_UPDATE_SIGNATURE_PREFIX):
+                continue
+            if any(character not in "\r\n\t" and not " " <= character <= "~" for character in decoded_signature):
+                continue
+            version = str(match.group("version"))
+            parts = tuple(int(part) for part in version.split("."))
+            candidates.append((parts, signature_text, entry))
+        if not candidates:
+            return None
+        parts, signature_text, path = max(candidates, key=lambda item: item[0])
+        return path, signature_text, parts
+
+    @app.get("/api/app-updates/desktop/<target>/<arch>/<current_version>")
+    @login_required
+    def desktop_app_update(target: str, arch: str, current_version: str) -> Response:
+        if (target, arch) not in DESKTOP_UPDATE_PACKAGES:
+            return jsonify({"error": "Обновление не найдено"}), 404
+        if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", current_version):
+            return jsonify({"error": "Обновление не найдено"}), 404
+        selected = desktop_update_path(target, arch)
+        current = tuple(int(part) for part in current_version.split("."))
+        if selected is None or selected[2] <= current:
+            response = make_response("", 204)
+        else:
+            path, signature, parts = selected
+            version = ".".join(str(part) for part in parts)
+            response = jsonify({
+                "version": version,
+                "notes": "Стабильное обновление Такта",
+                "url": f"{PRODUCTION_APP_ORIGIN}/api/app-updates/desktop/files/{path.name}",
+                "signature": signature,
+            })
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.get("/api/app-updates/desktop/files/<path:filename>")
+    @login_required
+    def download_desktop_update(filename: str) -> Response | tuple[Response, int]:
+        selected = next((desktop_update_path(target, arch, filename)
+                         for target, arch in DESKTOP_UPDATE_PACKAGES
+                         if DESKTOP_UPDATE_PACKAGES[(target, arch)].fullmatch(filename)), None)
+        if selected is None:
+            return jsonify({"error": "Обновление не найдено"}), 404
+        path = selected[0]
+        mimetype = "application/gzip" if path.name.endswith(".tar.gz") else "application/octet-stream"
+        response = make_response(send_file(path, mimetype=mimetype, as_attachment=True,
+                                           download_name=path.name, conditional=True))
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         return response
 
     @app.get("/api/version")

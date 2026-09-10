@@ -16,7 +16,7 @@
       link.href = `/downloads/files/${encodeURIComponent(item.name)}`;
       const icon = document.createElement('span');
       icon.className = 'download-icon';
-      icon.textContent = item.platform === 'android' ? 'A' : 'W';
+      icon.textContent = item.platform === 'android' ? 'A' : item.platform.startsWith('macos') ? 'M' : 'W';
       const copy = document.createElement('span');
       copy.className = 'download-copy';
       const title = document.createElement('strong');

@@ -49,6 +49,14 @@ else {
 }
 
 $env:Path = "$(Split-Path -Parent $cargoPath);$(Join-Path $javaHome 'bin');$env:Path"
+& node (Join-Path $repoRoot 'scripts\check-stability.mjs')
+if ($LASTEXITCODE -ne 0) {
+    throw "Shared stability checks failed; Android packaging stopped."
+}
+& $cargoPath test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
+if ($LASTEXITCODE -ne 0) {
+    throw "Native regression checks failed; Android packaging stopped."
+}
 $profileName = $Configuration.ToLowerInvariant()
 $tauriArgs = @("tauri", "android", "build", "--apk", "--target", "aarch64", "--ci")
 if ($Configuration -eq "Debug") {

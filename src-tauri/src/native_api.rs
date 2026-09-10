@@ -89,6 +89,17 @@ pub struct NativeApi {
 }
 
 impl NativeApi {
+    pub fn session_cookie_header(&self) -> Result<String, String> {
+        let target = Url::parse(PRODUCTION_ORIGIN).map_err(|_| "Invalid update origin".to_owned())?;
+        let cookies = ReqwestCookieStore::cookies(self.cookie_jar.as_ref(), &target)
+            .ok_or_else(|| "Authentication is required for updates".to_owned())?;
+        let value = cookies.to_str().map_err(|_| "Invalid update session".to_owned())?.to_owned();
+        if value.is_empty() || value.len() > 16 * 1024 || value.chars().any(char::is_control) {
+            return Err("Invalid update session".to_owned());
+        }
+        Ok(value)
+    }
+
     pub fn download_scope(&self) -> Option<[u8; 32]> {
         let target = Url::parse(PRODUCTION_ORIGIN).ok()?;
         let cookies = ReqwestCookieStore::cookies(self.cookie_jar.as_ref(), &target)?;

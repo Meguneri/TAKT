@@ -48,3 +48,37 @@ test('restored selection cannot overwrite its saved draft before the composer re
  const context=vm.createContext({activeChatId:7,renderedChatId:null,chatRequestToken:0,chatNavigationToken:0,historyNavigationEpoch:0,pendingConversationViewport:null,conversationCache:new Map(),serverState:{current_user:{id:1},chats:[{id:7}]},cancelInlineMessageEdit:noop,cacheConversationView:noop,stopTyping:noop,persistDraft:async()=>{writes++;saved=input;},writeConversationViewport:noop,messageArea:{setAttribute:noop,removeAttribute:noop},syncActiveConversationCard:noop,conversationCanMarkRead:()=>false,chatPanel:{classList:{remove:noop}},syncOpenChatChrome:noop,renderConversationPlaceholder:noop,applyDraft:()=>{input=saved;},requestStartupJson:async()=>({chat:{id:7},messages:[]}),rememberConversation:noop,renderMessages:noop,showToast:message=>{throw Error(message);}});
  vm.runInContext(section('  const openChat =','  const navigateToChat =')+'globalThis.open=openChat;',context);await context.open(7,false,false);assert.equal(writes,0);assert.equal(input,'caption before update');assert.equal(saved,'caption before update');
 });
+
+test('state snapshots never roll the chat list back after a newer request or realtime event',()=>{
+ const context=vm.createContext({serverState:{chats:[]},realtimeCursor:40});
+ vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;',context);
+ const older=context.begin();const newer=context.begin();
+ assert.equal(context.commit(newer,40),true);
+ assert.equal(context.commit(older,40),false);
+ const staleRealtime=context.begin();
+ assert.equal(context.commit(staleRealtime,39),false);
+ assert.equal(context.commit(context.begin(),40),true);
+});
+
+test('an older successful state response remains usable when the later request fails',()=>{
+ const context=vm.createContext({serverState:{chats:[]},realtimeCursor:8});
+ vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;',context);
+ const successful=context.begin();context.begin();
+ assert.equal(context.commit(successful,8),true);
+});
+
+test('switching accounts invalidates old state responses and resets the per-user event cursor',()=>{
+ const context=vm.createContext({serverState:{chats:[]},realtimeCursor:91});
+ vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;globalThis.reset=resetStateSynchronization;',context);
+ const oldAccount=context.begin();context.reset();
+ assert.equal(context.realtimeCursor,0);
+ assert.equal(context.commit(oldAccount,92),false);
+ assert.equal(context.commit(context.begin(),3),true);
+});
+
+test('every authentication boundary resets state synchronization before loading an account',()=>{
+ const accountActions=section("    if (action === 'logout') {","    if (action === 'reply') {");
+ assert.equal((accountActions.match(/resetStateSynchronization\(\)/g)||[]).length,3);
+ const authSubmit=section("  authForm.addEventListener('submit'","  profileAvatarInput.addEventListener('change'");
+ assert.match(authSubmit,/resetStateSynchronization\(\);[\s\S]*?bootAuthenticated\(\)/);
+});
