@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source = readFileSync(new URL('../native-shell/android-requests.js', import.meta.url), 'utf8');
+test('bundled mutation transport is authorized on Android, macOS and Windows only', () => {
+  const capability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/android-request-body.json', import.meta.url), 'utf8'));
+  for (const platform of ['android', 'macOS', 'windows']) assert.ok(capability.platforms.includes(platform), `${platform} must be allowed to send`);
+  for (const permission of ['allow-native-request-start', 'allow-native-request-chunk', 'allow-native-request-cancel']) assert.ok(capability.permissions.includes(permission));
+  assert.equal(capability.local, true);
+  assert.equal(capability.remote, undefined);
+  assert.deepEqual(capability.windows, ['main']);
+});
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
 function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false} = {}) {
   const calls = [], pending = new Map();
