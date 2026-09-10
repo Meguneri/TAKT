@@ -8,6 +8,7 @@ const html = readFileSync(new URL('../templates/messenger.html', import.meta.url
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const downloadsScript = readFileSync(new URL('../static/js/downloads.js', import.meta.url), 'utf8');
 const downloadsHtml = readFileSync(new URL('../templates/downloads.html', import.meta.url), 'utf8');
+const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
 const androidPushService = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt', import.meta.url), 'utf8');
 const androidPushBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativePushBridge.kt', import.meta.url), 'utf8');
 
@@ -751,7 +752,7 @@ test('mobile navigation exposes only the visible panel and restores chat-card fo
   } };
   const list = { querySelector: () => ({ focus: () => { focusCount += 1; } }) };
   const window = { matchMedia: () => preference, requestAnimationFrame: (callback) => callback() };
-  const context = vm.createContext({ app, navRail, listPanel, chatPanel, list, window });
+  const context = vm.createContext({ app, navRail, listPanel, chatPanel, list, window, syncNativeVisibleConversation: () => {} });
   vm.runInContext(`let activeChatId = 42, mobileChatDismissed = false;
     ${section('  const mobileLayoutPreference =', '  const makeCosmosRandom =')}
     globalThis.api = { syncMobilePanelAccessibility, setChatPanelOpen };`, context);
@@ -1225,6 +1226,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /notificationDeviceChannel === 'native'/);
   assert.match(notificationSource, /TaktFirebasePush/);
   assert.match(notificationSource, /native_android_enabled/);
+  assert.match(notificationSource, /nativeFcmCanPost/);
   assert.match(notificationSource, /requestNativeFcmToken/);
   assert.match(notificationSource, /\/api\/push\/native/);
   assert.match(notificationSource, /rememberRegistration/);
@@ -1236,18 +1238,23 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
   assert.match(androidPushService, /notificationAvatar\(data\["avatar_url"\]\)\?\.let\(builder::setLargeIcon\)/);
-  assert.match(script, /runNotificationOperation\(\(\) => syncPushSubscription\(false\)\)/);
+  assert.match(androidPushService, /NotificationVisibilityPolicy\.shouldSuppress/);
+  assert.doesNotMatch(androidPushService, /if \(appForeground && !forceShow\) return/);
+  assert.match(script, /syncPushSubscription\(promptForNativeNotifications\)/);
+  assert.match(script, /nativeFcmSupported\(\) && nativeNotificationPromptNeeded\(\)/);
+  assert.match(script, /setVisibleConversation\(String\(userId\), String\(chatId\), visible\)/);
   assert.match(script, /consumePendingChatId/);
   assert.match(script, /takt-open-chat/);
 });
 
-function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', requestedPermission = permission, fcm = true, registrationError = false, version = '0.8.5', token = '' } = {}) {
+function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', requestedPermission = permission, fcm = true, canPost = true, registrationError = false, version = '0.8.5', token = '' } = {}) {
   const saved = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
   const calls = [];
   const context = vm.createContext({
     localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
     nativeNotificationsSupported: () => true,
     nativeFcmSupported: () => fcm,
+    nativeFcmCanPost: () => canPost,
     nativeUpdateState: () => ({ installed_version: version }),
     storedNativeFcmToken: () => token,
     nativeNotificationInvoke: () => async (command) => { calls.push(command); return command === 'request_native_notification_permission' ? requestedPermission : permission; },
@@ -1296,13 +1303,21 @@ test('native notification permission denial preserves opt-out and fresh installs
   assert.deepEqual(firstPermission.calls, ['native_notification_permission', 'request_native_notification_permission', 'register-fcm']);
 });
 
+test('a blocked Android notification channel is never reported as registered', async () => {
+  const blocked = nativeNotificationPreferenceHarness({ optedOut: false, canPost: false });
+  await assert.rejects(blocked.syncPushSubscription(true), /blocked in Android settings/);
+  assert.equal(blocked.enabled(), false);
+  assert.equal(blocked.saved.get('takt.native-notifications'), undefined);
+  assert.deepEqual(blocked.calls, ['native_notification_permission']);
+});
+
 test('enable-disable-enable completes when Android never answers a redundant permission request', { timeout: 1000 }, async () => {
   const storage = new Map();
   const calls = [];
   let token = '';
   const context = vm.createContext({
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
-    nativeNotificationsSupported: () => true, nativeFcmSupported: () => true,
+    nativeNotificationsSupported: () => true, nativeFcmSupported: () => true, nativeFcmCanPost: () => true,
     nativeUpdateState: () => ({ installed_version: '0.8.5' }),
     storedNativeFcmToken: () => token, setStoredNativeFcmToken: (value) => { token = value; },
     nativeFcmBridge: () => ({ clearRegistration: () => calls.push('clear') }),

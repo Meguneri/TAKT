@@ -39,7 +39,14 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       return
     }
     val forceShow = data["force_show"] == "true"
-    if (appForeground && !forceShow) return
+    val userId = ReadNotificationPolicy.id(data["user_id"])
+    val chatId = ReadNotificationPolicy.id(data["chat_id"])
+    val pushPreferences = preferences(this)
+    val visibleUserId = pushPreferences.getLong(KEY_VISIBLE_USER_ID, 0L).takeIf { it > 0 }
+    val visibleChatId = pushPreferences.getLong(KEY_VISIBLE_CHAT_ID, 0L).takeIf { it > 0 }
+    if (NotificationVisibilityPolicy.shouldSuppress(
+        appForeground, forceShow, userId, chatId, visibleUserId, visibleChatId,
+      )) return
     synchronized(NotificationReadState) { showNotification(data) }
   }
 
@@ -158,12 +165,28 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_REGISTRATION_KEY = "registration_key"
     const val KEY_FULL_SYNC_REQUIRED = "full_sync_required"
+    const val KEY_VISIBLE_USER_ID = "visible_user_id"
+    const val KEY_VISIBLE_CHAT_ID = "visible_chat_id"
     private const val PREFERENCES = "takt_native_push"
     private const val CHANNEL_MESSAGES = "takt_messages"
     private const val PRODUCTION_ORIGIN = "https://151.243.181.177"
     @Volatile var appForeground = false
 
     fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    fun canPostNotifications(context: Context): Boolean {
+      if (Build.VERSION.SDK_INT >= 33
+        && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+      ) return false
+      val notifications = NotificationManagerCompat.from(context)
+      if (!notifications.areNotificationsEnabled()) return false
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = context.getSystemService(NotificationManager::class.java)
+          .getNotificationChannel(CHANNEL_MESSAGES)
+        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+      }
+      return true
+    }
 
     fun createNotificationChannel(context: Context) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

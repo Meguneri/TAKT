@@ -19,6 +19,25 @@ class NativePushBridge(private val context: Context) {
   fun supportsReadSync(): Boolean = true
 
   @JavascriptInterface
+  fun canPostNotifications(): Boolean = TaktFirebaseMessagingService.canPostNotifications(context)
+
+  @JavascriptInterface
+  fun setVisibleConversation(userId: String, chatId: String, visible: Boolean): Boolean {
+    val user = ReadNotificationPolicy.id(userId)
+    val chat = ReadNotificationPolicy.id(chatId)
+    val editor = TaktFirebaseMessagingService.preferences(context).edit()
+    if (visible && user != null && chat != null) {
+      editor.putLong(TaktFirebaseMessagingService.KEY_VISIBLE_USER_ID, user)
+        .putLong(TaktFirebaseMessagingService.KEY_VISIBLE_CHAT_ID, chat)
+    } else {
+      editor.remove(TaktFirebaseMessagingService.KEY_VISIBLE_USER_ID)
+        .remove(TaktFirebaseMessagingService.KEY_VISIBLE_CHAT_ID)
+    }
+    editor.apply()
+    return !visible || (user != null && chat != null)
+  }
+
+  @JavascriptInterface
   fun clearReadNotifications(userId: String, chatId: String, readThrough: String, unreadTotal: Int) {
     val user = ReadNotificationPolicy.id(userId) ?: return
     val chat = ReadNotificationPolicy.id(chatId) ?: return
@@ -106,5 +125,12 @@ class NativePushBridge(private val context: Context) {
   companion object {
     const val EXTRA_CHAT_ID = "takt_chat_id"
     private const val KEY_PENDING_CHAT_ID = "pending_chat_id"
+
+    fun clearVisibleConversation(context: Context) {
+      TaktFirebaseMessagingService.preferences(context).edit()
+        .remove(TaktFirebaseMessagingService.KEY_VISIBLE_USER_ID)
+        .remove(TaktFirebaseMessagingService.KEY_VISIBLE_CHAT_ID)
+        .apply()
+    }
   }
 }

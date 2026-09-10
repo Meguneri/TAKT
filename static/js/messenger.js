@@ -889,6 +889,7 @@
     if (mobile && userInitiated) mobileChatDismissed = !open;
     app.classList.toggle('chat-open', Boolean(open));
     syncMobilePanelAccessibility();
+    syncNativeVisibleConversation();
     if (!open && restoreFocus) {
       window.requestAnimationFrame(() => {
         list.querySelector(`[data-chat-id="${Number(activeChatId)}"]`)?.focus({ preventScroll: true });
@@ -2962,6 +2963,18 @@
   const nativeFcmSupported = () => {
     try { return nativeFcmBridge()?.isConfigured?.() === true; } catch { return false; }
   };
+  const nativeFcmCanPost = () => {
+    try { return nativeFcmBridge()?.canPostNotifications?.() !== false; } catch { return false; }
+  };
+  function syncNativeVisibleConversation() {
+    const bridge = nativeFcmBridge();
+    if (typeof bridge?.setVisibleConversation !== 'function') return;
+    const userId = Number(serverState?.current_user?.id || 0);
+    const chatId = Number(activeChatId || 0);
+    const visible = userId > 0 && chatId > 0 && presenceSurfaceActive()
+      && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'));
+    try { bridge.setVisibleConversation(String(userId), String(chatId), visible); } catch {}
+  }
   const storedNativeFcmToken = () => {
     try { return localStorage.getItem('takt.native-fcm-token') || ''; } catch { return ''; }
   };
@@ -2998,6 +3011,9 @@
     if (!pushConfig.native_android_enabled) {
       throw new Error(tr('FCM ещё не подключён на сервере', 'FCM is not configured on the server yet'));
     }
+    if (!nativeFcmCanPost()) {
+      throw new Error(tr('Уведомления Такта заблокированы в настройках Android', 'Takt notifications are blocked in Android settings'));
+    }
     const token = await requestNativeFcmToken();
     const bridge = nativeFcmBridge();
     const readSync = bridge?.supportsReadSync?.() === true;
@@ -3018,8 +3034,8 @@
   const nativeNotificationPromptNeeded = () => {
     if (nativeNotificationsOptedOut()) return false;
     try {
-      if (localStorage.getItem('takt.native-notification-prompted') === 'yes') return false;
-      localStorage.setItem('takt.native-notification-prompted', 'yes');
+      if (localStorage.getItem('takt.native-notification-prompted-v2') === 'yes') return false;
+      localStorage.setItem('takt.native-notification-prompted-v2', 'yes');
       return true;
     } catch { return false; }
   };
@@ -3095,6 +3111,10 @@
         return false;
       }
       if (nativeFcmSupported()) {
+        if (!nativeFcmCanPost()) {
+          if (interactive) throw new Error(tr('Уведомления Такта заблокированы в настройках Android', 'Takt notifications are blocked in Android settings'));
+          return false;
+        }
         await syncNativeFcmSubscription();
         notificationDeviceChannel = 'fcm';
       } else notificationDeviceChannel = 'native';
@@ -3264,6 +3284,11 @@
       const permission = await nativeNotificationPermission(false);
       if (!isCurrent()) return;
       if (permission === 'denied') { backgroundPushEnabled = false; renderNotificationDeviceState('denied'); return; }
+      if (nativeFcmSupported() && !nativeFcmCanPost()) {
+        backgroundPushEnabled = false;
+        renderNotificationDeviceState('denied');
+        return;
+      }
       const registered = !nativeFcmSupported() || Boolean(storedNativeFcmToken());
       const enabled = permission === 'granted' && !nativeNotificationsOptedOut() && registered;
       backgroundPushEnabled = enabled;
@@ -7361,7 +7386,9 @@
     startRealtime();
     void heartbeatPresence();
     if (nativeNotificationsSupported() || ('Notification' in window && Notification.permission === 'granted')) {
-      void runNotificationOperation(() => syncPushSubscription(false)).catch(() => {});
+      const promptForNativeNotifications = nativeFcmSupported() && nativeNotificationPromptNeeded();
+      void runNotificationOperation(() => syncPushSubscription(promptForNativeNotifications))
+        .catch((error) => { if (promptForNativeNotifications) showToast(error.message); });
     }
     completeInitialBoot();
     focusComposer({ force: true });
@@ -10366,6 +10393,7 @@
   }
   window.addEventListener('takt-native-app-state', (event) => {
     nativeAppForeground = event.detail?.active !== false;
+    syncNativeVisibleConversation();
     if (nativeAppForeground) void refreshOpenNotificationStatus();
     if (!nativeAppForeground) {
       suspendYoutubePlayback();
