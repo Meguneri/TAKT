@@ -41,11 +41,16 @@ test('P0 avatar gates bind every rendered image to its direct-chat peer', () => 
 });
 
 test('native cache cleanup removes test and release scratch space but preserves app artifacts', () => {
-  const cleanup = read('../scripts/clean-native-build-caches.ps1');
-  assert.match(cleanup, /\.pytest_cache/);
-  assert.match(cleanup, /\.test-tmp/);
-  assert.match(cleanup, /\.build-temp/);
-  assert.doesNotMatch(cleanup, /['"]artifacts\\apps['"]/);
+  for (const path of [
+    '../scripts/clean-native-build-caches.ps1',
+    '../scripts/clean-native-build-caches.sh',
+  ]) {
+    const cleanup = read(path);
+    assert.match(cleanup, /\.pytest_cache/);
+    assert.match(cleanup, /\.test-tmp/);
+    assert.match(cleanup, /\.build-temp/);
+    assert.doesNotMatch(cleanup, /['"]artifacts[\\/]apps['"]/);
+  }
 });
 
 test('every supported release wrapper runs the shared gate and native tests', () => {

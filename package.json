@@ -10,6 +10,7 @@
     "build:icons": "node scripts/generate-icons.mjs",
     "app:dev": "cargo tauri dev",
     "app:build:macos": "sh scripts/build-macos.sh",
+    "app:clean:macos": "sh scripts/clean-native-build-caches.sh",
     "app:build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
     "app:updater:signing:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-updater-signing.ps1",
     "app:android:init": "cargo tauri android init",
