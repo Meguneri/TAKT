@@ -103,9 +103,10 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 28
+DATABASE_SCHEMA_VERSION = 29
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
+SAVED_CHAT_TITLE = "Избранное"
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
@@ -155,6 +156,7 @@ CREATE TABLE IF NOT EXISTS chats (
     avatar TEXT NOT NULL,
     accent TEXT NOT NULL DEFAULT 'blue',
     muted INTEGER NOT NULL DEFAULT 0,
+    saved_owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chat_members (
@@ -957,6 +959,8 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE chat_members ADD COLUMN trashed_at TEXT")
     if "removed_at" not in table_columns(connection, "chat_members"):
         connection.execute("ALTER TABLE chat_members ADD COLUMN removed_at TEXT")
+    if "saved_owner_id" not in table_columns(connection, "chats"):
+        connection.execute("ALTER TABLE chats ADD COLUMN saved_owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
     if "attachment_id" not in table_columns(connection, "messages"):
         connection.execute("ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)")
     if "read_at" not in table_columns(connection, "messages"):
@@ -1012,6 +1016,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("CREATE INDEX idx_realtime_events_created ON realtime_events(created_at)")
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_platform ON users(platform_user_id) WHERE platform_user_id IS NOT NULL"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_saved_owner ON chats(saved_owner_id) WHERE saved_owner_id IS NOT NULL"
     )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_chat_members_user_visibility ON chat_members(user_id, removed_at, trashed_at, chat_id)"
@@ -1091,7 +1098,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0028_profile_avatar_events", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0029_saved_chat", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1540,6 +1547,7 @@ def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row],
 
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int, summaries: dict | None = None) -> dict[str, Any]:
     result = dict(row)
+    result["saved"] = int(result.get("saved_owner_id") or 0) == user_id
     result["test_companion"] = False
     result["last_attachment"] = None
     result["last_attachment_count"] = 0
@@ -1569,7 +1577,12 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
         result["last_message"] = preview_label
     elif preview_media:
         result["last_message"] = "Стикер" if preview_media["kind"] == "sticker" else "GIF"
-    if result["kind"] == "direct":
+    if result["saved"]:
+        result["title"] = SAVED_CHAT_TITLE
+        result["avatar"] = "★"
+        result["online"] = False
+        result["member_count"] = 1
+    elif result["kind"] == "direct":
         other = summaries["peers"].get(int(result["id"])) if summaries is not None else connection.execute(
             "SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
             (result["id"], user_id),
@@ -1699,6 +1712,37 @@ def appearance_for_user(connection: sqlite3.Connection, user_id: int) -> dict[st
     }
 
 
+def ensure_saved_chat(connection: sqlite3.Connection, user_id: int) -> int:
+    saved = connection.execute(
+        "SELECT id FROM chats WHERE saved_owner_id = ?", (user_id,),
+    ).fetchone()
+    if not saved:
+        created_at = utc_now()
+        cursor = connection.execute(
+            """INSERT OR IGNORE INTO chats
+               (title, kind, avatar, accent, saved_owner_id, created_at)
+               VALUES (?, 'direct', '★', 'lilac', ?, ?)""",
+            (SAVED_CHAT_TITLE, user_id, created_at),
+        )
+        saved = connection.execute(
+            "SELECT id FROM chats WHERE saved_owner_id = ?", (user_id,),
+        ).fetchone()
+        if not saved and cursor.lastrowid:
+            saved = {"id": int(cursor.lastrowid)}
+    if not saved:
+        raise RuntimeError("Не удалось создать чат «Избранное»")
+    chat_id = int(saved["id"])
+    now = utc_now()
+    connection.execute(
+        """INSERT INTO chat_members (chat_id, user_id, role, joined_at, trashed_at, removed_at)
+           VALUES (?, ?, 'admin', ?, NULL, NULL)
+           ON CONFLICT(chat_id, user_id) DO UPDATE SET
+             role = 'admin', trashed_at = NULL, removed_at = NULL""",
+        (chat_id, user_id, now),
+    )
+    return chat_id
+
+
 def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id: int, sender_id: int, created_at: str) -> None:
     connection.execute(
         """
@@ -1726,11 +1770,14 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     raw_body = str(message["body"] if message else "")
     media = provider_media_from_body(raw_body)
     body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240])
+    saved = connection.execute(
+        "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, sender_id),
+    ).fetchone()
     emit_chat_event(connection, chat_id, "message", {
         "message_id": message_id, "sender_id": sender_id,
         "sender": sender["display_name"] if sender else "", "body": body,
         "avatar_url": notification_avatar_url(str(current_app.config["SECRET_KEY"]), sender_id),
-    }, sender_id)
+    }, None if saved else sender_id)
 
 
 def valid_push_key(value: str, max_length: int = 256) -> bool:
@@ -3318,6 +3365,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
+        ensure_saved_chat(connection, user_id)
         cursor_row = connection.execute("SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?", (user_id,)).fetchone()
         if current_app.config["DEMO_MODE"]:
             ensure_test_companion(connection, user_id)
@@ -3326,7 +3374,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute(
             """
-            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
                    cm.role AS current_role,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
@@ -3346,8 +3394,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
-            ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-            """, (user_id, user_id, user_id, user_id, user_id, user_id),
+            ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
+                     COALESCE(m.created_at, c.created_at) DESC, c.id DESC
+            """, (user_id, user_id, user_id, user_id, user_id, user_id, user_id),
         ).fetchall()
         inbox = connection.execute(
             """
@@ -3632,7 +3681,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         rows = connection.execute(
             """
-            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
                    cm.role AS current_role, cm.trashed_at,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind,
@@ -3656,6 +3705,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_trash_chat(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        saved = connection.execute(
+            "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, user_id),
+        ).fetchone()
+        if saved:
+            return jsonify({"error": "Избранное нельзя переместить в корзину"}), 409
         changed = connection.execute(
             """UPDATE chat_members SET trashed_at = ?
                WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL AND trashed_at IS NULL""",
@@ -3719,11 +3773,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_delete_chat_for_user(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
         membership = connection.execute(
-            """SELECT cm.role, cm.trashed_at, c.kind
+            """SELECT cm.role, cm.trashed_at, c.kind, c.saved_owner_id
                FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
                WHERE cm.chat_id = ? AND cm.user_id = ? AND cm.removed_at IS NULL""",
             (chat_id, user_id),
         ).fetchone()
+        if membership and int(membership["saved_owner_id"] or 0) == user_id:
+            return jsonify({"error": "Избранное нельзя удалить"}), 409
         if not membership or not membership["trashed_at"]:
             return jsonify({"error": "Сначала переместите диалог в корзину"}), 409
         active_members = int(connection.execute(
@@ -3845,7 +3901,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.commit()
             if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
                 schedule_notification_read_sync(current_app.config, user_id, chat_id, int(latest["id"]))
-        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if focus_id:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
             rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
@@ -4993,6 +5049,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if connection.execute(
+            "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, user_id),
+        ).fetchone():
+            return jsonify({"error": "В Избранном звонки недоступны"}), 409
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]

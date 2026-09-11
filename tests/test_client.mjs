@@ -12,6 +12,25 @@ const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.ur
 const androidPushService = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt', import.meta.url), 'utf8');
 const androidPushBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativePushBridge.kt', import.meta.url), 'utf8');
 
+test('saved chat has permanent first-place semantics and no destructive or peer-only controls', () => {
+  const context = vm.createContext({
+    tr: (ru) => ru,
+    currentLocale: 'ru',
+    formatTime: () => '',
+    Date,
+  });
+  vm.runInContext(`${section('  const formatPresence =', '  const syncHeaderPresence =')}
+    globalThis.formatPresence = formatPresence;`, context);
+
+  assert.equal(context.formatPresence({ saved: true, kind: 'direct' }), 'Личные заметки и файлы');
+  assert.match(script, /chat\.saved[^\n]+is-saved/);
+  assert.match(script, /menu\.hidden = Boolean\(chat\.saved\)/);
+  assert.match(script, /profileTrigger\.disabled = Boolean\(chat\.saved\)/);
+  assert.match(script, /if \(chat\?\.saved\) return;/);
+  assert.match(script, /const ownMessage = Number\(event\.payload\?\.sender_id\) === Number\(serverState\.current_user\?\.id\)/);
+  assert.match(css, /\.avatar\.is-saved/);
+});
+
 // Execute the production functions, not a duplicate of the scrolling algorithm.
 // The geometry model reproduces clamped scrollTop and delayed layout changes
 // without requiring a browser or introducing a frontend test dependency.

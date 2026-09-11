@@ -721,6 +721,7 @@ async function chatSummaryBatch(db, chats, userId) {
 
 async function chatForUser(db, row, userId, summaries = null) {
   const result = { ...row, test_companion: false };
+  result.saved = Number(result.saved_owner_id || 0) === Number(userId);
   result.last_attachment = null;
   result.last_attachment_count = 0;
   if (result.last_message_id) {
@@ -752,7 +753,12 @@ async function chatForUser(db, row, userId, summaries = null) {
   result.last_media = previewMedia;
   if (previewLabel) result.last_message = previewLabel;
   else if (previewMedia) result.last_message = previewMedia.kind === 'sticker' ? 'Стикер' : 'GIF';
-  if (result.kind === 'direct') {
+  if (result.saved) {
+    result.title = 'Избранное';
+    result.avatar = '★';
+    result.online = false;
+    result.member_count = 1;
+  } else if (result.kind === 'direct') {
     const other = summaries ? summaries.peers.get(Number(result.id)) : await db.prepare('SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1').bind(result.id, userId).first();
     if (other) {
       result.title = other.display_name;
@@ -1100,12 +1106,31 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   const message = await db.prepare('SELECT body FROM messages WHERE id = ?').bind(messageId).first();
   const media = providerMediaFromBody(message?.body || '');
   const messageLabel = systemEventLabel(message?.body || '');
+  const saved = await db.prepare('SELECT 1 AS ok FROM chats WHERE id = ? AND saved_owner_id = ?').bind(chatId, senderId).first();
   await emitChatEvent(db, chatId, 'message', {
     message_id: messageId,
     sender_id: senderId,
     sender: sender?.display_name || '',
     body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240)),
-  }, senderId);
+  }, saved ? null : senderId);
+}
+
+async function ensureSavedChat(db, userId) {
+  let saved = await db.prepare('SELECT id FROM chats WHERE saved_owner_id = ?').bind(userId).first();
+  if (!saved) {
+    const now = new Date().toISOString();
+    await db.prepare(`INSERT OR IGNORE INTO chats
+      (title, kind, avatar, accent, saved_owner_id, created_at)
+      VALUES ('Избранное', 'direct', '★', 'lilac', ?, ?)`
+    ).bind(userId, now).run();
+    saved = await db.prepare('SELECT id FROM chats WHERE saved_owner_id = ?').bind(userId).first();
+  }
+  if (!saved) throw new Error('saved chat creation failed');
+  await db.prepare(`INSERT INTO chat_members (chat_id, user_id, role, joined_at, trashed_at, removed_at)
+    VALUES (?, ?, 'admin', ?, NULL, NULL)
+    ON CONFLICT(chat_id, user_id) DO UPDATE SET role='admin', trashed_at=NULL, removed_at=NULL`
+  ).bind(saved.id, userId, new Date().toISOString()).run();
+  return Number(saved.id);
 }
 
 async function ensureTestCompanion(db, user) {
@@ -1204,10 +1229,11 @@ async function reactivateNextSessionInbox(db, userId) {
 }
 
 async function state(db, user) {
+  await ensureSavedChat(db, user.id);
   const cursorRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?').bind(user.id).first();
   await reactivateDueInbox(db, user.id);
   const chats = await db.prepare(`
-    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
            cm.role AS current_role,
            (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
@@ -1227,8 +1253,9 @@ async function state(db, user) {
       AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
     LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
-    ORDER BY COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-  `).bind(user.id, user.id, user.id, user.id, user.id, user.id).all();
+    ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
+             COALESCE(m.created_at, c.created_at) DESC, c.id DESC
+  `).bind(user.id, user.id, user.id, user.id, user.id, user.id, user.id).all();
   const inbox = await db.prepare(`
     SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
            c.title, c.avatar, c.accent, m.body, m.created_at
@@ -1402,7 +1429,7 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
       }, user.id);
     }
   }
-  const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted FROM chats WHERE id = ?').bind(chatId).first();
+  const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?').bind(chatId).first();
   let rows;
   if (focusId) {
     const before = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?')} ORDER BY m.id DESC LIMIT 31`).bind(chatId, focusId).all();
@@ -1921,7 +1948,7 @@ async function createChat(request, db, user) {
 
 async function trashedChats(db, user) {
   const rows = await db.prepare(`
-    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted,
+    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
            cm.role AS current_role, cm.trashed_at,
            (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind,
@@ -1940,6 +1967,8 @@ async function trashedChats(db, user) {
 }
 
 async function trashChat(db, chatId, user) {
+  const saved = await db.prepare('SELECT 1 AS ok FROM chats WHERE id = ? AND saved_owner_id = ?').bind(chatId, user.id).first();
+  if (saved) return json({ error: 'Избранное нельзя переместить в корзину' }, 409);
   const membership = await db.prepare(`
     SELECT 1 AS ok FROM chat_members
     WHERE chat_id = ? AND user_id = ? AND removed_at IS NULL AND trashed_at IS NULL
@@ -1983,10 +2012,11 @@ async function markChatUnread(db, chatId, user) {
 
 async function permanentlyDeleteChat(db, chatId, user) {
   const membership = await db.prepare(`
-    SELECT cm.role, cm.trashed_at, c.kind
+    SELECT cm.role, cm.trashed_at, c.kind, c.saved_owner_id
     FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
     WHERE cm.chat_id = ? AND cm.user_id = ? AND cm.removed_at IS NULL
   `).bind(chatId, user.id).first();
+  if (Number(membership?.saved_owner_id || 0) === Number(user.id)) return json({ error: 'Избранное нельзя удалить' }, 409);
   if (!membership?.trashed_at) return json({ error: 'Сначала переместите диалог в корзину' }, 409);
   const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL').bind(chatId).first();
   if (membership.kind === 'group' && membership.role === 'admin' && Number(count?.total || 0) > 1) {
@@ -2708,6 +2738,9 @@ async function chatSummary(db, chatId, user) {
 
 async function createCall(request, db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  if (await db.prepare('SELECT 1 AS ok FROM chats WHERE id = ? AND saved_owner_id = ?').bind(chatId, user.id).first()) {
+    return json({ error: 'В Избранном звонки недоступны' }, 409);
+  }
   const blocked = await blockedResponse(db, chatId, user.id);
   if (blocked) return blocked;
   const count = await db.prepare('SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?').bind(chatId).first();

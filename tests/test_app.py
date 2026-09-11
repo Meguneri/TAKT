@@ -645,9 +645,11 @@ def test_registration_login_and_user_search(tmp_path):
     })
     assert registered.status_code == 201
     newcomer_chats = newcomer.get("/api/state").get_json()["chats"]
-    assert len(newcomer_chats) == 1
-    assert newcomer_chats[0]["title"] == "Мира · тест"
-    assert newcomer_chats[0]["test_companion"] is True
+    assert len(newcomer_chats) == 2
+    assert newcomer_chats[0]["title"] == "Избранное"
+    assert newcomer_chats[0]["saved"] is True
+    assert newcomer_chats[1]["title"] == "Мира · тест"
+    assert newcomer_chats[1]["test_companion"] is True
 
     alexey = app.test_client()
     demo_login(alexey)
@@ -656,6 +658,64 @@ def test_registration_login_and_user_search(tmp_path):
 
     wrong = app.test_client().post("/api/auth/login", json={"username": "irina", "password": "wrong-pass"})
     assert wrong.status_code == 401
+
+
+def test_saved_chat_is_unique_always_first_realtime_and_protected(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    alice, bob = app.test_client(), app.test_client()
+    alice_token = alice.post("/api/auth/register", json={
+        "display_name": "Алиса", "username": "alice_saved", "password": "strong-pass",
+    }).get_json()["csrf_token"]
+    bob_token = bob.post("/api/auth/register", json={
+        "display_name": "Боб", "username": "bob_saved", "password": "strong-pass",
+    }).get_json()["csrf_token"]
+
+    first_state = alice.get("/api/state").get_json()
+    saved = first_state["chats"][0]
+    assert saved["saved"] is True
+    assert saved["title"] == "Избранное"
+    assert saved["kind"] == "direct"
+    assert saved["member_count"] == 1
+    assert "peer_user_id" not in saved
+    assert saved["unread_count"] == 0
+
+    sent = alice.post(
+        f"/api/chats/{saved['id']}/messages",
+        headers=auth_headers(alice_token),
+        json={"body": "Заметка для себя", "client_id": "saved-note-1"},
+    )
+    assert sent.status_code == 201
+    message_id = sent.get_json()["message"]["id"]
+    events = alice.get(f"/api/events?after={first_state['event_cursor']}&wait=0").get_json()["events"]
+    assert any(event["kind"] == "message" and event["payload"]["message_id"] == message_id for event in events)
+    history = alice.get(f"/api/chats/{saved['id']}/messages").get_json()["messages"]
+    assert [message["body"] for message in history] == ["Заметка для себя"]
+    assert alice.get("/api/state").get_json()["inbox"] == []
+
+    direct = alice.post("/api/chats", headers=auth_headers(alice_token), json={
+        "kind": "direct", "usernames": ["bob_saved"],
+    })
+    assert direct.status_code == 201
+    direct_id = direct.get_json()["chat"]["id"]
+    newer = bob.post(
+        f"/api/chats/{direct_id}/messages",
+        headers=auth_headers(bob_token),
+        json={"body": "Более новое сообщение", "client_id": "newer-than-saved-1"},
+    )
+    assert newer.status_code == 201
+
+    repeated_state = alice.get("/api/state").get_json()
+    assert repeated_state["chats"][0]["id"] == saved["id"]
+    assert sum(chat.get("saved") is True for chat in repeated_state["chats"]) == 1
+    assert alice.post(f"/api/chats/{saved['id']}/trash", headers=auth_headers(alice_token)).status_code == 409
+    assert alice.post(f"/api/chats/{saved['id']}/calls", headers=auth_headers(alice_token)).status_code == 409
+
+    connection = sqlite3.connect(app.config["DATABASE"])
+    saved_count = connection.execute(
+        "SELECT COUNT(*) FROM chats WHERE saved_owner_id = ?", (first_state["current_user"]["id"],)
+    ).fetchone()[0]
+    connection.close()
+    assert saved_count == 1
 
 
 def test_deleted_message_disappears_and_chat_summary_falls_back(tmp_path):
@@ -935,7 +995,8 @@ def test_test_companion_is_removed_when_demo_database_becomes_production(tmp_pat
     })
     assert registered.status_code == 201
     production_state = production_client.get("/api/state").get_json()
-    assert production_state["chats"] == []
+    assert len(production_state["chats"]) == 1
+    assert production_state["chats"][0]["saved"] is True
     assert production_client.get("/api/users?q=takt_test_companion").get_json()["users"] == []
 
 
@@ -1483,7 +1544,8 @@ def test_invalid_reminder_and_unsafe_production_defaults_are_rejected(tmp_path):
     assert registered.status_code == 201
     assert "Secure" in registered.headers["Set-Cookie"]
     production_state = production_client.get("/api/state").get_json()
-    assert production_state["chats"] == []
+    assert len(production_state["chats"]) == 1
+    assert production_state["chats"][0]["saved"] is True
     assert all(not chat["test_companion"] for chat in production_state["chats"])
 
 
@@ -2617,7 +2679,8 @@ def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypa
     client = application.test_client()
     csrf = demo_login(client)
     state = client.get('/api/state').get_json()
-    user_id, chat_id = state['current_user']['id'], state['chats'][0]['id']
+    user_id = state['current_user']['id']
+    chat_id = next(chat['id'] for chat in state['chats'] if not chat.get('saved'))
     for label, capable in [('legacy', False), ('modern', True), ('stale', True)]:
         result = client.put('/api/push/native', headers=auth_headers(csrf) | {'X-Takt-Device-Id': label + '0'*24},
                             json={'token': 'fcm:' + label + 'A'*64, 'read_sync': capable})

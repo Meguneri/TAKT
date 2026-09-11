@@ -3541,6 +3541,7 @@
 
   const formatPresence = (chat) => {
     if (!chat) return tr('личный чат', 'direct chat');
+    if (chat.saved) return tr('Личные заметки и файлы', 'Private notes and files');
     if (chat.test_companion) return tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately');
     if (chat.kind === 'group') {
       const online = Number(chat.online_count || 0);
@@ -4144,16 +4145,18 @@
       return;
     }
     const cards = chats.map((chat) => {
-      const card = make('article', `view-card${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
+      const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
-      const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.kind === 'direct' ? chat.peer_user_id : 0);
+      const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
       const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
-      const preview = chatCardMediaPreview(chat, tr('Начните разговор', 'Start a conversation'));
+      const preview = chatCardMediaPreview(chat, chat.saved
+        ? tr('Сохраняйте важное', 'Save what matters')
+        : tr('Начните разговор', 'Start a conversation'));
       const listStatus = chatListStatus(chat);
       const presence = make('small', `chat-card-status${listStatus.typing ? ' is-typing' : ''}`, listStatus.text); presence.dataset.chatStatus = '';
       copy.append(heading, preview, presence);
@@ -4169,6 +4172,7 @@
       menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
       menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
       menu.innerHTML = iconMarkup('more');
+      menu.hidden = Boolean(chat.saved);
       card.append(menu);
       return card;
     });
@@ -6184,8 +6188,10 @@
     if (!combinedMessages.length) {
       const empty = make('div', 'empty-conversation');
       const emptyIcon = make('span');
-      emptyIcon.innerHTML = iconMarkup('chat');
-      empty.append(emptyIcon, make('strong', '', tr('Начните разговор', 'Start a conversation')), make('p', '', tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
+      emptyIcon.innerHTML = iconMarkup(payload.chat.saved ? 'star' : 'chat');
+      empty.append(emptyIcon,
+        make('strong', '', payload.chat.saved ? tr('Ваше личное пространство', 'Your private space') : tr('Начните разговор', 'Start a conversation')),
+        make('p', '', payload.chat.saved ? tr('Сохраняйте сообщения, заметки и файлы для себя.', 'Keep messages, notes and files for yourself.') : tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
       messageArea.append(empty);
     }
     renderedChatId = Number(payload.chat.id);
@@ -6361,6 +6367,11 @@
 
   const scheduleTyping = () => {
     const chatId = Number(activeChatId);
+    const chat = serverState?.chats.find((item) => Number(item.id) === chatId);
+    if (chat?.saved) {
+      stopTyping();
+      return;
+    }
     if (!chatId || !messageInput.value.trim()) {
       stopTyping();
       return;
@@ -6519,9 +6530,12 @@
       }
       if (event.kind === 'message') {
         applyRealtimeMessagePreview(event);
-        latestTabSender = String(event.payload?.sender || '');
-        incomingMessage = true;
-        incomingNotification = event.payload || incomingNotification;
+        const ownMessage = Number(event.payload?.sender_id) === Number(serverState.current_user?.id);
+        if (!ownMessage) {
+          latestTabSender = String(event.payload?.sender || '');
+          incomingMessage = true;
+          incomingNotification = event.payload || incomingNotification;
+        }
       }
       if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
         removeConversationMessage(event.chat_id, event.payload.message_id);
@@ -6902,9 +6916,16 @@
       void syncAppBadge();
       syncTabNotification();
     }
-    headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`;
-    setAvatar(headerAvatar, chat.avatar, chat.title, chat.kind === 'direct' ? chat.peer_user_id : 0);
+    headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`;
+    setAvatar(headerAvatar, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
     headerName.textContent = chat.title;
+    profileTrigger.disabled = Boolean(chat.saved);
+    profileTrigger.setAttribute('aria-label', chat.saved
+      ? tr('Избранное', 'Saved Messages')
+      : tr('Открыть профиль собеседника', 'Open contact profile'));
+    app.querySelector('[data-action="call"]').hidden = Boolean(chat.saved);
+    headerMenu.querySelector('[data-action="video-call"]').hidden = Boolean(chat.saved);
+    headerMenu.querySelector('[data-action="summary"]').hidden = Boolean(chat.saved);
     const presenceChat = { ...stateChat, ...chat };
     syncHeaderPresence(presenceChat);
     headerStatus.textContent = formatPresence(presenceChat);
@@ -8384,6 +8405,7 @@
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
     menuChatId = chatId;
     const chat = serverState?.chats.find((item) => Number(item.id) === chatId);
+    if (chat?.saved) return;
     const profileAction = chatCardMenu.querySelector('[data-card-profile-action]');
     if (profileAction) profileAction.hidden = chat?.kind !== 'direct' || !chat.peer_user_id;
     const trigger = target?.matches?.('.view-card-menu-button') ? target : null;

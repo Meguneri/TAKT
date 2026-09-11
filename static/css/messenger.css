@@ -265,6 +265,8 @@ h1, h2, h3, p { margin-top: 0; }
 .avatar-lilac { color: #7452c7; background: #f0ebff; }
 .avatar-peach { color: #a85e2b; background: #fff0e6; }
 .avatar-mint { color: #238a83; background: #e7f7f5; }
+.avatar.is-saved { color: #7046c7; background: linear-gradient(145deg, #f4efff, #e8dcff); font-size: 20px; }
+.view-card.is-saved { box-shadow: inset 3px 0 0 color-mix(in srgb, #7853cc 72%, transparent); }
 .card-main { min-width: 0; flex: 1; }
 .card-heading { display: flex; justify-content: space-between; gap: 8px; margin: 1px 0 5px; }
 .card-heading strong { font-size: 13px; }
@@ -2009,6 +2011,7 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 .chat-profile-trigger { min-width: 0; display: flex; align-items: center; padding: 0; border: 0; color: inherit; background: transparent; cursor: pointer; text-align: left; }
 .chat-profile-trigger:focus-visible { border-radius: 12px; outline: 2px solid color-mix(in srgb, var(--blue) 62%, transparent); outline-offset: 3px; }
 .chat-profile-trigger[data-pointer-focus="true"]:focus { outline: none; }
+.chat-profile-trigger:disabled { opacity: 1; cursor: default; }
 .chat-card-preview { display: flex; align-items: center; gap: 6px; }
 .chat-card-preview-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-card-media-thumb { width: 22px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 74%, transparent); }
