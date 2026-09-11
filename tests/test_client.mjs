@@ -1825,6 +1825,59 @@ test('active conversation refresh wins over state refresh and notification sound
   assert.ok(conversationAwait > stateStart && sound > conversationAwait && stateAwait > sound);
 });
 
+test('desktop realtime uses either the in-app sound or the Windows notification sound, never both', async () => {
+  const sounds = [];
+  const notifications = [];
+  let surfaceActive = false;
+  let notificationResult = true;
+  const context = vm.createContext({
+    Map, Set, Number, Boolean, Promise,
+    serverState: { current_user: { id: 1 } },
+    activeChatId: 0,
+    currentView: 'chats',
+    latestTabSender: '',
+    remoteTypingByChat: new Map(),
+    conversationDirty: new Set(),
+    currentCall: null,
+    document: { hidden: false },
+    app: { classList: { contains: () => false } },
+    applyRealtimeMessagePreview() {},
+    removeConversationMessage() {},
+    applyRealtimeReceipt() {},
+    refreshHeaderStatus() {},
+    syncChatCardStatus() {},
+    openChat: async () => {},
+    loadState: async () => ({}),
+    pollCallSignals() {},
+    nativeNotificationsSupported: () => true,
+    nativeFcmSupported: () => false,
+    presenceSurfaceActive: () => surfaceActive,
+    playSound: (kind) => sounds.push(kind),
+    animateBrandMessage() {},
+    showNativeNotification: async (...args) => { notifications.push(args); return notificationResult; },
+  });
+  vm.runInContext(`${section('  const handleRealtimeEvents =', '  const startRealtime =')}
+    globalThis.handle = handleRealtimeEvents;`, context);
+  const message = [{ kind: 'message', chat_id: 7, payload: { sender_id: 2, sender: 'Анна', body: 'Привет' } }];
+
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sounds, []);
+  assert.equal(notifications.length, 1);
+
+  surfaceActive = true;
+  await context.handle(message);
+  assert.deepEqual(sounds, ['incoming']);
+  assert.equal(notifications.length, 1);
+
+  surfaceActive = false;
+  notificationResult = false;
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sounds, ['incoming', 'incoming']);
+  assert.equal(notifications.length, 2);
+});
+
 test('message links are safe and YouTube links receive an in-chat preview', () => {
   assert.match(script, /const messageBodyElement =/);
   assert.match(script, /link\.target = '_blank'/);

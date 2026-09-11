@@ -6562,9 +6562,19 @@
       ? openChat(activeChatId, true, app.classList.contains('chat-open')) : null;
     const stateRefresh = refreshState ? loadState(true) : null;
     if (conversationRefresh) await conversationRefresh;
-    if (incomingMessage) { playSound('incoming'); animateBrandMessage(); }
-    if (incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()) {
-      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url).catch(() => {});
+    const useNativeSystemNotification = Boolean(
+      incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()
+    );
+    if (incomingMessage) {
+      // Windows gives a native toast its own system sound. Keep the in-app tone
+      // for the active conversation only, otherwise one message sounds twice.
+      if (!useNativeSystemNotification) playSound('incoming');
+      animateBrandMessage();
+    }
+    if (useNativeSystemNotification) {
+      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url)
+        .then((shown) => { if (!shown && incomingMessage) playSound('incoming'); })
+        .catch(() => { if (incomingMessage) playSound('incoming'); });
     }
     if (stateRefresh) await stateRefresh;
     if (callSignal && currentCall) void pollCallSignals();
