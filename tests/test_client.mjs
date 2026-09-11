@@ -2295,12 +2295,22 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
 });
 
 test('outgoing delivery receipts stay legible on every chosen message color', () => {
-  assert.match(css, /\.message-receipt \.ui-icon \{[^}]*width: 15px;[^}]*height: 15px;[^}]*stroke-width: 2\.25;[^}]*drop-shadow/);
-  assert.match(css, /\.message-receipt\[data-status="sent"\],\s*\.message-receipt\[data-status="delivered"\] \{ color: #8fc5ff; \}/);
-  assert.match(css, /\.message-receipt\[data-status="read"\] \{ color: #65ead6; \}/);
+  assert.match(css, /:root \{[^}]*--message-receipt-sent: #315da8;[^}]*--message-receipt-read: #087a6d;[^}]*--message-receipt-box: 16px;[^}]*--message-receipt-icon: 15px;/);
+  assert.match(css, /html\[data-theme="dark"\] \{ --message-receipt-sent: #8fc5ff; --message-receipt-read: #65ead6;/);
+  assert.match(css, /\.message-receipt\[data-status="sent"\],\s*\.message-receipt\[data-status="delivered"\] \{ color: var\(--message-receipt-sent\); \}/);
+  assert.match(css, /\.message-receipt\[data-status="read"\] \{ color: var\(--message-receipt-read\); \}/);
+  assert.match(css, /\.message-receipt \{[^}]*width: var\(--message-receipt-box\);[^}]*height: var\(--message-receipt-box\);/);
+  assert.match(css, /\.message-receipt \.ui-icon \{[^}]*width: var\(--message-receipt-icon\);[^}]*height: var\(--message-receipt-icon\);[^}]*stroke-width: 2\.25;/);
   assert.doesNotMatch(css, /\.message-receipt\[data-status="sent"\][^}]*opacity: \.72/);
   assert.match(script, /receiptStatus === 'sent' \|\| receiptStatus === 'delivered'[^;]*iconMarkup\('mail'\)/);
   assert.match(script, /receiptStatus === 'read'[^;]*iconMarkup\('mail-open'\)/);
+});
+
+test('delivery receipt geometry stays fixed while themes change', () => {
+  assert.match(css, /\.message-receipt \{[^}]*flex: 0 0 var\(--message-receipt-box\);[^}]*transition: none !important;[^}]*transform: none !important;/);
+  assert.match(css, /\.message-receipt \.ui-icon \{[^}]*animation: none !important;[^}]*transition: none !important;[^}]*transform: none !important;/);
+  assert.doesNotMatch(css, /\.message-receipt\[data-status="read"\] \.ui-icon \{ animation: reveal-down/);
+  assert.doesNotMatch(css, /data-theme-variant="cosmos"\] \.messenger-app \{ padding-bottom: max\(16px/);
 });
 
 test('unread badges remain vivid without changing their established geometry', () => {
@@ -2410,7 +2420,7 @@ test('choosing themes keeps the picker open for rapid comparisons', () => {
 });
 
 test('sent and delivered unread receipts have one visual color', () => {
-  assert.match(css, /\.message-receipt\[data-status="sent"\],\s*\.message-receipt\[data-status="delivered"\] \{ color: #8fc5ff; \}/);
+  assert.match(css, /\.message-receipt\[data-status="sent"\],\s*\.message-receipt\[data-status="delivered"\] \{ color: var\(--message-receipt-sent\); \}/);
   assert.doesNotMatch(css, /#dbe4ff|opacity: \.94/);
 });
 

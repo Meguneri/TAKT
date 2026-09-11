@@ -1996,8 +1996,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert '@font-face' in css and 'font-family: "Onest"' in css
     assert ".message-quote-copy" in css
     assert 'id="icon-reply"' in page.get_data(as_text=True)
-    assert '.message-receipt[data-status="sent"],\n.message-receipt[data-status="delivered"] { color: #8fc5ff; }' in css
-    assert '.message-receipt[data-status="read"] { color: #65ead6; }' in css
+    assert '.message-receipt[data-status="sent"],\n.message-receipt[data-status="delivered"] { color: var(--message-receipt-sent); }' in css
+    assert '.message-receipt[data-status="read"] { color: var(--message-receipt-read); }' in css
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
     assert "retry-message" in script
@@ -2168,7 +2168,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".cosmos-panorama" in css
     assert "object-fit: cover" in css
     assert ".cosmos-credit" in css
-    assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .messenger-app { padding-bottom: max(16px, 1.4vh, env(safe-area-inset-bottom)); }' in css
+    assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .messenger-app { padding-bottom: max(16px, 1.4vh, env(safe-area-inset-bottom)); }' not in css
     assert 'html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }' in css
     assert "backdrop-filter: saturate(112%)" not in css
     assert "background: rgba(9, 7, 20, .18)" in css
