@@ -2457,6 +2457,15 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.match(script, /if \(action === 'set-message-color'\) setMessageColor\(target\.dataset\.messageColorChoice\)/);
   assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\):not\(\.has-reactions\) \.message-bubble/);
   assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing\.has-reactions:not\(\.is-failed\) \.message-bubble-stack/);
+  for (const value of values.slice(1)) {
+    assert.match(css, new RegExp(`html\\[data-message-color="${value}"\\] \\{[^}]*--chosen-message-accent:`));
+  }
+  assert.match(css, /html\[data-theme="light"\]\[data-message-color\] \{[^}]*--chosen-message-background:[^}]*--chosen-message-foreground:[^}]*--chosen-message-shadow:/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-message-color\] \{[^}]*--chosen-message-background:[^}]*--chosen-message-foreground:[^}]*--chosen-message-shadow:/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]\[data-message-color\] \{[^}]*--chosen-message-background:/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="graphite"\]\[data-message-color\] \{[^}]*--chosen-message-background:/);
+  assert.match(css, /color: var\(--chosen-message-foreground\);[\s\S]*?box-shadow: var\(--chosen-message-shadow\);/);
+  assert.match(css, /\.message-row\.outgoing:not\(\.is-failed\) \.message-link \{ color: var\(--chosen-message-link\);/);
 
   const choices = values.map((value) => ({
     dataset: { messageColorChoice: value },

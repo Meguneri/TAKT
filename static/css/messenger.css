@@ -177,6 +177,12 @@ body:has(.profile-popover:not([hidden])) .cosmos-credit { opacity: 0 !important;
 .message-color-green { background: linear-gradient(145deg, #3d7d58, #28583e); }
 .message-color-coral { background: linear-gradient(145deg, #a5544c, #733934); }
 .message-color-graphite { background: linear-gradient(145deg, #444a54, #2b3037); }
+html[data-theme="light"] .message-color-blue { background: linear-gradient(145deg, #dceaff, #bdd4f2); }
+html[data-theme="light"] .message-color-violet { background: linear-gradient(145deg, #eadfff, #d2c0ee); }
+html[data-theme="light"] .message-color-teal { background: linear-gradient(145deg, #d5f0ee, #b5dcda); }
+html[data-theme="light"] .message-color-green { background: linear-gradient(145deg, #dceee1, #bdd8c5); }
+html[data-theme="light"] .message-color-coral { background: linear-gradient(145deg, #f7e0dd, #e8c1bc); }
+html[data-theme="light"] .message-color-graphite { background: linear-gradient(145deg, #e5e8ec, #cbd0d7); }
 .rail-bottom { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 46px; padding: 5px 4px; border: 1px solid rgba(165,181,213,.48); border-radius: 16px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 /* One update action in the list panel, which is hidden while a mobile chat is open. */
 .update-banner { position: static; flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; margin: 0 .5rem .25rem; padding: 0; --update-accent: #176d57; --update-fill: #ffffffb8; --update-border: #78b7a58c; }
@@ -1383,22 +1389,61 @@ html[data-theme="dark"][data-theme-variant="graphite"] .message-quick-actions bu
 html[data-theme="dark"][data-theme-variant="graphite"] .message-quick-actions button:hover,
 html[data-theme="dark"][data-theme-variant="graphite"] .message-quick-actions button:focus-visible { color: #f3f7fd; border-color: #647389; background: #2a313a; }
 
-html[data-message-color="blue"] { --chosen-message-background: linear-gradient(145deg, #386eae, #284e80); --chosen-message-border: #5685bf; --chosen-message-meta: #b8cff0; }
-html[data-message-color="violet"] { --chosen-message-background: linear-gradient(145deg, #7657aa, #4c367a); --chosen-message-border: #9273c4; --chosen-message-meta: #d6c6ee; }
-html[data-message-color="teal"] { --chosen-message-background: linear-gradient(145deg, #21817c, #145a58); --chosen-message-border: #3a9d96; --chosen-message-meta: #b5e1dd; }
-html[data-message-color="green"] { --chosen-message-background: linear-gradient(145deg, #3d7d58, #28583e); --chosen-message-border: #58946e; --chosen-message-meta: #c2dfcb; }
-html[data-message-color="coral"] { --chosen-message-background: linear-gradient(145deg, #a5544c, #733934); --chosen-message-border: #bd6c63; --chosen-message-meta: #f0c8c3; }
-html[data-message-color="graphite"] { --chosen-message-background: linear-gradient(145deg, #444a54, #2b3037); --chosen-message-border: #626a76; --chosen-message-meta: #c3cad4; }
+html[data-message-color="blue"] { --chosen-message-accent: #4f86cf; --chosen-message-deep: #285b96; }
+html[data-message-color="violet"] { --chosen-message-accent: #8a6bc0; --chosen-message-deep: #5c408b; }
+html[data-message-color="teal"] { --chosen-message-accent: #32918b; --chosen-message-deep: #176560; }
+html[data-message-color="green"] { --chosen-message-accent: #5d946d; --chosen-message-deep: #356846; }
+html[data-message-color="coral"] { --chosen-message-accent: #c16f66; --chosen-message-deep: #8c4943; }
+html[data-message-color="graphite"] { --chosen-message-accent: #77818e; --chosen-message-deep: #454e5a; }
+html[data-theme="light"][data-message-color] {
+  --chosen-message-background: linear-gradient(145deg, color-mix(in srgb, var(--chosen-message-accent) 17%, #fff), color-mix(in srgb, var(--chosen-message-accent) 29%, #f4f7fb));
+  --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 42%, #fff);
+  --chosen-message-foreground: color-mix(in srgb, var(--chosen-message-deep) 88%, #17243a);
+  --chosen-message-meta: color-mix(in srgb, var(--chosen-message-deep) 70%, #70809a);
+  --chosen-message-link: color-mix(in srgb, var(--chosen-message-deep) 90%, #27415f);
+  --chosen-message-shadow: 0 6px 18px color-mix(in srgb, var(--chosen-message-accent) 13%, transparent);
+  --chosen-message-quote-border: color-mix(in srgb, var(--chosen-message-accent) 32%, transparent);
+  --chosen-message-quote-background: rgba(255,255,255,.42);
+  --chosen-message-quote-icon: var(--chosen-message-deep);
+  --chosen-message-quote-icon-background: rgba(255,255,255,.62);
+}
+html[data-theme="dark"][data-message-color] {
+  --chosen-message-background: linear-gradient(145deg, color-mix(in srgb, var(--chosen-message-accent) 78%, #27364d), color-mix(in srgb, var(--chosen-message-deep) 86%, #151e2e));
+  --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 76%, #dbe6f7);
+  --chosen-message-foreground: #f8fbff;
+  --chosen-message-meta: color-mix(in srgb, var(--chosen-message-accent) 38%, #e7edf7);
+  --chosen-message-link: color-mix(in srgb, var(--chosen-message-accent) 35%, #fff);
+  --chosen-message-shadow: 0 8px 24px rgba(0,0,0,.18);
+  --chosen-message-quote-border: color-mix(in srgb, #fff 24%, transparent);
+  --chosen-message-quote-background: rgba(5,10,18,.18);
+  --chosen-message-quote-icon: #e7f0ff;
+  --chosen-message-quote-icon-background: rgba(8,14,24,.26);
+}
+html[data-theme="dark"][data-theme-variant="cosmos"][data-message-color] {
+  --chosen-message-background: linear-gradient(145deg, color-mix(in srgb, var(--chosen-message-accent) 72%, #6a4287), color-mix(in srgb, var(--chosen-message-deep) 82%, #24143e));
+  --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 72%, #cfb8ee);
+  --chosen-message-shadow: 0 8px 26px rgba(18,7,34,.28);
+}
+html[data-theme="dark"][data-theme-variant="graphite"][data-message-color] {
+  --chosen-message-background: linear-gradient(145deg, color-mix(in srgb, var(--chosen-message-accent) 62%, #343942), color-mix(in srgb, var(--chosen-message-deep) 70%, #171a20));
+  --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 62%, #aeb8c7);
+  --chosen-message-shadow: 0 8px 24px rgba(0,0,0,.3);
+}
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed):not(.has-reactions) .message-bubble,
 html[data-theme][data-message-color] .message-row.outgoing.has-reactions:not(.is-failed) .message-bubble-stack {
-  color: #f8fbff;
+  color: var(--chosen-message-foreground);
   border-color: var(--chosen-message-border);
   background: var(--chosen-message-background);
-  box-shadow: 0 8px 24px rgba(0,0,0,.16);
+  box-shadow: var(--chosen-message-shadow);
 }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-meta { color: var(--chosen-message-meta); }
-html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote { border-color: color-mix(in srgb, #fff 24%, transparent); background: rgba(5,10,18,.18); }
-html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote-icon { color: #e7f0ff; background: rgba(8,14,24,.26); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link { color: var(--chosen-message-link); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link:hover,
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link:focus-visible { color: var(--chosen-message-foreground); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link-preview-copy small { color: var(--chosen-message-meta); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote { color: var(--chosen-message-meta); border-color: var(--chosen-message-quote-border); background: var(--chosen-message-quote-background); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote strong { color: var(--chosen-message-foreground); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote-icon { color: var(--chosen-message-quote-icon); background: var(--chosen-message-quote-icon-background); }
 
 @media (prefers-reduced-motion: reduce) {
   .cosmos-panorama { transform: scale(1.08); }
