@@ -1437,6 +1437,10 @@
   };
 
   const isAvatarImage = (value) => /^(?:blob:|data:image\/|(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
+  const avatarUserId = (value) => {
+    const match = String(value || '').match(/^(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?\/api\/users\/(\d+)\/avatar(?:\?|$)/i);
+    return match ? Number(match[1]) : 0;
+  };
   const isNativeApiImageSource = (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || ''));
   const loadImageSource = (image, value, options = {}) => {
     const token = crypto.randomUUID();
@@ -1726,12 +1730,18 @@
     if (!/\s/.test(name) && name.length <= 2) return name.toUpperCase();
     return name.split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase() || '?';
   };
-  const setAvatar = (node, value, fallback = '?') => {
+  const setAvatar = (node, value, fallback = '?', expectedUserId = 0) => {
     if (!node) return node;
     const safeFallback = avatarInitials(fallback);
     const avatarValue = isAvatarImage(value) ? String(value) : String(value || safeFallback);
     const imageValue = isAvatarImage(avatarValue);
-    if (node.dataset.avatarValue === avatarValue) return node;
+    const sourceUserId = avatarUserId(avatarValue);
+    const ownerUserId = Number(expectedUserId) || 0;
+    if (ownerUserId) node.dataset.avatarExpectedUserId = String(ownerUserId);
+    else delete node.dataset.avatarExpectedUserId;
+    if (sourceUserId) node.dataset.avatarUserId = String(sourceUserId);
+    else delete node.dataset.avatarUserId;
+    if (node.dataset.avatarValue === avatarValue && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) return node;
     node.dataset.avatarValue = avatarValue;
     const token = crypto.randomUUID();
     node.dataset.avatarLoadToken = token;
@@ -1744,9 +1754,16 @@
       if (dot) node.append(dot);
     };
     if (!imageValue) {
+      node.dataset.avatarState = 'fallback';
       commitFallback();
       return node;
     }
+    if (ownerUserId && sourceUserId && ownerUserId !== sourceUserId) {
+      node.dataset.avatarState = 'mismatch';
+      commitFallback();
+      return node;
+    }
+    node.dataset.avatarState = 'loading';
     const image = document.createElement('img');
     image.alt = '';
     image.decoding = 'async';
@@ -1754,6 +1771,7 @@
       if (node.dataset.avatarLoadToken !== token) return;
       const dot = currentDot();
       node.classList.add('has-avatar-image');
+      node.dataset.avatarState = 'visible';
       node.replaceChildren(image);
       if (dot) node.append(dot);
     }, { once: true });
@@ -1761,6 +1779,7 @@
       if (node.dataset.avatarLoadToken !== token) return;
       delete node.dataset.avatarValue;
       node.classList.remove('has-avatar-image');
+      node.dataset.avatarState = 'error';
       commitFallback();
     } });
     if (!node.childNodes.length) commitFallback();
@@ -1781,12 +1800,12 @@
     return retained;
   };
 
-  const reuseListAvatar = (retained, chatId, className, value, fallback = '?') => {
+  const reuseListAvatar = (retained, chatId, className, value, fallback = '?', expectedUserId = 0) => {
     const avatars = retained.get(String(chatId));
     const avatar = avatars?.shift() || make('div');
     avatar.querySelector('.online-dot')?.remove();
     avatar.className = className;
-    return setAvatar(avatar, value, fallback);
+    return setAvatar(avatar, value, fallback, expectedUserId);
   };
 
   const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
@@ -4001,7 +4020,7 @@
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
       card.dataset.status = item.status;
-      const avatar = reuseListAvatar(retainedAvatars, item.chat_id, `avatar avatar-${item.accent || 'blue'}`, item.avatar, item.title);
+      const avatar = reuseListAvatar(retainedAvatars, item.chat_id, `avatar avatar-${item.accent || 'blue'}`, item.avatar, item.title, item.peer_user_id);
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
       heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
@@ -4098,7 +4117,7 @@
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
-      const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title);
+      const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.kind === 'direct' ? chat.peer_user_id : 0);
       const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
@@ -5451,7 +5470,7 @@
     const senderName = message.mine ? tr('Вы', 'You') : (message.sender || tr('Собеседник', 'Contact'));
     const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
     const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;
-    setAvatar(current, avatarValue, avatarFallback);
+    setAvatar(current, avatarValue, avatarFallback, message.sender_id);
     replacement.replaceWith(current);
   };
 
@@ -5760,7 +5779,7 @@
     if (showIdentity) {
       const avatarValue = message.avatar || (message.mine ? serverState?.current_user?.avatar : '') || senderName;
       const avatarFallback = message.mine ? (serverState?.current_user?.display_name || senderName) : senderName;
-      const avatar = setAvatar(make('button', `message-author-avatar${message.mine ? ' is-mine' : ''}`), avatarValue, avatarFallback);
+      const avatar = setAvatar(make('button', `message-author-avatar${message.mine ? ' is-mine' : ''}`), avatarValue, avatarFallback, message.sender_id);
       avatar.type = 'button';
       if (message.mine) {
         avatar.dataset.action = 'open-own-profile';
@@ -6843,7 +6862,7 @@
       syncTabNotification();
     }
     headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.kind === 'group' ? 'is-group' : 'is-person'}`;
-    setAvatar(headerAvatar, chat.avatar, chat.title);
+    setAvatar(headerAvatar, chat.avatar, chat.title, chat.kind === 'direct' ? chat.peer_user_id : 0);
     headerName.textContent = chat.title;
     const presenceChat = { ...stateChat, ...chat };
     syncHeaderPresence(presenceChat);
@@ -7061,7 +7080,7 @@
     if (!user) return;
     profilePopover.querySelector('header strong').textContent = user.display_name;
     profilePopover.querySelector('header span').textContent = `@${user.username}`;
-    app.querySelectorAll('.user-avatar').forEach((avatar) => setAvatar(avatar, user.avatar, user.display_name));
+    app.querySelectorAll('.user-avatar').forEach((avatar) => setAvatar(avatar, user.avatar, user.display_name, user.id));
   };
 
   const openPeerProfile = (message = null, chatOverride = null) => {
@@ -7082,7 +7101,7 @@
           }
         : null;
     if (!profile?.id) { showToast(tr('Откройте профиль участника по его имени в переписке', 'Open a member profile from their name in the conversation')); return; }
-    setAvatar(peerProfileAvatar, profile.avatar, profile.display_name || '?');
+    setAvatar(peerProfileAvatar, profile.avatar, profile.display_name || '?', profile.id);
     peerProfileName.textContent = profile.display_name || tr('Собеседник', 'Contact');
     peerProfileDisplayName.textContent = profile.display_name || tr('Собеседник', 'Contact');
     peerProfileUsername.textContent = profile.username ? `@${profile.username}` : '';
@@ -7264,7 +7283,7 @@
     profileForm.elements.username.value = `@${user.username || ''}`;
     profileForm.elements.bio.value = user.bio || '';
     profileError.hidden = true;
-    setAvatar(profileAvatarPreview, user.avatar, user.display_name);
+    setAvatar(profileAvatarPreview, user.avatar, user.display_name, user.id);
     app.querySelector('[data-remove-profile-avatar]').hidden = !isAvatarImage(user.avatar);
     openAppDialog(profileDialog);
     if (!mobileLayoutPreference.matches) window.setTimeout(() => {
@@ -7400,7 +7419,7 @@
       pendingProfileAvatarFile = null;
       clearProfilePreviewUrl();
       profileAvatarInput.value = '';
-      setAvatar(profileAvatarPreview, payload.user.avatar, payload.user.display_name);
+      setAvatar(profileAvatarPreview, payload.user.avatar, payload.user.display_name, payload.user.id);
       remove.hidden = true;
       showToast(tr('Аватар удалён', 'Avatar removed'));
     } catch (error) {

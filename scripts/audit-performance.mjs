@@ -31,6 +31,43 @@ const report={at:new Date().toISOString(),scenarios:[]};
 const anchor=page=>page.evaluate(()=>{const area=document.querySelector('.message-area'),rect=area.getBoundingClientRect();
   const row=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].find(row=>row.getBoundingClientRect().bottom>rect.top+1 && row.getBoundingClientRect().top<rect.bottom);
   return row?{id:row.dataset.messageId,offset:row.getBoundingClientRect().top-rect.top}:null;});
+const inspectPeerAvatar=async(page,locator,expectedUserId,label)=>{
+  await locator.waitFor({state:'attached',timeout:15000});
+  const selector=await locator.evaluate(node=>{
+    node.dataset.p0AvatarProbe=crypto.randomUUID();
+    return `[data-p0-avatar-probe="${node.dataset.p0AvatarProbe}"]`;
+  });
+  await page.waitForFunction(selector=>{
+    const state=document.querySelector(selector)?.dataset.avatarState;
+    return state&&state!=='loading';
+  },selector,{timeout:15000}).catch(()=>{});
+  const diagnostic=await locator.evaluate(async(node,{expected,label})=>{
+    const image=node.querySelector('img'),source=node.dataset.avatarValue||'';
+    let decoded=false,decodeError='';
+    try {await image?.decode();decoded=Boolean(image);} catch(error) {decodeError=String(error?.message||error);}
+    let status=0,mime='',size=0,requestError='';
+    try {
+      const response=await fetch(source,{cache:'no-store',credentials:'include'});
+      status=response.status;mime=response.headers.get('content-type')||'';
+      const blob=await response.blob();size=blob.size;
+    } catch(error) {requestError=String(error?.message||error);}
+    const rect=image?.getBoundingClientRect(),style=image?getComputedStyle(image):null;
+    let reportedSource=source;
+    try {const url=new URL(source,location.href);url.searchParams.delete('__takt_native_token');reportedSource=url.href;} catch {}
+    return {label,expected,sourceUserId:Number(node.dataset.avatarUserId||0),source:reportedSource,state:node.dataset.avatarState,
+      status,mime,size,decoded,decodeError,requestError,natural:[image?.naturalWidth||0,image?.naturalHeight||0],
+      visible:Boolean(rect&&style&&rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0)};
+  },{expected:expectedUserId,label});
+  assert.equal(diagnostic.sourceUserId,expectedUserId,`${label}: wrong avatar owner ${JSON.stringify(diagnostic)}`);
+  assert.equal(diagnostic.state,'visible',`${label}: avatar did not reach visible state ${JSON.stringify(diagnostic)}`);
+  assert.equal(diagnostic.status,200,`${label}: avatar HTTP request failed ${JSON.stringify(diagnostic)}`);
+  assert.match(diagnostic.mime,/^image\//i,`${label}: avatar MIME is not an image ${JSON.stringify(diagnostic)}`);
+  assert.ok(diagnostic.size>0,`${label}: avatar response is empty ${JSON.stringify(diagnostic)}`);
+  assert.equal(diagnostic.decoded,true,`${label}: avatar decode failed ${JSON.stringify(diagnostic)}`);
+  assert.equal(diagnostic.visible,true,`${label}: decoded avatar is not visibly rendered ${JSON.stringify(diagnostic)}`);
+  await locator.evaluate(node=>delete node.dataset.p0AvatarProbe);
+  return diagnostic;
+};
 try {
   for(let attempt=0;attempt<100;attempt++){try{if((await fetch(base+'api/version')).ok)break;}catch{}if(server.exitCode!==null)throw new Error('Audit server exited');await delay(100);}
   browser=await playwright.chromium.launch({executablePath:executable,headless:true});
@@ -49,17 +86,18 @@ try {
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
     const result={name,viewport:[width,height],cpu};report.scenarios.push(result);
     await page.goto(base,{waitUntil:'load'});
-    await page.waitForFunction(()=>{
-      const avatars=[...document.querySelectorAll('[data-avatar-value^="/api/users/"]')];
-      return avatars.length>=3&&avatars.every(node=>{const image=node.querySelector('img');return image?.complete&&image.naturalWidth>0;});
-    },null,{timeout:15000});
-    result.loadedProfileAvatars=await page.locator('[data-avatar-value^="/api/users/"] img').count();
+    result.peerAvatars=[];
+    result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.view-card[data-chat-id="1"] > .avatar'),2,`${name}:chat-list`));
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.waitForSelector('.message-row');await delay(400);
-    await page.waitForFunction(()=>[...document.querySelectorAll('.message-area [data-avatar-value^="/api/users/"]')]
-      .every(node=>{const image=node.querySelector('img');return image?.complete&&image.naturalWidth>0;}),null,{timeout:15000});
+    result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
+    result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.message-area [data-avatar-expected-user-id="2"]').first(),2,`${name}:peer-message`));
+    await page.locator('.chat-profile-trigger').click();
+    result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('[data-peer-profile-avatar]'),2,`${name}:peer-profile`));
+    await page.keyboard.press('Escape');
+    result.loadedProfileAvatars=result.peerAvatars.length;
     if(process.env.TAKT_AUDIT_AVATARS_ONLY==='1') {
-      result.loadedMessageAvatars=await page.locator('.message-area [data-avatar-value^="/api/users/"] img').count();
+      result.loadedMessageAvatars=await page.locator('.message-area [data-avatar-expected-user-id="2"] img').count();
       result.errors=await page.evaluate(()=>window.auditErrors);
       assert.deepEqual(result.errors,[]);
       await page.screenshot({path:resolve(output,`${name}-avatars.png`)});
@@ -219,6 +257,7 @@ try {
     result.videoSentAndPlayed=true;
     await context.close();
   }
+  if(process.env.TAKT_AUDIT_AVATARS_ONLY!=='1') {
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
   await context.request.post(base+'api/auth/demo');
   await context.addInitScript(()=>localStorage.setItem('takt.theme','dark'));
@@ -245,6 +284,8 @@ try {
   assert.equal(await page.locator('[data-media-viewer-counter]').textContent(),'1 / 4');
   await context.close();
   }
+  }
+  if(process.env.TAKT_AUDIT_AVATARS_ONLY!=='1') {
   for (const [name,width,height] of [['desktop',1440,900],['mobile',390,844]]) {
     const recoveryContext=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
     await recoveryContext.request.post(base+'api/auth/demo');
@@ -339,6 +380,7 @@ try {
     assert.equal(await recoveryPage.evaluate(()=>localStorage.getItem('audit.keep-draft')),'keep');
     report.scenarios.push({name:`${name}-spoiler-settings-cache`,spoiler:true,stableReveal:true,settingsAligned:true,clearCache:true});
     await recoveryContext.close();
+  }
   }
   assert.doesNotMatch(readFileSync(resolve(output,'server.log'),'utf8'), /"event":"server_error"|Traceback/);
   assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');

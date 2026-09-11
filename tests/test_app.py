@@ -772,6 +772,90 @@ def test_profile_settings_and_avatar_are_persistent(tmp_path):
     assert client.get(avatar_url).status_code == 404
 
 
+def test_p0_peer_avatar_and_message_delivery_cross_two_sessions(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    sender = app.test_client()
+    receiver = app.test_client()
+
+    sender_registration = sender.post("/api/auth/register", json={
+        "username": "p0_sender", "display_name": "Отправитель P0", "password": "test-password",
+    })
+    receiver_registration = receiver.post("/api/auth/register", json={
+        "username": "p0_receiver", "display_name": "Получатель P0", "password": "test-password",
+    })
+    assert sender_registration.status_code == 201
+    assert receiver_registration.status_code == 201
+    sender_headers = auth_headers(sender_registration.get_json()["csrf_token"])
+    receiver_headers = auth_headers(receiver_registration.get_json()["csrf_token"])
+
+    avatar_bytes = b"\x89PNG\r\n\x1a\n" + b"peer-avatar-p0"
+    avatar_upload = receiver.put(
+        "/api/profile/avatar", headers=receiver_headers,
+        data={"file": (io.BytesIO(avatar_bytes), "peer.png")}, content_type="multipart/form-data",
+    )
+    assert avatar_upload.status_code == 200
+    receiver_id = int(avatar_upload.get_json()["user"]["id"])
+    avatar_url = avatar_upload.get_json()["user"]["avatar"]
+    assert avatar_url.startswith(f"/api/users/{receiver_id}/avatar?v=")
+
+    chat_response = sender.post(
+        "/api/chats", headers=sender_headers,
+        json={"kind": "direct", "usernames": ["p0_receiver"]},
+    )
+    assert chat_response.status_code == 201
+    chat_id = int(chat_response.get_json()["chat"]["id"])
+    receiver_state = receiver.get("/api/state").get_json()
+    receiver_cursor = int(receiver_state["event_cursor"])
+    sender_chat = next(chat for chat in sender.get("/api/state").get_json()["chats"] if int(chat["id"]) == chat_id)
+    assert int(sender_chat["peer_user_id"]) == receiver_id
+    assert sender_chat["avatar"] == avatar_url
+
+    peer_avatar = sender.get(avatar_url)
+    assert peer_avatar.status_code == 200
+    assert peer_avatar.mimetype == "image/png"
+    assert peer_avatar.data == avatar_bytes
+
+    text_payload = {"body": "Сквозная доставка P0", "client_id": "p0-text-stable-client-id"}
+    sent = sender.post(f"/api/chats/{chat_id}/messages", headers=sender_headers, json=text_payload)
+    duplicate = sender.post(f"/api/chats/{chat_id}/messages", headers=sender_headers, json=text_payload)
+    assert sent.status_code == 201
+    assert duplicate.status_code == 200
+    message_id = int(sent.get_json()["message"]["id"])
+    assert duplicate.get_json()["message"]["id"] == message_id
+
+    receiver_events = receiver.get(f"/api/events?after={receiver_cursor}&wait=0").get_json()["events"]
+    assert any(event["kind"] == "message" and int(event["payload"]["message_id"]) == message_id for event in receiver_events)
+    receiver_thread = receiver.get(f"/api/chats/{chat_id}/messages").get_json()["messages"]
+    delivered = [message for message in receiver_thread if message.get("client_id") == text_payload["client_id"]]
+    assert len(delivered) == 1
+    assert delivered[0]["id"] == message_id
+    assert delivered[0]["body"] == text_payload["body"]
+
+    reply = receiver.post(f"/api/chats/{chat_id}/messages", headers=receiver_headers, json={
+        "body": "Ответ получателя P0", "reply_to_id": message_id, "client_id": "p0-reply-stable-client-id",
+    })
+    assert reply.status_code == 201
+    assert reply.get_json()["message"]["reply"]["id"] == message_id
+
+    attachment = sender.post(
+        f"/api/chats/{chat_id}/attachments", headers=sender_headers,
+        data={
+            "client_id": "p0-attachment-stable-client-id",
+            "message_client_id": "p0-attachment-message-stable-client-id",
+            "file": (io.BytesIO(b"p0 attachment bytes"), "p0.txt"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert attachment.status_code == 201
+    attachment_message_id = int(attachment.get_json()["message"]["id"])
+    received_attachment = next(
+        message for message in receiver.get(f"/api/chats/{chat_id}/messages").get_json()["messages"]
+        if int(message["id"]) == attachment_message_id
+    )
+    assert received_attachment["client_id"] == "p0-attachment-message-stable-client-id"
+    assert received_attachment["attachment"]["name"] == "p0.txt"
+
+
 def test_test_companion_is_removed_when_demo_database_becomes_production(tmp_path):
     database_name = "demo-to-production.sqlite3"
     demo_client = make_test_app(tmp_path, database_name).test_client()

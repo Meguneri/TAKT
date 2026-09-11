@@ -24,6 +24,22 @@ test('server regressions use a per-run temp directory inside the workspace', () 
   assert.match(gate, /--basetemp/);
 });
 
+test('P0 avatar gates bind every rendered image to its direct-chat peer', () => {
+  const installed = read('../scripts/check-installed-windows.mjs');
+  const audit = read('../scripts/audit-performance.mjs');
+  assert.match(installed, /chat\.peer_user_id/);
+  assert.match(installed, /avatarExpectedUserId/);
+  assert.match(installed, /avatarUserId/);
+  assert.match(installed, /peerAvatarsPassed/);
+  assert.doesNotMatch(installed, /querySelectorAll\('\[data-avatar-value\*=/);
+  for (const surface of ['chat-list', 'chat-header', 'peer-message', 'peer-profile']) {
+    assert.match(audit, new RegExp(`\\$\\{name\\}:${surface}`));
+  }
+  assert.match(audit, /diagnostic\.status,200/);
+  assert.match(audit, /diagnostic\.decoded,true/);
+  assert.match(audit, /diagnostic\.visible,true/);
+});
+
 test('native cache cleanup removes test and release scratch space but preserves app artifacts', () => {
   const cleanup = read('../scripts/clean-native-build-caches.ps1');
   assert.match(cleanup, /\.pytest_cache/);

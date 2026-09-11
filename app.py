@@ -3327,6 +3327,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             chat_row = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
             chat = chat_for_user(connection, chat_row, user_id)
             data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            data["peer_user_id"] = chat.get("peer_user_id")
             if data.get("sender_id"):
                 data["notification_avatar"] = notification_avatar_url(
                     str(current_app.config["SECRET_KEY"]), int(data["sender_id"])
