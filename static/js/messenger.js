@@ -4150,16 +4150,21 @@
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
       const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
-      const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
+      if (!chat.saved) {
+        const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
+      }
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', chat.title), make('time', '', formatTime(chat.updated_at)));
-      const preview = chatCardMediaPreview(chat, chat.saved
-        ? tr('Сохраняйте важное', 'Save what matters')
-        : tr('Начните разговор', 'Start a conversation'));
-      const listStatus = chatListStatus(chat);
-      const presence = make('small', `chat-card-status${listStatus.typing ? ' is-typing' : ''}`, listStatus.text); presence.dataset.chatStatus = '';
-      copy.append(heading, preview, presence);
+      heading.append(make('strong', '', chat.title));
+      if (chat.saved) {
+        copy.append(heading);
+      } else {
+        heading.append(make('time', '', formatTime(chat.updated_at)));
+        const preview = chatCardMediaPreview(chat, tr('Начните разговор', 'Start a conversation'));
+        const listStatus = chatListStatus(chat);
+        const presence = make('small', `chat-card-status${listStatus.typing ? ' is-typing' : ''}`, listStatus.text); presence.dataset.chatStatus = '';
+        copy.append(heading, preview, presence);
+      }
       card.append(avatar, copy);
       if (chat.unread_count) {
         const count = make('b', 'view-card-count', String(chat.unread_count));

@@ -12,7 +12,7 @@ const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.ur
 const androidPushService = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt', import.meta.url), 'utf8');
 const androidPushBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativePushBridge.kt', import.meta.url), 'utf8');
 
-test('saved chat has permanent first-place semantics and no destructive or peer-only controls', () => {
+test('saved chat stays first but uses a compact unmarked card without descriptions', () => {
   const context = vm.createContext({
     tr: (ru) => ru,
     currentLocale: 'ru',
@@ -24,11 +24,17 @@ test('saved chat has permanent first-place semantics and no destructive or peer-
 
   assert.equal(context.formatPresence({ saved: true, kind: 'direct' }), 'Личные заметки и файлы');
   assert.match(script, /chat\.saved[^\n]+is-saved/);
+  assert.match(script, /if \(chat\.saved\) \{\s*copy\.append\(heading\);/);
+  assert.doesNotMatch(script, /chat\.saved\s*\?\s*tr\('Сохраняйте важное'/);
   assert.match(script, /menu\.hidden = Boolean\(chat\.saved\)/);
   assert.match(script, /profileTrigger\.disabled = Boolean\(chat\.saved\)/);
   assert.match(script, /if \(chat\?\.saved\) return;/);
   assert.match(script, /const ownMessage = Number\(event\.payload\?\.sender_id\) === Number\(serverState\.current_user\?\.id\)/);
   assert.match(css, /\.avatar\.is-saved/);
+  assert.match(css, /\.view-card\.is-saved \{[^}]*padding:/);
+  assert.doesNotMatch(css, /\.view-card\.is-saved \{[^}]*box-shadow:/);
+  assert.match(css, /\.view-card\.is-active \{[^}]*inset 3px 0 0/);
+  assert.match(css, /\.view-card\.is-active::before \{[^}]*display: none/);
 });
 
 // Execute the production functions, not a duplicate of the scrolling algorithm.
