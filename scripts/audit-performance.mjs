@@ -78,7 +78,8 @@ try {
     await context.request.post(base+'api/auth/demo');
     await context.addInitScript(()=>{
       localStorage.setItem('takt.theme','dark');
-      window.auditTasks=[];window.auditErrors=[];
+      window.auditTasks=[];window.auditErrors=[];window.auditNativeConfirmCalls=0;
+      window.confirm=()=>{window.auditNativeConfirmCalls+=1;return false;};
       const originalFetch=window.fetch.bind(window);let abortRealtimeOnce=true;
       window.fetch=(input,options)=>{
         if(abortRealtimeOnce&&String(input).includes('/api/events?')){
@@ -217,6 +218,29 @@ try {
     assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[4,8]);
     await page.keyboard.press('Escape');
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
+    const deleteRow=page.locator('.message-row.outgoing').filter({has:page.locator('.message-body')}).last();
+    const deleteMessageId=await deleteRow.getAttribute('data-message-id');
+    assert.match(deleteMessageId,/^\d+$/,'Delete audit requires a persisted outgoing message');
+    await deleteRow.locator('[data-action="message-menu"]').evaluate(button=>button.click());
+    await page.locator('[data-action="menu-delete"]').click();
+    await page.locator('[data-confirm-dialog]').waitFor({state:'visible'});
+    result.deleteConfirmation=await page.locator('[data-confirm-dialog]').evaluate(dialog=>({
+      open:dialog.open,title:dialog.querySelector('[data-confirm-title]')?.textContent,
+      message:dialog.querySelector('[data-confirm-message]')?.textContent,
+    }));
+    assert.equal(result.deleteConfirmation.open,true,`${name}: app delete confirmation did not open`);
+    assert.match(result.deleteConfirmation.message,/участник|everyone/i);
+    assert.equal(await page.evaluate(()=>window.auditNativeConfirmCalls),0,`${name}: deletion called a native browser confirm`);
+    await page.locator('[data-confirm-cancel]').click();
+    assert.equal(await page.locator(`[data-message-id="${deleteMessageId}"]`).count(),1,`${name}: cancelling deletion removed the message`);
+    await deleteRow.locator('[data-action="message-menu"]').evaluate(button=>button.click());
+    await page.locator('[data-action="menu-delete"]').click();
+    const deleteResponse=page.waitForResponse(response=>response.request().method()==='DELETE'
+      && new URL(response.url()).pathname===`/api/messages/${deleteMessageId}`);
+    await page.locator('[data-confirm-accept]').click();
+    assert.equal((await deleteResponse).status(),200,`${name}: message DELETE request failed`);
+    await page.waitForFunction(id=>!document.querySelector(`[data-message-id="${id}"]`),deleteMessageId);
+    result.messageDeletion=true;
     await page.screenshot({path:resolve(output,`${name}-chat.png`)});
     result.tasks=await page.evaluate(started=>window.auditTasks.filter(task=>task.start>=started),started);
     result.maxTaskMs=Math.max(0,...result.tasks.map(task=>task.duration));

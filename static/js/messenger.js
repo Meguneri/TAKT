@@ -326,6 +326,11 @@
   const reportDialog = app.querySelector('[data-report-dialog]');
   const reportForm = app.querySelector('[data-report-form]');
   const reportError = app.querySelector('[data-report-error]');
+  const confirmDialog = app.querySelector('[data-confirm-dialog]');
+  const confirmTitle = app.querySelector('[data-confirm-title]');
+  const confirmMessage = app.querySelector('[data-confirm-message]');
+  const confirmCancel = app.querySelector('[data-confirm-cancel]');
+  const confirmAccept = app.querySelector('[data-confirm-accept]');
   const sessionsDialog = app.querySelector('[data-sessions-dialog]');
   const sessionList = app.querySelector('[data-session-list]');
   const notificationsDialog = app.querySelector('[data-notifications-dialog]');
@@ -397,6 +402,31 @@
       if (index >= 0) dialogStack.splice(index, 1);
     });
   });
+
+  let appConfirmationResolve = null;
+  const settleAppConfirmation = (accepted, closeDialog = true) => {
+    const resolve = appConfirmationResolve;
+    appConfirmationResolve = null;
+    if (closeDialog && confirmDialog.open) confirmDialog.close();
+    resolve?.(accepted);
+  };
+  const requestAppConfirmation = ({ title, message, acceptLabel, cancelLabel, tone = 'primary' }) => new Promise((resolve) => {
+    if (appConfirmationResolve) settleAppConfirmation(false, false);
+    confirmTitle.textContent = title;
+    confirmMessage.textContent = message;
+    confirmAccept.textContent = acceptLabel;
+    confirmCancel.textContent = cancelLabel;
+    confirmAccept.classList.toggle('is-danger', tone === 'danger');
+    appConfirmationResolve = resolve;
+    openAppDialog(confirmDialog);
+  });
+  confirmCancel.addEventListener('click', () => settleAppConfirmation(false));
+  confirmAccept.addEventListener('click', () => settleAppConfirmation(true));
+  confirmDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    settleAppConfirmation(false);
+  });
+  confirmDialog.addEventListener('close', () => settleAppConfirmation(false, false));
 
   let currentView = 'chats';
   let currentInboxFilter = 'all';
@@ -8565,8 +8595,18 @@
   const openEditMessage = () => startInlineMessageEdit(menuMessage);
 
   const deleteSelectedMessage = async () => {
-    if (!menuMessage?.mine || !window.confirm(tr('Удалить это сообщение у всех участников?', 'Delete this message for everyone?'))) return;
-    const id = Number(menuMessage.id); const chatId = Number(activeChatId); closeFloatingMenus();
+    const selectedMessage = menuMessage;
+    if (!selectedMessage?.mine) return;
+    const id = Number(selectedMessage.id); const chatId = Number(activeChatId);
+    closeFloatingMenus();
+    const confirmed = await requestAppConfirmation({
+      title: tr('Удалить сообщение?', 'Delete message?'),
+      message: tr('Сообщение исчезнет у всех участников. Это действие нельзя отменить.', 'The message will disappear for everyone. This action cannot be undone.'),
+      acceptLabel: tr('Удалить', 'Delete'), cancelLabel: tr('Отмена', 'Cancel'), tone: 'danger',
+    });
+    if (!confirmed || Number(activeChatId) !== chatId) return;
+    const currentMessage = messagesById.get(String(id));
+    if (!currentMessage?.mine || currentMessage.deleted) return;
     removeConversationMessage(chatId, id);
     await enqueueOutboxOperation({ key: `delete-${id}`, chatId, method: 'DELETE', url: `/api/messages/${id}`, operation: 'delete' });
   };

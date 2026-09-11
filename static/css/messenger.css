@@ -866,6 +866,17 @@ body.media-viewer-open { overscroll-behavior: none; }
 .reaction-picker button:hover { background: var(--soft); }
 
 .compact-dialog { width: min(460px, calc(100vw - 28px)); }
+.confirm-shell { width: min(430px, calc(100vw - 28px)); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; overflow: visible; }
+.confirm-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px; color: var(--danger, #d94c63); background: color-mix(in srgb, var(--danger, #d94c63) 13%, var(--surface-solid)); }
+.confirm-mark .ui-icon { width: 23px; height: 23px; }
+.confirm-copy { min-width: 0; }
+.confirm-copy h2 { margin: 2px 0 8px; font-size: 21px; letter-spacing: -.035em; }
+.confirm-copy > p:last-child { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.confirm-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 9px; padding-top: 4px; }
+.confirm-action { min-width: 104px; min-height: 42px; padding: 9px 16px; border: 1px solid var(--line-strong); border-radius: 13px; color: var(--text); background: var(--soft); cursor: pointer; font: inherit; font-weight: 750; }
+.confirm-action:hover, .confirm-action:focus-visible { border-color: color-mix(in srgb, var(--primary) 45%, var(--line-strong)); background: color-mix(in srgb, var(--primary) 9%, var(--surface-solid)); }
+.confirm-action.is-danger { border-color: color-mix(in srgb, var(--danger, #d94c63) 42%, var(--line)); color: #fff; background: var(--danger, #c84359); }
+.confirm-action.is-danger:hover, .confirm-action.is-danger:focus-visible { border-color: color-mix(in srgb, #fff 24%, var(--danger, #d94c63)); background: color-mix(in srgb, var(--danger, #c84359) 88%, #000); }
 .native-update-shell [role="status"] { margin: 18px 0; color: var(--muted); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .native-update-shell progress { display: block; width: 100%; height: 10px; margin: 16px 0; accent-color: var(--blue); }
 .native-update-shell .primary-action { font-size: 16px; min-height: 44px; }

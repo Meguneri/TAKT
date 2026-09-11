@@ -1565,7 +1565,7 @@ test('dialog order follows opening order and reopening survives a delayed close 
   });
   const first = createDialog(), second = createDialog(), third = createDialog();
   const context = vm.createContext({ app: { querySelectorAll: () => [third, first, second] } });
-  vm.runInContext(`${section('  const dialogStack =', "  let currentView = 'chats';")}
+  vm.runInContext(`${section('  const dialogStack =', '  let appConfirmationResolve = null;')}
     globalThis.api = { openAppDialog, topAppDialog };`, context);
   for (const dialog of [first, second, third]) context.api.openAppDialog(dialog);
   assert.equal(context.api.topAppDialog(), third);
@@ -1715,9 +1715,11 @@ test('optimistic deletion removes the message and deleted reply preview from loc
   const messages = new Map([['9', original]]);
   const cache = new Map([[1, { chat: { id: 1, kind: 'direct' }, messages: [original, reply], focus_message_id: 9 }]]);
   const requests = [];
+  const confirmations = [];
   let rendered; let discarded = 0;
   const context = vm.createContext({
-    menuMessage: original, activeChatId: 1, window: { confirm: () => true }, tr: (ru) => ru,
+    menuMessage: original, activeChatId: 1, tr: (ru) => ru,
+    requestAppConfirmation: async (options) => { confirmations.push(options); return true; },
     closeFloatingMenus: () => {}, messagesById: messages,
     conversationCache: cache, discardConversationView: () => { discarded += 1; },
     rememberConversation: (payload) => cache.set(1, payload),
@@ -1729,6 +1731,9 @@ test('optimistic deletion removes the message and deleted reply preview from loc
     ${section('  const deleteSelectedMessage =', '  const openReportMessage =')}
     globalThis.remove = deleteSelectedMessage;`, context);
   await context.remove();
+  assert.equal(confirmations.length, 1);
+  assert.equal(confirmations[0].tone, 'danger');
+  assert.match(confirmations[0].message, /у всех участников/);
   assert.deepEqual(Array.from(cache.get(1).messages, (message) => message.id), [10]);
   assert.equal(cache.get(1).messages[0].reply, null);
   assert.equal(cache.get(1).messages[0].reply_to_id, null);
@@ -1740,6 +1745,17 @@ test('optimistic deletion removes the message and deleted reply preview from loc
   assert.equal(original.attachments.length, 2);
   assert.equal(requests[0].method, 'DELETE');
   assert.equal(requests[0].url, '/api/messages/9');
+});
+
+test('message deletion uses a branded app dialog instead of a browser or WebView confirm', () => {
+  assert.match(html, /<dialog class="confirm-dialog" data-confirm-dialog aria-labelledby="confirm-title" aria-describedby="confirm-message">/);
+  assert.match(html, /data-confirm-cancel/);
+  assert.match(html, /data-confirm-accept/);
+  assert.match(css, /\.confirm-shell \{/);
+  assert.match(css, /\.confirm-action\.is-danger/);
+  const deletion = section('  const deleteSelectedMessage =', '  const openReportMessage =');
+  assert.match(deletion, /await requestAppConfirmation\(/);
+  assert.doesNotMatch(deletion, /window\.confirm\(/);
 });
 
 test('rendering filters server tombstones and pending deletes from cached conversations', () => {

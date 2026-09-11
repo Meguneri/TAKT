@@ -391,6 +391,21 @@
       </form>
     </dialog>
 
+    <dialog class="confirm-dialog" data-confirm-dialog aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <section class="dialog-shell compact-dialog confirm-shell">
+        <span class="confirm-mark" aria-hidden="true"><svg class="ui-icon"><use href="#icon-trash"/></svg></span>
+        <div class="confirm-copy">
+          <p class="eyebrow">Подтверждение</p>
+          <h2 id="confirm-title" data-confirm-title>Подтвердите действие</h2>
+          <p id="confirm-message" data-confirm-message></p>
+        </div>
+        <div class="confirm-actions">
+          <button class="confirm-action" type="button" data-confirm-cancel autofocus>Отмена</button>
+          <button class="confirm-action is-danger" type="button" data-confirm-accept>Удалить</button>
+        </div>
+      </section>
+    </dialog>
+
     <dialog class="sessions-dialog" data-sessions-dialog aria-labelledby="sessions-title">
       <section class="dialog-shell compact-dialog">
         <header class="dialog-header">
