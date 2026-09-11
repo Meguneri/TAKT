@@ -195,15 +195,20 @@ try {
     const tail=await page.evaluate(()=>{const area=document.querySelector('.message-area');return area.scrollHeight-area.scrollTop-area.clientHeight;});
     assert.ok(tail<=2,`Cannot reach conversation end: ${tail}`);
     // Both endpoints of a multi-message selection must survive window movement.
-    result.selected=await page.evaluate(()=>{
+    const selectionProbe=await page.evaluate(()=>{
       const texts=[...document.querySelectorAll('.message-area .message-body')].filter(node=>node.firstChild?.nodeType===Node.TEXT_NODE).slice(-4);
       const selection=getSelection();selection.setBaseAndExtent(texts[0].firstChild,0,texts.at(-1).firstChild,texts.at(-1).firstChild.textContent.length);
-      return selection.toString();
+      const rows=[...document.querySelectorAll('.message-area .message-row:not(.is-window-retained)')];
+      const first=rows.indexOf(texts[0].closest('.message-row')),last=rows.indexOf(texts.at(-1).closest('.message-row'));
+      return {text:selection.toString(),rowSpan:Math.abs(last-first)+1};
     });
+    result.selected=selectionProbe.text;result.selectedRowSpan=selectionProbe.rowSpan;
     assert.ok(result.selected.length>0);
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=60);await delay(250);}
     assert.equal(await page.evaluate(()=>getSelection().toString()),result.selected,'Windowing changed a multi-message selection');
-    assert.ok(await page.locator('.message-row:not(.is-window-retained)').count()<=76,'Selection retained unrelated invisible history');
+    result.selectionWindowRows=await page.locator('.message-row:not(.is-window-retained)').count();
+    assert.ok(result.selectionWindowRows<=72+result.selectedRowSpan,
+      `Selection retained unrelated invisible history: ${result.selectionWindowRows} rows for a ${result.selectedRowSpan}-row selection`);
     await page.evaluate(()=>getSelection().removeAllRanges());
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
     await page.locator('.message-row.outgoing').filter({has:page.locator('.message-body')}).last()
@@ -336,7 +341,17 @@ try {
       return image?.complete&&image.naturalWidth>0&&!id.startsWith('pending')&&!previous.includes(id);
     }),previousVideos,{timeout:30000});
     await page.locator('.message-area .attachment-video .message-media-open').last().click();
-    const video=page.locator(name==='mobile'?'[data-media-viewer-video]':'.message-area video').last();
+    const videoSelector=name==='mobile'?'[data-media-viewer-video]':'.message-area video';
+    const video=page.locator(videoSelector).last();
+    await page.waitForFunction(selector=>{
+      const candidates=[...document.querySelectorAll(selector)],candidate=candidates.at(-1);
+      return candidate&&!candidate.hidden&&candidate.readyState>=2;
+    },videoSelector,{timeout:30000}).catch(async error=>{
+      const state=await video.evaluate(candidate=>({src:candidate.src,currentSrc:candidate.currentSrc,readyState:candidate.readyState,
+        networkState:candidate.networkState,error:candidate.error&&{code:candidate.error.code,message:candidate.error.message},hidden:candidate.hidden,
+        status:candidate.closest('.message-youtube-player')?.querySelector('.inline-video-error')?.textContent || ''}));
+      throw new Error(`Video readiness timed out: ${JSON.stringify(state)}; ${error.message}`);
+    });
     await video.evaluate(async video=>{video.muted=true;video.loop=true;video.currentTime=0;await video.play();});
     await delay(100);
     assert.equal(await video.evaluate(video=>video.currentTime>0&&video.videoWidth===320),true,'Uploaded video cannot play');

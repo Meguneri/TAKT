@@ -1,6 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.TAKT_CDP_PORT || 9223);
 const appUrl = process.env.TAKT_AUDIT_URL || 'http://127.0.0.1:6768/';
 const outputDir = resolve(process.env.TAKT_AUDIT_OUTPUT || 'output/ui-audit/cdp');
@@ -9,30 +12,45 @@ const sizes = [
 ];
 mkdirSync(outputDir, { recursive: true });
 
-const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
+let socket = null;
+let ownedBrowser = null;
+let call;
+const targets = await fetch(`http://127.0.0.1:${port}/json/list`)
+  .then((response) => response.json()).catch(() => []);
 const target = targets.find((item) => item.type === 'page');
-if (!target?.webSocketDebuggerUrl) throw new Error(`No page target on CDP port ${port}`);
-
-const socket = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((resolveOpen, reject) => {
-  socket.addEventListener('open', resolveOpen, { once: true });
-  socket.addEventListener('error', reject, { once: true });
-});
-let messageId = 0;
-const pending = new Map();
-socket.addEventListener('message', (event) => {
-  const payload = JSON.parse(event.data);
-  if (!payload.id || !pending.has(payload.id)) return;
-  const { resolve: resolveCall, reject } = pending.get(payload.id);
-  pending.delete(payload.id);
-  if (payload.error) reject(new Error(payload.error.message));
-  else resolveCall(payload.result);
-});
-const call = (method, params = {}) => new Promise((resolveCall, reject) => {
-  const id = ++messageId;
-  pending.set(id, { resolve: resolveCall, reject });
-  socket.send(JSON.stringify({ id, method, params }));
-});
+if (target?.webSocketDebuggerUrl) {
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolveOpen, reject) => {
+    socket.addEventListener('open', resolveOpen, { once: true });
+    socket.addEventListener('error', reject, { once: true });
+  });
+  let messageId = 0;
+  const pending = new Map();
+  socket.addEventListener('message', (event) => {
+    const payload = JSON.parse(event.data);
+    if (!payload.id || !pending.has(payload.id)) return;
+    const { resolve: resolveCall, reject } = pending.get(payload.id);
+    pending.delete(payload.id);
+    if (payload.error) reject(new Error(payload.error.message));
+    else resolveCall(payload.result);
+  });
+  call = (method, params = {}) => new Promise((resolveCall, reject) => {
+    const id = ++messageId;
+    pending.set(id, { resolve: resolveCall, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+} else {
+  const playwright = process.env.TAKT_PLAYWRIGHT_PATH
+    ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
+    : await import('playwright').catch(() => import('playwright-core'));
+  const executablePath = process.env.TAKT_BROWSER
+    || (process.platform === 'win32' ? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' : undefined);
+  ownedBrowser = await playwright.chromium.launch({ executablePath, headless: true });
+  const context = await ownedBrowser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  const session = await context.newCDPSession(page);
+  call = (method, params = {}) => session.send(method, params);
+}
 const evaluate = async (expression) => {
   const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
@@ -76,7 +94,8 @@ const auditLayout = () => evaluate(`(() => {
     if (!visible(element, style, rect)) continue;
     if (!element.matches('.cosmos-panorama') && !element.closest('.cosmos-scene') && (rect.left < -1 || rect.right > innerWidth + 1))
       overflow.push({ element: label(element), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) });
-    if (element.childElementCount === 0 && element.textContent.trim() && element.scrollWidth > element.clientWidth + 1)
+    if (element.childElementCount === 0 && element.textContent.trim() && element.scrollWidth > element.clientWidth + 1
+        && style.textOverflow !== 'ellipsis')
       clippedText.push({ element: label(element), text: element.textContent.trim().slice(0, 80), clientWidth: element.clientWidth, scrollWidth: element.scrollWidth });
     if (innerWidth <= 520 && element.matches('button, a, input, select, textarea, [role="button"]') && !element.closest('[hidden]')) {
       const labelledControl = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') : null;
@@ -169,6 +188,16 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
   }
 }
 
+report.findings = [];
+for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes']) {
+  for (const [name, result] of Object.entries(report[section])) {
+    for (const kind of ['overflow', 'smallTargets', 'clippedText']) {
+      if (result[kind]?.length) report.findings.push({ section, name, kind, items: result[kind] });
+    }
+  }
+}
 writeFileSync(resolve(outputDir, 'report.json'), JSON.stringify(report, null, 2));
-socket.close();
+socket?.close();
+await ownedBrowser?.close();
 console.log(resolve(outputDir, 'report.json'));
+if (report.findings.length) throw new Error(`Responsive audit found ${report.findings.length} layout violations`);

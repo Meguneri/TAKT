@@ -433,6 +433,19 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
   assert.equal(attributes['aria-pressed'], 'true');
 });
 
+test('video viewer falls back to the untouched upload only once when compatible playback fails', () => {
+  const context = vm.createContext({ location: { href: 'https://talk.test/app' }, URL });
+  vm.runInContext(`${section('  const viewerVideoFallbackUrl =', '  const syncViewerVideoControls =')}
+    globalThis.fallback = viewerVideoFallbackUrl;`, context);
+  const item = { originalUrl: '/api/attachments/9', url: '/api/attachments/9?playback=1' };
+  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', false), 'https://talk.test/api/attachments/9');
+  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9', false), '');
+  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', true), '');
+  assert.equal(context.fallback({ originalUrl: 'http://[' }, '', false), '');
+  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='),
+    /viewerVideoFallbackUrl\(item, mediaViewerVideo\.currentSrc \|\| mediaViewerVideo\.src, attemptedOriginal\)/);
+});
+
 function viewerHarness({ mobile = false } = {}) {
   const listeners = new Map();
   let controlsShown = 0;
@@ -3015,6 +3028,11 @@ test('uploaded videos use a compatible playback stream while downloads keep the 
   assert.match(script, /open\.dataset\.mediaUrl = attachmentPlaybackUrl\(message\.attachment\)/);
   assert.match(script, /open\.dataset\.mediaOriginalUrl = message\.attachment\.url/);
   assert.match(script, /new URL\(item\.originalUrl \|\| item\.url, location\.href\)/);
+  assert.match(script, /const mediaTrigger = card\.matches\?\.\('\[data-open-media\]'\) \? card : card\.querySelector\?\.\('\[data-open-media\]'\)/);
+  assert.match(script, /safeMessageUrl\(new URL\(mediaTrigger\.dataset\.mediaOriginalUrl, window\.location\.href\)\.href\) \|\| url/);
+  assert.match(script, /const fallbackToOriginal = \(\) => \{[\s\S]*viewerVideoFallbackUrl\(\{ originalUrl: originalUrl\.href \}, frame\.currentSrc \|\| frame\.src, attemptedOriginal\)/);
+  assert.match(script, /if \(error\?\.name !== 'NotAllowedError'\) fallbackToOriginal\(\)/);
+  assert.match(script, /if \(error\?\.name !== 'NotAllowedError'\) showError\(\)/);
 });
 
 test('native settings download stops a late grant and reports grant failures accurately', async () => {

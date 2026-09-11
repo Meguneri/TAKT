@@ -4593,6 +4593,14 @@
     return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
   };
 
+  const viewerVideoFallbackUrl = (item, currentSource, attemptedOriginal) => {
+    if (attemptedOriginal || !item?.originalUrl) return '';
+    try {
+      const originalUrl = new URL(item.originalUrl, location.href).href;
+      return originalUrl !== currentSource ? originalUrl : '';
+    } catch { return ''; }
+  };
+
   const syncViewerVideoControls = () => {
     const duration = Number.isFinite(mediaViewerVideo.duration) ? mediaViewerVideo.duration : 0;
     const currentTime = Number.isFinite(mediaViewerVideo.currentTime) ? mediaViewerVideo.currentTime : 0;
@@ -4705,6 +4713,16 @@
     };
     const showError = () => {
       if (token !== viewerRenderToken) return;
+      const videoFallback = isVideo
+        ? viewerVideoFallbackUrl(item, mediaViewerVideo.currentSrc || mediaViewerVideo.src, attemptedOriginal)
+        : '';
+      if (videoFallback) {
+        attemptedOriginal = true;
+        mediaViewerVideo.src = videoFallback;
+        mediaViewerVideo.load();
+        void mediaViewerVideo.play().catch(() => { syncViewerVideoControls(); showViewerVideoControls(true); });
+        return;
+      }
       if (!isVideo && !attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
         attemptedOriginal = true;
         mediaViewerImage.src = item.url;
@@ -4722,7 +4740,10 @@
       mediaViewerVideo.onloadeddata = () => { reveal(); syncViewerVideoControls(); showViewerVideoControls(); };
       mediaViewerVideo.onerror = showError;
       mediaViewerVideo.src = item.url; mediaViewerVideo.load();
-      void mediaViewerVideo.play().catch(() => { syncViewerVideoControls(); showViewerVideoControls(true); });
+      void mediaViewerVideo.play().catch((error) => {
+        if (error?.name !== 'NotAllowedError') showError();
+        syncViewerVideoControls(); showViewerVideoControls(true);
+      });
       syncViewerVideoControls();
     } else {
       mediaViewerImage.onload = reveal;
@@ -5085,13 +5106,15 @@
     stopInlineYoutube?.();
     releaseConversationEnd();
     const chatId = activeChatId;
+    const mediaTrigger = card.matches?.('[data-open-media]') ? card : card.querySelector?.('[data-open-media]');
     const bubble = card.closest('.message-bubble');
     const bubbleStack = bubble?.closest('.message-bubble-stack');
     const player = make('div', 'message-youtube-player');
     player.classList.add('is-loading');
     const mobileInlinePlayer = mobileLayoutPreference.matches;
     const previewRect = nativeVideo ? card.getBoundingClientRect?.() : null;
-    const previewRatio = Number(card.dataset?.mediaAspectRatio || card.querySelector?.('[data-media-aspect-ratio]')?.dataset?.mediaAspectRatio);
+    const previewRatio = Number(card.dataset?.mediaAspectRatio || mediaTrigger?.dataset?.mediaAspectRatio
+      || card.querySelector?.('[data-media-aspect-ratio]')?.dataset?.mediaAspectRatio);
     player.classList.toggle('is-mobile-inline', mobileInlinePlayer);
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
     if (Number.isFinite(previewRatio) && previewRatio > 0) {
@@ -5133,7 +5156,11 @@
     actionToggle.innerHTML = iconMarkup('more');
     const actions = make('div', 'message-youtube-actions');
     actions.setAttribute('role', 'menu');
-    const originalUrl = nativeVideo ? (safeMessageUrl(card.dataset?.mediaOriginalUrl || '') || url) : url;
+    let originalUrl = url;
+    if (nativeVideo && mediaTrigger?.dataset?.mediaOriginalUrl) {
+      try { originalUrl = safeMessageUrl(new URL(mediaTrigger.dataset.mediaOriginalUrl, window.location.href).href) || url; }
+      catch { originalUrl = url; }
+    }
     const external = make('a', 'message-link', nativeVideo ? tr('Открыть ↗', 'Open ↗') : 'YouTube ↗');
     external.href = originalUrl.href;
     external.target = '_blank';
@@ -5202,7 +5229,7 @@
       frame.setAttribute('controlslist', 'nodownload');
       const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
       download.setAttribute('role', 'menuitem');
-      download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, originalUrl: originalUrl.href, kind: 'video', download: card.dataset.mediaDownload || '', title: card.dataset.mediaTitle || 'takt-video', mime: card.dataset.mediaMime || '' }, download); });
+      download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, originalUrl: originalUrl.href, kind: 'video', download: mediaTrigger?.dataset?.mediaDownload || '', title: mediaTrigger?.dataset?.mediaTitle || 'takt-video', mime: mediaTrigger?.dataset?.mediaMime || '' }, download); });
       actions.insertBefore(download, fullscreen);
     }
     actionMenu.append(actionToggle, actions);
@@ -5213,6 +5240,7 @@
     retry.type = 'button'; retry.hidden = true;
     player.append(ambient, frame, actionMenu, status, retry);
     let retryCount = 0;
+    let attemptedOriginal = false;
     let loadingTimer;
     const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = true; retry.hidden = true; };
     const waiting = () => {
@@ -5224,12 +5252,21 @@
         retry.hidden = retryCount >= 2;
       }, 12000);
     };
+    const fallbackToOriginal = () => {
+      const fallback = viewerVideoFallbackUrl({ originalUrl: originalUrl.href }, frame.currentSrc || frame.src, attemptedOriginal);
+      if (!fallback) return false;
+      attemptedOriginal = true;
+      waiting(); frame.src = fallback; frame.load();
+      void frame.play().catch(() => {});
+      return true;
+    };
     waiting();
     if (nativeVideo) {
       frame.addEventListener('loadeddata', loaded); frame.addEventListener('playing', loaded);
       frame.addEventListener('waiting', waiting);
       frame.addEventListener('error', () => {
         if (disposed) return;
+        if (fallbackToOriginal()) return;
         window.clearTimeout(loadingTimer); status.hidden = false;
         status.textContent = frame.error?.code === 4
           ? tr('Этот формат не поддерживается плеером. Откройте видео снаружи.', 'This format is unsupported. Open the video externally.')
@@ -5246,7 +5283,10 @@
     card.hidden = true;
     card.after(player);
     if (mobileInlinePlayer) enterAppFullscreen();
-    if (nativeVideo) void frame.play().catch(() => { /* Native controls and the error handler remain available. */ });
+    if (nativeVideo) void frame.play().catch((error) => {
+      if (error?.name !== 'NotAllowedError') fallbackToOriginal();
+      /* Native controls and the error handler remain available. */
+    });
     bubble?.classList.add('has-youtube-player');
     bubble?.classList.toggle('has-native-video-player', nativeVideo);
     const stop = () => {
