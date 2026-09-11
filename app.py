@@ -1984,42 +1984,81 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
             "url": f"/#chat={chat_id}",
             "avatar_url": notification_avatar_url(str(config["SECRET_KEY"]), sender_id),
         }
+        eligible_web_subscriptions = []
         for subscription in web_subscriptions:
-            if subscription["notification_mode"] == "muted" or quiet_hours_active(subscription):
-                continue
-            if subscription["notification_mode"] == "mentions" and not mentions_username(raw_body, str(subscription["username"])):
-                continue
-            user_id = int(subscription["user_id"])
-            unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
-            try:
-                send_web_push(config, subscription, payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
-                connection.execute("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?", (utc_now(), int(subscription["id"])))
-            except Exception as error:
-                response = getattr(error, "response", None)
-                status = int(getattr(response, "status_code", 0) or 0)
-                dimension = "expired" if status in {404, 410} else "rejected" if status else "network"
-                record_operational_metric(connection, "push_failure", dimension, 1)
-                if dimension == "expired":
-                    connection.execute("DELETE FROM push_subscriptions WHERE id = ?", (int(subscription["id"]),))
-        if fcm_configured(config):
-            for subscription in native_subscriptions:
-                if subscription["notification_mode"] == "muted" or quiet_hours_active(subscription):
-                    continue
-                if subscription["notification_mode"] == "mentions" and not mentions_username(raw_body, str(subscription["username"])):
-                    continue
+            if subscription["notification_mode"] != "muted" and not quiet_hours_active(subscription) and (
+                subscription["notification_mode"] != "mentions" or mentions_username(raw_body, str(subscription["username"]))
+            ):
                 user_id = int(subscription["user_id"])
                 unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
-                try:
-                    send_fcm_push(config, str(subscription["token"]), payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
-                    connection.execute(
-                        "UPDATE native_push_subscriptions SET last_used_at = ? WHERE id = ?",
-                        (utc_now(), int(subscription["id"])),
-                    )
-                except Exception as error:
-                    expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
-                    record_operational_metric(connection, "push_failure", "expired" if expired else "rejected", 1)
-                    if expired:
-                        connection.execute("DELETE FROM native_push_subscriptions WHERE id = ?", (int(subscription["id"]),))
+                eligible_web_subscriptions.append(subscription)
+        eligible_native_subscriptions = []
+        if fcm_configured(config):
+            for subscription in native_subscriptions:
+                if subscription["notification_mode"] != "muted" and not quiet_hours_active(subscription) and (
+                    subscription["notification_mode"] != "mentions" or mentions_username(raw_body, str(subscription["username"]))
+                ):
+                    user_id = int(subscription["user_id"])
+                    unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
+                    eligible_native_subscriptions.append(subscription)
+    finally:
+        # Never retain even a read transaction while a push provider performs
+        # network I/O. A slow or stale subscription must not block messaging.
+        connection.close()
+
+    completed_at = utc_now()
+    successful_web_ids: list[int] = []
+    expired_web_ids: list[int] = []
+    successful_native_ids: list[int] = []
+    expired_native_ids: list[int] = []
+    failure_dimensions: list[str] = []
+    for subscription in eligible_web_subscriptions:
+        user_id = int(subscription["user_id"])
+        try:
+            send_web_push(config, subscription, payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
+            successful_web_ids.append(int(subscription["id"]))
+        except Exception as error:
+            response = getattr(error, "response", None)
+            status = int(getattr(response, "status_code", 0) or 0)
+            dimension = "expired" if status in {404, 410} else "rejected" if status else "network"
+            failure_dimensions.append(dimension)
+            if dimension == "expired":
+                expired_web_ids.append(int(subscription["id"]))
+    for subscription in eligible_native_subscriptions:
+        user_id = int(subscription["user_id"])
+        try:
+            send_fcm_push(config, str(subscription["token"]), payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
+            successful_native_ids.append(int(subscription["id"]))
+        except Exception as error:
+            expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
+            failure_dimensions.append("expired" if expired else "rejected")
+            if expired:
+                expired_native_ids.append(int(subscription["id"]))
+
+    if not any((successful_web_ids, expired_web_ids, successful_native_ids, expired_native_ids, failure_dimensions)):
+        return
+    connection = sqlite3.connect(str(config["DATABASE"]), timeout=15)
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 5000")
+    try:
+        connection.executemany(
+            "UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?",
+            ((completed_at, subscription_id) for subscription_id in successful_web_ids),
+        )
+        connection.executemany(
+            "DELETE FROM push_subscriptions WHERE id = ?",
+            ((subscription_id,) for subscription_id in expired_web_ids),
+        )
+        connection.executemany(
+            "UPDATE native_push_subscriptions SET last_used_at = ? WHERE id = ?",
+            ((completed_at, subscription_id) for subscription_id in successful_native_ids),
+        )
+        connection.executemany(
+            "DELETE FROM native_push_subscriptions WHERE id = ?",
+            ((subscription_id,) for subscription_id in expired_native_ids),
+        )
+        for dimension in failure_dimensions:
+            record_operational_metric(connection, "push_failure", dimension, 1)
         connection.commit()
     finally:
         connection.close()
@@ -2035,16 +2074,32 @@ def deliver_notification_read_sync(config: dict[str, Any], user_id: int, chat_id
         ).fetchall()
         payload = {"type": "read_sync", "user_id": user_id, "chat_id": chat_id,
                    "read_through": read_through}
-        for subscription in subscriptions:
-            try:
-                send_fcm_push(config, str(subscription["token"]), payload)
-            except Exception as error:
-                # Reading must succeed even when a device or FCM is unreachable.
-                # Active clients reconcile the same watermark from /api/state.
-                expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
-                record_operational_metric(connection, "push_failure", "expired" if expired else "rejected", 1)
-                if expired:
-                    connection.execute("DELETE FROM native_push_subscriptions WHERE token = ?", (str(subscription["token"]),))
+    finally:
+        connection.close()
+
+    expired_tokens: list[str] = []
+    failure_dimensions: list[str] = []
+    for subscription in subscriptions:
+        try:
+            send_fcm_push(config, str(subscription["token"]), payload)
+        except Exception as error:
+            # Reading must succeed even when a device or FCM is unreachable.
+            # Active clients reconcile the same watermark from /api/state.
+            expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
+            failure_dimensions.append("expired" if expired else "rejected")
+            if expired:
+                expired_tokens.append(str(subscription["token"]))
+    if not expired_tokens and not failure_dimensions:
+        return
+    connection = sqlite3.connect(str(config["DATABASE"]), timeout=15)
+    connection.execute("PRAGMA busy_timeout = 5000")
+    try:
+        connection.executemany(
+            "DELETE FROM native_push_subscriptions WHERE token = ?",
+            ((token,) for token in expired_tokens),
+        )
+        for dimension in failure_dimensions:
+            record_operational_metric(connection, "push_failure", dimension, 1)
         connection.commit()
     finally:
         connection.close()

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import sqlite3
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -544,6 +545,79 @@ def test_flask_web_push_can_save_delete_and_test_a_subscription(tmp_path, monkey
     deleted = client.delete("/api/push/subscription", headers=auth_headers(token), json={"endpoint": endpoint})
     assert deleted.status_code == 200
     assert client.post("/api/push/test", headers=auth_headers(token), json={"endpoint": endpoint}).status_code == 404
+
+
+def test_message_push_never_holds_sqlite_write_lock_during_provider_io(tmp_path, monkeypatch):
+    application = make_test_app(
+        tmp_path,
+        VAPID_PUBLIC_KEY="B" * 87,
+        VAPID_PRIVATE_KEY="private-vapid-material",
+        VAPID_SUBJECT="mailto:test@example.test",
+    )
+    monkeypatch.setattr(app_module, "fcm_configured", lambda _config: False)
+    database = application.config["DATABASE"]
+    with application.app_context():
+        db = app_module.get_db()
+        message = db.execute(
+            """
+            SELECT messages.id, messages.chat_id, messages.sender_id, recipient.user_id AS recipient_id
+            FROM messages
+            JOIN chat_members recipient ON recipient.chat_id = messages.chat_id
+              AND recipient.user_id != messages.sender_id
+            ORDER BY messages.id LIMIT 1
+            """
+        ).fetchone()
+        assert message is not None
+        for index in range(2):
+            db.execute(
+                """
+                INSERT INTO push_subscriptions
+                  (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (int(message["recipient_id"]), f"device-{index}", f"https://push.example/{index}",
+                 "A" * 87, "C" * 22, app_module.utc_now(), "2000-01-01T00:00:00+00:00"),
+            )
+        db.commit()
+
+    second_provider_call = threading.Event()
+    release_provider = threading.Event()
+    calls = []
+    errors = []
+
+    def stalled_web_push(_config, subscription, _payload):
+        calls.append(int(subscription["id"]))
+        if len(calls) == 2:
+            second_provider_call.set()
+            assert release_provider.wait(5)
+
+    def deliver():
+        try:
+            app_module.deliver_push_for_message(
+                application.config, int(message["chat_id"]), int(message["id"]), int(message["sender_id"]),
+            )
+        except Exception as error:
+            errors.append(error)
+
+    monkeypatch.setattr(app_module, "send_web_push", stalled_web_push)
+    worker = threading.Thread(target=deliver)
+    worker.start()
+    try:
+        assert second_provider_call.wait(2)
+        with sqlite3.connect(database, timeout=0.25) as concurrent:
+            concurrent.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ?",
+                (app_module.utc_now(), int(message["sender_id"])),
+            )
+    finally:
+        release_provider.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert errors == []
+    with sqlite3.connect(database) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM push_subscriptions WHERE last_used_at != '2000-01-01T00:00:00+00:00'"
+        ).fetchone()[0] == 2
 
 
 def test_native_fcm_registration_rotation_test_and_removal(tmp_path, monkeypatch):
@@ -2705,3 +2779,54 @@ def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypa
     with application.app_context():
         assert app_module.get_db().execute('SELECT COUNT(*) FROM messages WHERE chat_id=?',(chat_id,)).fetchone()[0] == count
         assert app_module.get_db().execute("SELECT COUNT(*) FROM native_push_subscriptions WHERE token LIKE 'fcm:stale%'").fetchone()[0] == 0
+
+
+def test_read_sync_never_holds_sqlite_write_lock_during_fcm_io(tmp_path, monkeypatch):
+    application = make_test_app(tmp_path)
+    database = application.config["DATABASE"]
+    with application.app_context():
+        db = app_module.get_db()
+        user_id = int(db.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()[0])
+        chat_id = int(db.execute("SELECT chat_id FROM chat_members WHERE user_id = ? LIMIT 1", (user_id,)).fetchone()[0])
+        for index in range(2):
+            db.execute(
+                """
+                INSERT INTO native_push_subscriptions
+                  (user_id, device_id, platform, token, refresh_secret_hash, read_sync, created_at, last_used_at)
+                VALUES (?, ?, 'android', ?, 'fixture', 1, ?, ?)
+                """,
+                (user_id, f"read-device-{index}", f"fcm:read-{index}-" + "A" * 64,
+                 app_module.utc_now(), app_module.utc_now()),
+            )
+        db.commit()
+
+    second_provider_call = threading.Event()
+    release_provider = threading.Event()
+    calls = []
+    errors = []
+
+    def stalled_fcm(_config, _token, _payload):
+        calls.append(_token)
+        if len(calls) == 1:
+            raise RuntimeError("provider unavailable")
+        second_provider_call.set()
+        assert release_provider.wait(5)
+
+    def deliver():
+        try:
+            app_module.deliver_notification_read_sync(application.config, user_id, chat_id, 1)
+        except Exception as error:
+            errors.append(error)
+
+    monkeypatch.setattr(app_module, "send_fcm_push", stalled_fcm)
+    worker = threading.Thread(target=deliver)
+    worker.start()
+    try:
+        assert second_provider_call.wait(2)
+        with sqlite3.connect(database, timeout=0.25) as concurrent:
+            concurrent.execute("UPDATE users SET last_seen = ? WHERE id = ?", (app_module.utc_now(), user_id))
+    finally:
+        release_provider.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert errors == []
