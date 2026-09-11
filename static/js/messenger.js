@@ -6470,7 +6470,6 @@
     let incomingMessage = false;
     let incomingNotification = null;
     for (const event of events) {
-      realtimeCursor = Math.max(realtimeCursor, Number(event.id || 0));
       if (event.kind === 'typing') {
         const chatId = Number(event.chat_id);
         const userId = Number(event.payload?.user_id);
@@ -6525,21 +6524,22 @@
     realtimeRunning = true;
     void (async () => {
       while (generation === realtimeGeneration && realtimeRunning && serverState) {
-        realtimeAbort = new AbortController();
+        const requestController = new AbortController();
+        realtimeAbort = requestController;
         try {
-          const payload = await requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
-            signal: realtimeAbort.signal,
-          });
+          const payload = await waitForClientOperation(requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
+            signal: requestController.signal,
+          }), 30000, () => requestController.abort());
           if (generation !== realtimeGeneration || !realtimeRunning) break;
           if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
           realtimeReconnectPending = false;
           realtimeEverConnected = true;
           realtimeConnected = true;
           realtimeRetryMs = 500;
-          realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
           await handleRealtimeEvents(payload.events || []);
+          realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
         } catch (error) {
-          if (generation !== realtimeGeneration || !realtimeRunning || error?.name === 'AbortError') break;
+          if (generation !== realtimeGeneration || !realtimeRunning) break;
           realtimeConnected = false;
           if (realtimeEverConnected) realtimeReconnectPending = true;
           await wait(realtimeRetryMs + Math.round(Math.random() * 250));
@@ -6552,6 +6552,13 @@
         realtimeRunning = false;
       }
     })();
+  };
+
+  const restartRealtime = () => {
+    if (!serverState) return;
+    realtimeRunning = false;
+    realtimeAbort?.abort();
+    startRealtime();
   };
 
   const composerKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
@@ -10504,7 +10511,7 @@
       notePresenceActivity();
       void poll();
       void heartbeatPresence();
-      if (!realtimeRunning) startRealtime();
+      restartRealtime();
       if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
       focusComposer();
     } else suspendPresence();
@@ -10535,7 +10542,7 @@
     notePresenceActivity();
     void poll();
     void heartbeatPresence();
-    if (!realtimeRunning) startRealtime();
+    restartRealtime();
     if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
   });
   window.addEventListener('takt-open-chat', (event) => {
@@ -10544,7 +10551,7 @@
     const chatId = Number(event.detail?.chatId || pendingChatId);
     if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
   });
-  window.addEventListener('online', () => { void checkConnection(); void flushOperationalMetrics(); });
+  window.addEventListener('online', () => { restartRealtime(); void checkConnection(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => { void checkConnection(); });
   window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 10000);
   let brandMessageTimer = 0;
@@ -10603,7 +10610,7 @@
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted || !serverState?.current_user) return;
     // pagehide closes local databases and stops realtime even for the back/forward cache.
-    if (!realtimeRunning) startRealtime();
+    restartRealtime();
     schedulePoll();
     scheduleOutboxFlush();
     void loadState(true).catch(() => {});

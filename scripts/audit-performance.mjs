@@ -79,6 +79,14 @@ try {
     await context.addInitScript(()=>{
       localStorage.setItem('takt.theme','dark');
       window.auditTasks=[];window.auditErrors=[];
+      const originalFetch=window.fetch.bind(window);let abortRealtimeOnce=true;
+      window.fetch=(input,options)=>{
+        if(abortRealtimeOnce&&String(input).includes('/api/events?')){
+          abortRealtimeOnce=false;window.auditRealtimeAbortInjected=true;
+          return Promise.reject(new DOMException('Synthetic suspended transport','AbortError'));
+        }
+        return originalFetch(input,options);
+      };
       new PerformanceObserver(list=>window.auditTasks.push(...list.getEntries().map(e=>({start:e.startTime,duration:e.duration})))).observe({type:'longtask',buffered:true});
       window.addEventListener('error',event=>window.auditErrors.push(event.message));
     });
@@ -95,6 +103,26 @@ try {
     await page.locator('.chat-profile-trigger').click();
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('[data-peer-profile-avatar]'),2,`${name}:peer-profile`));
     await page.keyboard.press('Escape');
+    const senderContext=await browser.newContext({serviceWorkers:'block'});
+    const senderLogin=await senderContext.request.post(base+'api/auth/login',{data:{username:'anton',password:'demo12345'}});
+    assert.equal(senderLogin.status(),200,`${name}: realtime sender login failed`);
+    const senderSession=await senderLogin.json();
+    const realtimeBody=`Realtime ${name} ${Date.now()}`;
+    const realtimeStarted=Date.now();
+    const sent=await senderContext.request.post(base+'api/chats/1/messages',{
+      headers:{'X-CSRF-Token':senderSession.csrf_token},
+      data:{body:realtimeBody,client_id:`audit-realtime-${name}-${Date.now()}`},
+    });
+    assert.equal(sent.status(),201,`${name}: realtime send failed`);
+    await page.waitForFunction(expected=>[...document.querySelectorAll('.message-area .message-body')]
+      .some(node=>node.textContent===expected),realtimeBody,{timeout:1500});
+    result.realtimeMessageMs=Date.now()-realtimeStarted;
+    await page.waitForFunction(expected=>document.querySelector('.view-card[data-chat-id="1"] .chat-card-preview-copy')
+      ?.textContent?.includes(expected),realtimeBody,{timeout:1500});
+    result.realtimeChatCardMs=Date.now()-realtimeStarted;
+    result.realtimeAbortRecovered=await page.evaluate(()=>window.auditRealtimeAbortInjected===true);
+    assert.equal(result.realtimeAbortRecovered,true,`${name}: realtime abort probe did not run`);
+    await senderContext.close();
     result.loadedProfileAvatars=result.peerAvatars.length;
     if(process.env.TAKT_AUDIT_AVATARS_ONLY==='1') {
       result.loadedMessageAvatars=await page.locator('.message-area [data-avatar-expected-user-id="2"] img').count();

@@ -35,8 +35,8 @@ test('startup retry reloads even when draft storage is unavailable',()=>{
  let reloads=0,closed=0;const context=vm.createContext({action:'retry-startup',clientDatabases:new Set([{close(){closed++;}}]),window:{location:{reload(){reloads++;}}}});
  vm.runInContext(section("    if (action === 'retry-startup') {","    if (action === 'reload-app') {"),context);assert.equal(closed,1);assert.equal(reloads,1);
 });
-test('returning from back-forward cache resumes realtime, polling and queued sends',async()=>{
- let callback;const calls=[];const context=vm.createContext({window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,startRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});
+test('returning from back-forward cache restarts realtime, polling and queued sends',async()=>{
+ let callback;const calls=[];const context=vm.createContext({window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});
  const start=source.indexOf("  window.addEventListener('pageshow', (event) => {");
  const end=source.indexOf('\n  });',start)+'\n  });'.length;
  vm.runInContext(source.slice(start,end),context);callback({persisted:false});assert.deepEqual(calls,[]);callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
