@@ -3,7 +3,13 @@
 import assert from 'node:assert/strict';
 const port = Number(process.env.TAKT_TEST_CDP_PORT || 9237);
 const exerciseConversation = process.env.TAKT_CHECK_OPEN_CHAT === '1';
+const updateFrom = String(process.env.TAKT_EXPECT_UPDATE_FROM || '').trim();
+const expectedUpdate = String(process.env.TAKT_EXPECT_UPDATE_VERSION || '').trim();
 assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+assert.equal(Boolean(updateFrom), Boolean(expectedUpdate), 'Both expected update versions must be set together');
+for (const version of [updateFrom, expectedUpdate].filter(Boolean)) {
+  assert.match(version, /^\d{1,3}\.\d{1,3}\.\d{1,3}$/, 'Invalid expected update version');
+}
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = targets.find(target => target.type === 'page' && /^https?:\/\/tauri\.localhost\//.test(target.url));
 assert.ok(page, 'Installed app page unavailable');
@@ -19,7 +25,7 @@ try {
   }));
   socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {
     awaitPromise: true, returnByValue: true,
-    expression: `(${async function (checkOpenChat) {
+    expression: `(${async function ({checkOpenChat, updateFrom, expectedUpdate}) {
       const headers = {'X-Takt-Device-Id': localStorage.getItem('takt.device.id') || '', 'X-Takt-Device-Label': 'Takt / Windows'};
       const session = await (await fetch('/api/session', {headers})).json();
       if (!session.authenticated) return {authenticated: false};
@@ -51,6 +57,17 @@ try {
           imageMime, hasBytes, decoded, visible: Boolean(rect && style && rect.width > 0 && rect.height > 0
             && style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0)};
       };
+      const waitForAvatar = async (selector, expectedUserId, timeout = 15000) => {
+        const deadline = Date.now() + timeout;
+        let node = null;
+        do {
+          node = document.querySelector(selector);
+          if (node?.dataset.avatarExpectedUserId === String(expectedUserId)
+              && node.dataset.avatarState && node.dataset.avatarState !== 'loading') break;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        } while (Date.now() < deadline);
+        return inspectAvatar(node, expectedUserId);
+      };
       const peerAvatars = [];
       for (const chat of peerChats) {
         const node = document.querySelector(`.view-card[data-chat-id="${Number(chat.id)}"] > .avatar`);
@@ -76,15 +93,16 @@ try {
           && !toast?.classList.contains('is-visible');
         if (conversationOpened) {
           const expected = Number(selectedChat.peer_user_id);
-          conversationAvatars.push(await inspectAvatar(document.querySelector('.chat-header .avatar'), expected));
+          conversationAvatars.push({surface: 'chat-header', ...await waitForAvatar('.chat-header .avatar', expected)});
           const peerMessage = document.querySelector(`.message-area [data-avatar-expected-user-id="${expected}"]`);
-          if (peerMessage) conversationAvatars.push(await inspectAvatar(peerMessage, expected));
+          if (peerMessage) conversationAvatars.push({surface: 'peer-message', ...await waitForAvatar(
+            `.message-area [data-avatar-expected-user-id="${expected}"]`, expected)});
           document.querySelector('.chat-profile-trigger')?.click();
           const profileDeadline = Date.now() + 5000;
           while (Date.now() < profileDeadline && !document.querySelector('[data-peer-profile-dialog]')?.open) {
             await new Promise(resolve => setTimeout(resolve, 50));
           }
-          conversationAvatars.push(await inspectAvatar(document.querySelector('[data-peer-profile-avatar]'), expected));
+          conversationAvatars.push({surface: 'peer-profile', ...await waitForAvatar('[data-peer-profile-avatar]', expected)});
           document.querySelector('[data-peer-profile-dialog]')?.close();
         }
       }
@@ -95,13 +113,39 @@ try {
         body: JSON.stringify({samples: [{metric: '__restart_probe__'}]}),
       });
       const error = await response.json();
+      let updateChecks = null;
+      if (updateFrom) {
+        const desktopResponse = await fetch(`/api/app-updates/desktop/windows/x86_64/${encodeURIComponent(updateFrom)}`, {headers});
+        const desktopUpdate = desktopResponse.status === 200 ? await desktopResponse.json() : null;
+        const androidResponse = await fetch('/api/app-updates/android', {headers});
+        const androidUpdate = androidResponse.status === 200 ? (await androidResponse.json()).update : null;
+        updateChecks = {
+          expectedUpdate,
+          desktopStatus: desktopResponse.status,
+          desktopVersion: desktopUpdate?.version || '',
+          desktopSignature: Boolean(desktopUpdate?.signature),
+          desktopUrl: String(desktopUpdate?.url || '').endsWith(`Takt-${expectedUpdate}-windows-x64-setup.exe`),
+          androidStatus: androidResponse.status,
+          androidVersion: androidUpdate?.version || '',
+          androidSize: Number(androidUpdate?.size || 0),
+          androidSha256: /^[0-9a-f]{64}$/i.test(String(androidUpdate?.sha256 || '')),
+          androidFilename: (() => {
+            try { return new URL(String(androidUpdate?.url || ''), location.href).pathname.split('/').at(-1) || ''; }
+            catch { return ''; }
+          })(),
+        };
+      }
       return {authenticated: true, version: document.querySelector('#messenger-app')?.dataset.release,
         readStatus: state.status, writeStatus: response.status,
         bodyPreserved: error.error === 'Неизвестная техническая метрика',
         peerAvatarCandidates: peerChats.length, visiblePeerAvatars: peerAvatars.length,
         peerAvatarsPassed: peerAvatars.length > 0 && peerAvatars.every(avatarPassed),
-        conversationAvatarsPassed: conversationAvatars.length > 0 && conversationAvatars.every(avatarPassed), conversationOpened};
-    }})(${JSON.stringify(exerciseConversation)})`,
+        conversationAvatarsPassed: conversationAvatars.length > 0 && conversationAvatars.every(avatarPassed),
+        failedConversationSurfaces: conversationAvatars.filter(avatar => !avatarPassed(avatar)).map(avatar => ({
+          surface: avatar.surface, ownerMatches: avatar.ownerMatches, state: avatar.state, status: avatar.status,
+          imageMime: avatar.imageMime, hasBytes: avatar.hasBytes, decoded: avatar.decoded, visible: avatar.visible,
+        })), updateChecks, conversationOpened};
+    }})(${JSON.stringify({checkOpenChat: exerciseConversation, updateFrom, expectedUpdate})})`,
   }}));
   const result = await response;
   assert.ok(!result.error && !result.result?.exceptionDetails, 'App evaluation failed');
@@ -115,7 +159,21 @@ try {
   assert.equal(value.peerAvatarsPassed, true, 'A visible peer avatar failed owner, HTTP, MIME, decode, or visibility checks');
   if (exerciseConversation) {
     assert.equal(value.conversationOpened, true, 'Conversation failed to open cleanly');
-    assert.equal(value.conversationAvatarsPassed, true, 'Conversation peer avatar failed header, message, or profile checks');
+    assert.equal(value.conversationAvatarsPassed, true,
+      `Conversation peer avatar failed: ${JSON.stringify(value.failedConversationSurfaces)}`);
+  }
+  if (updateFrom) {
+    assert.equal(value.updateChecks?.expectedUpdate, expectedUpdate, 'Update check returned the wrong expectation');
+    assert.equal(value.updateChecks?.desktopStatus, 200, 'Desktop updater metadata is unavailable');
+    assert.equal(value.updateChecks?.desktopVersion, expectedUpdate, 'Desktop updater returned the wrong version');
+    assert.equal(value.updateChecks?.desktopSignature, true, 'Desktop updater signature is missing');
+    assert.equal(value.updateChecks?.desktopUrl, true, 'Desktop updater URL does not match the expected package');
+    assert.equal(value.updateChecks?.androidStatus, 200, 'Android updater metadata is unavailable');
+    assert.equal(value.updateChecks?.androidVersion, expectedUpdate, 'Android updater returned the wrong version');
+    assert.ok(value.updateChecks?.androidSize > 0, 'Android updater size is missing');
+    assert.equal(value.updateChecks?.androidSha256, true, 'Android updater SHA-256 is missing');
+    assert.equal(value.updateChecks?.androidFilename, `Takt-${expectedUpdate}-android-universal-release.apk`,
+      `Android updater URL does not match the expected package: ${value.updateChecks?.androidFilename || '(empty)'}`);
   }
   console.log(JSON.stringify(value));
 } finally { clearTimeout(timeout); socket.close(); }

@@ -31,6 +31,13 @@ test('P0 avatar gates bind every rendered image to its direct-chat peer', () => 
   assert.match(installed, /avatarExpectedUserId/);
   assert.match(installed, /avatarUserId/);
   assert.match(installed, /peerAvatarsPassed/);
+  assert.match(installed, /waitForAvatar/);
+  assert.match(installed, /surface: 'chat-header'/);
+  assert.match(installed, /surface: 'peer-profile'/);
+  assert.match(installed, /failedConversationSurfaces/);
+  assert.match(installed, /TAKT_EXPECT_UPDATE_FROM/);
+  assert.match(installed, /api\/app-updates\/desktop\/windows\/x86_64/);
+  assert.match(installed, /androidUpdate\?\.sha256/);
   assert.doesNotMatch(installed, /querySelectorAll\('\[data-avatar-value\*=/);
   for (const surface of ['chat-list', 'chat-header', 'peer-message', 'peer-profile']) {
     assert.match(audit, new RegExp(`\\$\\{name\\}:${surface}`));
