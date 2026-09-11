@@ -103,6 +103,40 @@ try {
     await page.locator('.chat-profile-trigger').click();
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('[data-peer-profile-avatar]'),2,`${name}:peer-profile`));
     await page.keyboard.press('Escape');
+    if(name==='mobile') {
+      const messageSwipePoint=await page.evaluate(()=>{
+        const area=document.querySelector('.message-area'),areaRect=area.getBoundingClientRect();
+        const row=[...area.querySelectorAll('.message-row[data-message-id]')]
+          .find(candidate=>{
+            const rect=candidate.getBoundingClientRect();
+            return !candidate.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing')
+              && rect.bottom>areaRect.top+12&&rect.top<areaRect.bottom-12;
+          });
+        const target=row?.querySelector('.message-bubble-stack'),rect=target?.getBoundingClientRect();
+        if(!target||!rect)return null;
+        const x=Math.max(80,Math.min(innerWidth-80,rect.left+rect.width/2));
+        const y=Math.max(areaRect.top+12,Math.min(areaRect.bottom-12,rect.top+Math.min(24,rect.height/2)));
+        return {x,y};
+      });
+      assert.ok(messageSwipePoint,'mobile: no message available for swipe audit');
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...messageSwipePoint,id:71}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:messageSwipePoint.x+70,y:messageSwipePoint.y+8,id:71}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      result.messageSwipeReply=await page.locator('[data-replying]').evaluate(element=>!element.hidden);
+      assert.equal(result.messageSwipeReply,true,'mobile: swiping a message did not select it for reply');
+      await page.locator('[data-action="cancel-reply"]').click();
+      const backSwipePoint=await page.evaluate(()=>{
+        const target=document.querySelector('.message-area'),rect=target.getBoundingClientRect();
+        return {x:12,y:rect.top+rect.height/2};
+      });
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...backSwipePoint,id:72}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:104,y:backSwipePoint.y+8,id:72}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
+      result.conversationSwipeBack=true;
+      await page.locator('.view-card[data-chat-id="1"]').click();
+      await page.waitForSelector('.message-row');
+    }
     const senderContext=await browser.newContext({serviceWorkers:'block'});
     const senderLogin=await senderContext.request.post(base+'api/auth/login',{data:{username:'anton',password:'demo12345'}});
     assert.equal(senderLogin.status(),200,`${name}: realtime sender login failed`);

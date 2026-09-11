@@ -423,6 +423,7 @@
   let composerCompositionEndedAt = 0;
   let composerPreparationState = null;
   let messagePointerGesture = null;
+  let conversationSwipeGesture = null;
   let messageSelectionContextRow = null;
   let themeTimer = 0;
   let themeTransitionToken = 0;
@@ -4903,11 +4904,14 @@
 
   const hasSelectedTextWithin = (element) => {
     const selection = window.getSelection?.();
-    if (!element || !selection || selection.isCollapsed || !selection.toString()) return false;
+    if (!element || !selection || selection.isCollapsed) return false;
+    try { if (!selection.toString()) return false; } catch { return false; }
     for (let index = 0; index < selection.rangeCount; index += 1) {
-      const range = selection.getRangeAt(index);
-      if (element.contains(range.commonAncestorContainer)
-        || range.intersectsNode?.(element)) return true;
+      try {
+        const range = selection.getRangeAt(index);
+        if (element.contains(range.commonAncestorContainer)
+          || range.intersectsNode?.(element)) return true;
+      } catch {}
     }
     return false;
   };
@@ -10102,6 +10106,24 @@
     if (conversationTouchY !== null && y > conversationTouchY) releaseConversationEnd();
     conversationTouchY = y ?? null;
   }, { passive: true });
+  const classifyConversationSwipe = ({ mode, dx, dy }) => {
+    const horizontal = Math.abs(Number(dx) || 0);
+    const vertical = Math.abs(Number(dy) || 0);
+    if (horizontal <= vertical * 1.25) return null;
+    if (mode === 'back') return dx >= 72 ? 'back' : null;
+    if (mode === 'reply') return horizontal >= 54 ? 'reply' : null;
+    return null;
+  };
+  const resetConversationSwipe = () => {
+    const gesture = conversationSwipeGesture;
+    if (!gesture) return;
+    try { messageArea.releasePointerCapture?.(gesture.pointerId); } catch {}
+    gesture.row?.classList.remove('is-reply-swiping');
+    gesture.row?.style.removeProperty('--message-reply-swipe-x');
+    app.classList.remove('is-chat-back-swiping');
+    chatPanel.style.removeProperty('--chat-back-swipe-x');
+    conversationSwipeGesture = null;
+  };
   messageArea.addEventListener('pointerdown', (event) => {
     // Native scrollbar gestures target the scrollport, not its message rows.
     if (event.target === messageArea) releaseConversationEnd();
@@ -10110,13 +10132,69 @@
     if (typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches && row && event.isPrimary && event.button === 0) {
       messagePointerGesture = { row, x: event.clientX, y: event.clientY, startedAt: Date.now(), moved: false };
     }
+    if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0
+      || !mobileLayoutPreference.matches || !activeChatId || !app.classList.contains('chat-open')) return;
+    const fromEdge = event.clientX <= 32;
+    const messageControl = event.target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    const replyRow = row && !row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing') ? row : null;
+    if (!fromEdge && (messageControl || (row && !replyRow))) return;
+    conversationSwipeGesture = {
+      pointerId: event.pointerId, mode: fromEdge || !replyRow ? 'back' : 'reply', row: replyRow || null,
+      x: event.clientX, y: event.clientY, dx: 0, dy: 0, active: false, rejected: false,
+    };
+    try { messageArea.setPointerCapture?.(event.pointerId); } catch {}
   });
   messageArea.addEventListener('pointermove', (event) => {
     if (messagePointerGesture && Math.hypot(event.clientX - messagePointerGesture.x, event.clientY - messagePointerGesture.y) > 8) {
       messagePointerGesture.moved = true;
     }
+    const gesture = conversationSwipeGesture;
+    if (!gesture || gesture.pointerId !== event.pointerId || gesture.rejected) return;
+    gesture.dx = event.clientX - gesture.x;
+    gesture.dy = event.clientY - gesture.y;
+    const horizontal = Math.abs(gesture.dx);
+    const vertical = Math.abs(gesture.dy);
+    if (!gesture.active) {
+      if (Math.max(horizontal, vertical) < 9) return;
+      if (horizontal <= vertical * 1.25 || (gesture.mode === 'back' && gesture.dx <= 0)) {
+        gesture.rejected = true;
+        resetConversationSwipe();
+        return;
+      }
+      gesture.active = true;
+    }
+    event.preventDefault();
+    if (messagePointerGesture?.row === gesture.row) messagePointerGesture.moved = true;
+    if (gesture.mode === 'reply') {
+      const offset = Math.sign(gesture.dx) * Math.min(72, horizontal * .72);
+      gesture.row.classList.add('is-reply-swiping');
+      gesture.row.style.setProperty('--message-reply-swipe-x', `${offset}px`);
+    } else {
+      const offset = Math.min(Math.max(0, gesture.dx), window.innerWidth * .72);
+      app.classList.add('is-chat-back-swiping');
+      chatPanel.style.setProperty('--chat-back-swipe-x', `${offset}px`);
+    }
+  }, { passive: false });
+  messageArea.addEventListener('pointerup', (event) => {
+    const gesture = conversationSwipeGesture;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const action = gesture.active ? classifyConversationSwipe(gesture) : null;
+    const row = gesture.row;
+    resetConversationSwipe();
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (action === 'back') {
+      closeActiveConversation();
+      return;
+    }
+    const message = messagesById.get(String(row?.dataset.messageId || ''));
+    if (message) showReplyTarget(message);
+  });
+  messageArea.addEventListener('pointercancel', () => {
+    messagePointerGesture = null;
+    resetConversationSwipe();
   }, { passive: true });
-  messageArea.addEventListener('pointercancel', () => { messagePointerGesture = null; }, { passive: true });
   messageArea.addEventListener('keydown', (event) => {
     if (event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) releaseConversationEnd();

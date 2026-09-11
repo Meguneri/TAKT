@@ -292,7 +292,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-actions { margin-left: auto; display: flex; gap: 7px; }
 .mobile-back { display: none; }
 .chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }
-.message-area { min-height: 0; flex: 1 1 auto; overflow: auto; padding: 12px max(16px, 3%); background: radial-gradient(circle at 10% 20%, rgba(79,115,237,.035), transparent 24%), linear-gradient(#fbfcfe, #f8fafe); }
+.message-area { min-height: 0; flex: 1 1 auto; overflow: auto; padding: 12px max(16px, 3%); background: radial-gradient(circle at 10% 20%, rgba(79,115,237,.035), transparent 24%), linear-gradient(#fbfcfe, #f8fafe); touch-action: pan-y; }
 .message-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; column-gap: 9px; margin: 0 0 4px; }
 .conversation-window-spacer { display: block; flex: none; margin: 0; pointer-events: none; overflow-anchor: none; }
 .message-row.is-window-retained { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
@@ -1404,6 +1404,10 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .chat-panel { position: fixed; inset: 0; z-index: 10; visibility: hidden; opacity: 0; pointer-events: none; transform: translate3d(28px, 0, 0) scale(.992); transform-origin: center right; backface-visibility: hidden; will-change: transform, opacity; box-shadow: -16px 0 34px rgba(5,12,27,.16); transition: transform var(--motion-long) var(--ease-enter), opacity var(--motion-ui) ease, visibility 0s var(--motion-long); }
   .messenger-app.chat-open .chat-panel { visibility: visible; opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0) scale(1); transition-delay: 0s; }
   .messenger-app.chat-open .list-panel { visibility: hidden; opacity: .28; pointer-events: none; transform: translate3d(-14px, 0, 0) scale(.985); transition: transform var(--motion-long) var(--ease-enter), opacity var(--motion-ui) ease, visibility 0s var(--motion-long); }
+  .messenger-app.chat-open.is-chat-back-swiping .chat-panel { transform: translate3d(var(--chat-back-swipe-x, 0), 0, 0) scale(1); transition: none; }
+  .messenger-app.chat-open.is-chat-back-swiping .list-panel { visibility: visible; opacity: .7; transform: translate3d(-5px, 0, 0) scale(.992); transition: none; }
+  .message-bubble-stack { transform: translate3d(0, 0, 0); transition: transform var(--motion-fast) var(--ease-out); }
+  .message-row.is-reply-swiping .message-bubble-stack { transform: translate3d(var(--message-reply-swipe-x, 0), 0, 0); transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active { border-color: transparent; background: transparent; box-shadow: none; transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active::before { opacity: 0; transition: none; }
   .mobile-back { display: grid; place-items: center; width: 36px; height: 36px; margin-right: 8px; border: 0; border-radius: 11px; background: var(--soft); cursor: pointer; }
