@@ -2461,6 +2461,7 @@ test('message color setting updates every outgoing bubble and persists', () => {
     assert.match(css, new RegExp(`html\\[data-message-color="${value}"\\] \\{[^}]*--chosen-message-accent:`));
   }
   assert.match(css, /html\[data-theme="light"\]\[data-message-color\] \{[^}]*--chosen-message-background:[^}]*--chosen-message-foreground:[^}]*--chosen-message-shadow:/);
+  assert.match(css, /html\[data-theme="light"\]\[data-message-color\] \{[^}]*--chosen-message-foreground: var\(--text\);[^}]*--chosen-message-meta: var\(--muted\);[^}]*--chosen-message-link: var\(--primary\);/);
   assert.match(css, /html\[data-theme="dark"\]\[data-message-color\] \{[^}]*--chosen-message-background:[^}]*--chosen-message-foreground:[^}]*--chosen-message-shadow:/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]\[data-message-color\] \{[^}]*--chosen-message-background:/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="graphite"\]\[data-message-color\] \{[^}]*--chosen-message-background:/);

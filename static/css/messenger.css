@@ -1398,9 +1398,9 @@ html[data-message-color="graphite"] { --chosen-message-accent: #77818e; --chosen
 html[data-theme="light"][data-message-color] {
   --chosen-message-background: linear-gradient(145deg, color-mix(in srgb, var(--chosen-message-accent) 17%, #fff), color-mix(in srgb, var(--chosen-message-accent) 29%, #f4f7fb));
   --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 42%, #fff);
-  --chosen-message-foreground: color-mix(in srgb, var(--chosen-message-deep) 88%, #17243a);
-  --chosen-message-meta: color-mix(in srgb, var(--chosen-message-deep) 70%, #70809a);
-  --chosen-message-link: color-mix(in srgb, var(--chosen-message-deep) 90%, #27415f);
+  --chosen-message-foreground: var(--text);
+  --chosen-message-meta: var(--muted);
+  --chosen-message-link: var(--primary);
   --chosen-message-shadow: 0 6px 18px color-mix(in srgb, var(--chosen-message-accent) 13%, transparent);
   --chosen-message-quote-border: color-mix(in srgb, var(--chosen-message-accent) 32%, transparent);
   --chosen-message-quote-background: rgba(255,255,255,.42);
