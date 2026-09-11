@@ -46,7 +46,7 @@ def test_new_ui_metrics_migrate_without_losing_previous_counters(tmp_path):
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT sample_count,value_total FROM operational_metrics WHERE metric='upload_error'").fetchone() == (2,2)
         assert connection.execute("SELECT value_total FROM operational_metrics WHERE metric='ui_render_ms'").fetchone() == (125,)
-        assert connection.execute('PRAGMA user_version').fetchone()[0] == 27
+        assert connection.execute('PRAGMA user_version').fetchone()[0] == app_module.DATABASE_SCHEMA_VERSION
 
 
 def test_chat_state_batches_enrichment_and_preserves_direct_chat_fields(tmp_path, monkeypatch):

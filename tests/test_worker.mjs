@@ -5,12 +5,19 @@ import { inflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 
-import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, vapidAuthorization } from '../dist/server/index.js';
+import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+
+test('Worker rejects truncated or MIME-disguised avatars and accepts a complete PNG', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  assert.equal(await validateAvatarImage(new File([png], 'avatar.png', { type: 'image/png' })), true);
+  assert.equal(await validateAvatarImage(new File([png.subarray(0, 12)], 'broken.png', { type: 'image/png' })), false);
+  assert.equal(await validateAvatarImage(new File([png], 'disguised.jpg', { type: 'image/jpeg' })), false);
+});
 
 test('Worker keeps terminal calls closed and rejects late signaling', async () => {
   const sqlite = new DatabaseSync(':memory:');

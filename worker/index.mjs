@@ -506,12 +506,91 @@ async function updateProfile(request, db, user) {
   return json({ user: { ...user, display_name: displayName, bio, avatar } });
 }
 
-const avatarSignatureIsValid = (bytes, type) => {
-  if (type === 'image/jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  if (type === 'image/png') return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((value, index) => bytes[index] === value);
-  if (type === 'image/webp') return String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
-  return false;
+const AVATAR_MAX_DIMENSION = 8192;
+const AVATAR_MAX_PIXELS = 16 * 1024 * 1024;
+const avatarSizeIsSafe = (width, height) => width > 0 && height > 0
+  && width <= AVATAR_MAX_DIMENSION && height <= AVATAR_MAX_DIMENSION
+  && width * height <= AVATAR_MAX_PIXELS;
+
+const avatarImageDimensions = (bytes, type) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (offset, length) => offset + length <= bytes.length
+    ? String.fromCharCode(...bytes.subarray(offset, offset + length)) : '';
+  if (type === 'image/png') {
+    if (bytes.length < 57 || tag(0, 8) !== '\x89PNG\r\n\x1a\n' || view.getUint32(8) !== 13 || tag(12, 4) !== 'IHDR') return null;
+    const width = view.getUint32(16), height = view.getUint32(20);
+    let offset = 8, hasImageData = false, hasEnd = false;
+    while (offset + 12 <= bytes.length) {
+      const size = view.getUint32(offset), kind = tag(offset + 4, 4);
+      const next = offset + 12 + size;
+      if (next > bytes.length) return null;
+      if (kind === 'IDAT' && size > 0) hasImageData = true;
+      if (kind === 'IEND') { hasEnd = size === 0 && next === bytes.length; break; }
+      offset = next;
+    }
+    return hasImageData && hasEnd && avatarSizeIsSafe(width, height) ? { width, height } : null;
+  }
+  if (type === 'image/webp') {
+    if (bytes.length < 30 || tag(0, 4) !== 'RIFF' || tag(8, 4) !== 'WEBP' || view.getUint32(4, true) + 8 !== bytes.length) return null;
+    let width = 0, height = 0, offset = 12, hasImageData = false;
+    while (offset + 8 <= bytes.length) {
+      const kind = tag(offset, 4), size = view.getUint32(offset + 4, true), dataOffset = offset + 8;
+      if (dataOffset + size > bytes.length) return null;
+      if (kind === 'VP8X' && size >= 10) {
+        width = 1 + bytes[dataOffset + 4] + (bytes[dataOffset + 5] << 8) + (bytes[dataOffset + 6] << 16);
+        height = 1 + bytes[dataOffset + 7] + (bytes[dataOffset + 8] << 8) + (bytes[dataOffset + 9] << 16);
+        hasImageData = true;
+      } else if (kind === 'VP8 ' && size >= 10 && tag(dataOffset + 3, 3) === '\x9d\x01\x2a') {
+        width = view.getUint16(dataOffset + 6, true) & 0x3fff; height = view.getUint16(dataOffset + 8, true) & 0x3fff;
+        hasImageData = true;
+      } else if (kind === 'VP8L' && size >= 5 && bytes[dataOffset] === 0x2f) {
+        const packed = view.getUint32(dataOffset + 1, true);
+        width = 1 + (packed & 0x3fff); height = 1 + ((packed >>> 14) & 0x3fff);
+        hasImageData = true;
+      }
+      offset = dataOffset + size + (size % 2);
+    }
+    return offset === bytes.length && hasImageData && avatarSizeIsSafe(width, height) ? { width, height } : null;
+  }
+  if (type === 'image/jpeg') {
+    if (bytes.length < 16 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return null;
+    let offset = 2, width = 0, height = 0, reachedScan = false;
+    while (offset + 3 < bytes.length - 2) {
+      if (bytes[offset] !== 0xff) return null;
+      while (bytes[offset] === 0xff) offset += 1;
+      const marker = bytes[offset++];
+      if (marker === 0xda) { reachedScan = true; break; }
+      if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+      if (offset + 2 > bytes.length) return null;
+      const size = view.getUint16(offset);
+      if (size < 2 || offset + size > bytes.length) return null;
+      if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && size >= 7) {
+        height = view.getUint16(offset + 3); width = view.getUint16(offset + 5);
+      }
+      offset += size;
+    }
+    return reachedScan && avatarSizeIsSafe(width, height) ? { width, height } : null;
+  }
+  return null;
 };
+
+export async function validateAvatarImage(file) {
+  if (!(file instanceof File)) return false;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const dimensions = avatarImageDimensions(bytes, file.type);
+  if (!dimensions) return false;
+  if (typeof globalThis.createImageBitmap === 'function') {
+    try {
+      const bitmap = await globalThis.createImageBitmap(file);
+      const decoded = bitmap.width === dimensions.width && bitmap.height === dimensions.height;
+      bitmap.close?.();
+      return decoded;
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
 
 async function saveProfileAvatar(request, env, user) {
   if (!env.FILES) return json({ error: 'Хранилище изображений не подключено' }, 503);
@@ -521,20 +600,28 @@ async function saveProfileAvatar(request, env, user) {
   const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
   if (!extensions[file.type]) return json({ error: 'Подойдут JPG, PNG или WebP' }, 415);
   if (file.size > 4 * 1024 * 1024) return json({ error: 'Изображение больше 4 МБ' }, 413);
-  const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  if (!avatarSignatureIsValid(signature, file.type)) return json({ error: 'Файл не похож на выбранный формат изображения' }, 415);
+  if (!await validateAvatarImage(file)) return json({ error: 'Файл повреждён или не соответствует выбранному формату' }, 415);
   const key = `profile-avatars/${user.id}/${crypto.randomUUID()}.${extensions[file.type]}`;
   await env.FILES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
   const previous = await env.DB.prepare('SELECT storage_key FROM profile_avatars WHERE user_id = ?').bind(user.id).first();
   const now = new Date().toISOString();
-  await env.DB.prepare(`
-    INSERT INTO profile_avatars (user_id, storage_key, content_type, size, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET storage_key = excluded.storage_key,
-      content_type = excluded.content_type, size = excluded.size, updated_at = excluded.updated_at
-  `).bind(user.id, key, file.type, file.size, now).run();
   const avatar = `${profileAvatarPath(user.id)}?v=${encodeURIComponent(now)}`;
-  await env.DB.prepare('UPDATE users SET avatar = ? WHERE id = ?').bind(avatar, user.id).run();
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO profile_avatars (user_id, storage_key, content_type, size, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET storage_key = excluded.storage_key,
+          content_type = excluded.content_type, size = excluded.size, updated_at = excluded.updated_at
+      `).bind(user.id, key, file.type, file.size, now),
+      env.DB.prepare('UPDATE users SET avatar = ? WHERE id = ?').bind(avatar, user.id),
+      env.DB.prepare("INSERT INTO profile_avatar_events (user_id, action, content_type, size, created_at) VALUES (?, 'uploaded', ?, ?, ?)")
+        .bind(user.id, file.type, file.size, now),
+    ]);
+  } catch (error) {
+    await env.FILES.delete(key);
+    throw error;
+  }
   if (previous?.storage_key && previous.storage_key !== key) await env.FILES.delete(previous.storage_key);
   return json({ user: { ...user, avatar } });
 }
@@ -542,8 +629,13 @@ async function saveProfileAvatar(request, env, user) {
 async function deleteProfileAvatar(env, user) {
   const previous = await env.DB.prepare('SELECT storage_key FROM profile_avatars WHERE user_id = ?').bind(user.id).first();
   const avatar = avatarFor(user.display_name);
-  await env.DB.prepare('DELETE FROM profile_avatars WHERE user_id = ?').bind(user.id).run();
-  await env.DB.prepare('UPDATE users SET avatar = ? WHERE id = ?').bind(avatar, user.id).run();
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM profile_avatars WHERE user_id = ?').bind(user.id),
+    env.DB.prepare('UPDATE users SET avatar = ? WHERE id = ?').bind(avatar, user.id),
+    env.DB.prepare("INSERT INTO profile_avatar_events (user_id, action, content_type, size, created_at) VALUES (?, 'deleted', NULL, NULL, ?)")
+      .bind(user.id, now),
+  ]);
   if (previous?.storage_key && env.FILES) await env.FILES.delete(previous.storage_key);
   return json({ user: { ...user, avatar } });
 }

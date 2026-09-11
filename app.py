@@ -13,6 +13,7 @@ import threading
 import time
 import unicodedata
 import uuid
+import warnings
 from io import BytesIO
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, wraps
@@ -102,13 +103,20 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 27
+DATABASE_SCHEMA_VERSION = 28
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
     "image/webp": (".webp", b"RIFF"),
+}
+PROFILE_AVATAR_MAX_DIMENSION = 8192
+PROFILE_AVATAR_MAX_PIXELS = 16 * 1024 * 1024
+PROFILE_AVATAR_FORMATS = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
 }
 PRIVATE_DOWNLOAD_PATTERN = re.compile(
     r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe|macos-(?:x64|arm64)\.dmg)$"
@@ -210,6 +218,16 @@ CREATE TABLE IF NOT EXISTS profile_avatars (
     size INTEGER NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS profile_avatar_events (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    action TEXT NOT NULL CHECK (action IN ('uploaded', 'deleted')),
+    content_type TEXT,
+    size INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_avatar_events_user_created
+    ON profile_avatar_events(user_id, created_at, id);
 CREATE TABLE IF NOT EXISTS inbox_items (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -828,6 +846,26 @@ def avatar_for(name: str) -> str:
     return "".join(word[0].upper() for word in words[:2]) or "Т"
 
 
+def validate_profile_avatar(data: bytes, claimed_type: str) -> tuple[int, int] | None:
+    """Decode an avatar fully without changing its original bytes."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(data)) as image:
+                actual_type = PROFILE_AVATAR_FORMATS.get(str(image.format or "").upper())
+                width, height = (int(value) for value in image.size)
+                if actual_type != claimed_type:
+                    return None
+                if min(width, height) < 1 or max(width, height) > PROFILE_AVATAR_MAX_DIMENSION:
+                    return None
+                if width * height > PROFILE_AVATAR_MAX_PIXELS:
+                    return None
+                image.load()
+        return width, height
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError):
+        return None
+
+
 def notification_avatar_token(secret: str, user_id: int) -> str:
     return URLSafeTimedSerializer(secret, salt="takt-notification-avatar").dumps({"user_id": int(user_id)})
 
@@ -1053,7 +1091,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0027_notification_read_sync", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0028_profile_avatar_events", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -2696,12 +2734,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         data = uploaded.read(PROFILE_AVATAR_MAX_BYTES + 1)
         if len(data) > PROFILE_AVATAR_MAX_BYTES:
             return jsonify({"error": "Изображение больше 4 МБ"}), 413
-        signature = file_rule[1]
-        valid_signature = data.startswith(signature) and (
-            content_type != "image/webp" or len(data) >= 12 and data[8:12] == b"WEBP"
-        )
-        if not valid_signature:
-            return jsonify({"error": "Файл не похож на выбранный формат изображения"}), 415
+        if validate_profile_avatar(data, content_type) is None:
+            return jsonify({"error": "Файл повреждён или не соответствует выбранному формату"}), 415
         avatar_dir = Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars"
         avatar_dir.mkdir(parents=True, exist_ok=True)
         storage_key = f"{user_id}-{uuid.uuid4().hex}{file_rule[0]}"
@@ -2719,6 +2753,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             (user_id, storage_key, content_type, len(data), now),
         )
         connection.execute("UPDATE users SET avatar = ? WHERE id = ?", (f"/api/users/{user_id}/avatar?v={uuid.uuid4().hex}", user_id))
+        connection.execute(
+            "INSERT INTO profile_avatar_events (user_id, action, content_type, size, created_at) VALUES (?, 'uploaded', ?, ?, ?)",
+            (user_id, content_type, len(data), now),
+        )
         connection.commit()
         if previous and previous["storage_key"] != storage_key:
             unlink_if_available(avatar_dir / str(previous["storage_key"]))
@@ -2734,6 +2772,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user = connection.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
         connection.execute("DELETE FROM profile_avatars WHERE user_id = ?", (user_id,))
         connection.execute("UPDATE users SET avatar = ? WHERE id = ?", (avatar_for(str(user["display_name"])), user_id))
+        connection.execute(
+            "INSERT INTO profile_avatar_events (user_id, action, content_type, size, created_at) VALUES (?, 'deleted', NULL, NULL, ?)",
+            (user_id, utc_now()),
+        )
         connection.commit()
         if previous:
             unlink_if_available(Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars" / str(previous["storage_key"]))

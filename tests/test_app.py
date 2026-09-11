@@ -41,6 +41,12 @@ def b64url(payload: bytes) -> str:
     return base64.urlsafe_b64encode(payload).decode().rstrip("=")
 
 
+def image_bytes(image_format: str = "PNG", size: tuple[int, int] = (4, 3)) -> bytes:
+    output = io.BytesIO()
+    app_module.Image.new("RGB", size, (46, 112, 170)).save(output, format=image_format)
+    return output.getvalue()
+
+
 def test_takt_is_available_on_root_and_legacy_path(tmp_path):
     client = make_test_app(tmp_path).test_client()
     for path in ("/", "/messenger"):
@@ -751,7 +757,7 @@ def test_profile_settings_and_avatar_are_persistent(tmp_path):
     assert updated.get_json()["user"]["bio"] == "Люблю спокойные переписки"
     assert client.get("/api/state").get_json()["current_user"]["display_name"] == "Алексей Тактов"
 
-    png = b"\x89PNG\r\n\x1a\n" + b"profile-avatar"
+    png = image_bytes()
     uploaded = client.put(
         "/api/profile/avatar", headers=headers,
         data={"file": (io.BytesIO(png), "avatar.png")}, content_type="multipart/form-data",
@@ -766,10 +772,63 @@ def test_profile_settings_and_avatar_are_persistent(tmp_path):
     assert avatar.data == png
     avatar.close()
 
+    connection = sqlite3.connect(app.config["DATABASE"])
+    assert connection.execute(
+        "SELECT action, content_type, size FROM profile_avatar_events WHERE user_id = 1 ORDER BY id"
+    ).fetchall() == [("uploaded", "image/png", len(png))]
+    connection.close()
+
     removed = client.delete("/api/profile/avatar", headers=headers)
     assert removed.status_code == 200
     assert removed.get_json()["user"]["avatar"] == "АТ"
     assert client.get(avatar_url).status_code == 404
+    connection = sqlite3.connect(app.config["DATABASE"])
+    assert connection.execute(
+        "SELECT action, content_type, size FROM profile_avatar_events WHERE user_id = 1 ORDER BY id"
+    ).fetchall() == [("uploaded", "image/png", len(png)), ("deleted", None, None)]
+    connection.close()
+
+
+@pytest.mark.parametrize(("image_format", "filename", "content_type"), [
+    ("PNG", "avatar.png", "image/png"),
+    ("JPEG", "avatar.jpg", "image/jpeg"),
+    ("WEBP", "avatar.webp", "image/webp"),
+])
+def test_profile_avatar_accepts_real_supported_images_without_reencoding(tmp_path, image_format, filename, content_type):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    headers = auth_headers(demo_login(client))
+    original = image_bytes(image_format)
+
+    uploaded = client.put(
+        "/api/profile/avatar", headers=headers,
+        data={"file": (io.BytesIO(original), filename, content_type)}, content_type="multipart/form-data",
+    )
+
+    assert uploaded.status_code == 200
+    stored = client.get(uploaded.get_json()["user"]["avatar"])
+    assert stored.status_code == 200
+    assert stored.mimetype == content_type
+    assert stored.data == original
+
+
+def test_profile_avatar_rejects_corrupt_and_mime_disguised_images_without_changing_fallback(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    headers = auth_headers(demo_login(client))
+    fallback = client.get("/api/state").get_json()["current_user"]["avatar"]
+    cases = [
+        (b"\x89PNG\r\n\x1a\nnot-an-image", "broken.png", "image/png"),
+        (image_bytes("JPEG"), "disguised.png", "image/png"),
+    ]
+
+    for payload, filename, content_type in cases:
+        response = client.put(
+            "/api/profile/avatar", headers=headers,
+            data={"file": (io.BytesIO(payload), filename, content_type)}, content_type="multipart/form-data",
+        )
+        assert response.status_code == 415
+        assert response.get_json()["code"] == "UNSUPPORTED_MEDIA_TYPE"
+        assert client.get("/api/state").get_json()["current_user"]["avatar"] == fallback
 
 
 def test_p0_peer_avatar_and_message_delivery_cross_two_sessions(tmp_path):
@@ -788,7 +847,7 @@ def test_p0_peer_avatar_and_message_delivery_cross_two_sessions(tmp_path):
     sender_headers = auth_headers(sender_registration.get_json()["csrf_token"])
     receiver_headers = auth_headers(receiver_registration.get_json()["csrf_token"])
 
-    avatar_bytes = b"\x89PNG\r\n\x1a\n" + b"peer-avatar-p0"
+    avatar_bytes = image_bytes()
     avatar_upload = receiver.put(
         "/api/profile/avatar", headers=receiver_headers,
         data={"file": (io.BytesIO(avatar_bytes), "peer.png")}, content_type="multipart/form-data",
@@ -2256,6 +2315,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     read_sync_migration = (ROOT / "drizzle" / "0027_notification_read_sync.sql").read_text(encoding="utf-8")
     assert "ADD COLUMN read_sync INTEGER NOT NULL DEFAULT 0" in read_sync_migration
     assert "0027_notification_read_sync" in read_sync_migration
+    avatar_events_migration = (ROOT / "drizzle" / "0028_profile_avatar_events.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS profile_avatar_events" in avatar_events_migration
+    assert "0028_profile_avatar_events" in avatar_events_migration
     appearance_migration = (ROOT / "drizzle" / "0024_appearance_preferences.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS user_appearance_settings" in appearance_migration
     assert "message_color" in appearance_migration
