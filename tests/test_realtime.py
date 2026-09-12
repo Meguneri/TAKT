@@ -32,3 +32,18 @@ def test_gevent_long_polls_do_not_starve_interactive_requests_or_previews(tmp_pa
     result = subprocess.run([sys.executable, str(Path(__file__).with_name('runtime_gevent_probe.py')), str(tmp_path)],
                             capture_output=True, text=True, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_gevent_probe_bounds_only_its_initial_server_readiness_retry():
+    source = Path(__file__).with_name('runtime_gevent_probe.py').read_text(encoding='utf-8')
+    assert 'for startup_attempt in range(40):' in source
+    assert 'except (ConnectionResetError, URLError):' in source
+    assert 'if startup_attempt == 39:' in source
+    assert 'gevent.sleep(.1)' in source
+    retry_body, remainder = source.split('def request(path):', 1)
+    assert "urlopen(base + '/api/session'" in retry_body
+    assert "urlopen(Request(base + '/api/auth/demo'" not in retry_body
+    assert "urlopen(Request(base + '/api/auth/demo'" in remainder
+    assert "def request(path):" in source
+    request_body = remainder.split("cursor = request", 1)[0]
+    assert 'startup_attempt' not in request_body

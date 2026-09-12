@@ -10,6 +10,7 @@ import io
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.error import URLError
 from urllib.request import Request, urlopen
 import gevent
 from gevent.pywsgi import WSGIServer
@@ -25,13 +26,22 @@ import takt_media
 server = WSGIServer(('127.0.0.1', 0), app, log=None)
 server.start()
 base = f'http://127.0.0.1:{server.server_port}'
-with urlopen(Request(base + '/api/auth/demo', data=b'', method='POST')) as response:
-    cookie = response.headers['Set-Cookie'].split(';', 1)[0]
+for startup_attempt in range(40):
+    try:
+        with urlopen(base + '/api/session', timeout=5) as response:
+            assert json.load(response)['authenticated'] is False
+        break
+    except (ConnectionResetError, URLError):
+        if startup_attempt == 39:
+            raise
+        gevent.sleep(.1)
 
 def request(path):
     with urlopen(Request(base + path, headers={'Cookie': cookie}), timeout=10) as response:
         return json.load(response)
 
+with urlopen(Request(base + '/api/auth/demo', data=b'', method='POST'), timeout=5) as response:
+    cookie = response.headers['Set-Cookie'].split(';', 1)[0]
 cursor = request('/api/state')['event_cursor']
 polls = [gevent.spawn(request, f'/api/events?after={cursor}&wait=1200') for _ in range(40)]
 gevent.sleep(.15)
