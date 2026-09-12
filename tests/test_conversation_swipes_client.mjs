@@ -20,9 +20,11 @@ test('conversation swipe classifier keeps vertical reading and separates back fr
   assert.equal(context.classify({ mode: 'back', dx: 92, dy: 18 }), 'back');
   assert.equal(context.classify({ mode: 'back', dx: -120, dy: 4 }), null);
   assert.equal(context.classify({ mode: 'back', dx: 50, dy: 4 }), null);
-  assert.equal(context.classify({ mode: 'reply', dx: 62, dy: 12 }), 'reply');
-  assert.equal(context.classify({ mode: 'reply', dx: -62, dy: 12 }), 'reply');
-  assert.equal(context.classify({ mode: 'reply', dx: 90, dy: 82 }), null);
+  assert.equal(context.classify({ mode: 'message', dx: 92, dy: 12 }), 'back');
+  assert.equal(context.classify({ mode: 'message', dx: -62, dy: 12 }), 'reply');
+  assert.equal(context.classify({ mode: 'message', dx: 50, dy: 4 }), null);
+  assert.equal(context.classify({ mode: 'message', dx: -50, dy: 4 }), null);
+  assert.equal(context.classify({ mode: 'message', dx: -90, dy: 82 }), null);
 });
 
 test('selection guard cannot abort a touch gesture when a browser range is stale', () => {
@@ -40,6 +42,8 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(handlers, /pointerType !== 'touch'/);
   assert.match(handlers, /button, a, input, textarea, select, video, audio/);
   assert.match(handlers, /\? row : null/);
+  assert.match(handlers, /gesture\.dx < 0 && gesture\.mode === 'message'/);
+  assert.match(handlers, /mode: replyRow && !fromEdge \? 'message' : 'back'/);
   assert.match(handlers, /messageArea\.addEventListener\('pointerup'/);
   assert.match(handlers, /showReplyTarget\(message/);
   assert.match(handlers, /closeActiveConversation\(\)/);

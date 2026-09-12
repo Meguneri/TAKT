@@ -10227,8 +10227,8 @@
     const horizontal = Math.abs(Number(dx) || 0);
     const vertical = Math.abs(Number(dy) || 0);
     if (horizontal <= vertical * 1.25) return null;
-    if (mode === 'back') return dx >= 72 ? 'back' : null;
-    if (mode === 'reply') return horizontal >= 54 ? 'reply' : null;
+    if (dx >= 72) return 'back';
+    if (mode === 'message' && dx <= -54) return 'reply';
     return null;
   };
   const resetConversationSwipe = () => {
@@ -10256,7 +10256,7 @@
     const replyRow = row && !row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing') ? row : null;
     if (!fromEdge && (messageControl || (row && !replyRow))) return;
     conversationSwipeGesture = {
-      pointerId: event.pointerId, mode: fromEdge || !replyRow ? 'back' : 'reply', row: replyRow || null,
+      pointerId: event.pointerId, mode: replyRow && !fromEdge ? 'message' : 'back', row: replyRow || null,
       x: event.clientX, y: event.clientY, dx: 0, dy: 0, active: false, rejected: false,
     };
     try { messageArea.setPointerCapture?.(event.pointerId); } catch {}
@@ -10273,7 +10273,8 @@
     const vertical = Math.abs(gesture.dy);
     if (!gesture.active) {
       if (Math.max(horizontal, vertical) < 9) return;
-      if (horizontal <= vertical * 1.25 || (gesture.mode === 'back' && gesture.dx <= 0)) {
+      const allowedDirection = gesture.dx > 0 || (gesture.dx < 0 && gesture.mode === 'message');
+      if (horizontal <= vertical * 1.25 || !allowedDirection) {
         gesture.rejected = true;
         resetConversationSwipe();
         return;
@@ -10282,11 +10283,15 @@
     }
     event.preventDefault();
     if (messagePointerGesture?.row === gesture.row) messagePointerGesture.moved = true;
-    if (gesture.mode === 'reply') {
-      const offset = Math.sign(gesture.dx) * Math.min(72, horizontal * .72);
+    if (gesture.dx < 0 && gesture.mode === 'message') {
+      app.classList.remove('is-chat-back-swiping');
+      chatPanel.style.removeProperty('--chat-back-swipe-x');
+      const offset = -Math.min(72, horizontal * .72);
       gesture.row.classList.add('is-reply-swiping');
       gesture.row.style.setProperty('--message-reply-swipe-x', `${offset}px`);
     } else {
+      gesture.row?.classList.remove('is-reply-swiping');
+      gesture.row?.style.removeProperty('--message-reply-swipe-x');
       const offset = Math.min(Math.max(0, gesture.dx), window.innerWidth * .72);
       app.classList.add('is-chat-back-swiping');
       chatPanel.style.setProperty('--chat-back-swipe-x', `${offset}px`);

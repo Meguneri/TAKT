@@ -121,20 +121,17 @@ try {
       });
       assert.ok(messageSwipePoint,'mobile: no message available for swipe audit');
       await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...messageSwipePoint,id:71}]});
-      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:messageSwipePoint.x+70,y:messageSwipePoint.y+8,id:71}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:messageSwipePoint.x-70,y:messageSwipePoint.y+8,id:71}]});
       await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       result.messageSwipeReply=await page.locator('[data-replying]').evaluate(element=>!element.hidden);
-      assert.equal(result.messageSwipeReply,true,'mobile: swiping a message did not select it for reply');
+      assert.equal(result.messageSwipeReply,true,'mobile: swiping a message left did not select it for reply');
       await page.locator('[data-action="cancel-reply"]').click();
-      const backSwipePoint=await page.evaluate(()=>{
-        const target=document.querySelector('.message-area'),rect=target.getBoundingClientRect();
-        return {x:12,y:rect.top+rect.height/2};
-      });
+      const backSwipePoint=messageSwipePoint;
       await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...backSwipePoint,id:72}]});
-      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:104,y:backSwipePoint.y+8,id:72}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:backSwipePoint.x+92,y:backSwipePoint.y+8,id:72}]});
       await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
-      result.conversationSwipeBack=true;
+      result.messageSwipeBack=true;
       await page.locator('.view-card[data-chat-id="1"]').click();
       await page.waitForSelector('.message-row');
     }
