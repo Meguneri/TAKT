@@ -87,6 +87,8 @@ test('native cache cleanup removes test and release scratch space but preserves 
     assert.match(cleanup, /\.pytest_cache/);
     assert.match(cleanup, /\.test-tmp/);
     assert.match(cleanup, /\.build-temp/);
+    assert.match(cleanup, /\.audit-playwright/);
+    assert.match(cleanup, /node_modules/);
     assert.doesNotMatch(cleanup, /['"]artifacts[\\/]apps['"]/);
   }
 });

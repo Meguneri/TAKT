@@ -25,6 +25,8 @@ for relative_path in \
   .pytest_cache \
   .test-tmp \
   .build-temp \
+  .audit-playwright \
+  node_modules \
   src-tauri/target \
   artifacts/cargo-target \
   artifacts/toolchains \
