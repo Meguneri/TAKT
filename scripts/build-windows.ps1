@@ -6,6 +6,8 @@ $tauriRoot = Join-Path $repoRoot "src-tauri"
 if ($LASTEXITCODE -ne 0) {
     throw "Release checks failed; Windows packaging stopped."
 }
+& node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
 $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
 if ($cargoCommand) {
     $cargoPath = $cargoCommand.Source
