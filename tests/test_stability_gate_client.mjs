@@ -47,6 +47,8 @@ test('browser audits cover 200 percent text and repeated-navigation resource gro
   assert.match(responsive, /unlabelledControls/);
   assert.match(responsive, /positiveTabIndex/);
   assert.match(responsive, /accessibleName/);
+  assert.match(responsive, /stableGeometry/);
+  assert.match(responsive, /themeGeometry/);
   assert.match(performance, /Memory\.getDOMCounters/);
   assert.match(performance, /HeapProfiler\.collectGarbage/);
   assert.match(performance, /result\.soak/);

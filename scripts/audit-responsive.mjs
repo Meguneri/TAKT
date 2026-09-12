@@ -156,7 +156,18 @@ const auditLayout = () => evaluate(`(() => {
     const rect = element.getBoundingClientRect();
     return [selector, { width: Math.round(rect.width), height: Math.round(rect.height), display: getComputedStyle(element).display }];
   }));
-  return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), unlabelledControls: unlabelledControls.slice(0, 40), positiveTabIndex: positiveTabIndex.slice(0, 40), metrics };
+  const stableGeometry = Object.fromEntries([
+    '.view-card', '.view-card .avatar', '.view-card .status', '.chat-header', '.chat-header .avatar', '.composer', '.rail-button',
+  ].map((selector) => {
+    const element = [...document.querySelectorAll(selector)].find((candidate) => {
+      const rect = candidate.getBoundingClientRect();
+      return visible(candidate, getComputedStyle(candidate), rect);
+    });
+    if (!element) return [selector, null];
+    const rect = element.getBoundingClientRect();
+    return [selector, Object.fromEntries(['x', 'y', 'width', 'height'].map((key) => [key, Math.round(rect[key] * 100) / 100]))];
+  }));
+  return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), unlabelledControls: unlabelledControls.slice(0, 40), positiveTabIndex: positiveTabIndex.slice(0, 40), metrics, stableGeometry };
 })()`);
 
 await call('Page.enable');
@@ -266,6 +277,23 @@ for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes', 
     for (const kind of ['overflow', 'smallTargets', 'clippedText', 'unlabelledControls', 'positiveTabIndex']) {
       if (result[kind]?.length) report.findings.push({ section, name, kind, items: result[kind] });
     }
+  }
+}
+for (const viewport of ['390x844', '1280x800']) {
+  const baseline = report.themes[`light-${viewport}`]?.stableGeometry || {};
+  for (const theme of ['dark', 'graphite', 'cosmos']) {
+    const candidate = report.themes[`${theme}-${viewport}`]?.stableGeometry || {};
+    const changed = [];
+    for (const selector of new Set([...Object.keys(baseline), ...Object.keys(candidate)])) {
+      const before = baseline[selector], after = candidate[selector];
+      if (!before || !after) {
+        if (before !== after) changed.push({ selector, before, after });
+        continue;
+      }
+      const delta = Math.max(...['x', 'y', 'width', 'height'].map((key) => Math.abs(before[key] - after[key])));
+      if (delta > 0.5) changed.push({ selector, before, after, delta });
+    }
+    if (changed.length) report.findings.push({ section: 'themes', name: `${theme}-${viewport}`, kind: 'themeGeometry', items: changed });
   }
 }
 writeFileSync(resolve(outputDir, 'report.json'), JSON.stringify(report, null, 2));
