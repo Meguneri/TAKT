@@ -1329,6 +1329,7 @@ function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'gr
     localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
     nativeNotificationsSupported: () => true,
     nativeFcmSupported: () => fcm,
+    soundsEnabled: true,
     nativeFcmCanPost: () => canPost,
     nativeUpdateState: () => ({ installed_version: version }),
     storedNativeFcmToken: () => token,

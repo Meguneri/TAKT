@@ -745,7 +745,11 @@
     </div>
 
     <input type="file" multiple hidden data-file-input>
-    <div class="toast" role="status" aria-live="polite" data-toast></div>
+    <div class="toast" popover="manual" data-toast>
+      <span class="toast-icon" aria-hidden="true" data-toast-icon></span>
+      <span class="toast-copy" role="status" aria-live="polite" aria-atomic="true" data-toast-copy></span>
+      <button type="button" class="toast-dismiss" aria-label="Закрыть уведомление" data-toast-dismiss><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+    </div>
   </div>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>

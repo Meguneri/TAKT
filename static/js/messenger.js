@@ -2207,12 +2207,40 @@
     } catch { devicePublicKey = ''; }
   };
 
-  const showToast = (text) => {
+  const hideToast = () => {
     window.clearTimeout(toastTimer);
-    toast.textContent = text;
-    toast.classList.add('is-visible');
-    toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 3200);
+    activeAnimations.get(toast)?.cancel();
+    toast.classList.remove('is-visible');
+    toastTimer = window.setTimeout(() => {
+      if (!toast.classList.contains('is-visible')) toast.hidePopover?.();
+    }, motionPreference.matches ? 0 : motionValue('--motion-ui', 200));
   };
+  const scheduleToastDismiss = () => {
+    if (!toast.classList.contains('is-visible')) return;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(hideToast, Number(toast.dataset.duration) || 3200);
+  };
+  const showToast = (text, { tone = 'info' } = {}) => {
+    window.clearTimeout(toastTimer);
+    toast.querySelector('[data-toast-copy]').textContent = String(text);
+    toast.querySelector('[data-toast-icon]').innerHTML = iconMarkup(tone === 'success' ? 'check' : 'bell');
+    toast.querySelector('[data-toast-dismiss]').setAttribute('aria-label', tr('Закрыть уведомление', 'Dismiss notification'));
+    toast.dataset.tone = tone;
+    toast.dataset.duration = String(Math.min(8000, Math.max(3200, String(text).length * 38)));
+    const host = topAppDialog() || app;
+    if (toast.parentElement !== host) host.append(toast);
+    if (typeof toast.showPopover === 'function') {
+      if (!toast.matches(':popover-open')) toast.showPopover();
+    }
+    toast.classList.add('is-visible');
+    playMotion(toast, [{ opacity: 0, transform: 'translateY(-8px) scale(.97)' }, { opacity: 1, transform: 'translateY(0) scale(1)' }], { duration: motionValue('--motion-reveal', 240) });
+    scheduleToastDismiss();
+  };
+  toast.querySelector('[data-toast-dismiss]').addEventListener('click', hideToast);
+  toast.addEventListener('pointerenter', () => window.clearTimeout(toastTimer));
+  toast.addEventListener('pointerleave', scheduleToastDismiss);
+  toast.addEventListener('focusin', () => window.clearTimeout(toastTimer));
+  toast.addEventListener('focusout', scheduleToastDismiss);
 
   const syncSoundControl = () => {
     if (soundsLabel) soundsLabel.textContent = soundsEnabled ? tr('Вкл', 'On') : tr('Выкл', 'Off');
@@ -3330,6 +3358,7 @@
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
       avatar,
+      sound: soundsEnabled,
     }));
     return true;
   };
@@ -5032,6 +5061,7 @@
       mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error');
       mediaViewer.classList.remove('is-video-viewer', 'video-controls-hidden');
       window.clearTimeout(viewerVideoControlsTimer);
+      viewerItems.forEach(item => { if (item.ownedPreviewUrl) URL.revokeObjectURL(item.ownedPreviewUrl); });
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
       viewerPointerStart = null; viewerSuppressClick = false;
       syncCosmosAnimation();
@@ -6738,8 +6768,8 @@
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()
     );
     if (incomingMessage) {
-      // Windows gives a native toast its own system sound. Keep the in-app tone
-      // for the active conversation only, otherwise one message sounds twice.
+      // The native shell plays Takt's tone in the background. Keep the Web Audio
+      // tone for the active conversation so one message never sounds twice.
       if (!useNativeSystemNotification) playSound('incoming');
       animateBrandMessage();
     }
@@ -7974,7 +8004,7 @@
       return null;
     }
     if (uploadFile !== file) {
-      showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`);
+      showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`, { tone: 'success' });
     }
     const dimensions = kind === 'voice' ? null : await readUploadMediaDimensions(uploadFile);
     const fileName = uploadFile.name || `voice-${Date.now()}.webm`;
@@ -8071,7 +8101,12 @@
         visual.src = attachment.previewUrl;
         if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
         else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
-        preview.append(visual);
+        if (attachment.kind === 'image') {
+          const open = make('button', 'composer-attachment-preview');
+          open.type = 'button'; open.dataset.previewComposerAttachment = attachment.id;
+          open.setAttribute('aria-label', `${tr('Посмотреть изображение', 'Preview image')}: ${visual.alt}`);
+          open.append(visual); preview.append(open);
+        } else preview.append(visual);
         if (visual instanceof HTMLVideoElement) prepareVideoThumbnail(visual);
       } else {
         preview.innerHTML = `${iconMarkup('file')}<small></small>`;
@@ -9820,6 +9855,16 @@
         renderComposerAttachments(); void persistDraft().catch(() => {});
         const moved = [...app.querySelectorAll('[data-move-composer-attachment]')].find(button => button.dataset.moveComposerAttachment === moveAttachment.dataset.moveComposerAttachment && !button.disabled);
         moved?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const composerPreview = event.target.closest('[data-preview-composer-attachment]');
+    if (composerPreview) {
+      const attachment = composerDraftAttachments().find(item => item.id === composerPreview.dataset.previewComposerAttachment);
+      if (attachment?.kind === 'image') {
+        const url = URL.createObjectURL(attachment.file);
+        openStandaloneMedia({ trigger: composerPreview, url, title: attachment.file.name || tr('Изображение', 'Image'), download: attachment.file.name });
+        viewerItems[0].ownedPreviewUrl = url;
       }
       return;
     }

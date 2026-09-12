@@ -57,6 +57,8 @@ mod native_api;
 mod desktop_update;
 mod native_download;
 mod native_request;
+#[cfg(target_os = "windows")]
+mod notification_sound;
 mod private_mls;
 mod private_relay;
 mod private_vault;
@@ -276,6 +278,7 @@ async fn show_native_notification(
     title: String,
     body: String,
     avatar: Option<String>,
+    sound: Option<bool>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let title = title.trim().chars().take(120).collect::<String>();
@@ -286,6 +289,7 @@ async fn show_native_notification(
             use winrt_notification::{IconCrop, Toast};
 
             let mut notification = Toast::new(&app.config().identifier)
+                .sound(None)
                 .title(if title.is_empty() {
                     "Такт"
                 } else {
@@ -304,11 +308,14 @@ async fn show_native_notification(
                 // A regular toast image is rendered as a large card below the body.
                 notification = notification.icon(Path::new(&path), IconCrop::Circular, "");
             }
-            return notification.show().map_err(|error| error.to_string());
+            notification.show().map_err(|error| error.to_string())?;
+            if sound.unwrap_or(true) { notification_sound::play(); }
+            return Ok(());
         }
         #[cfg(not(target_os = "windows"))]
         {
         let _ = avatar;
+        let _ = sound;
         app.notification()
             .builder()
             .title(if title.is_empty() {
