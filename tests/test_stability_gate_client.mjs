@@ -138,6 +138,22 @@ test('the release gate cannot package an app without the P0 browser audit', () =
   assert.doesNotMatch(gate, /process\.env\.TAKT_RELEASE_SKIP_BROWSER_GATE\s*===\s*['"]1['"][\s\S]*?return/);
 });
 
+test('Android privilege split accepts only a fresh receipt for the exact clean commit', () => {
+  const gate = read('../scripts/check-release.mjs');
+  const android = read('../scripts/build-android-release.ps1');
+  assert.match(gate, /TAKT_RELEASE_RECEIPT/);
+  assert.match(gate, /\.build-temp/);
+  assert.match(gate, /--porcelain/);
+  assert.match(gate, /git[\s\S]*rev-parse[\s\S]*HEAD/);
+  assert.match(android, /ReleaseGateReceipt/);
+  assert.match(android, /receipt\.commit/);
+  assert.match(android, /receipt\.version/);
+  assert.match(android, /TotalMinutes -gt 60/);
+  assert.match(android, /--porcelain/);
+  assert.match(android, /check-release\.mjs/);
+  assert.doesNotMatch(android, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
+});
+
 test('the release responsive audit owns and always stops its isolated server', () => {
   const runner = read('../scripts/audit-responsive-release.mjs');
   assert.match(runner, /seed-performance\.py/);

@@ -1,5 +1,6 @@
 param(
-    [string]$SigningDirectory = (Join-Path $env:LOCALAPPDATA 'Takt\signing')
+    [string]$SigningDirectory = (Join-Path $env:LOCALAPPDATA 'Takt\signing'),
+    [string]$ReleaseGateReceipt = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,7 @@ $appsDirectory = Join-Path $repoRoot 'artifacts\apps'
 $sdkRoot = Use-UserEnvironmentVariable 'ANDROID_HOME'
 $javaHome = Use-UserEnvironmentVariable 'JAVA_HOME'
 $ndkHome = Use-UserEnvironmentVariable 'NDK_HOME'
+$configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
 
 if (-not $sdkRoot -or -not (Test-Path -LiteralPath $sdkRoot -PathType Container)) {
     throw 'ANDROID_HOME does not point to an installed Android SDK.'
@@ -50,16 +52,23 @@ $env:Path = "$(Split-Path -Parent $cargo);$(Join-Path $javaHome 'bin');$env:Path
 $keyStorePath = Join-Path $SigningDirectory 'takt-android-release.p12'
 $credentialPath = Join-Path $SigningDirectory 'takt-android-signing.xml'
 $metadataPath = Join-Path $SigningDirectory 'takt-android-signing.json'
-foreach ($required in @($keyStorePath, $credentialPath, $metadataPath)) {
+foreach ($required in @($keyStorePath, $metadataPath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Missing signing material: $required. Run npm run app:android:signing:init once."
     }
 }
 
-$credential = Import-Clixml -LiteralPath $credentialPath
 $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json
-$alias = $credential.UserName
-$password = $credential.GetNetworkCredential().Password
+$alias = [string]$metadata.alias
+$password = [Environment]::GetEnvironmentVariable('TAKT_ANDROID_KEY_PASSWORD', 'Process')
+if (-not $password) {
+    if (-not (Test-Path -LiteralPath $credentialPath -PathType Leaf)) {
+        throw "Missing signing material: $credentialPath. Run npm run app:android:signing:init once."
+    }
+    $credential = Import-Clixml -LiteralPath $credentialPath
+    $alias = $credential.UserName
+    $password = $credential.GetNetworkCredential().Password
+}
 if (-not $alias -or -not $password) { throw 'Could not unlock the local Android signing credential.' }
 $env:TAKT_ANDROID_KEY_PASSWORD = $password
 
@@ -82,8 +91,31 @@ if (-not (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
 }
 
 try {
-    & node (Join-Path $repoRoot 'scripts\check-release.mjs')
-    if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
+    if ($ReleaseGateReceipt) {
+        $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
+        $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
+        if (-not $receiptPath.StartsWith($receiptRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Release gate receipt must be inside the repository .build-temp directory.'
+        }
+        if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Release gate receipt does not exist.' }
+        $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+        $currentCommit = (& git -C $repoRoot rev-parse HEAD | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $currentCommit) { throw 'Could not resolve the current Git commit.' }
+        $trackedStatus = (& git -C $repoRoot status --porcelain --untracked-files=no | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $trackedStatus) { throw 'Release gate receipt requires a clean tracked working tree.' }
+        try { $passedAt = [DateTimeOffset]::Parse([string]$receipt.passedAt) }
+        catch { throw 'Release gate receipt has an invalid timestamp.' }
+        $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
+        if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or
+            $receiptAge.TotalMinutes -gt 60 -or $receiptAge.TotalMinutes -lt -5) {
+            throw 'Release gate receipt is stale or does not match this clean commit and version.'
+        }
+        Write-Host "Verified release gate receipt for $currentCommit."
+    }
+    else {
+        & node (Join-Path $repoRoot 'scripts\check-release.mjs')
+        if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
+    }
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
     & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
@@ -136,7 +168,7 @@ try {
     if (-not $buildTools) { throw 'Android Build Tools are not installed.' }
 
     New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
-    $version = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
+    $version = $configuredVersion
     $alignedApk = Join-Path $androidRoot 'app\build\outputs\apk\universal\release\app-universal-release-aligned.apk'
     $signedApk = Join-Path $appsDirectory "Takt-$version-android-universal-release.apk"
     $signedAab = Join-Path $appsDirectory "Takt-$version-android-universal-release.aab"

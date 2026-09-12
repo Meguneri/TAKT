@@ -2247,6 +2247,10 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(signingSetup, /Refusing to replace the app identity/);
   assert.doesNotMatch(signingSetup, /storepass\s+pass:/);
   assert.match(releaseBuild, /assembleUniversalRelease bundleUniversalRelease/);
+  assert.match(releaseBuild, /GetEnvironmentVariable\('TAKT_ANDROID_KEY_PASSWORD', 'Process'\)/);
+  assert.match(releaseBuild, /\$alias = \[string\]\$metadata\.alias/);
+  assert.match(releaseBuild, /if \(-not \$password\) \{[\s\S]*Import-Clixml/);
+  assert.doesNotMatch(releaseBuild, /Write-Host[^\n]*TAKT_ANDROID_KEY_PASSWORD/);
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) assert.match(releaseBuild, new RegExp(abi));
   assert.match(releaseBuild, /apksigner\.bat'\) verify --verbose --print-certs/);
   assert.match(releaseBuild, /jarsigner\.exe'\) -verify/);

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,4 +28,31 @@ run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mj
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs');
 run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs');
 run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs');
+
+if (process.env.TAKT_RELEASE_RECEIPT) {
+  const receiptRoot = resolve(root, '.build-temp');
+  const receiptPath = resolve(process.env.TAKT_RELEASE_RECEIPT);
+  const receiptRelative = relative(receiptRoot, receiptPath);
+  if (!receiptRelative || receiptRelative.startsWith('..') || isAbsolute(receiptRelative)) {
+    throw new Error('Release receipt must be a file inside .build-temp.');
+  }
+  const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  const status = git(['status', '--porcelain', '--untracked-files=no']);
+  if (status.error || status.status !== 0 || status.stdout.trim()) {
+    throw new Error('Release receipt requires a clean tracked working tree.');
+  }
+  const revision = git(['rev-parse', 'HEAD']);
+  if (revision.error || revision.status !== 0 || !revision.stdout.trim()) {
+    throw new Error('Could not bind release receipt to the current Git commit.');
+  }
+  const version = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;
+  mkdirSync(dirname(receiptPath), { recursive: true });
+  writeFileSync(receiptPath, `${JSON.stringify({
+    schema: 1,
+    commit: revision.stdout.trim(),
+    version,
+    passedAt: new Date().toISOString(),
+  })}\n`, { encoding: 'utf8', mode: 0o600 });
+  console.log(`Release receipt: ${receiptPath}`);
+}
 console.log('\nRelease gate passed.');
