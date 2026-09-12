@@ -110,17 +110,9 @@ try {
       }
       await page.waitForTimeout(pause);
       const id = index%2 ? '2' : '1';
-      // Realtime can replace a card between locator resolution and layout measurement.
-      // Read its geometry atomically, keeping the short navigation deadline.
-      const geometry = await page.waitForFunction(id => {
-        const card = document.querySelector(`.view-card[data-chat-id="${id}"]`);
-        if (!card?.getClientRects().length) return false;
-        const {x,y,width,height} = card.getBoundingClientRect();
-        return {x,y,width,height};
-      }, id, {timeout:1500});
-      const box = await geometry.jsonValue();
-      await geometry.dispose();
-      await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+      // Scroll clipped landscape cards into view and resolve replacements during
+      // realtime updates. Keep a short deadline, including touch actionability.
+      await page.locator(`.view-card[data-chat-id="${id}"]`).tap({timeout:1500});
       await page.waitForFunction(()=>document.querySelector('.messenger-app').classList.contains('chat-open'),null,{timeout:1500});
       assert.equal(await page.locator(`.view-card.is-active[data-chat-id="${id}"]`).count(),1, 'Tap opened a different conversation');
       assert.equal(await page.locator('.chat-panel').evaluate(el=>el.inert || el.classList.contains('is-collapsing')),false);
