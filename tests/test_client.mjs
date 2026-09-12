@@ -3067,3 +3067,7 @@ test('reading a chat clears only Android notifications through the read watermar
   assert.match(androidPushBridge, /fun clearReadNotifications/);
   assert.doesNotMatch(readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NotificationReadState.kt', import.meta.url), 'utf8'), /unreadTotal == 0/);
 });
+
+test('global history search has an accessible name independent of its placeholder', () => {
+  assert.match(html, /<input type="search"[^>]*aria-label="Поиск по вашей истории"[^>]*data-global-search>/);
+});

@@ -44,6 +44,9 @@ test('browser audits cover 200 percent text and repeated-navigation resource gro
   assert.match(responsive, /applyAuditTextScale\(2\)/);
   assert.match(responsive, /text-scale-200/);
   assert.match(responsive, /'textScale'/);
+  assert.match(responsive, /unlabelledControls/);
+  assert.match(responsive, /positiveTabIndex/);
+  assert.match(responsive, /accessibleName/);
   assert.match(performance, /Memory\.getDOMCounters/);
   assert.match(performance, /HeapProfiler\.collectGarbage/);
   assert.match(performance, /result\.soak/);

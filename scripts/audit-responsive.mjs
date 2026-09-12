@@ -106,9 +106,28 @@ const auditLayout = () => evaluate(`(() => {
     const classes = [...element.classList].slice(0, 3).map((name) => '.' + name).join('');
     return (element.tagName.toLowerCase() + id + classes).slice(0, 160);
   };
+  const accessibleName = (element) => {
+    const explicit = element.getAttribute('aria-label')?.trim();
+    if (explicit) return explicit;
+    const labelledBy = element.getAttribute('aria-labelledby')?.trim();
+    if (labelledBy) {
+      const copy = labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim() || '').filter(Boolean).join(' ');
+      if (copy) return copy;
+    }
+    const labels = [...(element.labels || [])].map((item) => item.textContent?.trim() || '').filter(Boolean).join(' ');
+    if (labels) return labels;
+    const alternative = element.getAttribute('alt')?.trim() || element.getAttribute('title')?.trim();
+    if (alternative) return alternative;
+    const copy = element.textContent?.trim();
+    if (copy) return copy;
+    if (element.matches('input[type="button"], input[type="submit"], input[type="reset"]')) return element.value?.trim() || '';
+    return '';
+  };
   const overflow = [];
   const smallTargets = [];
   const clippedText = [];
+  const unlabelledControls = [];
+  const positiveTabIndex = [];
   const openDialogs = [...document.querySelectorAll('dialog[open]')];
   const auditRoot = openDialogs.at(-1) || document.body;
   for (const element of auditRoot.querySelectorAll('*')) {
@@ -126,6 +145,10 @@ const auditLayout = () => evaluate(`(() => {
       if (targetRect.width < 40 || targetRect.height < 40)
         smallTargets.push({ element: label(element), width: Math.round(targetRect.width), height: Math.round(targetRect.height) });
     }
+    if (element.matches('button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"]')) {
+      if (!accessibleName(element)) unlabelledControls.push({ element: label(element) });
+      if (element.tabIndex > 0) positiveTabIndex.push({ element: label(element), tabIndex: element.tabIndex });
+    }
   }
   const metrics = Object.fromEntries(['.view-card-menu-button', '.settings-shell .message-color-options button', '.settings-shell .mobile-theme-options button', '.date-divider'].map((selector) => {
     const element = document.querySelector(selector);
@@ -133,7 +156,7 @@ const auditLayout = () => evaluate(`(() => {
     const rect = element.getBoundingClientRect();
     return [selector, { width: Math.round(rect.width), height: Math.round(rect.height), display: getComputedStyle(element).display }];
   }));
-  return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), metrics };
+  return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), unlabelledControls: unlabelledControls.slice(0, 40), positiveTabIndex: positiveTabIndex.slice(0, 40), metrics };
 })()`);
 
 await call('Page.enable');
@@ -240,7 +263,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
 report.findings = [];
 for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes', 'textScale']) {
   for (const [name, result] of Object.entries(report[section])) {
-    for (const kind of ['overflow', 'smallTargets', 'clippedText']) {
+    for (const kind of ['overflow', 'smallTargets', 'clippedText', 'unlabelledControls', 'positiveTabIndex']) {
       if (result[kind]?.length) report.findings.push({ section, name, kind, items: result[kind] });
     }
   }
