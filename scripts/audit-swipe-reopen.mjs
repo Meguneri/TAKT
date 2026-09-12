@@ -1,0 +1,142 @@
+// Mobile swipe feedback and immediate reopening, on isolated data.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const output = resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root, 'output/ui-audit', `swipe-${new Date().toISOString().replaceAll(':', '-')}`));
+mkdirSync(output, { recursive: true });
+const python = process.env.TAKT_PYTHON || resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+const playwright = process.env.TAKT_PLAYWRIGHT_PATH
+  ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
+  : await import('playwright-core');
+const executablePath = process.env.TAKT_BROWSER || [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome',
+].find(existsSync);
+assert.ok(executablePath, 'Set TAKT_BROWSER to an available Chromium browser.');
+const port = await new Promise(done => {
+  const socket = createServer();
+  socket.listen(0, '127.0.0.1', () => { const port = socket.address().port; socket.close(() => done(port)); });
+});
+const base = `http://127.0.0.1:${port}/`;
+const env = { ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output, 'audit.sqlite3'),
+  TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'), TAKT_BACKUP_FOLDER: resolve(output, 'backups'),
+  PORT: String(port), TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0' };
+assert.equal(existsSync(env.TAKT_DATABASE), false, 'Use a fresh fixture directory.');
+const seed = spawnSync(python, [resolve(root, 'scripts/seed-performance.py')], { cwd: root, env, encoding: 'utf8', windowsHide: true });
+assert.equal(seed.status, 0, seed.stderr || seed.stdout);
+const log = openSync(resolve(output, 'server.log'), 'w');
+const server = spawn(python, [resolve(root, 'scripts/run-audit-server.py')], { cwd: root, env, stdio: ['pipe', log, log], windowsHide: true });
+closeSync(log);
+const report = { scenarios: [], errors: [] };
+let browser;
+let page;
+const delay = ms => new Promise(done => setTimeout(done, ms));
+
+try {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { if ((await fetch(base + 'api/version')).ok) break; } catch {}
+    assert.equal(server.exitCode, null, 'Fixture server exited.');
+    await delay(100);
+  }
+  browser = await playwright.chromium.launch({ executablePath, headless: true });
+  for (const [name, width, height] of [['small-mobile', 320, 720], ['mobile', 390, 844], ['landscape', 667, 360], ['mobile-wide', 414, 896]]) {
+    const mobile = width <= 820;
+    const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
+    await context.request.post(base + 'api/auth/demo');
+    page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    await page.goto(base);
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.locator('.message-row').first().waitFor();
+    await page.waitForTimeout(450);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', {rate: 4});
+    const point = await page.locator('.message-area').evaluate(area => {
+      const bounds = area.getBoundingClientRect();
+      for (const row of [...area.querySelectorAll('.message-row')].reverse()) {
+        if (row.matches('.is-system, .is-deleted, .is-pending, .is-failed')) continue;
+        const bubble = row.querySelector('.message-bubble');
+        const rect = bubble?.getBoundingClientRect();
+        if (!rect || rect.bottom < bounds.top+16 || rect.top > bounds.bottom-16) continue;
+        const x = Math.max(95, Math.min(innerWidth - 100, rect.left + rect.width / 2));
+        const y = Math.max(bounds.top+16, Math.min(bounds.bottom-16, rect.top + Math.min(20, rect.height / 2)));
+        const hit = document.elementFromPoint(x, y);
+        if (hit?.closest('button, audio, video, a') || !hit?.closest('.message-row')) continue;
+        return {x,y,id:row.dataset.messageId};
+      }
+    });
+    assert.ok(point, 'A visible message is needed');
+    const touch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:point.x+dx,y:point.y+dy,id:71}]});
+    await touch('touchStart'); await touch('touchMove', -35, 2);
+    const indicator = page.locator('.is-reply-swiping .message-reply-indicator');
+    await indicator.waitFor({state:'visible'});
+    assert.equal(await page.locator('.is-reply-ready').count(),0);
+    await touch('touchMove', -70, 4);
+    await page.locator('.is-reply-ready').waitFor();
+    await page.waitForTimeout(150);
+    const indicatorState = await indicator.evaluate(el => {const r=el.getBoundingClientRect();return {opacity:Number(getComputedStyle(el).opacity),left:r.left,right:r.right};});
+    assert.ok(indicatorState.opacity > .9 && indicatorState.left >= 0 && indicatorState.right <= width, JSON.stringify(indicatorState));
+    await page.screenshot({path:resolve(output, `${name}-reply.png`)});
+    await touch('touchEnd');
+    assert.equal(await page.locator('[data-replying]').evaluate(el=>!el.hidden),true);
+    await page.locator('[data-action="cancel-reply"]').click();
+    await touch('touchStart'); await touch('touchMove', -32, 2); await touch('touchEnd');
+    assert.equal(await page.locator('[data-replying]').evaluate(el=>el.hidden),true);
+    assert.equal(await page.locator('.is-reply-swiping, .is-reply-ready').count(),0);
+    await page.waitForTimeout(180);
+    await touch('touchStart'); await touch('touchMove', 92, 4); await touch('touchEnd');
+    await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
+    await page.locator('.view-card[data-chat-id="1"]').tap();
+    await page.waitForTimeout(400);
+    await page.locator('[data-message-input]').fill('Черновик после возврата');
+    // A slow history request must never gate navigation or draft restoration.
+    await context.route('**/api/chats/*/messages?*', async route => {await delay(5000);await route.continue().catch(()=>{});});
+    for (const [index,pause] of [0,80,350,800].entries()) {
+      await page.locator('[data-action="mobile-back"]').tap();
+      if (index===0) {
+        const collapsing = await page.locator('.chat-panel').evaluate(el => {
+          const animation=el.getAnimations().find(a=>a.effect.getKeyframes().some(k=>k.borderRadius==='36px'));
+          if (!animation) return false;
+          animation.pause(); animation.currentTime=150; return true;
+        });
+        assert.equal(collapsing,true,'Close morph is missing');
+        await page.screenshot({path:resolve(output, `${name}-collapse.png`)});
+      }
+      await page.waitForTimeout(pause);
+      const id = index%2 ? '2' : '1';
+      const box = await page.locator(`.view-card[data-chat-id="${id}"]`).boundingBox();
+      await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+      await page.waitForFunction(()=>document.querySelector('.messenger-app').classList.contains('chat-open'),null,{timeout:1500});
+      assert.equal(await page.locator(`.view-card.is-active[data-chat-id="${id}"]`).count(),1, 'Tap opened a different conversation');
+      assert.equal(await page.locator('.chat-panel').evaluate(el=>el.inert || el.classList.contains('is-collapsing')),false);
+      await page.waitForTimeout(450);
+      assert.equal(await page.locator('.messenger-app').evaluate(el=>el.classList.contains('chat-open')),true,'Stale close hid a reopened chat');
+      if (id==='1') assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик после возврата');
+    }
+    await context.unroute('**/api/chats/*/messages?*');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.locator('[data-action="mobile-back"]').evaluate(el=>el.click());
+    assert.equal(await page.locator('.chat-panel.is-collapsing').count(),0);
+    await page.locator('.view-card[data-chat-id="1"]').tap();
+    assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик после возврата');
+    report.scenarios.push({name,replyIndicator:indicatorState,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true});
+    await context.close();
+  }
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  await page?.screenshot({ path: resolve(output, 'failure.png') }).catch(() => {});
+  report.failure = String(error.stack || error);
+  throw error;
+} finally {
+  writeFileSync(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
+  await browser?.close();
+  server.stdin.end();
+  await new Promise(done => server.exitCode !== null ? done() : server.once('exit', done));
+  console.log(resolve(output, 'report.json'));
+}

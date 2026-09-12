@@ -1471,7 +1471,7 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .messenger-app.chat-open .list-panel { visibility: hidden; opacity: .28; pointer-events: none; transform: translate3d(-14px, 0, 0) scale(.985); transition: transform var(--motion-long) var(--ease-enter), opacity var(--motion-ui) ease, visibility 0s var(--motion-long); }
   .messenger-app.chat-open.is-chat-back-swiping .chat-panel { transform: translate3d(var(--chat-back-swipe-x, 0), 0, 0) scale(1); transition: none; }
   .messenger-app.chat-open.is-chat-back-swiping .list-panel { visibility: visible; opacity: .7; transform: translate3d(-5px, 0, 0) scale(.992); transition: none; }
-  .message-bubble-stack { transform: translate3d(0, 0, 0); transition: transform var(--motion-fast) var(--ease-out); }
+  .message-bubble-stack { position: relative; transform: translate3d(0, 0, 0); transition: transform var(--motion-fast) var(--ease-out); }
   .message-row.is-reply-swiping .message-bubble-stack { transform: translate3d(var(--message-reply-swipe-x, 0), 0, 0); transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active { border-color: transparent; background: transparent; box-shadow: none; transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active::before { opacity: 0; transition: none; }
@@ -3248,3 +3248,27 @@ html .message-row.is-single-emoji:not(.is-editing) .message-body { font-family:"
 html .message-row.is-single-emoji.has-reactions:not(.is-editing):not(.is-failed) .message-bubble-stack { background:transparent; border-color:transparent; box-shadow:none; }
 
 .settings-download-link { text-decoration: none; }
+
+/* Gesture feedback does not occupy message layout or intercept taps. */
+.message-reply-indicator { display: none; }
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  .message-reply-indicator {
+    position: absolute; left: calc(100% + 10px); top: 50%;
+    display: grid; place-items: center; width: 30px; height: 30px;
+    border-radius: 50%; color: var(--muted); background: var(--surface-solid);
+    pointer-events: none; opacity: 0;
+    transform: translateY(-50%) scale(.65);
+    transition: opacity var(--motion-fast) ease, transform var(--motion-fast) ease, color var(--motion-fast) ease;
+  }
+  .message-reply-indicator .ui-icon { width: 19px; height: 19px; }
+  .is-reply-swiping .message-reply-indicator {
+    opacity: var(--message-reply-progress, 0);
+    transform: translateY(-50%) scale(calc(.65 + var(--message-reply-progress, 0) * .35));
+  }
+  .is-reply-ready .message-reply-indicator { color: var(--blue); }
+  .messenger-app:not(.chat-open) .chat-panel.is-collapsing {
+    visibility: visible; pointer-events: none; transform-origin: top left;
+    overflow: hidden; transition: none; background: var(--surface-solid);
+    box-shadow: 0 12px 48px rgba(0, 0, 0, .18);
+  }
+}

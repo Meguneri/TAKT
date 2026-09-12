@@ -25,4 +25,5 @@ run('Shared stability checks', 'check-stability.mjs');
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs');
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs');
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs');
+run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs');
 console.log('\nRelease gate passed.');

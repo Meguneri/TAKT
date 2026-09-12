@@ -1473,21 +1473,52 @@
     return match ? Number(match[1]) : 0;
   };
   const isNativeApiImageSource = (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || ''));
+  // Share concurrent copies only; release the URL after every consumer loads.
+  // Revision and authentication parameters remain part of the exact cache key.
+  const protectedImageLoads = new Map();
+  const acquireProtectedImage = (source) => {
+    let entry = protectedImageLoads.get(source);
+    if (!entry) {
+      entry = { users: 0, url: '', promise: null };
+      protectedImageLoads.set(source, entry);
+      entry.promise = fetch(source, { cache: 'force-cache', credentials: 'include' }).then(async (response) => {
+        if (!response.ok) throw new Error(`Image request failed (${response.status})`);
+        const blob = await response.blob();
+        if (!String(blob.type || '').toLowerCase().startsWith('image/') || !Number(blob.size) || Number(blob.size) > 4 * 1024 * 1024) {
+          throw new Error('Invalid protected image response');
+        }
+        entry.url = URL.createObjectURL(blob);
+        if (!entry.users) URL.revokeObjectURL(entry.url);
+        return entry.url;
+      }).catch((error) => {
+        if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
+        throw error;
+      });
+    }
+    entry.users += 1;
+    let released = false;
+    return { promise: entry.promise, release: () => {
+      if (released) return;
+      released = true;
+      if (--entry.users) return;
+      if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
+      if (entry.url) URL.revokeObjectURL(entry.url);
+    } };
+  };
   const loadImageSource = (image, value, options = {}) => {
     const token = crypto.randomUUID();
     image.dataset.imageLoadToken = token;
     let retries = Math.max(0, Number(options.retries ?? 2));
     const attempt = () => {
       if (image.dataset.imageLoadToken !== token) return;
-      let objectUrl = '';
+      let imageLease = null;
       const releaseObjectUrl = () => {
-        if (!objectUrl) return;
-        URL.revokeObjectURL(objectUrl);
-        objectUrl = '';
+        imageLease?.release();
+        imageLease = null;
       };
       const loaded = () => {
         image.removeEventListener?.('error', failed);
-        if (objectUrl) window.setTimeout(releaseObjectUrl, 0);
+        if (imageLease) window.setTimeout(releaseObjectUrl, 0);
       };
       const failed = () => {
         image.removeEventListener?.('load', loaded);
@@ -1499,25 +1530,22 @@
           window.setTimeout(attempt, 240 * (3 - retries));
         } else options.onError?.();
       };
-      image.addEventListener('load', loaded, { once: true });
-      image.addEventListener('error', failed, { once: true });
       const source = String(value || '');
       if (!options.protectedBlob || (!isNativeApiImageSource(source) && !/^\/api\/users\/\d+\/avatar(?:\?|$)/i.test(source))) {
+        image.addEventListener('load', loaded, { once: true });
+        image.addEventListener('error', failed, { once: true });
         image.src = source;
         return;
       }
-      void fetch(source, { cache: 'force-cache', credentials: 'include' }).then(async (response) => {
-        if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-        const blob = await response.blob();
-        if (!String(blob.type || '').toLowerCase().startsWith('image/') || !Number(blob.size) || Number(blob.size) > 4 * 1024 * 1024) {
-          throw new Error('Invalid protected image response');
-        }
-        if (image.dataset.imageLoadToken !== token) return;
-        objectUrl = URL.createObjectURL(blob);
+      imageLease = acquireProtectedImage(source);
+      void imageLease.promise.then((objectUrl) => {
+        if (!imageLease) return;
         if (image.dataset.imageLoadToken !== token) {
           releaseObjectUrl();
           return;
         }
+        image.addEventListener('load', loaded, { once: true });
+        image.addEventListener('error', failed, { once: true });
         image.src = objectUrl;
       }).catch(failed);
     };
@@ -1897,6 +1925,22 @@
       { opacity: .5, transform: 'translateY(3px)' },
       { opacity: 1, transform: 'translateY(0)' },
     ], { duration: motionValue('--motion-reveal', 240) });
+  };
+
+  const animateConversationClose = (chatId, swipeOffset = 0) => {
+    if (!mobileLayoutPreference.matches || motionPreference.matches || document.hidden) return null;
+    const card = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
+    const panel = chatPanel.getBoundingClientRect();
+    const target = card?.getBoundingClientRect();
+    if (!target || target.bottom <= 0 || target.top >= window.innerHeight || !panel.width || !panel.height) return null;
+    const scale = Math.min(.22, target.width / panel.width);
+    const x = target.left + (target.width - panel.width * scale) / 2 - panel.left;
+    const y = target.top + (target.height - panel.height * scale) / 2 - panel.top;
+    return playMotion(chatPanel, [
+      { transform: `translate3d(${swipeOffset}px, 0, 0) scale(1)`, opacity: 1, borderRadius: '0px' },
+      { opacity: 1, offset: .55, borderRadius: '28px' },
+      { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`, opacity: 0, borderRadius: '36px' },
+    ], { duration: motionValue('--motion-long', 320), easing: 'cubic-bezier(.32, 0, .2, 1)', fill: 'both' });
   };
 
   const animateMessage = (row, incoming = false, timing = {}) => playMotion(row, [
@@ -7113,7 +7157,7 @@
     messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Выберите чат', 'Select a chat')}</strong><p>${tr('Откройте переписку из списка или начните новую.', 'Open a conversation from the list or start a new one.')}</p></div>`;
   };
 
-  const closeActiveConversation = () => {
+  const closeActiveConversation = (swipeOffset = 0) => {
     if (!activeChatId) return;
     const closingChatId = activeChatId;
     stopTyping(activeChatId);
@@ -7127,16 +7171,24 @@
     try { sessionStorage.removeItem(conversationViewportStorageKey); } catch {}
     syncActiveConversationCard(null);
     setChatPanelOpen(false, { restoreFocus: false, userInitiated: true });
+    // The outgoing surface is decoration only: the list is interactive immediately.
+    const closingAnimation = animateConversationClose(closingChatId, swipeOffset);
+    if (closingAnimation) chatPanel.classList.add('is-collapsing');
     let timer = 0;
     const finish = () => {
       if (chatPanel.finishClose !== finish) return;
       delete chatPanel.finishClose;
       window.clearTimeout(timer);
+      closingAnimation?.cancel();
+      chatPanel.classList.remove('is-collapsing');
       cacheConversationView(closingChatId);
       renderNoActiveChat({ preserveViews: true });
     };
     chatPanel.finishClose = finish;
-    if (mobileLayoutPreference.matches && !motionPreference.matches) timer = window.setTimeout(finish, motionValue('--motion-panel', 240) + 40);
+    if (closingAnimation) {
+      closingAnimation.addEventListener('finish', finish, { once: true });
+      timer = window.setTimeout(finish, motionValue('--motion-long', 320) + 60);
+    } else if (mobileLayoutPreference.matches && !motionPreference.matches) timer = window.setTimeout(finish, motionValue('--motion-panel', 240) + 40);
     else finish();
   };
 
@@ -10326,6 +10378,8 @@
     if (!gesture) return;
     try { messageArea.releasePointerCapture?.(gesture.pointerId); } catch {}
     gesture.row?.classList.remove('is-reply-swiping');
+    gesture.row?.classList.remove('is-reply-ready');
+    gesture.row?.style.removeProperty('--message-reply-progress');
     gesture.row?.style.removeProperty('--message-reply-swipe-x');
     app.classList.remove('is-chat-back-swiping');
     chatPanel.style.removeProperty('--chat-back-swipe-x');
@@ -10377,10 +10431,20 @@
       app.classList.remove('is-chat-back-swiping');
       chatPanel.style.removeProperty('--chat-back-swipe-x');
       const offset = -Math.min(72, horizontal * .72);
+      if (!gesture.row.querySelector('.message-reply-indicator')) {
+        const indicator = make('span', 'message-reply-indicator');
+        indicator.setAttribute('aria-hidden', 'true');
+        indicator.innerHTML = iconMarkup('reply');
+        gesture.row.querySelector('.message-bubble-stack')?.append(indicator);
+      }
       gesture.row.classList.add('is-reply-swiping');
+      gesture.row.classList.toggle('is-reply-ready', horizontal >= 54);
+      gesture.row.style.setProperty('--message-reply-progress', String(Math.min(1, horizontal / 54)));
       gesture.row.style.setProperty('--message-reply-swipe-x', `${offset}px`);
     } else {
       gesture.row?.classList.remove('is-reply-swiping');
+      gesture.row?.classList.remove('is-reply-ready');
+      gesture.row?.style.removeProperty('--message-reply-progress');
       gesture.row?.style.removeProperty('--message-reply-swipe-x');
       const offset = Math.min(Math.max(0, gesture.dx), window.innerWidth * .72);
       app.classList.add('is-chat-back-swiping');
@@ -10397,7 +10461,7 @@
     event.preventDefault();
     event.stopPropagation();
     if (action === 'back') {
-      closeActiveConversation();
+      closeActiveConversation(Math.min(gesture.dx, window.innerWidth * .72));
       return;
     }
     const message = messagesById.get(String(row?.dataset.messageId || ''));

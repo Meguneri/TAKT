@@ -1580,7 +1580,8 @@ test('closing a conversation captures its draft and clears the saved selection',
   let completeTransition;
   const context = vm.createContext({
     activeChatId: 7, pendingConversationViewport: { chatId: 7 }, conversationViewportStorageKey: 'selection',
-    chatRequestToken: 1, historyNavigationEpoch: 1, chatPanel: {},
+    chatRequestToken: 1, historyNavigationEpoch: 1, chatPanel: {classList:{add(){},remove(){}}},
+    animateConversationClose: () => null,
     mobileLayoutPreference: {matches:true}, motionPreference: {matches:false}, motionValue:()=>240,
     window: {setTimeout:fn=>{completeTransition=fn;return 1;},clearTimeout(){}},
     cacheConversationView: id=>calls.push(['cache',id]),

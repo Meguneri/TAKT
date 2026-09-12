@@ -93,3 +93,48 @@ test('retrying an album item preserves its position and album layout',()=>{
   assert.ok(classes.has('message-media-album-item'));
   assert.equal(next.dataset.albumPosition,'2');
 });
+
+test('simultaneous copies of an avatar share one authenticated load until every image releases it',async()=>{
+  const {load,image,timers,fetches,revoked}=harness();
+  const second=new EventTarget();second.dataset={};second.src='';
+  const source='/api/users/7/avatar?v=one';
+  load(image,source,{protectedBlob:true,retries:0});
+  load(second,source,{protectedBlob:true,retries:0});
+  assert.equal(fetches.length,1);
+  fetches[0].resolve({ok:true,blob:async()=>({type:'image/webp',size:90})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,second.src);
+  image.dispatchEvent(new Event('load'));timers.shift()();
+  assert.deepEqual(revoked,[], 'Another image still needs the shared URL');
+  second.dispatchEvent(new Event('load'));timers.shift()();
+  assert.deepEqual(revoked,['blob:native-avatar-1']);
+  load(image,source,{protectedBlob:true,retries:0});
+  assert.equal(fetches.length,2, 'Completed loads must not retain stale avatars');
+});
+
+test('failed or superseded shared avatars release resources and allow a new request',async()=>{
+  const {load,image,fetches,revoked}=harness();let failures=0;
+  const source='/api/users/7/avatar?v=two';
+  load(image,source,{protectedBlob:true,retries:0,onError:()=>failures++});
+  fetches[0].reject(new Error('offline'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(failures,1);
+  load(image,source,{protectedBlob:true,retries:0});
+  assert.equal(fetches.length,2);
+  load(image,'data:image/png;base64,AA==');
+  fetches[1].resolve({ok:true,blob:async()=>({type:'image/webp',size:90})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,'data:image/png;base64,AA==');
+  assert.deepEqual(revoked,['blob:native-avatar-1']);
+});
+
+test('an error from the previous image does not cancel the pending protected source',async()=>{
+  const {load,image,fetches,revoked,timers}=harness();
+  load(image,'/api/users/7/avatar',{protectedBlob:true,retries:0});
+  image.dispatchEvent(new Event('error'));
+  fetches[0].resolve({ok:true,blob:async()=>({type:'image/webp',size:90})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,'blob:native-avatar-1');
+  image.dispatchEvent(new Event('load'));timers.shift()();
+  assert.deepEqual(revoked,['blob:native-avatar-1']);
+});

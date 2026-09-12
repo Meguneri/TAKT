@@ -46,8 +46,36 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(handlers, /mode: replyRow && !fromEdge \? 'message' : 'back'/);
   assert.match(handlers, /messageArea\.addEventListener\('pointerup'/);
   assert.match(handlers, /showReplyTarget\(message/);
-  assert.match(handlers, /closeActiveConversation\(\)/);
+  assert.match(handlers, /closeActiveConversation\(Math.min\(gesture.dx/);
   assert.match(stylesheet, /\.message-area \{[^}]*touch-action: pan-y/);
   assert.match(stylesheet, /\.message-row\.is-reply-swiping \.message-bubble-stack/);
   assert.match(stylesheet, /\.messenger-app\.chat-open\.is-chat-back-swiping \.chat-panel/);
+});
+
+test('a new navigation cancels collapse and its stale completion cannot hide the new chat', () => {
+  const timers = [], calls = [], classes = new Set();
+  let onFinish;
+  const context = vm.createContext({
+    activeChatId: 7, pendingConversationViewport: null, conversationViewportStorageKey: 'selection',
+    chatRequestToken: 1, historyNavigationEpoch: 1,
+    chatPanel: {classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)}},
+    mobileLayoutPreference:{matches:true},motionPreference:{matches:false},motionValue:()=>320,
+    animateConversationClose: () => ({cancel:()=>calls.push('cancel'),addEventListener:(_,fn)=>{onFinish=fn;}}),
+    window:{setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}},
+    stopTyping(){},persistDraft:async()=>{},sessionStorage:{removeItem(){}},syncActiveConversationCard(){},
+    setChatPanelOpen:open=>calls.push(open),cacheConversationView:()=>calls.push('cache'),
+    renderNoActiveChat:()=>calls.push('empty'),
+  });
+  vm.runInContext(`${section('  const closeActiveConversation =', '  const openChat =')}
+    closeActiveConversation();`, context);
+  assert.equal(context.activeChatId,null);
+  assert.deepEqual(calls,[false], 'Navigation must be released before animation completes');
+  assert.equal(classes.has('is-collapsing'),true);
+  context.chatPanel.finishClose(); // openChat flushes this synchronously before revealing the new chat.
+  assert.equal(classes.has('is-collapsing'),false);
+  assert.deepEqual(calls,[false,'cancel','cache','empty']);
+  context.activeChatId=8;
+  onFinish(); timers[0]();
+  assert.equal(context.activeChatId,8);
+  assert.deepEqual(calls,[false,'cancel','cache','empty']);
 });
