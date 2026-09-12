@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,8 +43,13 @@ if (target?.webSocketDebuggerUrl) {
   const playwright = process.env.TAKT_PLAYWRIGHT_PATH
     ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
     : await import('playwright').catch(() => import('playwright-core'));
-  const executablePath = process.env.TAKT_BROWSER
-    || (process.platform === 'win32' ? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' : undefined);
+  const browserCandidates = process.platform === 'win32'
+    ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe']
+    : process.platform === 'darwin'
+      ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+      : ['/usr/bin/microsoft-edge', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  const executablePath = process.env.TAKT_BROWSER || browserCandidates.find(existsSync);
+  if (!executablePath) throw new Error('Audit browser is unavailable. Install Edge/Chrome/Chromium or set TAKT_BROWSER to its executable.');
   ownedBrowser = await playwright.chromium.launch({ executablePath, headless: true });
   const context = await ownedBrowser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const page = await context.newPage();
@@ -72,6 +77,24 @@ const capture = async (name, width, height) => {
   const { data } = await call('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
   writeFileSync(resolve(outputDir, `${name}-${width}x${height}.png`), Buffer.from(data, 'base64'));
 };
+const applyAuditTextScale = (scale) => evaluate(`(() => {
+  const auditScale = ${Number(scale)};
+  for (const element of document.querySelectorAll('[data-audit-font-size]')) {
+    const original = element.dataset.auditFontSize;
+    if (original) element.style.fontSize = original;
+    else element.style.removeProperty('font-size');
+    delete element.dataset.auditFontSize;
+  }
+  if (auditScale === 1) return;
+  const targets = [...document.querySelectorAll('body, body *')];
+  const computedSizes = targets.map((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+  for (let index = 0; index < targets.length; index++) {
+    const element = targets[index], computed = computedSizes[index];
+    if (!Number.isFinite(computed) || computed <= 0) continue;
+    element.dataset.auditFontSize = element.style.fontSize || '';
+    element.style.setProperty('font-size', String(computed * auditScale) + 'px', 'important');
+  }
+})()`);
 const auditLayout = () => evaluate(`(() => {
   const viewport = { width: innerWidth, height: innerHeight };
   const visible = (element, style, rect) => (element.checkVisibility
@@ -125,7 +148,7 @@ await call('Page.navigate', { url: appUrl });
 await waitFor(`document.readyState === 'complete'`);
 await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`);
 
-const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, themes: {} };
+const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, themes: {}, textScale: {} };
 if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
   for (const [width, height] of sizes) {
     await setViewport(width, height);
@@ -188,8 +211,34 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
   }
 }
 
+for (const [width, height] of [[390, 844], [1280, 800]]) {
+  await setViewport(width, height);
+  await call('Page.navigate', { url: appUrl });
+  await waitFor(`document.readyState === 'complete'`);
+  await waitFor(`!document.querySelector('.messenger-app')?.classList.contains('is-booting')`, 12000);
+  await evaluate(`[...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close()); document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.themeVariant = ''`);
+  await applyAuditTextScale(2);
+  await new Promise((done) => setTimeout(done, 450));
+  report.textScale[`list-${width}x${height}`] = await auditLayout();
+  await capture('text-scale-200-list', width, height);
+
+  await evaluate(`(document.querySelector('.inbox-card, .view-card[data-chat-id]'))?.click()`);
+  await waitFor(`document.querySelector('.messenger-app')?.classList.contains('chat-open') || innerWidth > 820`);
+  await applyAuditTextScale(2);
+  await new Promise((done) => setTimeout(done, 450));
+  report.textScale[`chat-${width}x${height}`] = await auditLayout();
+  await capture('text-scale-200-chat', width, height);
+
+  await evaluate(`document.querySelector('[data-action="settings"]')?.click()`);
+  await waitFor(`document.querySelector('[data-settings-dialog]')?.open === true`);
+  await applyAuditTextScale(2);
+  await new Promise((done) => setTimeout(done, 450));
+  report.textScale[`settings-${width}x${height}`] = await auditLayout();
+  await capture('text-scale-200-settings', width, height);
+}
+
 report.findings = [];
-for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes']) {
+for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes', 'textScale']) {
   for (const [name, result] of Object.entries(report[section])) {
     for (const kind of ['overflow', 'smallTargets', 'clippedText']) {
       if (result[kind]?.length) report.findings.push({ section, name, kind, items: result[kind] });

@@ -6,6 +6,7 @@
   "scripts": {
     "test:client": "node --test tests/test_*client.mjs",
     "test:stability": "node scripts/check-stability.mjs",
+    "test:release": "node scripts/check-release.mjs",
     "build": "node scripts/build.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
     "app:dev": "cargo tauri dev",
@@ -30,5 +31,8 @@
     "audit:performance": "node scripts/audit-performance.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
+  },
+  "devDependencies": {
+    "playwright-core": "1.55.0"
   }
 }

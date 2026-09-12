@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,8 +14,32 @@ const run = (label, command, args) => {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' });
   if (result.error || result.status !== 0) {
     const detail = result.error ? `: ${result.error.message}` : '';
-    console.error(`Stability gate stopped at "${label}"${detail}.`);
-    process.exit(result.status || 1);
+    const error = new Error(`Stability gate stopped at "${label}"${detail}.`);
+    error.exitCode = result.status || 1;
+    throw error;
+  }
+};
+
+const releaseVersionFromCargoLock = (source) => {
+  for (const block of source.split(/\r?\n\r?\n/)) {
+    if (/^name\s*=\s*"takt"$/m.test(block)) return block.match(/^version\s*=\s*"([^"]+)"$/m)?.[1] || '';
+  }
+  return '';
+};
+
+const assertReleaseMetadata = () => {
+  const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+  const tauriConfig = JSON.parse(readFileSync(resolve(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  const cargoToml = readFileSync(resolve(root, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const cargoLock = readFileSync(resolve(root, 'src-tauri', 'Cargo.lock'), 'utf8');
+  const cargoVersion = cargoToml.match(/^version\s*=\s*"([^"]+)"$/m)?.[1] || '';
+  const lockVersion = releaseVersionFromCargoLock(cargoLock);
+  const versions = [packageJson.version, tauriConfig.version, cargoVersion, lockVersion];
+  if (!versions.every((version) => /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(String(version)))) {
+    throw new Error(`Invalid release metadata version: ${versions.map(String).join(', ')}`);
+  }
+  if (!versions.every((version) => version === versions[0])) {
+    throw new Error(`Release metadata versions differ: ${versions.join(', ')}`);
   }
 };
 
@@ -25,15 +49,27 @@ const python = configuredPython || (existsSync(virtualPython) ? virtualPython : 
 const serverBaseTemp = resolve(root, '.test-tmp', `pytest-${process.pid}`);
 mkdirSync(dirname(serverBaseTemp), { recursive: true });
 
-run('Client regressions', process.execPath, ['--test', ...clientTests]);
-run('Web/Worker build', process.execPath, ['scripts/build.mjs']);
-run('Worker and private relay regressions', process.execPath, [
-  '--test',
-  'tests/test_worker.mjs',
-  'tests/test_performance_worker.mjs',
-  'tests/test_private_relay.mjs',
-]);
-run('Server regressions', python, ['-m', 'pytest', '-q', '--basetemp', serverBaseTemp]);
-run('Patch integrity', 'git', ['diff', '--check']);
+let failure = null;
+try {
+  assertReleaseMetadata();
+  run('Client regressions', process.execPath, ['--test', ...clientTests]);
+  run('Web/Worker build', process.execPath, ['scripts/build.mjs']);
+  run('Worker and private relay regressions', process.execPath, [
+    '--test',
+    'tests/test_worker.mjs',
+    'tests/test_performance_worker.mjs',
+    'tests/test_private_relay.mjs',
+  ]);
+  run('Server regressions', python, ['-m', 'pytest', '-q', '--basetemp', serverBaseTemp]);
+  run('Patch integrity', 'git', ['diff', '--check']);
+} catch (error) {
+  failure = error;
+} finally {
+  rmSync(serverBaseTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 
+if (failure) {
+  console.error(failure.message || failure);
+  process.exit(failure.exitCode || 1);
+}
 console.log('\nStability gate passed.');

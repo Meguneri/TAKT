@@ -13,7 +13,13 @@ const python=process.env.TAKT_PYTHON || resolve(root,process.platform==='win32'?
 const playwright=process.env.TAKT_PLAYWRIGHT_PATH
   ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
   : await import('playwright').catch(()=>import('playwright-core'));
-const executable=process.env.TAKT_BROWSER || (process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined);
+const browserCandidates = process.platform === 'win32'
+  ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe']
+  : process.platform === 'darwin'
+    ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    : ['/usr/bin/microsoft-edge', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+const executable=process.env.TAKT_BROWSER || browserCandidates.find(existsSync);
+if (!executable) throw new Error('Release browser is unavailable. Install Edge/Chrome/Chromium or set TAKT_BROWSER to its executable.');
 const port=await new Promise(resolvePort=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>resolvePort(port));});});
 const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),
   TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),
@@ -154,13 +160,13 @@ try {
     result.realtimeChatCardMs=Date.now()-realtimeStarted;
     result.realtimeAbortRecovered=await page.evaluate(()=>window.auditRealtimeAbortInjected===true);
     assert.equal(result.realtimeAbortRecovered,true,`${name}: realtime abort probe did not run`);
-    await senderContext.close();
     result.loadedProfileAvatars=result.peerAvatars.length;
     if(process.env.TAKT_AUDIT_AVATARS_ONLY==='1') {
       result.loadedMessageAvatars=await page.locator('.message-area [data-avatar-expected-user-id="2"] img').count();
       result.errors=await page.evaluate(()=>window.auditErrors);
       assert.deepEqual(result.errors,[]);
       await page.screenshot({path:resolve(output,`${name}-avatars.png`)});
+      await senderContext.close();
       await context.close();
       continue;
     }
@@ -268,6 +274,19 @@ try {
     // Send an album through the actual composer, preserving its original bytes.
     if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
     await page.locator('.view-card[data-chat-id="3"]').click();await delay(300);
+    const senderPage=await senderContext.newPage();
+    await senderPage.goto(base,{waitUntil:'load'});
+    await senderPage.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
+    await senderPage.locator('.view-card[data-chat-id="3"]').click();
+    await senderPage.waitForSelector('.message-row');
+    const crossClientBody=`UI delivery ${name} ${Date.now()}`;
+    await page.locator('[data-message-input]').fill(crossClientBody);
+    await page.locator('[data-action="send"]').click();
+    await page.waitForFunction(expected=>[...document.querySelectorAll('.message-area .message-body')]
+      .filter(node=>node.textContent===expected).length===1,crossClientBody,{timeout:30000});
+    await senderPage.waitForFunction(expected=>[...document.querySelectorAll('.message-area .message-body')]
+      .some(node=>node.textContent===expected),crossClientBody,{timeout:30000});
+    result.crossClientText=true;
     const previousIds=await page.locator('.message-row').evaluateAll(rows=>rows.map(row=>row.dataset.messageId));
     await page.locator('[data-file-input]').setInputFiles([resolve(output,'uploads/audit-image-0.png'),resolve(output,'uploads/audit-image-1.png')]);
     await page.locator('[data-action="send"]').click();
@@ -275,6 +294,11 @@ try {
       &&!row.dataset.messageId?.startsWith('pending')&&!previous.includes(row.dataset.messageId)),previousIds,{timeout:30000});
     await page.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
     const album=page.locator('.message-row').filter({has:page.locator('.attachment-image')}).last();
+    const albumId=await album.getAttribute('data-message-id');
+    assert.match(albumId,/^\d+$/,`${name}: persisted album has no server message id`);
+    await senderPage.waitForFunction(id=>document.querySelector(`[data-message-id="${id}"]`)?.querySelectorAll('.attachment-image').length===2,
+      albumId,{timeout:30000});
+    result.crossClientAlbum=true;
     const mediaCount=await page.locator('.message-area [data-open-media]').count();
     await album.locator('.message-media-open').first().click();
     await page.waitForFunction(count=>document.querySelector('[data-media-viewer-counter]').textContent.endsWith(`/ ${count}`),mediaCount);
@@ -353,6 +377,26 @@ try {
     await delay(100);
     assert.equal(await video.evaluate(video=>video.currentTime>0&&video.videoWidth===320),true,'Uploaded video cannot play');
     result.videoSentAndPlayed=true;
+    await page.keyboard.press('Escape').catch(()=>{});
+    await cdp.send('HeapProfiler.enable');
+    await cdp.send('HeapProfiler.collectGarbage');
+    const soak={before:{...(await cdp.send('Memory.getDOMCounters')),...(await cdp.send('Runtime.getHeapUsage'))}};
+    for(let index=0;index<20;index++) {
+      await page.evaluate((chatId)=>{
+        [...document.querySelectorAll('dialog[open]')].reverse().forEach(dialog=>dialog.close());
+        document.querySelector(`[data-chat-id="${chatId}"]`)?.click();
+        document.querySelector('[data-action="settings"]')?.click();
+        document.querySelector('[data-settings-dialog]')?.close();
+      },index%2?1:3);
+      await delay(30);
+    }
+    await cdp.send('HeapProfiler.collectGarbage');
+    soak.after={...(await cdp.send('Memory.getDOMCounters')),...(await cdp.send('Runtime.getHeapUsage'))};
+    assert.ok(soak.after.documents<=soak.before.documents+1,`${name}: repeated navigation leaked documents ${JSON.stringify(soak)}`);
+    assert.ok(soak.after.nodes<=soak.before.nodes+500,`${name}: repeated navigation leaked DOM nodes ${JSON.stringify(soak)}`);
+    assert.ok(soak.after.usedSize<=soak.before.usedSize+8*1024*1024,`${name}: repeated navigation retained excessive JS heap ${JSON.stringify(soak)}`);
+    result.soak=soak;
+    await senderContext.close();
     await context.close();
   }
   if(process.env.TAKT_AUDIT_AVATARS_ONLY!=='1') {

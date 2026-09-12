@@ -60,7 +60,7 @@ icon_output="$tauri_root/icons/icon.icns"
 sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
 
 cd "$repo_root"
-node scripts/check-stability.mjs
+node scripts/check-release.mjs
 "$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q
 "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 
@@ -89,3 +89,4 @@ codesign --verify --deep --strict "$app_path"
 hdiutil verify "$dmg_output" >/dev/null
 shasum -a 256 "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
 printf 'Application: %s\nDisk image: %s\nArchive: %s\nUpdater: %s\nUpdater signature: %s\n' "$app_path" "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
+"$repo_root/scripts/clean-native-build-caches.sh"

@@ -2,9 +2,9 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
-& node (Join-Path $repoRoot 'scripts\check-stability.mjs')
+& node (Join-Path $repoRoot 'scripts\check-release.mjs')
 if ($LASTEXITCODE -ne 0) {
-    throw "Shared stability checks failed; Windows packaging stopped."
+    throw "Release checks failed; Windows packaging stopped."
 }
 $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
 if ($cargoCommand) {
@@ -122,3 +122,5 @@ finally {
 Write-Host "Installer: $output"
 Write-Host "Updater signature: $signatureOutput"
 Write-Host "SHA256: $hash"
+& (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Native cache cleanup failed after Windows packaging.' }

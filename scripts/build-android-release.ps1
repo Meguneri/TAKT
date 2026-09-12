@@ -82,8 +82,8 @@ if (-not (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
 }
 
 try {
-    & node (Join-Path $repoRoot 'scripts\check-stability.mjs')
-    if ($LASTEXITCODE -ne 0) { throw 'Shared stability checks failed; Android packaging stopped.' }
+    & node (Join-Path $repoRoot 'scripts\check-release.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
     & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
     if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
     foreach ($target in $targets) {
@@ -198,6 +198,8 @@ try {
     Write-Host "AAB: $signedAab"
     Write-Host "AAB SHA256: $(Get-Sha256 $signedAab)"
     Write-Host "Certificate SHA-256: $($metadata.certificateSha256)"
+    & (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Native cache cleanup failed after Android packaging.' }
 }
 finally {
     if ($stagedFirebaseConfig -and (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {

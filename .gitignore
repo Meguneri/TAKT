@@ -4,6 +4,8 @@ __pycache__/
 .pytest_cache/
 .test-tmp/
 .build-temp/
+.audit-playwright/
+node_modules/
 .venv/
 .tools/
 venv/

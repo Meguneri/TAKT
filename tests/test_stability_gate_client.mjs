@@ -22,6 +22,32 @@ test('server regressions use a per-run temp directory inside the workspace', () 
   assert.match(gate, /\.test-tmp/);
   assert.match(gate, /process\.pid/);
   assert.match(gate, /--basetemp/);
+  assert.match(gate, /finally\s*\{[\s\S]*?rmSync\(serverBaseTemp/);
+  assert.match(gate, /maxRetries:\s*5/);
+  assert.match(gate, /retryDelay:\s*200/);
+});
+
+test('the gate rejects release metadata drift before expensive test and native build work', () => {
+  const gate = read('../scripts/check-stability.mjs');
+  assert.match(gate, /assertReleaseMetadata\(\)/);
+  assert.match(gate, /packageJson\.version/);
+  assert.match(gate, /tauriConfig\.version/);
+  assert.match(gate, /Cargo\.toml/);
+  assert.match(gate, /Cargo\.lock/);
+  assert.match(gate, /Release metadata versions differ/);
+});
+
+test('browser audits cover 200 percent text and repeated-navigation resource growth', () => {
+  const responsive = read('../scripts/audit-responsive.mjs');
+  const performance = read('../scripts/audit-performance.mjs');
+  assert.match(responsive, /report\.textScale/);
+  assert.match(responsive, /applyAuditTextScale\(2\)/);
+  assert.match(responsive, /text-scale-200/);
+  assert.match(responsive, /'textScale'/);
+  assert.match(performance, /Memory\.getDOMCounters/);
+  assert.match(performance, /HeapProfiler\.collectGarbage/);
+  assert.match(performance, /result\.soak/);
+  assert.match(performance, /soak\.after\.nodes<=soak\.before\.nodes\+500/);
 });
 
 test('P0 avatar gates bind every rendered image to its direct-chat peer', () => {
@@ -45,6 +71,11 @@ test('P0 avatar gates bind every rendered image to its direct-chat peer', () => 
   assert.match(audit, /diagnostic\.status,200/);
   assert.match(audit, /diagnostic\.decoded,true/);
   assert.match(audit, /diagnostic\.visible,true/);
+  assert.match(audit, /const senderPage=await senderContext\.newPage\(\)/);
+  assert.match(audit, /page\.locator\('\[data-message-input\]'\)\.fill\(crossClientBody\)/);
+  assert.match(audit, /senderPage\.waitForFunction/);
+  assert.match(audit, /result\.crossClientText=true/);
+  assert.match(audit, /result\.crossClientAlbum=true/);
 });
 
 test('native cache cleanup removes test and release scratch space but preserves app artifacts', () => {
@@ -68,9 +99,57 @@ test('every supported release wrapper runs the shared gate and native tests', ()
     '../scripts/build-macos.sh',
   ]) {
     const script = read(path);
-    assert.match(script, /check-stability\.mjs/, `${path} must run the shared stability gate`);
+    assert.match(script, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
     assert.match(script, /cargo(?:Path|Command|_bin|)\b[\s\S]*?test[\s\S]*?Cargo\.toml[\s\S]*?(?:--locked|-q)/, `${path} must run native tests`);
   }
+});
+
+test('successful native builders clean generated caches after copying app artifacts', () => {
+  for (const path of [
+    '../scripts/build-windows.ps1',
+    '../scripts/build-android-arm64.ps1',
+    '../scripts/build-android-release.ps1',
+  ]) {
+    const script = read(path);
+    assert.match(script, /artifacts[\\/]apps[\s\S]*clean-native-build-caches\.ps1/, `${path} must clean after publishing its artifact`);
+  }
+  const macos = read('../scripts/build-macos.sh');
+  assert.match(macos, /artifacts\/apps[\s\S]*clean-native-build-caches\.sh/);
+});
+
+test('the release gate cannot package an app without the P0 browser audit', () => {
+  const gate = read('../scripts/check-release.mjs');
+  const packageJson = JSON.parse(read('../package.json'));
+  assert.equal(packageJson.scripts['test:release'], 'node scripts/check-release.mjs');
+  assert.equal(packageJson.devDependencies['playwright-core'], '1.55.0');
+  assert.match(gate, /check-stability\.mjs/);
+  assert.match(gate, /audit-performance\.mjs/);
+  assert.match(gate, /audit-responsive-release\.mjs/);
+  assert.match(gate, /TAKT_RELEASE_SKIP_BROWSER_GATE/);
+  assert.match(gate, /cannot be skipped/i);
+  assert.doesNotMatch(gate, /process\.env\.TAKT_RELEASE_SKIP_BROWSER_GATE\s*===\s*['"]1['"][\s\S]*?return/);
+});
+
+test('the release responsive audit owns and always stops its isolated server', () => {
+  const runner = read('../scripts/audit-responsive-release.mjs');
+  assert.match(runner, /seed-performance\.py/);
+  assert.match(runner, /run-audit-server\.py/);
+  assert.match(runner, /TAKT_AUDIT_URL/);
+  assert.match(runner, /audit-responsive\.mjs/);
+  assert.match(runner, /finally[\s\S]*server\.stdin\.end/);
+});
+
+test('the physical Android matrix collector is evidence-based and restores display settings', () => {
+  const matrix = read('../scripts/check-android-device-matrix.ps1');
+  assert.match(matrix, /adb(?:\.exe)?['"]?\s+devices\s+-l/i);
+  assert.match(matrix, /@\('dumpsys', 'input_method'\)/i);
+  assert.match(matrix, /@\('dumpsys', 'media\.camera'\)/i);
+  assert.match(matrix, /@\('dumpsys', 'bluetooth_manager'\)/i);
+  assert.match(matrix, /Read-Setting 'system' 'font_scale'/i);
+  assert.match(matrix, /@\('df', '\/data'\)/i);
+  assert.match(matrix, /finally[\s\S]*@\('settings', 'put', 'system', 'font_scale'/i);
+  assert.match(matrix, /NotRun/);
+  assert.match(matrix, /report\.json/);
 });
 
 test('desktop release wrappers require signed updater artifacts', () => {

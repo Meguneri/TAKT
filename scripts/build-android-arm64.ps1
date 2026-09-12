@@ -49,9 +49,9 @@ else {
 }
 
 $env:Path = "$(Split-Path -Parent $cargoPath);$(Join-Path $javaHome 'bin');$env:Path"
-& node (Join-Path $repoRoot 'scripts\check-stability.mjs')
+& node (Join-Path $repoRoot 'scripts\check-release.mjs')
 if ($LASTEXITCODE -ne 0) {
-    throw "Shared stability checks failed; Android packaging stopped."
+    throw "Release checks failed; Android packaging stopped."
 }
 & $cargoPath test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
 if ($LASTEXITCODE -ne 0) {
@@ -166,3 +166,5 @@ finally {
 }
 Write-Host "APK: $output"
 Write-Host "SHA256: $hash"
+& (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Native cache cleanup failed after Android packaging.' }
