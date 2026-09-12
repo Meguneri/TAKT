@@ -351,13 +351,19 @@ test('a reading anchor survives prepending, replaced DOM nodes and an already ad
     get scrollTop() { return top; }, set scrollTop(value) { top = value; },
     getBoundingClientRect: () => ({ top: 80, bottom: 680 }),
     querySelectorAll: () => rows,
+    querySelector: (selector) => {
+      const value = selector.match(/="([^"]+)"/)?.[1];
+      return selector.includes('data-outbox-client-id')
+        ? rows.find((row) => row.dataset.outboxClientId === value) || null
+        : rows.find((row) => row.dataset.messageId === value) || null;
+    },
   };
   const makeRow = (id, position, clientId) => ({
     dataset: { messageId: id, outboxClientId: clientId },
     getBoundingClientRect: () => ({ top: 80 + position - top, bottom: 280 + position - top }),
   });
   rows = [makeRow('1', 100), makeRow('2', 470, 'client-2'), makeRow('3', 670)];
-  const context = vm.createContext({ messageArea: area });
+  const context = vm.createContext({ messageArea: area, CSS: { escape: (value) => String(value) } });
   vm.runInContext(`${section('  const captureReadingAnchor =', '  const renderMessages =')}
     globalThis.api = { captureReadingAnchor, restoreReadingAnchor };`, context);
   const anchor = context.api.captureReadingAnchor();
@@ -371,6 +377,9 @@ test('a reading anchor survives prepending, replaced DOM nodes and an already ad
   rows = [];
   context.api.restoreReadingAnchor(anchor, 500);
   assert.equal(top, 500);
+  const restoreSource = section('  const restoreReadingAnchor =', '  const syncConversationDateDividers =');
+  assert.match(restoreSource, /messageArea\.querySelector/);
+  assert.doesNotMatch(restoreSource, /\[\.\.\.messageArea\.querySelectorAll/);
 });
 
 test('reading just above the end does not become auto-follow during a refresh', () => {
@@ -2681,7 +2690,7 @@ test('the interface polish package keeps compact states attached to their surfac
   assert.match(html, /class="settings-section-label">Аккаунт</);
   assert.match(script, /if \(action === 'close-profile-popover'\) profilePopover\.hidden = true/);
   assert.match(css, /\.message-quick-actions \{ position: absolute; z-index: 4; left: calc\(100% \+ 6px\); top: 50%;/);
-  assert.match(css, /\.connection-notice\.is-compact \{ width: 38px;/);
+  assert.match(css, /\.connection-notice\.is-compact \{ width: 252px;/);
   assert.match(css, /\.connection-notice \{ position: absolute; right: 12px; bottom: 12px;/);
   assert.match(css, /\.message-video-menu\[open\] \.message-youtube-actions \{[\s\S]*?grid-template-columns: repeat\(2/);
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?grid-template-columns: minmax\(200px/);

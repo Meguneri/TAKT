@@ -29,6 +29,7 @@
     "test:relay": "node --test tests/test_private_relay.mjs",
     "audit:responsive": "node scripts/audit-responsive.mjs",
     "audit:performance": "node scripts/audit-performance.mjs",
+    "audit:motion": "node scripts/audit-motion.mjs",
     "test:mls": "sh scripts/test-mls.sh",
     "build:mls": "sh scripts/build-mls-wasm.sh"
   },

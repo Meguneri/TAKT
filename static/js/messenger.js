@@ -1852,11 +1852,11 @@
   const easingValue = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
   const playMotion = (element, keyframes, options = {}) => {
-    if (!element || app.classList.contains('is-initializing') || motionPreference.matches || typeof element.animate !== 'function') return null;
+    if (!element || document.hidden || app.classList.contains('is-initializing') || motionPreference.matches || typeof element.animate !== 'function') return null;
     activeAnimations.get(element)?.cancel();
     const animation = element.animate(keyframes, {
-      duration: motionValue('--motion-short', 160),
-      easing: easingValue('--ease-enter', 'cubic-bezier(.05, .7, .1, 1)'),
+      duration: options.duration ?? motionValue('--motion-short', 160),
+      easing: options.easing ?? easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)'),
       ...options,
     });
     activeAnimations.set(element, animation);
@@ -1866,15 +1866,56 @@
     return animation;
   };
 
-  const animateCollection = (element = list) => playMotion(element, [
-    { opacity: .58, transform: 'translateY(4px)' },
-    { opacity: 1, transform: 'translateY(0)' },
-  ], { duration: 170 });
+  const animateCollection = (element = list) => {
+    if (motionPreference.matches || document.hidden || app.classList.contains('is-initializing')) return;
+    // Animate only the visible first few cards, and only at explicit navigation
+    // call sites. Background updates and long lists keep their settled geometry.
+    const bounds = element.getBoundingClientRect();
+    const cards = [];
+    for (let index = 0; index < Math.min(element.children.length, 12); index++) {
+      const card = element.children[index];
+      const rect = card.getBoundingClientRect();
+      if (rect.top >= bounds.bottom) break;
+      if (rect.bottom > bounds.top && rect.height > 0) cards.push(card);
+      if (cards.length === 6) break;
+    }
+    const timing = { duration: motionValue('--motion-reveal', 240), easing: easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)') };
+    cards.forEach((card, index) => playMotion(card, [
+      { opacity: .35, transform: 'translateY(7px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { ...timing, delay: index * 22, fill: 'backwards' }));
+  };
 
-  const animateMessage = (row, incoming = false) => playMotion(row, [
-    { opacity: 0, transform: `translateY(6px) translateX(${incoming ? '-3px' : '3px'}) scale(.99)` },
+  const animateConversation = () => {
+    // Mobile already moves the entire panel and preserves interactive back swipes.
+    if (mobileLayoutPreference.matches) return;
+    playMotion(messageArea, [
+      { opacity: .55, transform: 'translateY(6px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { duration: motionValue('--motion-surface', 300) });
+    playMotion(app.querySelector('.chat-profile-trigger'), [
+      { opacity: .5, transform: 'translateY(3px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { duration: motionValue('--motion-reveal', 240) });
+  };
+
+  const animateMessage = (row, incoming = false, timing = {}) => playMotion(row, [
+    { opacity: 0, transform: `translateY(8px) translateX(${incoming ? '-3px' : '3px'}) scale(.985)` },
     { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
-  ], { duration: 190 });
+  ], { ...timing, duration: timing.duration ?? motionValue('--motion-reveal', 240) });
+
+  const animateMessages = (rows) => {
+    if (!rows.length || motionPreference.matches || document.hidden || app.classList.contains('is-initializing')) return;
+    const bounds = messageArea.getBoundingClientRect();
+    // A history response can add an entire window of rows. Read all geometry
+    // before starting effects, and animate only messages the user can see.
+    const visibleRows = rows.filter((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom;
+    });
+    const timing = { duration: motionValue('--motion-reveal', 240), easing: easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)') };
+    visibleRows.forEach((row) => animateMessage(row, row.classList.contains('incoming'), timing));
+  };
 
   const readConversationViewport = (userId) => {
     try {
@@ -1978,7 +2019,7 @@
     const animation = popover.animate([
       { opacity: 1, transform: 'translateY(0) scale(1)' },
       { opacity: 0, transform: 'translateY(3px) scale(.985)' },
-    ], { duration: 100, easing: 'cubic-bezier(.4, 0, 1, 1)' });
+    ], { duration: motionValue('--motion-fast', 140), easing: 'cubic-bezier(.4, 0, 1, 1)' });
     animation.addEventListener('finish', () => {
       if (popover.dataset.closing === 'true') popover.hidden = true;
       delete popover.dataset.closing;
@@ -2220,30 +2261,75 @@
   let connectionProbe = null;
   let connectionGeneration = 0;
   let connectionCompactTimer = 0;
-  const renderConnectionState = (state) => {
+  let connectionNoticeTimer = 0;
+  let connectionDisplayState = null;
+  let connectionHadDisruption = false;
+  const renderConnectionState = (state, { refresh = false } = {}) => {
     connectionState = state;
     app.classList.toggle('is-offline', state === 'offline');
+    // Routine probes must not replay an announcement or restart its timers.
+    if (connectionDisplayState === state && !refresh) return;
+    connectionDisplayState = state;
+    window.clearTimeout(connectionCompactTimer);
+    window.clearTimeout(connectionNoticeTimer);
+    const notices = [...app.querySelectorAll('[data-connection-notice]')];
+    const alreadyVisible = notices.some((notice) => !notice.hidden);
+    const recovered = state === 'connected' && (connectionHadDisruption || (refresh && alreadyVisible));
+    const continuingDisruption = connectionHadDisruption;
+    if (state === 'offline' || state === 'unavailable') connectionHadDisruption = true;
+    if (state === 'connected') connectionHadDisruption = false;
     const labels = {
-      offline: tr('Нет сети. Сообщения останутся в очереди.', 'Offline. Messages will stay queued.'),
-      unavailable: tr('Нет связи с сервером. Пробуем подключиться.', 'Server unavailable. Reconnecting.'),
+      offline: tr('Нет интернета', 'You’re offline'),
+      unavailable: tr('Связь прервалась', 'Connection interrupted'),
       connecting: tr('Подключаемся…', 'Connecting…'),
+      connected: tr('Снова на связи', 'Back online'),
     };
-    app.querySelectorAll('[data-connection-notice]').forEach((notice) => {
-      notice.hidden = state === 'connected';
+    const details = {
+      offline: tr('Можно писать дальше — сообщения подождут в очереди.', 'Keep writing — your messages will wait in the queue.'),
+      unavailable: tr('Пробуем связаться с сервером. Сообщения остаются в очереди.', 'Reconnecting to the server. Your messages stay queued.'),
+      connecting: tr('Восстанавливаем связь с сервером.', 'Reconnecting to the server.'),
+      connected: '',
+    };
+    const compact = (notice, value) => {
+      notice.classList.toggle('is-compact', value);
+      notice.querySelector('[data-connection-detail]').setAttribute('aria-hidden', String(value));
+    };
+    notices.forEach((notice) => {
+      activeAnimations.get(notice)?.cancel();
       notice.dataset.state = state;
-      notice.classList.toggle('is-compact', state === 'connecting');
+      compact(notice, state === 'connecting' || state === 'connected' || (continuingDisruption && notice.classList.contains('is-compact')));
       notice.querySelector('[data-connection-copy]').textContent = labels[state] || '';
+      notice.querySelector('[data-connection-detail]').textContent = details[state] || '';
+      notice.querySelector('[data-connection-icon]').setAttribute('href', `#icon-${state === 'connected' ? 'check' : state === 'offline' ? 'cloud-off' : 'restore'}`);
       const retry = notice.querySelector('button');
       retry.disabled = state === 'connecting';
+      retry.hidden = state === 'connected';
       const retryLabel = retry.querySelector('span');
       if (retryLabel) retryLabel.textContent = tr('Повторить', 'Retry');
-      retry.setAttribute('aria-label', tr('Повторить подключение', 'Retry connection'));
+      retry.setAttribute('aria-label', state === 'connecting' ? labels.connecting : tr('Повторить подключение', 'Retry connection'));
+      retry.title = details[state] || '';
+      notice.hidden = (state === 'connected' && !recovered) || (state === 'connecting' && !alreadyVisible);
     });
-    window.clearTimeout(connectionCompactTimer);
+    if (state === 'connecting' && !alreadyVisible) {
+      // A fast startup or successful check needs no flashing connection warning.
+      connectionNoticeTimer = window.setTimeout(() => {
+        if (connectionState === 'connecting') notices.forEach((notice) => { notice.hidden = false; });
+      }, 1200);
+    }
     if (state === 'offline' || state === 'unavailable') {
       connectionCompactTimer = window.setTimeout(() => {
-        app.querySelectorAll('[data-connection-notice]:not([hidden])').forEach((notice) => notice.classList.add('is-compact'));
-      }, 4200);
+        notices.forEach((notice) => compact(notice, true));
+      }, 5200);
+    }
+    if (recovered) {
+      connectionNoticeTimer = window.setTimeout(() => {
+        notices.forEach((notice) => {
+          const animation = playMotion(notice, [{ opacity: 1 }, { opacity: 0 }], { duration: 180 });
+          const finish = () => { if (connectionState === 'connected') notice.hidden = true; };
+          if (animation) animation.addEventListener('finish', finish, { once: true });
+          else finish();
+        });
+      }, 1800);
     }
   };
   const checkConnection = async () => {
@@ -5912,8 +5998,10 @@
   };
 
   const restoreReadingAnchor = (anchor, fallbackTop) => {
-    const row = anchor && [...messageArea.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)')].find((item) =>
-      item.dataset.messageId === anchor.id || (anchor.clientId && item.dataset.outboxClientId === anchor.clientId));
+    const anchorId = anchor?.id ? CSS.escape(String(anchor.id)) : '';
+    const clientId = anchor?.clientId ? CSS.escape(String(anchor.clientId)) : '';
+    const row = (anchorId && messageArea.querySelector(`.message-row[data-message-id="${anchorId}"]:not(.is-window-retained)`))
+      || (clientId && messageArea.querySelector(`.message-row[data-outbox-client-id="${clientId}"]:not(.is-window-retained)`));
     // Use the current position, not an old scrollTop: browser clamping or a
     // concurrent layout adjustment may already have moved the scrollport.
     messageArea.scrollTop = row
@@ -6249,7 +6337,7 @@
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else restoreReadingAnchor(anchor, oldTop);
     observeConversationGeometry();
-    if (!loadingEarlierMessages && nearBottom) newRows.forEach((row) => animateMessage(row, row.classList.contains('incoming')));
+    if (!loadingEarlierMessages && nearBottom) animateMessages(newRows);
     recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', Date.now() - renderStarted);
   };
 
@@ -7066,6 +7154,7 @@
     const measureOpen = (kind) => {
       if (openMeasured || !userInitiated || !chatChanged) return;
       openMeasured = true;
+      if (reveal) animateConversation();
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
         if (requestToken === chatRequestToken) recordUiMetric('chat_open_ms', kind, Date.now() - openStarted);
       }));
@@ -9317,6 +9406,7 @@
     applyStaticLocale();
     syncThemeControls();
     syncNativeUpdateUI();
+    renderConnectionState(connectionState, { refresh: true });
     syncSoundControl();
     syncTabNotification();
     setAuthMode(authMode);

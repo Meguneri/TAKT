@@ -132,6 +132,7 @@ test('the release gate cannot package an app without the P0 browser audit', () =
   assert.match(gate, /check-stability\.mjs/);
   assert.match(gate, /audit-performance\.mjs/);
   assert.match(gate, /audit-responsive-release\.mjs/);
+  assert.match(gate, /audit-motion\.mjs/);
   assert.match(gate, /TAKT_RELEASE_SKIP_BROWSER_GATE/);
   assert.match(gate, /cannot be skipped/i);
   assert.doesNotMatch(gate, /process\.env\.TAKT_RELEASE_SKIP_BROWSER_GATE\s*===\s*['"]1['"][\s\S]*?return/);

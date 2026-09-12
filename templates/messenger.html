@@ -69,6 +69,7 @@
     <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
     <symbol id="icon-restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 10V4M4 10h6"/></symbol>
+    <symbol id="icon-cloud-off" viewBox="0 0 24 24"><path d="m3 3 18 18M8 8a5 5 0 0 0 0 10h9M10 5a6 6 0 0 1 8 5h1a4 4 0 0 1 2.8 6.8"/></symbol>
   </svg>
   <div class="messenger-app is-booting" id="messenger-app" aria-busy="true" data-release="__RELEASE_VERSION__">
     <div class="app-shell">
@@ -109,8 +110,10 @@
       </aside>
 
       <section class="list-panel" aria-label="Чаты">
-        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite">
-          <span data-connection-copy></span><button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon"><use href="#icon-restore"/></svg><span>Повторить</span></button>
+        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
+          <span class="connection-indicator" aria-hidden="true"><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
+          <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
+          <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
         </div>
         <header class="list-header" data-list-view="chats">
           <div class="mobile-list-brand" aria-label="Такт">
@@ -152,8 +155,10 @@
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
-        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite">
-          <span data-connection-copy></span><button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon"><use href="#icon-restore"/></svg><span>Повторить</span></button>
+        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
+          <span class="connection-indicator" aria-hidden="true"><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
+          <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
+          <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
         </div>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
           <span><svg class="ui-icon"><use href="#icon-paperclip"/></svg></span>

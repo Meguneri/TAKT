@@ -24,4 +24,5 @@ const run = (label, script) => {
 run('Shared stability checks', 'check-stability.mjs');
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs');
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs');
+run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs');
 console.log('\nRelease gate passed.');
