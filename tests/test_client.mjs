@@ -2585,9 +2585,12 @@ test('message color setting updates every outgoing bubble and persists', () => {
 
 test('media favorites update in place without confirmation noise or closing the picker', () => {
   const favoriteMutation = section('  const toggleMediaFavorite = async', '  const loadGiphyResults = async');
+  const favoriteLoad = section('  const loadFavoriteMedia =', '  const renderFavoriteResults =');
   const outsideClick = section("  document.addEventListener('click', (event) => {", "  document.addEventListener('keydown', (event) => {");
   assert.doesNotMatch(favoriteMutation, /Убрано из избранного|Сохранено в избранное|Removed from favorites|Added to favorites/);
   assert.match(favoriteMutation, /if \(mediaTab === 'favorite' && mediaPicker && !mediaPicker\.hidden\) renderFavoriteResults\(\)/);
+  assert.match(favoriteLoad, /new Set\(\[\.\.\.app\.querySelectorAll\('\[data-favorite-id\]'\)\]/);
+  assert.match(favoriteLoad, /visibleFavoriteIds\.forEach\(syncFavoriteButtons\)/);
   assert.match(outsideClick, /const path = typeof event\.composedPath === 'function' \? event\.composedPath\(\) : \[\]/);
   assert.match(outsideClick, /clickedWithin\('\[data-media-picker\], \[data-action="emoji"\], \[data-action="media-picker"\]'\)/);
   assert.match(css, /grid-template-columns: minmax\(0, \.9fr\) minmax\(0, \.55fr\) minmax\(0, 1\.1fr\) minmax\(0, 1\.45fr\)/);
@@ -2598,6 +2601,20 @@ test('GIF favorite action appears on tile hover while remaining available on tou
   assert.match(css, /@media \(hover: hover\) and \(pointer: fine\) \{[^}]*\.giphy-favorite \{[^}]*opacity: 0;[^}]*pointer-events: none;/s);
   assert.match(css, /\.giphy-tile:hover \.giphy-favorite,[\s\S]*\.giphy-tile:focus-within \.giphy-favorite \{[^}]*opacity: 1;[^}]*pointer-events: auto;/);
   assert.doesNotMatch(css, /@media \(hover: none\)[\s\S]{0,500}\.giphy-favorite\s*\{[^}]*opacity:\s*0/);
+});
+
+test('sent GIF messages expose a hover favorite action without affecting other media', () => {
+  const providerMedia = section('  const providerMedia = (message) => {', '  const mediaItemsIn =');
+  const favoriteClick = section("    const favoriteButton = event.target.closest('.giphy-favorite[data-favorite-id]');", "    const mediaTrigger = event.target.closest('[data-open-media]');");
+  assert.match(providerMedia, /\(message\.media\.kind \|\| 'gif'\) === 'gif' && message\.media\.provider_id/);
+  assert.match(providerMedia, /make\('button', 'message-gif-favorite giphy-favorite'\)/);
+  assert.match(providerMedia, /favorite\.dataset\.favoriteId = String\(message\.media\.provider_id\)/);
+  assert.match(providerMedia, /figure\.append\(open, favorite\)/);
+  assert.match(favoriteClick, /favoriteItemFromControl\(favoriteButton\)/);
+  assert.match(favoriteClick, /if \(item\) void toggleMediaFavorite\(item\);\s*return;/);
+  assert.match(css, /\.message-gif-favorite \{[^}]*display: none;/);
+  assert.match(css, /@media \(hover: hover\) and \(pointer: fine\) \{[\s\S]*\.message-gif-favorite \{[^}]*display: grid;/);
+  assert.match(css, /\.provider-media\.is-gif:hover > \.message-gif-favorite,[\s\S]*\.provider-media\.is-gif:focus-within > \.message-gif-favorite \{[^}]*opacity: 1;[^}]*pointer-events: auto;/);
 });
 
 test('video thumbnails capture a bounded frame and release the native preview player', () => {

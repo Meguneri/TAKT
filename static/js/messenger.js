@@ -3901,6 +3901,25 @@
     width: Number(item.width) || null, height: Number(item.height) || null, analytics: '',
   });
 
+  const favoriteItemFromControl = (control) => {
+    const id = String(control?.dataset.favoriteId || '');
+    if (!id) return null;
+    const known = giphyResults.get(id) || favoriteMedia.get(id);
+    if (known) return known;
+    const media = control.closest('.provider-media')?.querySelector('[data-open-media]');
+    if (!media?.dataset.mediaUrl) return null;
+    return {
+      id,
+      title: media.dataset.mediaTitle || 'GIF',
+      url: media.dataset.mediaUrl,
+      previewUrl: media.dataset.mediaPreviewUrl || media.dataset.mediaUrl,
+      kind: media.dataset.mediaKind === 'sticker' ? 'sticker' : 'gif',
+      width: Number(media.dataset.mediaWidth) || null,
+      height: Number(media.dataset.mediaHeight) || null,
+      analytics: '',
+    };
+  };
+
   const syncFavoriteButtons = (providerId) => {
     const active = favoriteMedia.has(String(providerId));
     app.querySelectorAll(`[data-favorite-id="${providerId}"]`).forEach((button) => {
@@ -3953,6 +3972,9 @@
       });
       favoriteMedia = nextFavorites;
       favoritesLoaded = true;
+      const visibleFavoriteIds = new Set([...app.querySelectorAll('[data-favorite-id]')]
+        .map((button) => button.dataset.favoriteId).filter(Boolean));
+      visibleFavoriteIds.forEach(syncFavoriteButtons);
       return favoriteMedia;
     }).finally(() => {
       if (favoriteLoadPromise === promise) favoriteLoadPromise = null;
@@ -4673,7 +4695,13 @@
     });
     image.src = initialUrl;
     prepareAdaptiveMedia(figure, message, { sticker: message.media.kind === 'sticker' });
-    open.append(image); figure.append(open);
+    open.append(image);
+    if ((message.media.kind || 'gif') === 'gif' && message.media.provider_id) {
+      const favorite = make('button', 'message-gif-favorite giphy-favorite');
+      favorite.type = 'button'; favorite.dataset.favoriteId = String(message.media.provider_id);
+      favorite.innerHTML = iconMarkup('star');
+      figure.append(open, favorite); syncFavoriteButtons(message.media.provider_id);
+    } else figure.append(open);
     if (previewUrl && previewUrl !== message.media.url) {
       image.dataset.fullMediaUrl = message.media.url;
       image.dataset.previewMediaUrl = previewUrl;
@@ -9892,7 +9920,7 @@
     if (forwardTarget) { void forwardToChat(Number(forwardTarget.dataset.forwardChatId)); return; }
     const favoriteButton = event.target.closest('.giphy-favorite[data-favorite-id]');
     if (favoriteButton) {
-      const item = giphyResults.get(favoriteButton.dataset.favoriteId) || favoriteMedia.get(favoriteButton.dataset.favoriteId);
+      const item = favoriteItemFromControl(favoriteButton);
       if (item) void toggleMediaFavorite(item);
       return;
     }

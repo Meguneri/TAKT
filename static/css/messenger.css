@@ -1700,6 +1700,12 @@ body { font-size: var(--font-ui); }
 .file-card strong { max-width: 260px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .file-card small { color: var(--muted); font-size: 11px; }
 .message-media { position: relative; width: min(var(--media-preview-width, 420px), 100%); max-width: 100%; margin: 0; overflow: hidden; border-radius: 12px; background: var(--soft); }
+.message-gif-favorite { z-index: 4; display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .message-gif-favorite { display: grid; }
+  .provider-media.is-gif:hover > .message-gif-favorite,
+  .provider-media.is-gif:focus-within > .message-gif-favorite { opacity: 1; pointer-events: auto; transform: none; }
+}
 .message-attachment-upload-state { position: absolute; top: 7px; left: 7px; z-index: 5; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid rgba(255,255,255,.42); border-radius: 999px; color: #fff; background: rgba(13,20,32,.78); box-shadow: 0 4px 12px rgba(0,0,0,.24); backdrop-filter: blur(8px); font-size: 10px; font-weight: 800; line-height: 1; pointer-events: none; }
 .message-attachment-upload-state.is-sent { color: #caffef; background: rgba(20,112,83,.84); }
 .message-attachment-upload-state.is-failed { color: #fff; background: rgba(178,45,65,.9); }
