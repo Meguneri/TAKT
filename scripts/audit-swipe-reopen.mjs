@@ -100,12 +100,16 @@ try {
     for (const [index,pause] of [0,80,350,800].entries()) {
       await page.locator('[data-action="mobile-back"]').tap();
       if (index===0) {
-        const collapsing = await page.locator('.chat-panel').evaluate(el => {
-          const animation=el.getAnimations().find(a=>a.effect.getKeyframes().some(k=>k.borderRadius==='36px'));
+        const sliding = await page.locator('.chat-panel').evaluate(el => {
+          const animation=el.getAnimations().find(a=>{
+            const frames=a.effect.getKeyframes();
+            return frames.length===2 && frames.every(k=>!String(k.transform).includes('scale') && Number(k.opacity)===1)
+              && String(frames.at(-1).transform).includes('translate3d');
+          });
           if (!animation) return false;
-          animation.pause(); animation.currentTime=150; return true;
+          animation.pause(); animation.currentTime=Math.min(130, Number(animation.effect.getTiming().duration)/2); return true;
         });
-        assert.equal(collapsing,true,'Close morph is missing');
+        assert.equal(sliding,true,'Smooth close slide is missing');
         await page.screenshot({path:resolve(output, `${name}-collapse.png`)});
       }
       await page.waitForTimeout(pause);

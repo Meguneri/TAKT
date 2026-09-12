@@ -52,6 +52,35 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(stylesheet, /\.messenger-app\.chat-open\.is-chat-back-swiping \.chat-panel/);
 });
 
+test('mobile close continues as one compositor slide instead of morphing the whole chat', () => {
+  const motions = [];
+  const context = vm.createContext({
+    mobileLayoutPreference: { matches: true }, motionPreference: { matches: false },
+    document: { hidden: false },
+    chatPanel: { getBoundingClientRect: () => ({ width: 400, height: 800 }) },
+    motionValue: (name, fallback) => name === '--motion-surface' ? 300 : fallback,
+    easingValue: (name, fallback) => name === '--ease-panel-exit' ? 'smooth-panel-exit' : fallback,
+    playMotion: (_element, keyframes, options) => { motions.push({ keyframes, options }); return {}; },
+  });
+  vm.runInContext(`${section('  const animateConversationClose =', '  const animateMessage =')}
+    globalThis.closeMotion = animateConversationClose;`, context);
+
+  context.closeMotion(7, 0);
+  context.closeMotion(7, 200);
+  const buttonMotion = JSON.parse(JSON.stringify(motions[0]));
+  const swipeMotion = JSON.parse(JSON.stringify(motions[1]));
+  assert.deepEqual(buttonMotion.keyframes, [
+    { transform: 'translate3d(0px, 0, 0)', opacity: 1 },
+    { transform: 'translate3d(416px, 0, 0)', opacity: 1 },
+  ]);
+  assert.equal(buttonMotion.options.duration, 300);
+  assert.equal(buttonMotion.options.easing, 'smooth-panel-exit');
+  assert.equal(swipeMotion.keyframes[0].transform, 'translate3d(200px, 0, 0)');
+  assert.ok(swipeMotion.options.duration < buttonMotion.options.duration);
+  assert.doesNotMatch(JSON.stringify(motions), /scale|borderRadius|target/);
+  assert.match(stylesheet, /--ease-panel-exit: cubic-bezier\(\.32, 0, \.2, 1\)/);
+});
+
 test('a new navigation cancels collapse and its stale completion cannot hide the new chat', () => {
   const timers = [], calls = [], classes = new Set();
   let onFinish;

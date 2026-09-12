@@ -1927,20 +1927,19 @@
     ], { duration: motionValue('--motion-reveal', 240) });
   };
 
-  const animateConversationClose = (chatId, swipeOffset = 0) => {
+  const animateConversationClose = (_chatId, swipeOffset = 0) => {
     if (!mobileLayoutPreference.matches || motionPreference.matches || document.hidden) return null;
-    const card = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
     const panel = chatPanel.getBoundingClientRect();
-    const target = card?.getBoundingClientRect();
-    if (!target || target.bottom <= 0 || target.top >= window.innerHeight || !panel.width || !panel.height) return null;
-    const scale = Math.min(.22, target.width / panel.width);
-    const x = target.left + (target.width - panel.width * scale) / 2 - panel.left;
-    const y = target.top + (target.height - panel.height * scale) / 2 - panel.top;
+    if (!panel.width || !panel.height) return null;
+    const startX = Math.max(0, Math.min(Number(swipeOffset) || 0, panel.width));
+    const endX = panel.width + 16;
+    const progress = startX / panel.width;
+    const baseDuration = motionValue('--motion-surface', 300);
+    const duration = Math.max(110, Math.round(baseDuration * Math.max(.35, 1 - progress)));
     return playMotion(chatPanel, [
-      { transform: `translate3d(${swipeOffset}px, 0, 0) scale(1)`, opacity: 1, borderRadius: '0px' },
-      { opacity: 1, offset: .55, borderRadius: '28px' },
-      { transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`, opacity: 0, borderRadius: '36px' },
-    ], { duration: motionValue('--motion-long', 320), easing: 'cubic-bezier(.32, 0, .2, 1)', fill: 'both' });
+      { transform: `translate3d(${startX}px, 0, 0)`, opacity: 1 },
+      { transform: `translate3d(${endX}px, 0, 0)`, opacity: 1 },
+    ], { duration, easing: easingValue('--ease-panel-exit', 'cubic-bezier(.32, 0, .2, 1)'), fill: 'both' });
   };
 
   const animateMessage = (row, incoming = false, timing = {}) => playMotion(row, [
@@ -7245,7 +7244,7 @@
     chatPanel.finishClose = finish;
     if (closingAnimation) {
       closingAnimation.addEventListener('finish', finish, { once: true });
-      timer = window.setTimeout(finish, motionValue('--motion-long', 320) + 60);
+      timer = window.setTimeout(finish, motionValue('--motion-surface', 300) + 60);
     } else if (mobileLayoutPreference.matches && !motionPreference.matches) timer = window.setTimeout(finish, motionValue('--motion-panel', 240) + 40);
     else finish();
   };
