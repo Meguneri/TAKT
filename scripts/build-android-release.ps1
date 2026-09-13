@@ -151,9 +151,9 @@ try {
     }
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
+    Initialize-AndroidCargoCache
     & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
     if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
-    Initialize-AndroidCargoCache
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."
         $savedErrorActionPreference = $ErrorActionPreference

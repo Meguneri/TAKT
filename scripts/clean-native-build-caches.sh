@@ -26,7 +26,6 @@ for relative_path in \
   .test-tmp \
   .build-temp \
   .audit-playwright \
-  node_modules \
   src-tauri/target \
   artifacts/cargo-target \
   artifacts/toolchains \
