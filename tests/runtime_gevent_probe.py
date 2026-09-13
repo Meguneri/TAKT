@@ -26,15 +26,19 @@ import takt_media
 server = WSGIServer(('127.0.0.1', 0), app, log=None)
 server.start()
 base = f'http://127.0.0.1:{server.server_port}'
-for startup_attempt in range(40):
+# A busy Windows release gate can briefly reset new loopback connections after
+# hundreds of browser/server checks. Readiness is bounded but must not hammer
+# the freshly started gevent socket and mistake host pressure for starvation.
+gevent.sleep(.2)
+for startup_attempt in range(80):
     try:
         with urlopen(base + '/api/session', timeout=5) as response:
             assert json.load(response)['authenticated'] is False
         break
     except (ConnectionResetError, URLError):
-        if startup_attempt == 39:
+        if startup_attempt == 79:
             raise
-        gevent.sleep(.1)
+        gevent.sleep(.2)
 
 def request(path):
     with urlopen(Request(base + path, headers={'Cookie': cookie}), timeout=10) as response:

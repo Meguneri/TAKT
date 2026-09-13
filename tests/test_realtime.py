@@ -36,10 +36,10 @@ def test_gevent_long_polls_do_not_starve_interactive_requests_or_previews(tmp_pa
 
 def test_gevent_probe_bounds_only_its_initial_server_readiness_retry():
     source = Path(__file__).with_name('runtime_gevent_probe.py').read_text(encoding='utf-8')
-    assert 'for startup_attempt in range(40):' in source
+    assert 'for startup_attempt in range(80):' in source
     assert 'except (ConnectionResetError, URLError):' in source
-    assert 'if startup_attempt == 39:' in source
-    assert 'gevent.sleep(.1)' in source
+    assert 'if startup_attempt == 79:' in source
+    assert source.count('gevent.sleep(.2)') == 2
     retry_body, remainder = source.split('def request(path):', 1)
     assert "urlopen(base + '/api/session'" in retry_body
     assert "urlopen(Request(base + '/api/auth/demo'" not in retry_body

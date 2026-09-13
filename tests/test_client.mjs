@@ -1181,6 +1181,8 @@ test('incoming notifications use a soft low-pass two-note chime', () => {
   const context = vm.createContext({
     window: { AudioContext },
     document: { hidden: false },
+    packagedDesktop: false,
+    packagedMac: false,
   });
   vm.runInContext(`
     let soundsEnabled = true, audioUnlocked = false, audioContext = null, audioMaster = null;
@@ -1195,6 +1197,10 @@ test('incoming notifications use a soft low-pass two-note chime', () => {
   assert.equal(filters[0].filter.Q.value, .55);
   assert.deepEqual(filters[0].changes.map((item) => item.value), [1850, 1050]);
   assert.ok(oscillators[1].stoppedAt - oscillators[0].startedAt >= .49);
+
+  context.packagedDesktop = true;
+  vm.runInContext(`playSound('incoming');`, context);
+  assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.22, .16]);
 });
 
 test('chat and inbox refreshes reuse decoded avatar elements', () => {

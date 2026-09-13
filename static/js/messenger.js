@@ -2307,11 +2307,12 @@
     const now = audioContext.currentTime;
     const output = soundOutput();
     if (!output) return;
+    const incomingVolumes = packagedDesktop && !packagedMac ? [.22, .16] : [.105, .075];
     const notes = kind === 'call'
       ? [[440, 0, .17, .28], [587.33, .19, .24, .32]]
       : kind === 'sent'
         ? [[392, 0, .14, .026], [523.25, .035, .17, .018]]
-        : [[523.25, 0, .32, .105], [659.25, .085, .38, .075]];
+        : [[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]];
     const toneFilter = kind === 'call' ? null : audioContext.createBiquadFilter?.();
     if (toneFilter) {
       toneFilter.type = 'lowpass';
