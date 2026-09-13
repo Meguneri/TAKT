@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { File } from 'node:buffer';
+import { Blob, File } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -20,7 +20,7 @@ function storage() {
   return { drafts: new Map(), items: new Map(), journal: new Map(), failures: {}, commits: [],
     transaction(name) {
       const owner = this, listeners = {}, reads = [], writes = [];
-      let aborted = false;
+      let aborted = false, invalidBlob = false;
       const request = (read) => {
         const handlers = {};
         const result = { addEventListener(event, callback) { handlers[event] = callback; } };
@@ -29,7 +29,10 @@ function storage() {
       };
       const store = {
         get: (key) => request(() => owner[name].get(key)),
-        put: (value) => { writes.push(['put', clone(value)]); },
+        put: (value) => {
+          invalidBlob ||= Boolean(owner.invalidBlobPredicate?.(value));
+          writes.push(['put', clone(value)]);
+        },
         delete: (key) => { writes.push(['delete', key]); },
         index: () => ({ getAll: (userId) => request(() => [...owner[name].values()].filter((value) => value.userId === userId)) }),
       };
@@ -41,6 +44,12 @@ function storage() {
       setImmediate(() => {
         if (aborted) return;
         for (const read of reads) read();
+        if (invalidBlob) {
+          aborted = true;
+          transaction.error = Object.assign(new Error('Failed to write blobs (InvalidBlob)'), { name: 'UnknownError' });
+          listeners.abort?.();
+          return;
+        }
         if (writes.length && owner.failures[name]) {
           owner.failures[name] -= 1; transaction.abort(); return;
         }
@@ -57,10 +66,10 @@ function storage() {
   };
 }
 
-function harness(db = storage(), userId = 1) {
+function harness(db = storage(), userId = 1, userAgent = 'Android') {
   const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
   const context = vm.createContext({
-    File, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
+    Blob, File, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
     localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
     composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
@@ -106,6 +115,32 @@ test('restart restores last keystrokes, reply and saved files with fresh preview
   assert.equal(restored.file.name, 'photo.png');
   assert.equal(restored.previewUrl, 'blob:restored-photo.png');
   assert.equal(db.drafts.get('1:7').attachments[0].previewUrl, undefined);
+});
+
+test('Android picker-backed photos are detached before IndexedDB rejects them as InvalidBlob', async () => {
+  const db = storage();
+  const original = new File([Uint8Array.from([1, 2, 3, 4])], 'camera.jpg', { type: 'image/jpeg', lastModified: 123 });
+  db.invalidBlobPredicate = (value) => value.attachments?.some((attachment) => attachment.file === original);
+  const { context, status } = harness(db, 1, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36');
+  context.composerAttachmentDrafts.set(7, [{ id: 'camera-photo', file: original, kind: 'image' }]);
+  await context.api.persistDraft();
+  const stored = db.drafts.get('1:7').attachments[0].file;
+  assert.notEqual(stored, original);
+  assert.equal(stored.name, 'camera.jpg');
+  assert.equal(stored.type, 'image/jpeg');
+  assert.deepEqual([...new Uint8Array(await stored.arrayBuffer())], [1, 2, 3, 4]);
+  assert.equal(status.hidden, true);
+});
+
+test('InvalidBlob on another WebView is retried once with a detached file', async () => {
+  const db = storage();
+  const original = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+  db.invalidBlobPredicate = (value) => value.attachments?.some((attachment) => attachment.file === original);
+  const { context } = harness(db, 1, 'Desktop WebView');
+  context.composerAttachmentDrafts.set(7, [{ id: 'photo', file: original, kind: 'image' }]);
+  await context.api.persistDraft();
+  assert.equal(await db.drafts.get('1:7').attachments[0].file.text(), 'photo');
+  assert.equal(db.commits.filter((commit) => commit.name === 'drafts').length, 1);
 });
 
 test('removed files do not reappear from an older database snapshot', async () => {
@@ -183,6 +218,7 @@ test('outbox abort retains input and durable intent; retry reuses every message 
   context.messageInput.value = 'send once'; db.failures.items = 1;
   await context.api.sendMessage();
   assert.equal(context.messageInput.value, 'send once'); assert.equal(db.items.size, 0);
+  assert.equal(db.drafts.get('1:7').attachments.length, 0);
   const ids = Array.from(db.drafts.get('1:7').pendingItems, (item) => item.clientId);
   await context.api.sendMessage();
   assert.deepEqual([...db.items.keys()], ids);

@@ -33,4 +33,24 @@ class DownloadHandoffTest {
     assertFalse(old.exists()); assertFalse(partial.exists())
     assertEquals("active", recent.readText()); assertEquals("keep", other.readText()); assertTrue(folder.isDirectory)
   }
+
+  @Test fun cleanupBoundsRecentAbandonedTransfersWithoutTouchingUnrelatedFiles() {
+    val directory = temporary.newFolder("bounded-takt-downloads")
+    val now = System.currentTimeMillis()
+    val owned = (0..DownloadHandoff.MAX_ENTRIES).map { index ->
+      File(directory, "${('a'.code + index).toChar().toString().repeat(43)}.download").apply {
+        RandomAccessFile(this, "rw").use { it.setLength(40L * 1024 * 1024) }
+        setLastModified(now - (DownloadHandoff.MAX_ENTRIES - index) * 1_000L)
+      }
+    }
+    val unrelated = File(directory, "keep-me.bin").apply { writeText("user file") }
+
+    DownloadHandoff.prune(directory, now)
+
+    val remaining = owned.filter(File::exists)
+    assertTrue(remaining.size <= DownloadHandoff.MAX_ENTRIES)
+    assertTrue(remaining.sumOf(File::length) <= DownloadHandoff.MAX_TOTAL_BYTES)
+    assertFalse(owned.first().exists())
+    assertEquals("user file", unrelated.readText())
+  }
 }

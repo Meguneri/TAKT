@@ -40,6 +40,7 @@ fn main() {
             "private_relay_get",
             "private_relay_delete",
             "native_transport_token",
+            "native_cache_stats",
             "native_download_attachment",
             "native_request_start",
             "native_request_chunk",

@@ -27,10 +27,11 @@ const MAX_REQUEST_BYTES: usize = 105 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 110 * 1024 * 1024;
 const MAX_CACHED_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
 const MEDIA_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_RESOURCE_CACHE_BYTES: usize = 96 * 1024 * 1024;
+const MAX_RESOURCE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_ENTRIES: usize = 64;
-const MAX_DISK_RESOURCE_CACHE_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 256;
+const MAX_DISK_RESOURCE_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 128;
+const MAX_DISK_RESOURCE_CACHE_AGE: Duration = Duration::from_secs(2 * 60 * 60);
 const RESOURCE_CACHE_MAGIC: &[u8; 8] = b"TKMEDIA1";
 const RESOURCE_CACHE_NONCE_BYTES: usize = 12;
 const TOKEN_HEADER: &str = "x-takt-native-token";
@@ -71,6 +72,17 @@ struct ResourceCache {
 struct ResourceCacheIdentity {
     id: String,
     encryption_key: [u8; 32],
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCacheStats {
+    memory_bytes: usize,
+    memory_entries: usize,
+    memory_limit_bytes: usize,
+    disk_bytes: u64,
+    disk_entries: usize,
+    disk_limit_bytes: u64,
 }
 
 pub struct NativeApi {
@@ -154,7 +166,7 @@ impl NativeApi {
         }))
     }
 
-    pub fn configure_storage(&self, directory: &Path) -> Result<(), String> {
+    pub fn configure_storage(self: &Arc<Self>, directory: &Path) -> Result<(), String> {
         fs::create_dir_all(directory)
             .map_err(|error| format!("create native session directory: {error}"))?;
         let path = directory.join("native-session-cookies.json");
@@ -209,6 +221,14 @@ impl NativeApi {
             }
         };
         *self.resource_cache_secret.lock().map_err(|_| "Media key lock is poisoned".to_owned())? = secret;
+        // Cache maintenance must not hold the Android launch screen. The disk
+        // lock keeps this background pass ordered with the first media write.
+        let cache_api = Arc::clone(self);
+        let cache_directory = directory.join("media-cache");
+        let _ = std::thread::Builder::new().name("takt-media-prune".into()).spawn(move || {
+            let Ok(_disk) = cache_api.disk_cache_lock.lock() else { return; };
+            Self::prune_disk_resources(&cache_directory);
+        });
         Ok(())
     }
 
@@ -593,6 +613,7 @@ impl NativeApi {
         let Ok(entries) = fs::read_dir(directory) else {
             return;
         };
+        let now = SystemTime::now();
         let mut files = entries
             .filter_map(Result::ok)
             .filter_map(|entry| {
@@ -601,8 +622,16 @@ impl NativeApi {
                     return None;
                 }
                 let metadata = entry.metadata().ok()?;
+                let modified = metadata.modified().ok();
+                if modified
+                    .and_then(|value| now.duration_since(value).ok())
+                    .is_some_and(|age| age > MAX_DISK_RESOURCE_CACHE_AGE)
+                {
+                    let _ = fs::remove_file(path);
+                    return None;
+                }
                 Some((
-                    metadata.modified().ok(),
+                    modified,
                     metadata.len(),
                     path,
                 ))
@@ -720,6 +749,36 @@ impl NativeApi {
 
     pub fn handle(self: &Arc<Self>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
         self.handle_stream(request, None)
+    }
+
+    fn resource_cache_stats(&self) -> NativeCacheStats {
+        let (memory_bytes, memory_entries) = self
+            .resource_cache
+            .lock()
+            .map(|cache| (cache.bytes, cache.entries.len()))
+            .unwrap_or_default();
+        let directory = self
+            .resource_cache_path
+            .lock()
+            .ok()
+            .and_then(|value| value.clone());
+        let (disk_bytes, disk_entries) = directory
+            .and_then(|directory| fs::read_dir(directory).ok())
+            .map(|entries| entries.filter_map(Result::ok).filter_map(|entry| {
+                let path = entry.path();
+                (path.extension().and_then(|value| value.to_str()) == Some("bin"))
+                    .then(|| entry.metadata().ok().map(|metadata| metadata.len()))
+                    .flatten()
+            }).fold((0u64, 0usize), |(bytes, count), size| (bytes.saturating_add(size), count + 1)))
+            .unwrap_or_default();
+        NativeCacheStats {
+            memory_bytes,
+            memory_entries,
+            memory_limit_bytes: MAX_RESOURCE_CACHE_BYTES,
+            disk_bytes,
+            disk_entries,
+            disk_limit_bytes: MAX_DISK_RESOURCE_CACHE_BYTES,
+        }
     }
 
     pub(crate) fn handle_stream(self: &Arc<Self>, request: Request<Vec<u8>>, body: Option<reqwest::blocking::Body>) -> Response<Vec<u8>> {
@@ -972,6 +1031,11 @@ impl NativeApi {
 #[tauri::command]
 pub fn native_transport_token(api: tauri::State<'_, Arc<NativeApi>>) -> String {
     api.token()
+}
+
+#[tauri::command]
+pub fn native_cache_stats(api: tauri::State<'_, Arc<NativeApi>>) -> NativeCacheStats {
+    api.resource_cache_stats()
 }
 
 #[cfg(test)]
@@ -1324,6 +1388,40 @@ mod tests {
                 )
                 .is_none());
         }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn startup_prunes_an_existing_phone_media_cache_to_the_current_bound() {
+        assert_eq!(MAX_RESOURCE_CACHE_BYTES, 32 * 1024 * 1024);
+        assert_eq!(MAX_DISK_RESOURCE_CACHE_BYTES, 128 * 1024 * 1024);
+        assert_eq!(MAX_DISK_RESOURCE_CACHE_ENTRIES, 128);
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "takt-native-media-prune-test-{}",
+            URL_SAFE_NO_PAD.encode(random)
+        ));
+        let cache = directory.join("media-cache");
+        fs::create_dir_all(&cache).unwrap();
+        let stale = cache.join("stale.bin");
+        fs::write(&stale, b"stale").unwrap();
+        File::options().write(true).open(&stale).unwrap().set_times(
+            fs::FileTimes::new().set_modified(SystemTime::now() - MAX_DISK_RESOURCE_CACHE_AGE - Duration::from_secs(1))
+        ).unwrap();
+        for index in 0..=MAX_DISK_RESOURCE_CACHE_ENTRIES {
+            fs::write(cache.join(format!("{index:03}.bin")), [index as u8]).unwrap();
+        }
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(&directory).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline
+            && (stale.exists() || fs::read_dir(&cache).unwrap().count() > MAX_DISK_RESOURCE_CACHE_ENTRIES)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!stale.exists());
+        assert!(fs::read_dir(&cache).unwrap().count() <= MAX_DISK_RESOURCE_CACHE_ENTRIES);
         fs::remove_dir_all(directory).unwrap();
     }
 

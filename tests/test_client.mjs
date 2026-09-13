@@ -132,8 +132,8 @@ function mediaHarness() {
   const learned = new Map();
   const reports = [];
   const context = vm.createContext({
-    mediaDimensionCache: learned, mediaPreviewLayoutCache: new Map(), reportedMediaDimensions: new Set(),
-    persistMediaDimensions: async () => {},
+    mediaDimensionCache: learned, mediaDimensionCacheLimit: 1024, mediaPreviewLayoutCache: new Map(), reportedMediaDimensions: new Set(),
+    persistMediaDimensions: async () => {}, deletePersistedMediaDimensions: async () => {},
     requestJson: async (url, options) => { reports.push({ url, ...JSON.parse(options.body) }); },
   });
   vm.runInContext(`
@@ -2139,7 +2139,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.equal(nativeTransportCapability.local, true);
   assert.equal(nativeTransportCapability.remote, undefined);
   assert.deepEqual(nativeTransportCapability.platforms, ['android', 'macOS', 'windows']);
-  assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token', 'allow-native-download-attachment']);
+  assert.deepEqual(nativeTransportCapability.permissions, ['allow-native-transport-token', 'allow-native-cache-stats', 'allow-native-download-attachment']);
   for (const permission of nativeTransportCapability.permissions) {
     assert.equal(badgeCapability.permissions.includes(permission), false);
   }
@@ -2605,6 +2605,27 @@ test('GIF favorite action appears on tile hover while remaining available on tou
   assert.match(css, /@media \(hover: hover\) and \(pointer: fine\) \{[^}]*\.giphy-favorite \{[^}]*opacity: 0;[^}]*pointer-events: none;/s);
   assert.match(css, /\.giphy-tile:hover \.giphy-favorite,[\s\S]*\.giphy-tile:focus-within \.giphy-favorite \{[^}]*opacity: 1;[^}]*pointer-events: auto;/);
   assert.doesNotMatch(css, /@media \(hover: none\)[\s\S]{0,500}\.giphy-favorite\s*\{[^}]*opacity:\s*0/);
+});
+
+test('native settings report current site data and bounded media-cache use', async () => {
+  const hint = { textContent: '' };
+  const context = vm.createContext({
+    app: { dataset: { appShell: 'native' }, querySelector: () => hint },
+    navigator: { storage: { estimate: async () => ({ usage: 20 * 1024 * 1024 }) } },
+    window: { __TAURI__: { core: { invoke: async (command) => {
+      assert.equal(command, 'native_cache_stats');
+      return { diskBytes: 12 * 1024 * 1024, diskLimitBytes: 128 * 1024 * 1024 };
+    } } } },
+    tr: (ru) => ru,
+    formatSize: (bytes) => `${bytes / 1024 / 1024} МБ`,
+  });
+  vm.runInContext(`${section('  const refreshCacheSettingsHint =', '  const handleAction =')}
+    globalThis.refreshCacheSettingsHint = refreshCacheSettingsHint;`, context);
+  await context.refreshCacheSettingsHint();
+  assert.match(hint.textContent, /Данные сайта сейчас: 20 МБ/);
+  assert.match(hint.textContent, /Нативный медиакэш сейчас: 12 МБ/);
+  assert.match(hint.textContent, /128 МБ на диске/);
+  assert.match(hint.textContent, /Очистка сохраняет сообщения и черновики/);
 });
 
 test('sent GIF messages expose a hover favorite action without affecting other media', () => {

@@ -94,6 +94,8 @@ test('native cache cleanup removes test and release scratch space but preserves 
     assert.match(cleanup, /\.build-temp/);
     assert.match(cleanup, /\.audit-playwright/);
     assert.doesNotMatch(cleanup, /node_modules/);
+    assert.doesNotMatch(cleanup, /artifacts[\\/]toolchains/);
+    assert.doesNotMatch(cleanup, /['"]\.tools['"]/);
     assert.doesNotMatch(cleanup, /['"]artifacts[\\/]apps['"]/);
   }
 });

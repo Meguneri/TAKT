@@ -28,8 +28,6 @@ for relative_path in \
   .audit-playwright \
   src-tauri/target \
   artifacts/cargo-target \
-  artifacts/toolchains \
-  .tools \
   src-tauri/gen/android/app/build \
   src-tauri/gen/android/.gradle \
   src-tauri/gen/android/app/src/main/jniLibs \

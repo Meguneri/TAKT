@@ -23,6 +23,29 @@ test('snapshot retention avoids cloning every conversation below its limit and s
   }
 });
 
+test('startup retains only a bounded recent media-dimension cache and prunes old records', async()=>{
+  const records=Array.from({length:1100},(_,index)=>({key:`1:media:${index}`,userId:1,mediaKey:`media:${index}`,width:100,height:100,updatedAt:index}));
+  const deleted=[];
+  const stores={
+    snapshots:{index:()=>({getAll:()=>Promise.resolve([])})},
+    mediaDimensions:{index:()=>({getAll:()=>Promise.resolve(records)}),delete:key=>deleted.push(key)},
+  };
+  const database={transaction:name=>({objectStore:()=>stores[name]})};
+  const context=vm.createContext({
+    conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
+    conversationCache:new Map(),conversationRenderStart:new Map(),conversationWindows:new Map(),conversationDirty:new Set(),
+    mediaDimensionCache:new Map(),mediaPreviewLayoutCache:new Map(),reportedMediaDimensions:new Set(),
+    clearReadyMediaPreviews(){},revealedSpoilers:new Set(),clearConversationViewCache(){},
+    openConversationDatabase:async()=>database,indexedRequest:request=>request,Set,Map,Number,
+  });
+  vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
+  await context.hydrate(1,[]);
+  assert.equal(context.mediaDimensionCache.size,1024);
+  assert.equal(context.mediaDimensionCache.has('media:0'),false);
+  assert.equal(context.mediaDimensionCache.has('media:1099'),true);
+  assert.equal(deleted.length,76);
+});
+
 test('attachment previews preserve native credentials, originals and legacy video fallback', () => {
   const loads = [], nodes = [], captured = [];
   const context = vm.createContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},

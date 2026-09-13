@@ -485,6 +485,7 @@
   const historyLoadErrors = new Set();
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
+  const mediaDimensionCacheLimit = 1024;
   const conversationViewCache = new Map();
   const conversationViewCacheLimit = window.matchMedia('(max-width: 820px)').matches ? 3 : 6;
   const conversationRenderChunkSize = 18;
@@ -2583,6 +2584,14 @@
     });
   };
 
+  const deletePersistedMediaDimensions = async (key) => {
+    const userId = Number(serverState?.current_user?.id);
+    if (!userId || !key) return;
+    const database = await openConversationDatabase();
+    if (!database) return;
+    database.transaction('mediaDimensions', 'readwrite').objectStore('mediaDimensions').delete(`${userId}:${key}`);
+  };
+
   const hydrateConversationCache = async (userId, chats) => {
     const normalizedUserId = Number(userId);
     if (!normalizedUserId) return;
@@ -2612,11 +2621,20 @@
       .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
       .slice(-conversationCacheLimit)
       .forEach((record) => conversationCache.set(Number(record.chatId), record.payload));
-    dimensions.forEach((record) => {
+    const recentDimensions = dimensions
+      .filter((record) => record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0)
+      .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
+      .slice(-mediaDimensionCacheLimit);
+    recentDimensions.forEach((record) => {
       if (record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0) {
         mediaDimensionCache.set(record.mediaKey, { width: Number(record.width), height: Number(record.height) });
       }
     });
+    if (dimensions.length > recentDimensions.length) {
+      const retained = new Set(recentDimensions.map((record) => record.key));
+      const prune = database.transaction('mediaDimensions', 'readwrite');
+      dimensions.forEach((record) => { if (!retained.has(record.key)) prune.objectStore('mediaDimensions').delete(record.key); });
+    }
   };
 
   const knownMediaDimensions = (message) => {
@@ -2636,7 +2654,13 @@
     if (!key || !(width > 0) || !(height > 0) || width > 8192 || height > 8192) return;
     const previous = mediaDimensionCache.get(key);
     if (previous?.width === width && previous?.height === height) return;
+    mediaDimensionCache.delete(key);
     mediaDimensionCache.set(key, { width, height });
+    while (mediaDimensionCache.size > mediaDimensionCacheLimit) {
+      const staleKey = mediaDimensionCache.keys().next().value;
+      mediaDimensionCache.delete(staleKey);
+      void deletePersistedMediaDimensions(staleKey).catch(() => {});
+    }
     void persistMediaDimensions(key, width, height).catch(() => {});
     const attachmentId = Number(message?.attachment?.id);
     if (!attachmentId || (Number(message.attachment.width) > 0 && Number(message.attachment.height) > 0) || reportedMediaDimensions.has(attachmentId)) return;
@@ -6856,18 +6880,69 @@
 
   const composerKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
   const composerJournalKey = (key) => `takt.composer.text.${key}`;
-  const showComposerSaveError = () => {
+  const invalidBlobStorageError = (error) => error?.code === 'INVALID_LOCAL_FILE'
+    || /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
+  const quotaStorageError = (error) => error?.name === 'QuotaExceededError'
+    || /(?:quota|disk is full|not enough space|insufficient storage)/i.test(String(error?.message || ''));
+  const composerStorageErrorCopy = (error) => invalidBlobStorageError(error)
+    ? tr('Android не смог прочитать выбранный файл. Удалите его из черновика и выберите заново — текст сохранён.', 'Android could not read the selected file. Remove it from the draft and choose it again — the text is retained.')
+    : quotaStorageError(error)
+      ? tr('Недостаточно места для сохранения файла. Очистите кэш или освободите место и повторите.', 'Not enough space to save the file. Clear the cache or free some space and retry.')
+      : tr('Черновик не сохранён на устройстве. Нажмите «Повторить».', 'Draft not saved on this device. Press Retry.');
+  const showComposerSaveError = (error = null) => {
     const status = app.querySelector('[data-composer-save-status]');
-    if (status) { status.hidden = false; status.textContent = tr('Черновик не сохранён на устройстве. Освободите место и нажмите «Повторить».', 'Draft not saved on this device. Free some space and press Retry.'); }
+    if (status) { status.hidden = false; status.textContent = composerStorageErrorCopy(error); }
     app.querySelector('[data-composer-retry]')?.removeAttribute('hidden');
   };
+  const androidBlobStorage = /Android/i.test(navigator.userAgent || '');
+  const durableBlobCopies = new WeakMap();
+  const durableBlobCopy = async (value, fileName = '') => {
+    if (typeof Blob === 'undefined' || !(value instanceof Blob)) return value;
+    let copy = durableBlobCopies.get(value);
+    if (!copy) {
+      copy = value.arrayBuffer().then((bytes) => {
+        if (bytes.byteLength !== value.size) throw new Error('InvalidBlob size mismatch');
+        const options = { type: value.type || 'application/octet-stream' };
+        return typeof File === 'function' && (fileName || value instanceof File)
+          ? new File([bytes], fileName || value.name, { ...options, lastModified: Number(value.lastModified) || Date.now() })
+          : new Blob([bytes], options);
+      }).catch((cause) => {
+        durableBlobCopies.delete(value);
+        const error = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
+        error.cause = cause;
+        error.code = 'INVALID_LOCAL_FILE';
+        throw error;
+      });
+      durableBlobCopies.set(value, copy);
+    }
+    return copy;
+  };
+  const durableAttachmentCopy = async (attachment) => {
+    if (!attachment) return attachment;
+    return {
+      ...attachment,
+      file: await durableBlobCopy(attachment.file, attachment.fileName || attachment.file?.name || ''),
+      preview: await durableBlobCopy(attachment.preview),
+      thumbnail: await durableBlobCopy(attachment.thumbnail),
+    };
+  };
+  const durableOutboxCopy = async (item) => item?.type === 'album'
+    ? { ...item, attachments: await Promise.all((item.attachments || []).map(durableAttachmentCopy)) }
+    : durableAttachmentCopy(item);
+  const durableComposerSnapshot = async (snapshot) => ({
+    ...snapshot,
+    attachments: await Promise.all((snapshot.attachments || []).map(durableAttachmentCopy)),
+    pendingItems: snapshot.pendingItems
+      ? await Promise.all(snapshot.pendingItems.map(durableOutboxCopy))
+      : snapshot.pendingItems,
+  });
   const writeComposerJournal = (snapshot) => {
     try {
       const previous = JSON.parse(localStorage.getItem(composerJournalKey(snapshot.key)) || 'null');
       if (previous?.updatedAt > snapshot.updatedAt) return;
       const { attachments, pendingItems, ...text } = snapshot;
       localStorage.setItem(composerJournalKey(snapshot.key), JSON.stringify({ ...text, attachmentIds: (attachments || []).map((attachment) => attachment.id) }));
-    } catch { showComposerSaveError(); }
+    } catch (error) { showComposerSaveError(error); }
   };
   const captureLocalComposer = (chatId = activeChatId) => {
     const userId = Number(serverState?.current_user?.id);
@@ -6898,19 +6973,43 @@
     const pending = previous.catch(() => {}).then(async () => {
       const database = await openComposerDatabase();
       if (!database) throw new Error('Local draft storage unavailable');
-      const transaction = database.transaction('drafts', 'readwrite');
-      const complete = new Promise((resolve, reject) => {
-        transaction.addEventListener('complete', resolve, { once: true });
-        transaction.addEventListener('abort', () => reject(transaction.error || new Error('Draft write aborted')), { once: true });
-        transaction.addEventListener('error', () => reject(transaction.error), { once: true });
-        const store = transaction.objectStore('drafts');
-        const read = store.get(snapshot.key);
-        read.addEventListener('success', () => {
-          try { if (!read.result || snapshot.updatedAt >= read.result.updatedAt) store.put(snapshot); }
-          catch (error) { transaction.abort(); reject(error); }
+      const write = async (record) => {
+        const transaction = database.transaction('drafts', 'readwrite');
+        const complete = new Promise((resolve, reject) => {
+          transaction.addEventListener('complete', resolve, { once: true });
+          transaction.addEventListener('abort', () => reject(transaction.error || new Error('Draft write aborted')), { once: true });
+          transaction.addEventListener('error', () => reject(transaction.error), { once: true });
+          const store = transaction.objectStore('drafts');
+          const read = store.get(record.key);
+          read.addEventListener('success', () => {
+            try { if (!read.result || record.updatedAt >= read.result.updatedAt) store.put(record); }
+            catch (error) { transaction.abort(); reject(error); }
+          });
         });
-      });
-      await waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
+        await waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
+      };
+      let record = androidBlobStorage ? await durableComposerSnapshot(snapshot) : snapshot;
+      try { await write(record); }
+      catch (error) {
+        if (record === snapshot && invalidBlobStorageError(error)) {
+          record = await durableComposerSnapshot(snapshot);
+          try { await write(record); }
+          catch (retryError) {
+            if (invalidBlobStorageError(retryError)) {
+              const localError = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
+              localError.cause = retryError;
+              localError.code = 'INVALID_LOCAL_FILE';
+              throw localError;
+            }
+            throw retryError;
+          }
+        } else if (invalidBlobStorageError(error)) {
+          const localError = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
+          localError.cause = error;
+          localError.code = 'INVALID_LOCAL_FILE';
+          throw localError;
+        } else throw error;
+      }
     });
     composerWriteChains.set(snapshot.key, pending);
     void pending.finally(() => { if (composerWriteChains.get(snapshot.key) === pending) composerWriteChains.delete(snapshot.key); }).catch(() => {});
@@ -6988,7 +7087,7 @@
       if (Number(serverState?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(activeChatId) === snapshot.chatId) {
         app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
       }
-    } catch (error) { showComposerSaveError(); throw error; }
+    } catch (error) { showComposerSaveError(error); throw error; }
   };
 
   const scheduleDraftSave = () => {
@@ -7915,7 +8014,9 @@
           method: 'DELETE', url: `/api/chats/${chatId}/draft`, draftRevision: clearRevision,
           coalesceKey: `draft-${userId}-${chatId}`, createdAt: new Date(Date.now() + items.length).toISOString(),
           status: 'queued', attempts: 0, nextAttemptAt: 0 });
-        snapshot = { ...snapshot, pendingItems: items, clearRevision, updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1) };
+        // Keep only the prepared durable files in the transfer record. Retaining
+        // the original attachments here duplicates every photo in IndexedDB.
+        snapshot = { ...snapshot, attachments: [], pendingItems: items, clearRevision, updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1) };
         await writeComposerRecord(snapshot);
         if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
       }
@@ -7928,7 +8029,7 @@
       }
     } catch (error) {
       if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
-      else { showComposerSaveError(); showToast(error.message); }
+      else { showComposerSaveError(error); showToast(invalidBlobStorageError(error) || quotaStorageError(error) ? composerStorageErrorCopy(error) : error.message); }
     }
     finally {
       composerPreparationState = null;
@@ -9537,6 +9638,26 @@
     showToast(currentLocale === 'en' ? 'English interface enabled' : 'Русский интерфейс включён');
   };
 
+  const refreshCacheSettingsHint = async () => {
+    const hint = app.querySelector('[data-cache-settings-hint]');
+    if (!hint) return;
+    const native = app.dataset.appShell === 'native';
+    const base = native
+      ? tr('Лимит медиакэша: 128 МБ на диске и 32 МБ в памяти; быстрые превью — ещё до 16 МБ в памяти. Просроченные файлы удаляются при запуске.', 'Media-cache limit: 128 MB on disk and 32 MB in memory; ready previews use up to another 16 MB in memory. Expired files are removed at startup.')
+      : tr('Служебный кэш ограничен 32 МБ; быстрые превью — до 16 МБ в памяти. Дисковым HTTP-кэшем управляет браузер.', 'The static cache is limited to 32 MB; ready previews use up to 16 MB in memory. The browser manages its HTTP disk cache.');
+    hint.textContent = base;
+    const [estimate, nativeStats] = await Promise.all([
+      navigator.storage?.estimate?.().catch(() => null) || null,
+      native && typeof window.__TAURI__?.core?.invoke === 'function'
+        ? window.__TAURI__.core.invoke('native_cache_stats').catch(() => null)
+        : null,
+    ]);
+    const details = [];
+    if (Number.isFinite(Number(estimate?.usage))) details.push(`${tr('Данные сайта сейчас', 'Site data now')}: ${formatSize(Number(estimate.usage))}`);
+    if (Number.isFinite(Number(nativeStats?.diskBytes))) details.push(`${tr('Нативный медиакэш сейчас', 'Native media cache now')}: ${formatSize(Number(nativeStats.diskBytes))}`);
+    hint.textContent = `${details.length ? `${details.join(' · ')}. ` : ''}${base} ${tr('Очистка сохраняет сообщения и черновики.', 'Clearing keeps messages and drafts.')}`;
+  };
+
   const handleAction = (action, target) => {
     if (!action) return;
     if (['reply', 'reply-message', 'menu-reply', 'cancel-reply'].includes(action) && messageInput.disabled) return;
@@ -9576,13 +9697,12 @@
           await Promise.all(names.filter(name => name.startsWith('takt-static-')).map(name => caches.delete(name)));
         }
         await requestOutboxJson('/api/cache/clear', { method: 'POST' });
+        await refreshCacheSettingsHint();
         showToast(tr('Кэш очищен. Сообщения и черновики сохранены.', 'Cache cleared. Messages and drafts are kept.'));
       })().catch(error => showToast(error.message)).finally(() => { target.disabled = false; });
     }
     if (action === 'settings') {
-      if (app.dataset.appShell === 'native') app.querySelector('[data-cache-settings-hint]').textContent = tr(
-        'Медиакэш: до 512 МБ на диске и 96 МБ в памяти. Быстрые превью: ещё до 16 МБ в памяти. Файлы хранятся закодированными и зашифрованными. Очистка сохраняет сообщения и черновики.',
-        'Media cache: up to 512 MB on disk and 96 MB in memory. Ready previews: up to another 16 MB in memory. Files remain encoded and encrypted. Clearing keeps messages and drafts.');
+      void refreshCacheSettingsHint();
       closeFloatingMenus(); openAppDialog(settingsDialog);
     }
     if (action === 'close-settings') settingsDialog.close();
@@ -9636,7 +9756,7 @@
         realtimeRunning = false;
         realtimeAbort?.abort();
         window.location.reload();
-      }).catch(() => { app.classList.remove('is-updating'); updateButtons.forEach(button => { button.disabled = false; }); syncNativeUpdateUI(); showComposerSaveError(); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
+      }).catch((error) => { app.classList.remove('is-updating'); updateButtons.forEach(button => { button.disabled = false; }); syncNativeUpdateUI(); showComposerSaveError(error); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
     }
     if (action === 'native-update') openNativeUpdate();
     if (action === 'close-native-update') nativeUpdateDialog.close();

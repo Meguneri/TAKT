@@ -62,7 +62,7 @@ mod notification_sound;
 mod private_mls;
 mod private_relay;
 mod private_vault;
-use native_api::{native_transport_token, NativeApi};
+use native_api::{native_cache_stats, native_transport_token, NativeApi};
 use private_mls::{
     initialize_private_mls, private_mls_acknowledge, private_mls_add_member,
     private_mls_create_group, private_mls_encrypt, private_mls_identity, private_mls_join_group,
@@ -413,6 +413,7 @@ pub fn run() {
             private_relay_get,
             private_relay_delete,
             native_transport_token,
+            native_cache_stats,
             native_download::native_download_attachment,
             native_request::native_request_start,
             native_request::native_request_chunk,
