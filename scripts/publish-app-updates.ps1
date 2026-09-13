@@ -10,6 +10,13 @@ $version = (Get-Content -LiteralPath (Join-Path $repoRoot 'src-tauri\tauri.conf.
 if ($Target -notmatch '^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$') { throw 'Invalid deployment target.' }
 if (-not (Test-Path -LiteralPath $KeyPath -PathType Leaf)) { throw 'Takt deployment key is missing.' }
 
+function Get-Sha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha256.ComputeHash($stream))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha256.Dispose(); $stream.Dispose() }
+}
+
 $allowed = @(
     "Takt-$version-android-universal-release.apk",
     "Takt-$version-windows-x64-setup.exe",
@@ -50,7 +57,7 @@ $deploymentId = [Guid]::NewGuid().ToString('N')
 $records = foreach ($path in $files) {
     $item = Get-Item -LiteralPath $path
     if ($item.Length -le 0 -or $item.Length -gt 250MB) { throw "Package size is invalid: $($item.FullName)" }
-    $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash = Get-Sha256 $item.FullName
     [PSCustomObject]@{ Path = $item.FullName; Name = $item.Name; Hash = $hash; Remote = "/tmp/takt-$deploymentId-$($item.Name)" }
 }
 

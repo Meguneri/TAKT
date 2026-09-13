@@ -229,7 +229,8 @@ test('legacy macOS fallback never offers the Windows installer', () => {
 
 test('package publisher verifies hashes and stages files inside the persistent container volume', () => {
   const publish = read('../scripts/publish-app-updates.ps1');
-  assert.match(publish, /Get-FileHash[\s\S]*SHA256/);
+  assert.match(publish, /Security\.Cryptography\.SHA256/);
+  assert.doesNotMatch(publish, /Get-FileHash/);
   assert.match(publish, /FromBase64String/);
   assert.match(publish, /docker cp/);
   assert.match(publish, /\.uploading/);
