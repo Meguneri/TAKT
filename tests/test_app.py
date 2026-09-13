@@ -2050,7 +2050,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "1000" in script
     assert "10000" in script
     assert "visibilitychange" in script
-    assert "const conversationRefresh = refreshConversation && !document.hidden" in script
+    assert "scheduleRealtimeRefresh(refreshConversation, refreshState)" in script
     assert "activeChatIsVisible" in script
     assert "visibleChat.unread_count = 0" in script
     assert "completeInitialBoot" in script

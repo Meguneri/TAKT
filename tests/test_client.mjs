@@ -285,7 +285,12 @@ test('a newer chat-card preview is shown immediately while the full conversation
 
 test('an incoming realtime message is rendered before the history request finishes', () => {
   let rendered;
-  const chat = { id: 3, kind: 'group', title: 'Room' };
+  const staleAttachment = { id: 20, name: 'sent-photo.jpg', content_type: 'image/jpeg', url: '/api/attachments/20' };
+  const staleMedia = { provider: 'giphy', provider_id: 'sent-gif', url: '/sent.gif' };
+  const chat = {
+    id: 3, kind: 'group', title: 'Room', last_message_id: 10,
+    last_attachment: staleAttachment, last_attachment_count: 1, last_media: staleMedia,
+  };
   const cache = new Map([[3, { chat, messages: [{ id: 10, body: 'old' }] }]]);
   const context = vm.createContext({
     serverState: { current_user: { id: 7 }, chats: [chat] }, conversationCache: cache,
@@ -302,6 +307,12 @@ test('an incoming realtime message is rendered before the history request finish
   }), true);
   assert.equal(rendered.payload.messages.at(-1).body, 'now');
   assert.equal(rendered.payload.messages.at(-1).avatar, '/avatar-token');
+  assert.equal(rendered.payload.messages.at(-1).attachment, null);
+  assert.deepEqual(Array.from(rendered.payload.messages.at(-1).attachments), []);
+  assert.equal(rendered.payload.messages.at(-1).media, null);
+  assert.equal(chat.last_attachment, null);
+  assert.equal(chat.last_attachment_count, 0);
+  assert.equal(chat.last_media, null);
   assert.equal(rendered.preserve, true);
 });
 
@@ -1900,15 +1911,61 @@ test('delivery and read receipts update immediately without confusing the reader
   assert.doesNotMatch(realtimeSource, /pendingSendsByChat\.has\(activeChatId\)/);
 });
 
-test('active conversation refresh wins over state refresh and notification sound', () => {
+test('realtime schedules ordered conversation and state refreshes without delaying notification feedback', () => {
   const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
-  const conversationStart = realtimeSource.indexOf('const conversationRefresh =');
-  const stateStart = realtimeSource.indexOf('const stateRefresh =');
-  const conversationAwait = realtimeSource.indexOf('await conversationRefresh');
+  const schedule = realtimeSource.indexOf('scheduleRealtimeRefresh(refreshConversation, refreshState)');
+  const scheduler = realtimeSource.indexOf('const scheduleRealtimeRefresh =');
+  const conversationAwait = realtimeSource.indexOf('await openChat');
   const sound = realtimeSource.indexOf("playSound('incoming')");
-  const stateAwait = realtimeSource.indexOf('await stateRefresh');
-  assert.ok(conversationStart >= 0 && stateStart > conversationStart);
-  assert.ok(conversationAwait > stateStart && sound > conversationAwait && stateAwait > sound);
+  const stateAwait = realtimeSource.indexOf('await loadState');
+  assert.ok(schedule >= 0 && sound > schedule);
+  assert.ok(scheduler > sound && conversationAwait > scheduler && stateAwait > conversationAwait);
+  assert.doesNotMatch(realtimeSource.slice(0, scheduler), /await (?:openChat|loadState)/);
+});
+
+test('a slow history refresh never pauses the realtime message stream', async () => {
+  let releaseHistory;
+  let historyStarted = false;
+  const context = vm.createContext({
+    Map, Set, Number, Boolean, Promise,
+    serverState: { current_user: { id: 1 } },
+    activeChatId: 7,
+    currentView: 'chats',
+    latestTabSender: '',
+    remoteTypingByChat: new Map(),
+    conversationDirty: new Set(),
+    currentCall: null,
+    document: { hidden: false },
+    app: { classList: { contains: () => true } },
+    applyRealtimeMessagePreview() {},
+    removeConversationMessage() {},
+    applyRealtimeReceipt() {},
+    refreshHeaderStatus() {},
+    syncChatCardStatus() {},
+    scheduleTypingExpiry() {},
+    openChat: () => {
+      historyStarted = true;
+      return new Promise((resolve) => { releaseHistory = resolve; });
+    },
+    loadState: async () => ({}),
+    pollCallSignals() {},
+    nativeNotificationsSupported: () => false,
+    nativeFcmSupported: () => false,
+    presenceSurfaceActive: () => true,
+    playSound() {},
+    animateBrandMessage() {},
+    showNativeNotification: async () => true,
+  });
+  vm.runInContext(`${section('  const handleRealtimeEvents =', '  const startRealtime =')}
+    globalThis.handle = handleRealtimeEvents;`, context);
+  let settled = false;
+  const handling = context.handle([{ kind: 'message', chat_id: 7,
+    payload: { sender_id: 2, sender: 'Peer', body: 'instant' } }]).then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  releaseHistory?.();
+  assert.equal(historyStarted, true);
+  assert.equal(settled, true, 'The next long poll must start without waiting for message history');
+  await handling;
 });
 
 test('desktop realtime uses either the in-app sound or the Windows notification sound, never both', async () => {

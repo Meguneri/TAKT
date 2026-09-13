@@ -6563,10 +6563,15 @@
       ...(stateChat || { id: chatId, kind: 'direct' }),
       last_message_id: messageId,
       last_message: String(event.payload.body || ''),
-      last_kind: 'text',
+      last_kind: String(event.payload.kind || 'text'),
       last_sender_id: Number(event.payload.sender_id) || null,
       last_sender: String(event.payload.sender || ''),
-      last_avatar: String(event.payload.avatar_url || ''),
+      last_avatar: String(event.payload.avatar || event.payload.avatar_url || ''),
+      // A chat summary describes exactly one latest message. Never retain media
+      // from the previous summary while the authoritative history is loading.
+      last_attachment: event.payload.attachment || null,
+      last_attachment_count: Number(event.payload.attachment_count || (event.payload.attachment ? 1 : 0)),
+      last_media: event.payload.media || null,
       updated_at: event.created_at || new Date().toISOString(),
     };
     if (stateChat) Object.assign(stateChat, previewChat);
@@ -6845,10 +6850,7 @@
         refreshConversation = true;
       }
     }
-    const conversationRefresh = refreshConversation && !document.hidden
-      ? openChat(activeChatId, true, app.classList.contains('chat-open')) : null;
-    const stateRefresh = refreshState ? loadState(true) : null;
-    if (conversationRefresh) await conversationRefresh;
+    scheduleRealtimeRefresh(refreshConversation, refreshState);
     const useNativeSystemNotification = Boolean(
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()
     );
@@ -6863,8 +6865,38 @@
         .then((shown) => { if (!shown && incomingMessage) playSound('incoming'); })
         .catch(() => { if (incomingMessage) playSound('incoming'); });
     }
-    if (stateRefresh) await stateRefresh;
     if (callSignal && currentCall) void pollCallSignals();
+  };
+
+  let realtimeRefreshConversationPending = false;
+  let realtimeRefreshStatePending = false;
+  let realtimeRefreshTask = null;
+  const scheduleRealtimeRefresh = (refreshConversation, refreshState) => {
+    realtimeRefreshConversationPending ||= Boolean(refreshConversation);
+    realtimeRefreshStatePending ||= Boolean(refreshState);
+    if (realtimeRefreshTask) return realtimeRefreshTask;
+    const run = async () => {
+      while (realtimeRefreshConversationPending || realtimeRefreshStatePending) {
+        const syncConversation = realtimeRefreshConversationPending;
+        const syncState = realtimeRefreshStatePending;
+        realtimeRefreshConversationPending = false;
+        realtimeRefreshStatePending = false;
+        const chatId = Number(activeChatId);
+        if (syncConversation && chatId && !document.hidden) {
+          try { await openChat(chatId, true, app.classList.contains('chat-open')); }
+          catch { /* openChat already preserves and reports its visible fallback. */ }
+        }
+        if (syncState) {
+          try { await loadState(true); }
+          catch { /* The durable event stream will schedule the next state sync. */ }
+        }
+      }
+    };
+    realtimeRefreshTask = run().finally(() => {
+      realtimeRefreshTask = null;
+      if (realtimeRefreshConversationPending || realtimeRefreshStatePending) scheduleRealtimeRefresh(false, false);
+    });
+    return realtimeRefreshTask;
   };
 
   let realtimeGeneration = 0;
