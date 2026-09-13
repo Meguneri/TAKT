@@ -2309,7 +2309,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
     assert "[[392, 0, .14, .026], [523.25, .035, .17, .018]]" in script
-    assert "[[523.25, 0, .32, .105], [659.25, .085, .38, .075]]" in script
+    assert "packagedDesktop && !packagedMac ? [.22, .16] : [.105, .075]" in script
+    assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in script
     assert "kind === 'sent' ? 'triangle' : 'sine'" in script
     assert "toneFilter.type = 'lowpass'" in script
     assert "markRead ? '?read=1' : '?peek=1'" in script

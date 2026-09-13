@@ -434,7 +434,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
   assert.match(messengerSource, /\[\[392, 0, \.14, \.026\], \[523\.25, \.035, \.17, \.018\]\]/);
-  assert.match(messengerSource, /\[\[523\.25, 0, \.32, \.105\], \[659\.25, \.085, \.38, \.075\]\]/);
+  assert.match(messengerSource, /packagedDesktop && !packagedMac \? \[\.22, \.16\] : \[\.105, \.075\]/);
+  assert.match(messengerSource, /\[\[523\.25, 0, \.32, incomingVolumes\[0\]\], \[659\.25, \.085, \.38, incomingVolumes\[1\]\]\]/);
   assert.match(messengerSource, /kind === 'sent' \? 'triangle' : 'sine'/);
   assert.match(messengerSource, /toneFilter\.type = 'lowpass'/);
   assert.match(messengerSource, /uploadAttachmentAlbum/);
