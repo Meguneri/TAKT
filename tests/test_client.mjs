@@ -1362,7 +1362,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
-  assert.match(androidPushService, /notificationAvatar\(data\["avatar_url"\]\)\?\.let\(builder::setLargeIcon\)/);
+  assert.match(androidPushService, /val avatar = notificationAvatar\(data\["avatar_url"\]\)/);
   assert.match(androidPushService, /NotificationVisibilityPolicy\.shouldSuppress/);
   assert.doesNotMatch(androidPushService, /if \(appForeground && !forceShow\) return/);
   assert.match(script, /syncPushSubscription\(promptForNativeNotifications\)/);
@@ -1370,6 +1370,18 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(script, /setVisibleConversation\(String\(userId\), String\(chatId\), visible\)/);
   assert.match(script, /consumePendingChatId/);
   assert.match(script, /takt-open-chat/);
+});
+
+test('Android message notifications identify both the sender and Takt without a bulky media card', () => {
+  assert.match(androidPushService, /Person\.Builder\(\)\s*\.setName\(title\)/);
+  assert.match(androidPushService, /avatar\?\.let \{ IconCompat\.createWithBitmap\(it\) \}/);
+  assert.match(androidPushService, /NotificationCompat\.MessagingStyle\(localUser\)/);
+  assert.match(androidPushService, /\.addMessage\(body, System\.currentTimeMillis\(\), sender\)/);
+  assert.match(androidPushService, /\.setGroupConversation\(false\)/);
+  assert.match(androidPushService, /\.setSubText\("Такт"\)/);
+  assert.match(androidPushService, /Build\.VERSION\.SDK_INT < Build\.VERSION_CODES\.P/);
+  assert.match(androidPushService, /avatar\?\.let\(builder::setLargeIcon\)/);
+  assert.doesNotMatch(androidPushService, /BigTextStyle\(\)\.bigText\(body\)/);
 });
 
 function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'granted', requestedPermission = permission, fcm = true, canPost = true, registrationError = false, version = '0.8.5', token = '' } = {}) {
@@ -2248,6 +2260,9 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.deepEqual(tauriConfig.bundle.windows.nsis.languages, ['Russian', 'English']);
   assert.match(nsisHooks, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/);
   assert.match(nsisHooks, /SetOutPath "\$INSTDIR"/);
+  assert.match(nsisHooks, /Delete "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"/);
+  assert.match(nsisHooks, /CreateShortcut "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk" "\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe"/);
+  assert.match(nsisHooks, /SetLnkAppUserModelId "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"/);
   assert.match(androidManifest, /android:allowBackup="false"/);
   assert.match(androidManifest, /android:roundIcon="@mipmap\/ic_launcher_round"/);
   for (const alias of ['LauncherDefault', 'LauncherDeep', 'LauncherAiry']) {

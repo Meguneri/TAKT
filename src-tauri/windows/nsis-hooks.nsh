@@ -46,6 +46,12 @@
     SetErrorLevel 2
     Abort
   ${EndIf}
+  ; Tauri deliberately skips shortcut creation in update mode. Repair a
+  ; missing or stale per-user shortcut here so old installations regain the
+  ; AppUserModelID required by Windows toast notifications.
+  Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   ; Refresh shell icon associations after the EXE and shortcuts have been replaced.
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

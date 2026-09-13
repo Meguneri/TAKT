@@ -12,7 +12,9 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONObject
@@ -112,20 +114,33 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val title = data["title"].orEmpty().ifBlank { "Такт" }.take(120)
     val body = data["body"].orEmpty().ifBlank { "Новое сообщение" }.take(500)
     val badgeCount = data["badge_count"]?.toIntOrNull()?.coerceIn(0, 999) ?: 0
+    val avatar = notificationAvatar(data["avatar_url"])
+    val sender = Person.Builder()
+      .setName(title)
+      .setIcon(avatar?.let { IconCompat.createWithBitmap(it) })
+      .build()
+    val localUser = Person.Builder().setName("Вы").build()
+    val messageStyle = NotificationCompat.MessagingStyle(localUser)
+      .addMessage(body, System.currentTimeMillis(), sender)
+      .setGroupConversation(false)
     val builder = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
       .addExtras(metadata)
       .setSmallIcon(R.drawable.ic_takt_notification)
       .setColor(ContextCompat.getColor(this, R.color.takt_notification))
       .setContentTitle(title)
       .setContentText(body)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setSubText("Такт")
+      .setStyle(messageStyle)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setAutoCancel(true)
       .setOnlyAlertOnce(false)
       .setContentIntent(pendingIntent)
       .setNumber(badgeCount)
-    notificationAvatar(data["avatar_url"])?.let(builder::setLargeIcon)
+    // Older Android launchers do not render Person icons. Keep the former
+    // large icon only there; modern notification layouts show the sender's
+    // portrait in the compact conversation slot and retain Takt as the app.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) avatar?.let(builder::setLargeIcon)
     val notification = builder.build()
     NotificationManagerCompat.from(this).notify(messageId?.hashCode() ?: requestCode, notification)
   }
