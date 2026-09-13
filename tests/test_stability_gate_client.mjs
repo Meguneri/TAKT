@@ -124,6 +124,17 @@ test('successful native builders clean generated caches after copying app artifa
   assert.match(macos, /artifacts\/apps[\s\S]*clean-native-build-caches\.sh/);
 });
 
+test('Android production builds reuse only a bounded dependency cache outside the repository', () => {
+  const android = read('../scripts/build-android-release.ps1');
+  assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);
+  assert.match(android, /androidCargoCacheMaxBytes = 16GB/);
+  assert.match(android, /androidCargoCacheMaxAge = \[TimeSpan\]::FromDays\(14\)/);
+  assert.match(android, /ReparsePoint/);
+  assert.match(android, /CARGO_TARGET_DIR = \$androidCargoCache/);
+  assert.match(android, /Get-DirectorySize \$androidCargoCache[\s\S]*-gt \$androidCargoCacheMaxBytes[\s\S]*Remove-Item -LiteralPath \$androidCargoCache/);
+  assert.match(android, /clean-native-build-caches\.ps1/);
+});
+
 test('the release gate cannot package an app without the P0 browser audit', () => {
   const gate = read('../scripts/check-release.mjs');
   const packageJson = JSON.parse(read('../package.json'));

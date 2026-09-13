@@ -30,6 +30,11 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot 'src-tauri'
 $androidRoot = Join-Path $tauriRoot 'gen\android'
 $appsDirectory = Join-Path $repoRoot 'artifacts\apps'
+$buildCacheRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Takt\build-cache'))
+$androidCargoCache = [IO.Path]::GetFullPath((Join-Path $buildCacheRoot 'android-cargo-target'))
+$androidCargoCacheMaxBytes = 16GB
+$androidCargoCacheMaxAge = [TimeSpan]::FromDays(14)
+$previousCargoTargetDirectory = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR', 'Process')
 $sdkRoot = Use-UserEnvironmentVariable 'ANDROID_HOME'
 $javaHome = Use-UserEnvironmentVariable 'JAVA_HOME'
 $ndkHome = Use-UserEnvironmentVariable 'NDK_HOME'
@@ -90,6 +95,34 @@ if (-not (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
     $stagedFirebaseConfig = $true
 }
 
+function Get-DirectorySize([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return 0L }
+    return [int64]((Get-ChildItem -LiteralPath $Path -File -Force -Recurse -ErrorAction SilentlyContinue |
+        Measure-Object -Property Length -Sum).Sum)
+}
+
+function Initialize-AndroidCargoCache {
+    $cachePrefix = $buildCacheRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (-not ($androidCargoCache + [IO.Path]::DirectorySeparatorChar).StartsWith($cachePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing Android cache outside the dedicated build-cache root: $androidCargoCache"
+    }
+    if (Test-Path -LiteralPath $androidCargoCache) {
+        $cacheItem = Get-Item -LiteralPath $androidCargoCache -Force
+        if ($cacheItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing a reparse-point Android build cache: $androidCargoCache"
+        }
+        $cacheBytes = Get-DirectorySize $androidCargoCache
+        $cacheAge = [DateTime]::UtcNow - $cacheItem.LastWriteTimeUtc
+        if ($cacheBytes -gt $androidCargoCacheMaxBytes -or $cacheAge -gt $androidCargoCacheMaxAge) {
+            Remove-Item -LiteralPath $androidCargoCache -Recurse -Force
+            Write-Host ('Pruned stale/oversized Android dependency cache ({0:N2} GiB).' -f ($cacheBytes / 1GB))
+        }
+    }
+    New-Item -ItemType Directory -Path $androidCargoCache -Force | Out-Null
+    $env:CARGO_TARGET_DIR = $androidCargoCache
+    Write-Host "Using bounded Android dependency cache: $androidCargoCache"
+}
+
 try {
     if ($ReleaseGateReceipt) {
         $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
@@ -120,6 +153,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
     & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
     if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
+    Initialize-AndroidCargoCache
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."
         $savedErrorActionPreference = $ErrorActionPreference
@@ -137,7 +171,7 @@ try {
             throw "Tauri compilation for $($target.Tauri) failed with exit code $nativeExit."
         }
 
-        $nativeLibrary = Join-Path $tauriRoot "target\$($target.Rust)\release\libtakt_lib.so"
+        $nativeLibrary = Join-Path $androidCargoCache "$($target.Rust)\release\libtakt_lib.so"
         if (-not (Test-Path -LiteralPath $nativeLibrary -PathType Leaf)) {
             throw "Tauri did not produce $nativeLibrary."
         }
@@ -232,6 +266,15 @@ try {
     Write-Host "AAB: $signedAab"
     Write-Host "AAB SHA256: $(Get-Sha256 $signedAab)"
     Write-Host "Certificate SHA-256: $($metadata.certificateSha256)"
+    $finalCacheBytes = Get-DirectorySize $androidCargoCache
+    if ($finalCacheBytes -gt $androidCargoCacheMaxBytes) {
+        Remove-Item -LiteralPath $androidCargoCache -Recurse -Force
+        Write-Host ('Removed Android dependency cache after it exceeded {0:N0} GiB.' -f ($androidCargoCacheMaxBytes / 1GB))
+    }
+    else {
+        (Get-Item -LiteralPath $androidCargoCache -Force).LastWriteTimeUtc = [DateTime]::UtcNow
+        Write-Host ('Retained {0:N2} GiB bounded Android dependency cache outside the repository.' -f ($finalCacheBytes / 1GB))
+    }
     & (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Native cache cleanup failed after Android packaging.' }
 }
@@ -240,5 +283,7 @@ finally {
         Remove-Item -LiteralPath $firebaseConfigTarget -Force
     }
     Remove-Item Env:TAKT_ANDROID_KEY_PASSWORD -ErrorAction SilentlyContinue
+    if ($null -eq $previousCargoTargetDirectory) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue }
+    else { $env:CARGO_TARGET_DIR = $previousCargoTargetDirectory }
     $password = $null
 }
