@@ -41,7 +41,7 @@ with sqlite3.connect(app.config['DATABASE']) as db:
         aid = db.execute('INSERT INTO attachments(chat_id,uploader_id,storage_key,original_name,content_type,size,width,height,kind,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
                          (2, 3, name, name, 'image/png', path.stat().st_size, width if index < 2 else None, height if index < 2 else None, 'file', created)).lastrowid
         mid = db.execute('INSERT INTO messages(chat_id,sender_id,body,kind,attachment_id,created_at) VALUES(?,?,?,?,?,?)',
-                         (2, 3, f'Проверка фото {index+1}', 'text', aid, created)).lastrowid
+                         (2, 3, '' if index == 0 else f'Проверка фото {index+1}', 'text', aid, created)).lastrowid
         db.execute('INSERT INTO message_attachments(message_id,attachment_id,position) VALUES(?,?,0)', (mid, aid))
     voice = root / 'uploads' / 'audit-voice.wav'
     with wave.open(str(voice), 'wb') as audio:

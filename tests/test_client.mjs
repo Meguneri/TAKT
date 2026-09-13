@@ -56,6 +56,8 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
   let top = 0;
   let observer;
   let earlierLoads = 0;
+  const jumpBottom = { hidden: true, setAttribute(name) { if (name === 'hidden') this.hidden = true; },
+    toggleAttribute(name, force) { if (name === 'hidden') this.hidden = Boolean(force); } };
   const area = {
     scrollHeight: 2000,
     clientHeight: 600,
@@ -87,6 +89,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
       disconnect() { this.targets.clear(); }
     } : undefined,
     motionPreference: { matches: reducedMotion },
+    conversationJumpBottom: jumpBottom, conversationCache: new Map(),
     revealEarlierMessages: () => { earlierLoads += 1; },
   });
   vm.runInContext(`
@@ -112,11 +115,16 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     };
   `, context);
   return {
-    ...context.api, area, row, saved,
+    ...context.api, area, row, saved, jumpBottom,
     emit: (name, event = {}) => listeners.get(name)?.(event),
     resize: () => observer ? observer.callback() : listeners.get('window:resize')(),
     observed: () => observer?.targets,
     earlierLoads: () => earlierLoads,
+    tick: () => {
+      const batch = [...frames.values()];
+      frames.clear();
+      batch.forEach((callback) => callback());
+    },
     flush: () => {
       for (let count = 0; frames.size && count < 10; count += 1) {
         const batch = [...frames.values()];
@@ -911,6 +919,48 @@ test('manual wheel scroll preserves history instead of chasing late media', () =
   assert.equal(saved.atEnd, true); // Session storage only remembers the chat.
   assert.equal(saved.messageId, '');
   assert.equal(saved.offset, 0);
+  assert.equal(h.jumpBottom.hidden, false);
+});
+
+test('jump-to-bottom affordance appears away from the end and hides after returning', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd(); h.flush();
+  assert.equal(h.jumpBottom.hidden, true);
+  h.releaseConversationEnd(); h.area.scrollTop = 500; h.emit('scroll');
+  assert.equal(h.jumpBottom.hidden, false);
+  h.scrollConversationToEnd(true);
+  assert.equal(h.area.lastScroll.behavior, 'smooth');
+  assert.equal(h.jumpBottom.hidden, true);
+});
+
+test('a distant jump reaches the end immediately instead of animating hundreds of messages', () => {
+  const h = viewportHarness();
+  h.area.scrollHeight = 12000; h.area.scrollTop = 100;
+  h.releaseConversationEnd(); h.emit('scroll');
+  h.scrollConversationToEnd(true); h.flush();
+  assert.equal(h.area.scrollTop, 11400);
+  assert.equal(h.area.lastScroll, undefined);
+  assert.equal(h.jumpBottom.hidden, true);
+});
+
+test('a distant jump follows virtualized height growth to the real last message', () => {
+  const h = viewportHarness();
+  h.area.scrollHeight = 12000; h.area.scrollTop = 100;
+  h.releaseConversationEnd(); h.emit('scroll');
+  h.scrollConversationToEnd(true);
+  assert.equal(h.area.scrollTop, 11400);
+  h.tick();
+  h.area.scrollHeight = 13800; // The latest virtual window replaces estimated spacers.
+  h.flush();
+  assert.equal(h.area.scrollTop, 13200);
+});
+
+test('all clients render an accessible jump-to-bottom control outside the composer', () => {
+  assert.match(html, /<div class="message-stage">[\s\S]*data-conversation-jump-bottom[\s\S]*<\/div>[\s\S]*<footer class="composer">/);
+  assert.match(html, /data-action="jump-to-bottom"[\s\S]*aria-label="К последнему сообщению"/);
+  assert.match(css, /\.message-stage \{[^}]*position: relative;[^}]*flex: 1 1 auto/);
+  assert.match(css, /\.conversation-jump-bottom \{[^}]*position: absolute;[^}]*bottom: 14px/);
+  assert.match(script, /action === 'jump-to-bottom'[\s\S]*scrollConversationToEnd\(true\)/);
 });
 
 for (const gesture of ['touch', 'scrollbar', 'keyboard']) {

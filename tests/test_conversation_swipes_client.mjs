@@ -27,6 +27,19 @@ test('conversation swipe classifier keeps vertical reading and separates back fr
   assert.equal(context.classify({ mode: 'message', dx: -90, dy: 82 }), null);
 });
 
+test('media preview is a full swipe surface while nested message controls stay protected', () => {
+  const context = vm.createContext({});
+  vm.runInContext(`${section('  const blockingConversationSwipeControl =', '  const classifyConversationSwipe =')}
+    globalThis.blockingControl = blockingConversationSwipeControl;`, context);
+  const mediaButton = { matches: selector => selector === '[data-open-media]' };
+  const retryButton = { matches: () => false };
+  assert.equal(context.blockingControl({ closest: () => null }), null);
+  assert.equal(context.blockingControl({ closest: () => mediaButton }), null,
+    'The image/video preview must allow reply swipe from its entire area');
+  assert.equal(context.blockingControl({ closest: () => retryButton }), retryButton,
+    'Retry, download, audio, and other controls must keep their interaction');
+});
+
 test('selection guard cannot abort a touch gesture when a browser range is stale', () => {
   const context = vm.createContext({
     window: { getSelection: () => ({ isCollapsed: false, toString: () => 'stale', rangeCount: 1, getRangeAt: () => { throw new Error('detached range'); } }) },
@@ -40,7 +53,7 @@ test('selection guard cannot abort a touch gesture when a browser range is stale
 test('mobile conversation gestures preserve controls and dispatch immediate actions', () => {
   const handlers = section("  messageArea.addEventListener('pointerdown'", "  document.addEventListener('paste'");
   assert.match(handlers, /pointerType !== 'touch'/);
-  assert.match(handlers, /button, a, input, textarea, select, video, audio/);
+  assert.match(script, /blockingConversationSwipeControl[\s\S]*button, a, input, textarea, select, video, audio/);
   assert.match(handlers, /\? row : null/);
   assert.match(handlers, /gesture\.dx < 0 && gesture\.mode === 'message'/);
   assert.match(handlers, /mode: replyRow && !fromEdge \? 'message' : 'back'/);
@@ -50,6 +63,9 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(stylesheet, /\.message-area \{[^}]*touch-action: pan-y/);
   assert.match(stylesheet, /\.message-row\.is-reply-swiping \.message-bubble-stack/);
   assert.match(stylesheet, /\.messenger-app\.chat-open\.is-chat-back-swiping \.chat-panel/);
+  const clickHandlers = section("  app.addEventListener('click'", "  let pressedChatCard = null;");
+  assert.match(clickHandlers, /mediaTrigger\.closest\('\.message-row\[data-message-id\]'\)/);
+  assert.match(clickHandlers, /messagePointerGesture\?\.row === mediaRow[\s\S]*messagePointerGesture\.moved[\s\S]*event\.preventDefault\(\)/);
 });
 
 test('the first distinct chat-card tap after swipe-close opens on pointerup', () => {

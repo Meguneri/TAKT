@@ -81,6 +81,7 @@
     ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Открыть профиль', 'Open profile'], ['Пометить непрочитанным', 'Mark as unread'],
     ['Переместить в корзину', 'Move to trash'], ['Восстановить', 'Restore'], ['Удалить навсегда', 'Delete permanently'],
     ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
+    ['К последнему сообщению', 'Jump to latest message'],
     ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
     ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
@@ -206,6 +207,7 @@
   const listPanel = app.querySelector('.list-panel');
   const chatPanel = app.querySelector('.chat-panel');
   const messageArea = app.querySelector('.message-area');
+  const conversationJumpBottom = app.querySelector('[data-conversation-jump-bottom]');
   const dateScrollIndicator = app.querySelector('[data-date-scroll-indicator]');
   const messageInput = app.querySelector('[data-message-input]');
   const composerRow = app.querySelector('.composer-row');
@@ -1999,10 +2001,24 @@
     conversationViewportFrame = window.requestAnimationFrame(captureConversationViewport);
   };
 
+  const syncConversationJumpBottom = () => {
+    if (!conversationJumpBottom) return;
+    const chatId = Number(activeChatId);
+    const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
+    const focusedHistory = Boolean(chatId && conversationCache.get(chatId)?.focus_message_id);
+    const visible = Boolean(chatId && Number(renderedChatId) === chatId && messageArea.querySelector('.message-row')
+      && (focusedHistory || distance > 72));
+    conversationJumpBottom.toggleAttribute('hidden', !visible);
+  };
+
   const scrollConversationToEnd = (smooth = false) => {
     const chatId = Number(activeChatId);
     conversationFollowsEnd = true;
-    const useSmoothScroll = smooth && !motionPreference.matches;
+    conversationJumpBottom?.setAttribute('hidden', '');
+    const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
+    // Native smooth scrolling over hundreds of messages can take tens of
+    // seconds. Keep nearby motion pleasant and make a distant jump immediate.
+    const useSmoothScroll = smooth && !motionPreference.matches && distance <= messageArea.clientHeight * 2.5;
     window.cancelAnimationFrame(conversationEndFrame);
     if (useSmoothScroll) {
       messageArea.scrollTo({ top: messageArea.scrollHeight, behavior: 'smooth' });
@@ -2014,10 +2030,22 @@
       messageArea.scrollTop = messageArea.scrollHeight;
     };
     applyEndPosition();
-    conversationEndFrame = window.requestAnimationFrame(() => {
+    // A virtualized jump can replace its estimated spacer with measured rows,
+    // increasing scrollHeight after the first frame. Follow that short layout
+    // convergence so the user reaches the real last message, not the old max.
+    let settlingFrames = 6;
+    const settleEndPosition = () => {
       applyEndPosition();
-      scheduleConversationViewportCapture();
-    });
+      settlingFrames -= 1;
+      if (settlingFrames > 0 && conversationFollowsEnd
+          && Number(activeChatId) === chatId && Number(renderedChatId) === chatId) {
+        conversationEndFrame = window.requestAnimationFrame(settleEndPosition);
+      } else {
+        conversationEndFrame = 0;
+        scheduleConversationViewportCapture();
+      }
+    };
+    conversationEndFrame = window.requestAnimationFrame(settleEndPosition);
   };
 
   const releaseConversationEnd = () => {
@@ -2030,6 +2058,7 @@
     if (conversationFollowsEnd && !loadingEarlierMessages && Number(activeChatId) === Number(renderedChatId)) {
       scrollConversationToEnd(false);
     }
+    syncConversationJumpBottom();
   };
 
   // scrollHeight also changes when media/fonts finish loading, not just when
@@ -2731,14 +2760,14 @@
   };
 
   const putOutboxItem = async (item, announce = true) => {
-    await outboxStoreOperation('readwrite', (store) => store?.put(item));
+    if (!item.volatile) await outboxStoreOperation('readwrite', (store) => store?.put(item));
     outboxMemory.set(item.clientId, item);
     if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
     return item;
   };
 
   const deleteOutboxItem = async (item, announce = true) => {
-    await outboxStoreOperation('readwrite', (store) => store?.delete(item.clientId));
+    if (!item.volatile) await outboxStoreOperation('readwrite', (store) => store?.delete(item.clientId));
     outboxMemory.delete(item.clientId);
     if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
   };
@@ -2746,11 +2775,14 @@
   const listOutboxItems = async (userId) => {
     const database = await openOutboxDatabase();
     if (!database) return [...outboxMemory.values()].filter((item) => item.userId === userId);
-    return new Promise((resolve, reject) => {
+    const persisted = await new Promise((resolve, reject) => {
       const request = database.transaction('items').objectStore('items').index('userId').getAll(userId);
       request.addEventListener('success', () => resolve(request.result || []));
       request.addEventListener('error', () => reject(request.error));
     });
+    const merged = new Map(persisted.map((item) => [item.clientId, item]));
+    for (const item of outboxMemory.values()) if (item.userId === userId) merged.set(item.clientId, item);
+    return [...merged.values()];
   };
 
   const outboxPreviewUrl = (item, attachment = item) => {
@@ -6463,6 +6495,7 @@
     else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
     else restoreReadingAnchor(anchor, oldTop);
     observeConversationGeometry();
+    syncConversationJumpBottom();
     if (!loadingEarlierMessages && nearBottom) animateMessages(newRows);
     recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', Date.now() - renderStarted);
   };
@@ -6889,6 +6922,22 @@
     : quotaStorageError(error)
       ? tr('Недостаточно места для сохранения файла. Очистите кэш или освободите место и повторите.', 'Not enough space to save the file. Clear the cache or free some space and retry.')
       : tr('Черновик не сохранён на устройстве. Нажмите «Повторить».', 'Draft not saved on this device. Press Retry.');
+  const volatileAttachmentTransfer = (snapshot, error) => Boolean(
+    snapshot?.pendingItems?.some((item) => ['attachment', 'album'].includes(item.type))
+    && (invalidBlobStorageError(error) || quotaStorageError(error))
+  );
+  let volatileAttachmentWarningShown = false;
+  const showVolatileAttachmentWarning = (sending = true) => {
+    const copy = sending
+      ? tr('Отправляем файл напрямую. Не закрывайте Такт до завершения.', 'Sending the file directly. Keep Takt open until it finishes.')
+      : tr('Файл готов к отправке. Его копия не сохранится после закрытия Такта.', 'The file is ready to send. Its copy will not survive closing Takt.');
+    const status = app.querySelector('[data-composer-save-status]');
+    if (status) { status.hidden = false; status.textContent = copy; }
+    app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
+    if (!sending || volatileAttachmentWarningShown) return;
+    volatileAttachmentWarningShown = true;
+    showToast(copy);
+  };
   const showComposerSaveError = (error = null) => {
     const status = app.querySelector('[data-composer-save-status]');
     if (status) { status.hidden = false; status.textContent = composerStorageErrorCopy(error); }
@@ -7087,7 +7136,16 @@
       if (Number(serverState?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(activeChatId) === snapshot.chatId) {
         app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
       }
-    } catch (error) { showComposerSaveError(error); throw error; }
+    } catch (error) {
+      if (snapshot.attachments?.length && (invalidBlobStorageError(error) || quotaStorageError(error))) {
+        const current = localComposerDrafts.get(snapshot.key);
+        if (current?.revision === snapshot.revision) localComposerDrafts.set(snapshot.key, { ...current, volatileAttachments: true });
+        showVolatileAttachmentWarning(false);
+        return;
+      }
+      showComposerSaveError(error);
+      throw error;
+    }
   };
 
   const scheduleDraftSave = () => {
@@ -7153,6 +7211,7 @@
     conversationFollowsEnd = view.atEnd;
     renderedChatId = normalizedChatId;
     scheduleConversationViewportCapture();
+    syncConversationJumpBottom();
     return true;
   };
 
@@ -7308,6 +7367,7 @@
     syncComposerState();
     chatPanel.classList.add('has-no-chat');
     chatPanel.classList.remove('is-loading');
+    conversationJumpBottom?.setAttribute('hidden', '');
     chatPanel.setAttribute('aria-label', tr('Переписка', 'Conversation'));
     setChatPanelOpen(false);
     app.querySelector('[data-group-action]').hidden = true;
@@ -7970,11 +8030,23 @@
     if (!items?.length) return;
     const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
     const additions = items.filter((item) => !existing.has(item.clientId));
-    await outboxStoreOperation('readwrite', (store) => {
-      if (!store) throw new Error('Persistent outbox unavailable');
-      additions.forEach((item) => store.put(item));
-    });
-    additions.forEach((item) => outboxMemory.set(item.clientId, item));
+    let queuedAdditions = additions;
+    if (!snapshot.volatileTransfer) {
+      try {
+        await outboxStoreOperation('readwrite', (store) => {
+          if (!store) throw new Error('Persistent outbox unavailable');
+          additions.forEach((item) => store.put(item));
+        });
+      } catch (error) {
+        if (!volatileAttachmentTransfer(snapshot, error)) throw error;
+        snapshot.volatileTransfer = true;
+      }
+    }
+    if (snapshot.volatileTransfer) {
+      queuedAdditions = additions.map((item) => ({ ...item, volatile: true }));
+      showVolatileAttachmentWarning();
+    }
+    queuedAdditions.forEach((item) => outboxMemory.set(item.clientId, item));
     const cleared = snapshot.recoveredDraft ? { ...snapshot.recoveredDraft, pendingItems: null }
       : { ...snapshot, body: '', reply: null, attachments: [], pendingItems: null,
           revision: snapshot.clearRevision, dirty: true, updatedAt: snapshot.updatedAt };
@@ -7984,7 +8056,7 @@
     // The send intent survives a failed cleanup; recovery reuses every client_id.
     await writeComposerRecord(cleared).catch(showComposerSaveError);
     if (Number(serverState?.current_user?.id) === snapshot.userId) {
-      additions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
+      queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
       outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
       scheduleOutboxFlush();
     }
@@ -8017,7 +8089,12 @@
         // Keep only the prepared durable files in the transfer record. Retaining
         // the original attachments here duplicates every photo in IndexedDB.
         snapshot = { ...snapshot, attachments: [], pendingItems: items, clearRevision, updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1) };
-        await writeComposerRecord(snapshot);
+        try { await writeComposerRecord(snapshot); }
+        catch (error) {
+          if (!volatileAttachmentTransfer(snapshot, error)) throw error;
+          snapshot = { ...snapshot, volatileTransfer: true };
+          showVolatileAttachmentWarning();
+        }
         if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
       }
       await finishComposerTransfer(snapshot);
@@ -9667,6 +9744,13 @@
       return;
     }
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
+    if (action === 'jump-to-bottom') {
+      if (conversationCache.get(Number(activeChatId))?.focus_message_id) {
+        sourceResultsContext = null;
+        void openChat(activeChatId, false, true, true, 0);
+      } else scrollConversationToEnd(true);
+      return;
+    }
     if (action === 'mobile-back') closeActiveConversation();
     if (action === 'search') openSearch();
     if (action === 'search-chat') openSearch(activeChatId);
@@ -10047,6 +10131,15 @@
     }
     const mediaTrigger = event.target.closest('[data-open-media]');
     if (mediaTrigger) {
+      const mediaRow = mediaTrigger.closest('.message-row[data-message-id]');
+      // A horizontal reply gesture can start on the media preview itself. Do
+      // not let the compatibility click emitted after that drag open it.
+      if (mobileLayoutPreference.matches && mediaRow && messagePointerGesture?.row === mediaRow
+        && messagePointerGesture.moved) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
         const url = safeMessageUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
@@ -10584,6 +10677,12 @@
     if (conversationTouchY !== null && y > conversationTouchY) releaseConversationEnd();
     conversationTouchY = y ?? null;
   }, { passive: true });
+  const blockingConversationSwipeControl = (target) => {
+    const control = target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    // The preview is intentionally both a button on tap and a swipe surface on
+    // touch. Nested retry/download/player controls remain blocking controls.
+    return control && !control.matches?.('[data-open-media]') ? control : null;
+  };
   const classifyConversationSwipe = ({ mode, dx, dy }) => {
     const horizontal = Math.abs(Number(dx) || 0);
     const vertical = Math.abs(Number(dy) || 0);
@@ -10615,7 +10714,7 @@
     if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0
       || !mobileLayoutPreference.matches || !activeChatId || !app.classList.contains('chat-open')) return;
     const fromEdge = event.clientX <= 32;
-    const messageControl = event.target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    const messageControl = blockingConversationSwipeControl(event.target);
     const replyRow = row && !row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing') ? row : null;
     if (!fromEdge && (messageControl || (row && !replyRow))) return;
     conversationSwipeGesture = {
@@ -10705,6 +10804,7 @@
       dateScrollIndicator.hidden = true;
     }, 650);
     if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
+    syncConversationJumpBottom();
     scheduleConversationViewportCapture();
     const earlierControl = messageArea.querySelector('.earlier-messages');
     if (conversationFollowsEnd || messageArea.scrollTop > 140 || !earlierControl || earlierControl.disabled || earlierControl.dataset?.loadFailed === 'true') return;

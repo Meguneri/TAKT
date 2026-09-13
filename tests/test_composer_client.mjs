@@ -95,7 +95,8 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     ${section('  const composerKey =', '  const discardConversationView =')}
     ${section('  const prepareComposerItems =', '  const compressImageForUpload =')}
     globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
-      prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation, putOutboxItem };`, context);
+      prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation,
+      putOutboxItem, deleteOutboxItem, listOutboxItems };`, context);
   return { context, db, status };
 }
 
@@ -141,6 +142,33 @@ test('InvalidBlob on another WebView is retried once with a detached file', asyn
   await context.api.persistDraft();
   assert.equal(await db.drafts.get('1:7').attachments[0].file.text(), 'photo');
   assert.equal(db.commits.filter((commit) => commit.name === 'drafts').length, 1);
+});
+
+test('a WebView that cannot persist any photo keeps send enabled and queues a direct in-memory upload', async () => {
+  const db = storage();
+  db.invalidBlobPredicate = (value) => Boolean(
+    value.attachments?.some((attachment) => attachment.file instanceof Blob)
+    || value.pendingItems?.some((item) => item.file instanceof Blob
+      || item.attachments?.some((attachment) => attachment.file instanceof Blob))
+  );
+  const { context, status } = harness(db, 1, 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36');
+  context.composerAttachmentDrafts.set(7, [{ id: 'legacy-photo', file: new File(['photo'], 'legacy.jpg', { type: 'image/jpeg' }), kind: 'image' }]);
+  await context.api.persistDraft();
+  assert.match(status.textContent, /Файл готов к отправке/);
+  assert.equal(context.localComposerDrafts.get('1:7').volatileAttachments, true);
+  await context.api.sendMessage();
+  const queued = [...context.outboxMemory.values()];
+  assert.equal(queued.filter((item) => item.type === 'attachment').length, 1);
+  assert.ok(queued.every((item) => item.volatile), 'The direct upload and its ordered draft cleanup stay in one volatile queue');
+  assert.equal(context.messageInput.value, '');
+  assert.equal(context.composerAttachmentDrafts.has(7), false);
+  assert.equal(db.items.size, 0, 'A permanently broken Blob store receives no partial outbox batch');
+  assert.equal((await context.api.listOutboxItems(1)).length, queued.length,
+    'The sender can see volatile items even when an IndexedDB database exists');
+  await context.api.putOutboxItem(queued[0], false);
+  assert.equal(db.items.size, 0, 'Volatile progress updates never retry the broken Blob store');
+  await context.api.deleteOutboxItem(queued[0], false);
+  assert.equal(context.outboxMemory.has(queued[0].clientId), false);
 });
 
 test('removed files do not reappear from an older database snapshot', async () => {

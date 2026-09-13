@@ -52,11 +52,54 @@ try {
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);
+    const cdp = await context.newCDPSession(page);
+    await page.locator('.view-card[data-chat-id="2"]').click();
+    const mediaButton = page.locator('.message-row:has(.message-media-open):not(:has(.message-body)) .message-media-open').first();
+    await mediaButton.waitFor();
+    await mediaButton.scrollIntoViewIfNeeded();
+    const mediaPoint = await mediaButton.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    });
+    const mediaTouch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:mediaPoint.x+dx,y:mediaPoint.y+dy,id:70}],
+    });
+    await mediaTouch('touchStart'); await mediaTouch('touchMove', -70, 3); await mediaTouch('touchEnd');
+    assert.equal(await page.locator('[data-replying]').evaluate(element => !element.hidden), true,
+      'A swipe across the media preview did not start a reply');
+    assert.equal(await page.locator('[data-replying-media]').evaluate(element => !element.hidden), true,
+      'The media-only reply lost its preview');
+    assert.equal(await page.locator('[data-media-viewer]').evaluate(element => element.open), false,
+      'The compatibility click after a media reply swipe opened the viewer');
+    await page.locator('[data-action="cancel-reply"]').click();
+    await page.locator('[data-action="mobile-back"]').tap();
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
     await page.waitForTimeout(450);
-    const cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', {rate: 4});
+    await page.locator('.message-area').evaluate(area => { area.scrollTop = 0; });
+    const jumpBottom = page.locator('[data-conversation-jump-bottom]');
+    await jumpBottom.waitFor({state:'visible'});
+    const jumpStart = await page.locator('.message-area').evaluate(area => ({
+      top: area.scrollTop, height: area.scrollHeight, client: area.clientHeight,
+      first: area.querySelector('.message-row')?.dataset.messageId,
+      last: [...area.querySelectorAll('.message-row')].at(-1)?.dataset.messageId,
+    }));
+    await jumpBottom.tap();
+    try {
+      await page.waitForFunction(() => {
+        const area=document.querySelector('.message-area');
+        return area.scrollHeight-area.scrollTop-area.clientHeight<=2;
+      }, null, { timeout: 5000 });
+    } catch (error) {
+      const metrics = await page.locator('.message-area').evaluate(area => ({
+        top: area.scrollTop, height: area.scrollHeight, client: area.clientHeight,
+        first: area.querySelector('.message-row')?.dataset.messageId,
+        last: [...area.querySelectorAll('.message-row')].at(-1)?.dataset.messageId,
+      }));
+      throw new Error(`Jump did not reach the end: ${JSON.stringify({ start: jumpStart, end: metrics })}`, { cause: error });
+    }
+    assert.equal(await jumpBottom.isHidden(), true, 'Jump-to-bottom control stayed over the composer at the end');
     const point = await page.locator('.message-area').evaluate(area => {
       const bounds = area.getBoundingClientRect();
       for (const row of [...area.querySelectorAll('.message-row')].reverse()) {
@@ -150,7 +193,7 @@ try {
     assert.equal(await page.locator('.chat-panel.is-collapsing').count(),0);
     await page.locator('.view-card[data-chat-id="1"]').tap();
     assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик после возврата');
-    report.scenarios.push({name,replyIndicator:indicatorState,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true});
+    report.scenarios.push({name,replyIndicator:indicatorState,mediaOnlyReply:true,jumpToBottom:true,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true});
     await context.close();
   }
   assert.deepEqual(report.errors, []);
