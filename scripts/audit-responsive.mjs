@@ -169,6 +169,60 @@ const auditLayout = () => evaluate(`(() => {
   }));
   return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), unlabelledControls: unlabelledControls.slice(0, 40), positiveTabIndex: positiveTabIndex.slice(0, 40), metrics, stableGeometry };
 })()`);
+const auditShortDialogOpening = (selector) => evaluate(`(async () => {
+  const dialog = document.querySelector(${JSON.stringify(selector)});
+  if (!dialog) throw new Error('Missing dialog: ' + ${JSON.stringify(selector)});
+  [...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close());
+  const shell = dialog.querySelector('.dialog-shell');
+  const status = dialog.querySelector('[role="status"]');
+  const progress = dialog.querySelector('progress');
+  const originalStatus = status?.textContent || '';
+  const originalProgressHidden = progress?.hidden;
+  if (status) status.textContent = 'Проверяем новую версию…';
+  if (progress) progress.hidden = true;
+  dialog.showModal();
+  const samples = [];
+  for (let frame = 0; frame < 36; frame += 1) {
+    if (frame === 4 && status) status.textContent = 'Доступна новая версия приложения. Её можно установить прямо сейчас.';
+    if (frame === 8 && progress) progress.hidden = false;
+    if (frame === 12 && progress) progress.hidden = true;
+    await new Promise((done) => requestAnimationFrame(done));
+    const dialogRect = dialog.getBoundingClientRect();
+    const shellRect = shell.getBoundingClientRect();
+    dialog.scrollTop = 1;
+    const dialogScrollTop = dialog.scrollTop;
+    dialog.scrollTop = 0;
+    samples.push({
+      frame,
+      dialogOverflow: Math.max(0, dialog.scrollHeight - dialog.clientHeight),
+      dialogScrollTop,
+      shellOverflow: Math.max(0, shell.scrollHeight - shell.clientHeight),
+      dialogTop: Math.round(dialogRect.top * 100) / 100,
+      dialogHeight: Math.round(dialogRect.height * 100) / 100,
+      shellTop: Math.round(shellRect.top * 100) / 100,
+      shellHeight: Math.round(shellRect.height * 100) / 100,
+    });
+  }
+  if (status) status.textContent = Array.from({ length: 96 }, () => 'Подробности обновления').join(' ');
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  shell.scrollTop = 1;
+  const longContentShellScrollTop = shell.scrollTop;
+  dialog.scrollTop = 1;
+  const longContentDialogScrollTop = dialog.scrollTop;
+  shell.scrollTop = 0;
+  dialog.scrollTop = 0;
+  dialog.close();
+  if (status) status.textContent = originalStatus;
+  if (progress) progress.hidden = originalProgressHidden;
+  return {
+    maxDialogOverflow: Math.max(...samples.map((sample) => sample.dialogOverflow)),
+    maxDialogScrollTop: Math.max(...samples.map((sample) => sample.dialogScrollTop)),
+    maxShellOverflow: Math.max(...samples.map((sample) => sample.shellOverflow)),
+    longContentShellScrollTop,
+    longContentDialogScrollTop,
+    samples,
+  };
+})()`);
 
 await call('Page.enable');
 await call('Runtime.enable');
@@ -182,7 +236,7 @@ await call('Page.navigate', { url: appUrl });
 await waitFor(`document.readyState === 'complete'`);
 await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`);
 
-const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, themes: {}, textScale: {} };
+const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {} };
 if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
   for (const [width, height] of sizes) {
     await setViewport(width, height);
@@ -235,6 +289,11 @@ for (const [width, height] of [[320, 720], [1280, 800]]) {
   }
 }
 
+for (const [width, height] of [[320, 720], [390, 844], [667, 360]]) {
+  await setViewport(width, height);
+  report.dialogStability[`native-update-${width}x${height}`] = await auditShortDialogOpening('[data-native-update-dialog]');
+}
+
 for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'], ['dark', 'cosmos']]) {
   for (const [width, height] of [[390, 844], [1280, 800]]) {
     await setViewport(width, height);
@@ -277,6 +336,17 @@ for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes', 
     for (const kind of ['overflow', 'smallTargets', 'clippedText', 'unlabelledControls', 'positiveTabIndex']) {
       if (result[kind]?.length) report.findings.push({ section, name, kind, items: result[kind] });
     }
+  }
+}
+for (const [name, result] of Object.entries(report.dialogStability)) {
+  if (result.maxDialogScrollTop > 0) {
+    report.findings.push({ section: 'dialogStability', name, kind: 'transientDialogScroll', items: result.samples.filter((sample) => sample.dialogScrollTop > 0) });
+  }
+  if (result.maxShellOverflow > 1) {
+    report.findings.push({ section: 'dialogStability', name, kind: 'unexpectedShortDialogScroll', items: result.samples.filter((sample) => sample.shellOverflow > 1) });
+  }
+  if (result.longContentShellScrollTop <= 0 || result.longContentDialogScrollTop > 0) {
+    report.findings.push({ section: 'dialogStability', name, kind: 'longDialogScrollOwnership', items: [{ shellScrollTop: result.longContentShellScrollTop, dialogScrollTop: result.longContentDialogScrollTop }] });
   }
 }
 for (const viewport of ['390x844', '1280x800']) {

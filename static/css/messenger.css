@@ -2587,7 +2587,11 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] bo
     margin: auto;
     max-width: calc(100vw - var(--dialog-safe-left) - var(--dialog-safe-right) - 16px);
     max-height: var(--dialog-available-height);
-    overflow: auto;
+    /* The shell below owns legitimate vertical scrolling. Keeping the top-layer
+       dialog scrollable turns the shell's entrance translate into a temporary
+       scroll range in Android WebView and makes short dialogs jump. */
+    overflow: hidden;
+    overflow: clip;
   }
   dialog:not(.media-viewer) > :is(.dialog-shell, .auth-shell, .call-shell) {
     max-width: 100%;

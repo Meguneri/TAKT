@@ -3138,6 +3138,14 @@ test('uploaded videos use a compatible playback stream while downloads keep the 
   assert.match(script, /if \(error\?\.name !== 'NotAllowedError'\) showError\(\)/);
 });
 
+test('short native update dialog does not create a transient mobile scroll container', () => {
+  assert.match(css, /dialog:not\(\.media-viewer\) \{[^}]*--dialog-available-height:[^}]*max-height: var\(--dialog-available-height\);[^}]*overflow: hidden;[^}]*overflow: clip;/);
+  assert.match(css, /dialog:not\(\.media-viewer\) > :is\(\.dialog-shell, \.auth-shell, \.call-shell\) \{[^}]*overflow-y: auto;/);
+  const responsiveAudit = readFileSync(new URL('../scripts/audit-responsive.mjs', import.meta.url), 'utf8');
+  assert.match(responsiveAudit, /maxDialogScrollTop[\s\S]*?transientDialogScroll/);
+  assert.match(responsiveAudit, /longContentShellScrollTop[\s\S]*?longDialogScrollOwnership/);
+});
+
 test('native settings download stops a late grant and reports grant failures accurately', async () => {
   const notices = [], calls = [], pending = {};
   const link = { href: 'https://151.243.181.177/downloads/access', hasAttribute: () => false,
