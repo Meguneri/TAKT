@@ -11,6 +11,7 @@
     "allow-set-unread-badge",
     "allow-native-notification-permission",
     "allow-request-native-notification-permission",
+    "allow-play-native-notification-sound",
     "allow-show-native-notification",
     "allow-open-external-url"
   ]

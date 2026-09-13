@@ -1363,6 +1363,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
   assert.match(notificationSource, /request_native_notification_permission/);
   assert.match(notificationSource, /native_notification_permission/);
+  assert.match(notificationSource, /play_native_notification_sound/);
   assert.match(notificationSource, /show_native_notification/);
   assert.match(notificationSource, /takt\.native-notification-prompted/);
   assert.match(notificationSource, /notificationDeviceChannel === 'native'/);
@@ -1373,8 +1374,8 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /\/api\/push\/native/);
   assert.match(notificationSource, /rememberRegistration/);
   assert.match(notificationSource, /FCM доставит сообщение/);
-  assert.match(realtimeSource, /incomingNotification = event\.payload/);
-  assert.match(realtimeSource, /nativeNotificationsSupported\(\) && !nativeFcmSupported\(\) && !presenceSurfaceActive\(\)/);
+  assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\) \}/);
+  assert.match(realtimeSource, /!presenceSurfaceActive\(\) \|\| \(packagedDesktop && !packagedMac && !incomingConversationVisible\)/);
   assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
@@ -1766,7 +1767,7 @@ test('service worker never falls back to an asset from a different release', asy
 
 test('native notification commands leave the UI thread and Android persists cookies after authentication and pause', () => {
   const native = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
-  for (const command of ['native_notification_permission', 'request_native_notification_permission', 'show_native_notification']) {
+  for (const command of ['native_notification_permission', 'request_native_notification_permission', 'play_native_notification_sound', 'show_native_notification']) {
     const start = native.indexOf(`async fn ${command}(`);
     assert.ok(start >= 0);
     assert.match(native.slice(start, native.indexOf('\n#[', start)), /spawn_blocking\(move \|\|/);
@@ -1922,7 +1923,7 @@ test('realtime schedules ordered conversation and state refreshes without delayi
   const schedule = realtimeSource.indexOf('scheduleRealtimeRefresh(refreshConversation, refreshState)');
   const scheduler = realtimeSource.indexOf('const scheduleRealtimeRefresh =');
   const conversationAwait = realtimeSource.indexOf('await openChat');
-  const sound = realtimeSource.indexOf("playSound('incoming')");
+  const sound = realtimeSource.indexOf('playIncomingRealtimeSound()');
   const stateAwait = realtimeSource.indexOf('await loadState');
   assert.ok(schedule >= 0 && sound > schedule);
   assert.ok(scheduler > sound && conversationAwait > scheduler && stateAwait > conversationAwait);
@@ -1958,6 +1959,9 @@ test('a slow history refresh never pauses the realtime message stream', async ()
     nativeNotificationsSupported: () => false,
     nativeFcmSupported: () => false,
     presenceSurfaceActive: () => true,
+    packagedDesktop: false,
+    packagedMac: false,
+    playIncomingRealtimeSound() {},
     playSound() {},
     animateBrandMessage() {},
     showNativeNotification: async () => true,
@@ -1974,15 +1978,16 @@ test('a slow history refresh never pauses the realtime message stream', async ()
   await handling;
 });
 
-test('desktop realtime uses either the in-app sound or the Windows notification sound, never both', async () => {
+test('Windows realtime shows foreground toasts for other chats and uses one native sound channel', async () => {
   const sounds = [];
+  const nativeSounds = [];
   const notifications = [];
   let surfaceActive = false;
   let notificationResult = true;
   const context = vm.createContext({
     Map, Set, Number, Boolean, Promise,
     serverState: { current_user: { id: 1 } },
-    activeChatId: 0,
+    activeChatId: 7,
     currentView: 'chats',
     latestTabSender: '',
     remoteTypingByChat: new Map(),
@@ -2000,10 +2005,17 @@ test('desktop realtime uses either the in-app sound or the Windows notification 
     pollCallSignals() {},
     nativeNotificationsSupported: () => true,
     nativeFcmSupported: () => false,
+    packagedDesktop: true,
+    packagedMac: false,
     presenceSurfaceActive: () => surfaceActive,
     playSound: (kind) => sounds.push(kind),
+    playIncomingRealtimeSound: () => nativeSounds.push('standalone'),
     animateBrandMessage() {},
-    showNativeNotification: async (...args) => { notifications.push(args); return notificationResult; },
+    showNativeNotification: async (...args) => {
+      notifications.push(args);
+      if (notificationResult) nativeSounds.push('toast');
+      return notificationResult;
+    },
   });
   vm.runInContext(`${section('  const handleRealtimeEvents =', '  const startRealtime =')}
     globalThis.handle = handleRealtimeEvents;`, context);
@@ -2013,18 +2025,45 @@ test('desktop realtime uses either the in-app sound or the Windows notification 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sounds, []);
   assert.equal(notifications.length, 1);
+  assert.deepEqual(nativeSounds, ['toast']);
 
   surfaceActive = true;
   await context.handle(message);
-  assert.deepEqual(sounds, ['incoming']);
+  assert.deepEqual(sounds, []);
   assert.equal(notifications.length, 1);
+  assert.deepEqual(nativeSounds, ['toast', 'standalone']);
 
-  surfaceActive = false;
+  context.activeChatId = 9;
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notifications.length, 2);
+  assert.deepEqual(nativeSounds, ['toast', 'standalone', 'toast']);
+
   notificationResult = false;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(sounds, ['incoming', 'incoming']);
-  assert.equal(notifications.length, 2);
+  assert.deepEqual(sounds, []);
+  assert.equal(notifications.length, 3);
+  assert.deepEqual(nativeSounds, ['toast', 'standalone', 'toast', 'standalone']);
+});
+
+test('Windows realtime sound falls back to WebAudio only when its native command fails', async () => {
+  const sounds = [];
+  let result = true;
+  const context = vm.createContext({
+    windowsNativeSoundSupported: () => true,
+    playNativeNotificationSound: async () => result,
+    playSound: (kind) => sounds.push(kind),
+  });
+  vm.runInContext(`${section('  const playIncomingRealtimeSound =', '  const handleRealtimeEvents =')}
+    globalThis.play = playIncomingRealtimeSound;`, context);
+  context.play();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sounds, []);
+  result = false;
+  context.play();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sounds, ['incoming']);
 });
 
 test('message links are safe and YouTube links receive an in-chat preview', () => {
@@ -2239,6 +2278,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
     'allow-set-unread-badge',
     'allow-native-notification-permission',
     'allow-request-native-notification-permission',
+    'allow-play-native-notification-sound',
     'allow-show-native-notification',
     'allow-open-external-url',
   ]);
@@ -2295,6 +2335,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(nativeLib, /\.manage\(private_relay\)/);
   assert.match(nativeBuild, /"private_relay_put"/);
   assert.match(nativeBuild, /"set_unread_badge"/);
+  assert.match(nativeBuild, /"play_native_notification_sound"/);
   assert.match(nativeBuild, /"show_native_notification"/);
   assert.match(nativeApiLib, /OPAQUE_WEBVIEW_ORIGIN: &str = "null"/);
   assert.match(nativeApiLib, /LOCAL_ORIGINS\.contains\(value\)[\s\S]*?OPAQUE_WEBVIEW_ORIGIN[\s\S]*?supplied_query_token/);
@@ -2304,6 +2345,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(nativeLib, /"9\+"\.to_string\(\)/);
   assert.match(nativeLib, /tauri_plugin_notification::init\(\)/);
   assert.match(nativeLib, /fn request_native_notification_permission/);
+  assert.match(nativeLib, /fn play_native_notification_sound/);
   assert.match(nativeLib, /fn show_native_notification/);
   assert.match(script, /dataset\.appShell === 'native'\) return;[\s\S]*?if \(!crypto\.subtle/);
   assert.match(script, /const packaged = document\.documentElement\.dataset\.appShell === 'native';/);

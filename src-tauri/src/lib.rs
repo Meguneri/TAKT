@@ -273,6 +273,15 @@ async fn request_native_notification_permission(app: tauri::AppHandle) -> Result
 }
 
 #[tauri::command]
+async fn play_native_notification_sound() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    tauri::async_runtime::spawn_blocking(move || notification_sound::play())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn show_native_notification(
     app: tauri::AppHandle,
     title: String,
@@ -395,6 +404,7 @@ pub fn run() {
             set_unread_badge,
             native_notification_permission,
             request_native_notification_permission,
+            play_native_notification_sound,
             show_native_notification,
             open_external_url,
             unlock_private_vault,

@@ -3403,6 +3403,13 @@
       reader.readAsDataURL(blob);
     });
   };
+  const windowsNativeSoundSupported = () => packagedDesktop && !packagedMac
+    && nativeNotificationsSupported() && !nativeFcmSupported();
+  const playNativeNotificationSound = async () => {
+    if (!soundsEnabled || !windowsNativeSoundSupported()) return false;
+    await waitForNotification(nativeNotificationInvoke()('play_native_notification_sound'));
+    return true;
+  };
   const showNativeNotification = async (title, body, avatarUrl = '') => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
@@ -6805,6 +6812,12 @@
     return true;
   };
 
+  const playIncomingRealtimeSound = () => {
+    if (!windowsNativeSoundSupported()) { playSound('incoming'); return; }
+    void playNativeNotificationSound().then((played) => { if (!played) playSound('incoming'); })
+      .catch(() => playSound('incoming'));
+  };
+
   const handleRealtimeEvents = async (events) => {
     if (!events.length || !serverState) return;
     let refreshState = false;
@@ -6832,7 +6845,7 @@
         if (!ownMessage) {
           latestTabSender = String(event.payload?.sender || '');
           incomingMessage = true;
-          incomingNotification = event.payload || incomingNotification;
+          incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0) };
         }
       }
       if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
@@ -6852,19 +6865,31 @@
       }
     }
     scheduleRealtimeRefresh(refreshConversation, refreshState);
+    const incomingConversationVisible = Boolean(
+      incomingNotification && presenceSurfaceActive()
+      && Number(incomingNotification.chat_id) === Number(activeChatId)
+    );
     const useNativeSystemNotification = Boolean(
-      incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported() && !presenceSurfaceActive()
+      incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
+      && (!presenceSurfaceActive() || (packagedDesktop && !packagedMac && !incomingConversationVisible))
     );
     if (incomingMessage) {
-      // The native shell plays Takt's tone in the background. Keep the Web Audio
-      // tone for the active conversation so one message never sounds twice.
-      if (!useNativeSystemNotification) playSound('incoming');
+      // Windows uses the same native application-audio path in the foreground
+      // and behind a toast. This avoids WebAudio autoplay/mixer silence while
+      // retaining exactly one sound for each incoming realtime batch.
+      if (!useNativeSystemNotification) playIncomingRealtimeSound();
       animateBrandMessage();
     }
     if (useNativeSystemNotification) {
       void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url)
-        .then((shown) => { if (!shown && incomingMessage) playSound('incoming'); })
-        .catch(() => { if (incomingMessage) playSound('incoming'); });
+        .then((shown) => {
+          if (!shown && incomingMessage && presenceSurfaceActive()) {
+            playIncomingRealtimeSound();
+          }
+        })
+        .catch(() => {
+          if (incomingMessage && presenceSurfaceActive()) playIncomingRealtimeSound();
+        });
     }
     if (callSignal && currentCall) void pollCallSignals();
   };

@@ -33,4 +33,15 @@ test('native notifications receive the current sound preference without changing
  context.soundsEnabled=true;await context.show('Sender','Message');assert.equal(calls[1][1].sound,true);
  const native=readFileSync(new URL('../src-tauri/src/lib.rs',import.meta.url),'utf8');
  assert.match(native,/Toast::new[^;]+\.sound\(None\)/s);assert.match(native,/if sound.unwrap_or\(true\) \{ notification_sound::play\(\)/);
+ const sound=readFileSync(new URL('../src-tauri/src/notification_sound.rs',import.meta.url),'utf8');
+ assert.doesNotMatch(sound,/use windows_sys::Win32::Media::Audio::\{[^}]*SND_SYSTEM/);
+ assert.match(sound,/SND_MEMORY \| SND_ASYNC \| SND_NODEFAULT\);/);
+});
+test('Windows can play the application notification sound without showing a second toast',async()=>{
+ const calls=[];const context=vm.createContext({soundsEnabled:true,packagedDesktop:true,packagedMac:false,
+  nativeNotificationsSupported:()=>true,nativeFcmSupported:()=>false,
+  nativeNotificationInvoke:()=>async(command)=>{calls.push(command);},waitForNotification:p=>p});
+ vm.runInContext(part('  const windowsNativeSoundSupported =','  const showNativeNotification =')+'globalThis.play=playNativeNotificationSound;',context);
+ assert.equal(await context.play(),true);assert.deepEqual(calls,['play_native_notification_sound']);
+ context.soundsEnabled=false;assert.equal(await context.play(),false);assert.equal(calls.length,1);
 });

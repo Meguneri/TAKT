@@ -22,6 +22,7 @@ fn main() {
             "set_unread_badge",
             "native_notification_permission",
             "request_native_notification_permission",
+            "play_native_notification_sound",
             "show_native_notification",
             "open_external_url",
             "unlock_private_vault",

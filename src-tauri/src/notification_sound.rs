@@ -1,5 +1,5 @@
 use std::sync::OnceLock;
-use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT, SND_SYSTEM};
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
 
 // The same C5/E5 pair and envelopes as the louder Windows in-app tone.
@@ -41,8 +41,11 @@ pub fn play() {
     // Respect presentation/quiet modes rather than sounding behind a suppressed toast.
     if unsafe { SHQueryUserNotificationState(&mut state) } < 0 || state != QUNS_ACCEPTS_NOTIFICATIONS { return; }
     let wave = INCOMING.get_or_init(incoming_wave);
-    // SND_NODEFAULT prevents Windows' default chime even if playback fails.
-    unsafe { PlaySoundW(wave.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM); }
+    // Keep the tone in Takt's own audio session. SND_SYSTEM routes it through
+    // Windows' separately-muted "System Sounds" mixer and can make a visible
+    // toast completely silent even while application audio is enabled.
+    // SND_NODEFAULT still prevents Windows' default chime if playback fails.
+    unsafe { PlaySoundW(wave.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
 }
 
 #[cfg(test)]
