@@ -52,6 +52,17 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(stylesheet, /\.messenger-app\.chat-open\.is-chat-back-swiping \.chat-panel/);
 });
 
+test('the first distinct chat-card tap after swipe-close opens on pointerup', () => {
+  const cardHandlers = section('  let pressedChatCard = null;', '  const placeUpdateIndicator =');
+  assert.match(cardHandlers, /list\.addEventListener\('pointerup'/);
+  assert.match(cardHandlers, /Date\.now\(\) > swipeCloseInteractionDeadline/);
+  assert.match(cardHandlers, /void navigateToChat\(chatId\)/);
+  assert.match(cardHandlers, /fastActivatedChatCard = \{ chatId, x: event\.clientX, y: event\.clientY, until:/);
+  assert.match(cardHandlers, /app\.addEventListener\('click',[\s\S]*Math\.hypot\(event\.clientX - activation\.x, event\.clientY - activation\.y\)[\s\S]*event\.stopImmediatePropagation\(\);[\s\S]*\}, true\)/);
+  assert.match(script, /swipeCloseInteractionDeadline = Number\(swipeOffset\) > 0 \? Date\.now\(\) \+ 1000 : 0/);
+  assert.match(stylesheet, /\.list-panel :is\(\.inbox-card, \.view-card\) \{[^}]*touch-action: manipulation/);
+});
+
 test('mobile close continues as one compositor slide instead of morphing the whole chat', () => {
   const motions = [];
   const context = vm.createContext({

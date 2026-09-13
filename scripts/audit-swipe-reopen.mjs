@@ -73,6 +73,15 @@ try {
     });
     assert.ok(point, 'A visible message is needed');
     const touch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:point.x+dx,y:point.y+dy,id:71}]});
+    const touchCard = async (chatId) => {
+      const center = await page.locator(`.view-card[data-chat-id="${chatId}"]`).evaluate(card => {
+        card.scrollIntoView({block:'center'});
+        const bounds=card.getBoundingClientRect();
+        return {x:bounds.left+bounds.width/2,y:bounds.top+bounds.height/2};
+      });
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:center.x,y:center.y,id:72}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    };
     await touch('touchStart'); await touch('touchMove', -35, 2);
     const indicator = page.locator('.is-reply-swiping .message-reply-indicator');
     await indicator.waitFor({state:'visible'});
@@ -92,6 +101,17 @@ try {
     await page.waitForTimeout(180);
     await touch('touchStart'); await touch('touchMove', 92, 4); await touch('touchEnd');
     await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
+    // Prove that navigation is completed by the distinct tap's pointerup. A
+    // deliberately blocked compatibility click must not gate the next chat.
+    await page.evaluate(() => {
+      document.addEventListener('click',event=>{
+        event.preventDefault(); event.stopImmediatePropagation();
+      },{capture:true,once:true});
+    });
+    await touchCard('2');
+    assert.equal(await page.locator('.messenger-app').evaluate(el=>el.classList.contains('chat-open')),true,'Swipe-close still gates the next chat on compatibility click');
+    assert.equal(await page.locator('.view-card.is-active[data-chat-id="2"]').count(),1,'Pointerup opened a different conversation');
+    await page.locator('[data-action="mobile-back"]').tap();
     await page.locator('.view-card[data-chat-id="1"]').tap();
     await page.waitForTimeout(400);
     await page.locator('[data-message-input]').fill('Черновик после возврата');

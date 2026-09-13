@@ -479,6 +479,7 @@
   let pendingProfileAvatarFile = null;
   let chatRequestToken = 0;
   let chatNavigationToken = 0;
+  let swipeCloseInteractionDeadline = 0;
   let historyNavigationEpoch = 0;
   const historyPageRequests = new Map();
   const historyLoadErrors = new Set();
@@ -7217,6 +7218,7 @@
   const closeActiveConversation = (swipeOffset = 0) => {
     if (!activeChatId) return;
     const closingChatId = activeChatId;
+    swipeCloseInteractionDeadline = Number(swipeOffset) > 0 ? Date.now() + 1000 : 0;
     stopTyping(activeChatId);
     void persistDraft(activeChatId).catch(() => {});
     pendingConversationViewport = null;
@@ -10063,6 +10065,7 @@
   });
 
   let pressedChatCard = null;
+  let fastActivatedChatCard = null;
   const clearPressedChatCard = () => {
     pressedChatCard?.card.classList.remove('is-pressed');
     pressedChatCard = null;
@@ -10078,6 +10081,30 @@
   list.addEventListener('pointermove', (event) => {
     if (pressedChatCard && Math.hypot(event.clientX - pressedChatCard.x, event.clientY - pressedChatCard.y) > 10) clearPressedChatCard();
   }, { passive: true });
+  list.addEventListener('pointerup', (event) => {
+    const pressed = pressedChatCard;
+    if (!pressed || event.pointerType !== 'touch' || Date.now() > swipeCloseInteractionDeadline) return;
+    const card = event.target.closest?.('.inbox-card[data-chat-id], .view-card[data-chat-id]');
+    if (card !== pressed.card || event.target.closest?.('[data-action], button, a, input')
+      || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 10) return;
+    const chatId = Number(card.dataset.chatId);
+    if (!chatId) return;
+    // Android WebView may defer the compatibility click immediately after a
+    // horizontal gesture. Complete this distinct tap at pointerup and consume
+    // only the compatibility click that follows it.
+    fastActivatedChatCard = { chatId, x: event.clientX, y: event.clientY, until: Date.now() + 500 };
+    swipeCloseInteractionDeadline = 0;
+    clearPressedChatCard();
+    void navigateToChat(chatId);
+  });
+  app.addEventListener('click', (event) => {
+    if (!fastActivatedChatCard) return;
+    const activation = fastActivatedChatCard;
+    fastActivatedChatCard = null;
+    if (Date.now() > activation.until || Math.hypot(event.clientX - activation.x, event.clientY - activation.y) > 12) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   document.addEventListener('pointerup', clearPressedChatCard, { passive: true });
   document.addEventListener('pointercancel', clearPressedChatCard, { passive: true });
 

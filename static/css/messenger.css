@@ -2152,6 +2152,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   html[data-theme="dark"][data-theme-variant="cosmos"] .message-area { background: transparent; }
   html .messenger-app .list-panel :is(.inbox-card, .view-card) {
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
     transition: none;
   }
   html .messenger-app .list-panel :is(.inbox-card, .view-card):is(:hover, :active, .is-active, .is-pressed) {
