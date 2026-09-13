@@ -151,9 +151,10 @@ test('the release gate cannot package an app without the P0 browser audit', () =
   assert.doesNotMatch(gate, /process\.env\.TAKT_RELEASE_SKIP_BROWSER_GATE\s*===\s*['"]1['"][\s\S]*?return/);
 });
 
-test('Android privilege split accepts only a fresh receipt for the exact clean commit', () => {
+test('native privilege split accepts only a fresh receipt for the exact clean commit', () => {
   const gate = read('../scripts/check-release.mjs');
   const android = read('../scripts/build-android-release.ps1');
+  const windows = read('../scripts/build-windows.ps1');
   assert.match(gate, /TAKT_RELEASE_RECEIPT/);
   assert.match(gate, /\.build-temp/);
   assert.match(gate, /--porcelain/);
@@ -165,6 +166,15 @@ test('Android privilege split accepts only a fresh receipt for the exact clean c
   assert.match(android, /--porcelain/);
   assert.match(android, /check-release\.mjs/);
   assert.doesNotMatch(android, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
+  for (const wrapper of [android, windows]) {
+    assert.match(wrapper, /ReleaseGateReceipt/);
+    assert.match(wrapper, /receipt\.commit/);
+    assert.match(wrapper, /receipt\.version/);
+    assert.match(wrapper, /TotalMinutes -gt 60/);
+    assert.match(wrapper, /--porcelain/);
+    assert.match(wrapper, /check-release\.mjs/);
+    assert.doesNotMatch(wrapper, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
+  }
 });
 
 test('the release responsive audit owns and always stops its isolated server', () => {

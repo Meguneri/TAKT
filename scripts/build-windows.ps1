@@ -1,10 +1,38 @@
+param(
+    [string]$ReleaseGateReceipt = ''
+)
+
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
-& node (Join-Path $repoRoot 'scripts\check-release.mjs')
-if ($LASTEXITCODE -ne 0) {
-    throw "Release checks failed; Windows packaging stopped."
+$configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
+if ($ReleaseGateReceipt) {
+    $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
+    $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
+    if (-not $receiptPath.StartsWith($receiptRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Release gate receipt must be inside the repository .build-temp directory.'
+    }
+    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Release gate receipt does not exist.' }
+    $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+    $currentCommit = (& git -C $repoRoot rev-parse HEAD | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $currentCommit) { throw 'Could not resolve the current Git commit.' }
+    $trackedStatus = (& git -C $repoRoot status --porcelain --untracked-files=no | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $trackedStatus) { throw 'Release gate receipt requires a clean tracked working tree.' }
+    try { $passedAt = [DateTimeOffset]::Parse([string]$receipt.passedAt) }
+    catch { throw 'Release gate receipt has an invalid timestamp.' }
+    $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
+    if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or
+        $receiptAge.TotalMinutes -gt 60 -or $receiptAge.TotalMinutes -lt -5) {
+        throw 'Release gate receipt is stale or does not match this clean commit and version.'
+    }
+    Write-Host "Verified release gate receipt for $currentCommit."
+}
+else {
+    & node (Join-Path $repoRoot 'scripts\check-release.mjs')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Release checks failed; Windows packaging stopped."
+    }
 }
 & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
