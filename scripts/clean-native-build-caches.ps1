@@ -40,6 +40,26 @@ $removedBytes = 0L
 $removedCount = 0
 $failures = [Collections.Generic.List[string]]::new()
 
+function Remove-CacheDirectory {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    try {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+        return
+    }
+    catch {
+        # Pytest can create a protected root whose children are still removable
+        # by their owner. Empty it from the deepest entry upward, then retry the
+        # root instead of leaving a small cache to fail every native release.
+        $children = @(Get-ChildItem -LiteralPath $Path -Force -Recurse -ErrorAction Stop |
+            Sort-Object { $_.FullName.Length } -Descending)
+        foreach ($child in $children) {
+            Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop
+        }
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+}
+
 foreach ($relativePath in $cachePaths) {
     $candidate = [IO.Path]::GetFullPath((Join-Path $repoRoot $relativePath))
     if (-not ($candidate + [IO.Path]::DirectorySeparatorChar).StartsWith(
@@ -68,7 +88,7 @@ foreach ($relativePath in $cachePaths) {
         Measure-Object -Property Length -Sum).Sum)
     if ($PSCmdlet.ShouldProcess($resolved, 'Remove generated native build cache')) {
         try {
-            Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+            Remove-CacheDirectory -Path $resolved
             $removedBytes += $size
             $removedCount += 1
         }
