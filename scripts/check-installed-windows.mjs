@@ -26,18 +26,29 @@ try {
   socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {
     awaitPromise: true, returnByValue: true,
     expression: `(${async function ({checkOpenChat, updateFrom, expectedUpdate}) {
+      const appReadyDeadline = Date.now() + 15000;
+      while (Date.now() < appReadyDeadline && !document.querySelector('#messenger-app')) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!document.querySelector('#messenger-app')) return {appReady: false, authenticated: false};
       const headers = {'X-Takt-Device-Id': localStorage.getItem('takt.device.id') || '', 'X-Takt-Device-Label': 'Takt / Windows'};
-      const session = await (await fetch('/api/session', {headers})).json();
-      if (!session.authenticated) return {authenticated: false};
+      let session = null;
+      do {
+        try { session = await (await fetch('/api/session', {headers})).json(); } catch {}
+        if (session?.authenticated) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < appReadyDeadline);
+      if (!session?.authenticated) return {appReady: true, authenticated: false};
       const state = await fetch('/api/state', {headers});
       const stateData = await state.clone().json();
       const peerChats = stateData.chats.filter(chat => chat.kind === 'direct' && Number(chat.peer_user_id) > 0
         && /\/api\/users\/\d+\/avatar(?:\?|$)/.test(String(chat.avatar || '')));
       const avatarDeadline = Date.now() + 15000;
       do {
-        const settled = peerChats.map(chat => document.querySelector(`.view-card[data-chat-id="${Number(chat.id)}"] > .avatar`))
-          .filter(node => node?.getClientRects().length)
-          .every(node => node.dataset.avatarState && node.dataset.avatarState !== 'loading');
+        const visibleNodes = peerChats.map(chat => document.querySelector(`.view-card[data-chat-id="${Number(chat.id)}"] > .avatar`))
+          .filter(node => node?.getClientRects().length);
+        const settled = visibleNodes.length > 0
+          && visibleNodes.every(node => node.dataset.avatarState && node.dataset.avatarState !== 'loading');
         if (settled) break;
         await new Promise(resolve => setTimeout(resolve, 100));
       } while (Date.now() < avatarDeadline);
@@ -135,7 +146,7 @@ try {
           })(),
         };
       }
-      return {authenticated: true, version: document.querySelector('#messenger-app')?.dataset.release,
+      return {appReady: true, authenticated: true, version: document.querySelector('#messenger-app')?.dataset.release,
         readStatus: state.status, writeStatus: response.status,
         bodyPreserved: error.error === 'Неизвестная техническая метрика',
         peerAvatarCandidates: peerChats.length, visiblePeerAvatars: peerAvatars.length,
@@ -150,7 +161,8 @@ try {
   const result = await response;
   assert.ok(!result.error && !result.result?.exceptionDetails, 'App evaluation failed');
   const value = result.result.result.value;
-  assert.equal(value.authenticated, true, 'Session not restored');
+  assert.equal(value.appReady, true, 'Installed app did not finish its first render');
+  assert.equal(value.authenticated, true, 'Session not restored after app readiness');
   assert.equal(value.readStatus, 200, 'Authenticated read failed');
   assert.equal(value.writeStatus, 400, 'Expected safe validation rejection after auth/CSRF');
   assert.equal(value.bodyPreserved, true, 'Mutation JSON lost before server validation');
