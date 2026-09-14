@@ -2148,6 +2148,14 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
   assert.match(script, /event\.key === 'Escape'/);
   assert.match(script, /event\.key === 'ArrowUp'[\s\S]*latestEditableOwnMessage\(\)/);
   assert.match(script, /window\.matchMedia\('\(pointer: fine\)'\)\.matches/);
+  assert.match(script, /const isEditableOwnMessage = \(message\) => Boolean\([\s\S]*?message\.kind !== 'system'[\s\S]*?message\.kind !== 'voice'[\s\S]*?!Boolean\(message\.media\)/);
+  assert.doesNotMatch(section('  const isEditableOwnMessage =', '  const startInlineMessageEdit ='), /message\.attachment/);
+  assert.match(section('  const openMessageMenu =', '  const closeMessageMenu ='),
+    /\[data-edit-own-message\]'\)\.hidden = !isEditableOwnMessage\(message\)/);
+  assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
+    /if \(!isEditableOwnMessage\(message\)\) return false/);
+  assert.match(section('  const latestEditableOwnMessage =', '  const openEditMessage ='),
+    /\.find\(isEditableOwnMessage\)/);
   assert.match(css, /\.inline-message-editor \{/);
   assert.match(css, /\.message-row\.is-editing \.message-bubble/);
   assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
@@ -2556,8 +2564,17 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
   assert.match(css, /\.message-menu > button \{ min-height: 48px;/);
   assert.match(html, /class="message-menu" role="menu" aria-label="Действия с сообщением"/);
   assert.match(script, /const clearMobileMessageSelection = \(\) => \{[\s\S]*?selection\.removeAllRanges\(\)/);
-  assert.match(section("  app.addEventListener('contextmenu'", "  app.addEventListener('keydown'"), /mobileLayoutPreference\.matches[\s\S]*?event\.preventDefault\(\);[\s\S]*?clearMobileMessageSelection\(\);[\s\S]*?openMessageMenu\(message/);
+  assert.match(section("  app.addEventListener('contextmenu'", "  app.addEventListener('keydown'"), /event\.preventDefault\(\);[\s\S]*?mobileLayoutPreference\.matches[\s\S]*?clearMobileMessageSelection\(\);[\s\S]*?openMessageMenu\(message/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-row:not\(\.is-editing\)[\s\S]*?-webkit-user-select: none;[\s\S]*?-webkit-touch-callout: none;/);
+});
+
+test('right click always opens Takt message actions, including selected text and links', () => {
+  const contextHandler = section("  app.addEventListener('contextmenu'", "  app.addEventListener('keydown'");
+  assert.match(contextHandler, /const message = event\.target\.closest\('\.message-row\[data-message-id\]'\)/);
+  assert.match(contextHandler, /event\.preventDefault\(\);[\s\S]*?openMessageMenu\(message, \{ x: event\.clientX, y: event\.clientY \}\)/);
+  assert.doesNotMatch(contextHandler, /hasSelectedTextWithin\(message\)/);
+  assert.doesNotMatch(contextHandler, /messageSelectionContextRow/);
+  assert.doesNotMatch(contextHandler, /closest\('button, a,/);
 });
 
 test('outgoing delivery receipts stay legible on every chosen message color', () => {

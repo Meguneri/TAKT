@@ -461,7 +461,6 @@
   let composerPreparationState = null;
   let messagePointerGesture = null;
   let conversationSwipeGesture = null;
-  let messageSelectionContextRow = null;
   let themeTimer = 0;
   let themeTransitionToken = 0;
   let activeThemeTransition = null;
@@ -9058,7 +9057,7 @@
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
     row.classList.add('has-open-menu');
     menuMessage = message;
-    messageMenu.querySelector('[data-edit-own-message]').hidden = !message.mine || Boolean(message.attachment) || Boolean(message.media);
+    messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
     const pinAction = messageMenu.querySelector('[data-menu-pin-label]');
@@ -9175,8 +9174,14 @@
     }).catch((error) => showToast(error.message));
   };
 
+  const isEditableOwnMessage = (message) => Boolean(
+    message?.mine && !message.pending && !message.failed && !message.deleted
+      && message.kind !== 'system' && message.kind !== 'voice' && !Boolean(message.media)
+      && String(message.body || '').trim(),
+  );
+
   const startInlineMessageEdit = (message) => {
-    if (!message?.mine || message.pending || message.failed || message.deleted || message.attachment || message.media) return false;
+    if (!isEditableOwnMessage(message)) return false;
     const messageId = Number(message.id);
     const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
     const bodyElement = row?.querySelector('.message-body');
@@ -9249,7 +9254,7 @@
 
   const latestEditableOwnMessage = () => [...messageArea.querySelectorAll('.message-row[data-message-id]')].reverse()
     .map((row) => messagesById.get(String(row.dataset.messageId)))
-    .find((message) => message?.mine && !message.pending && !message.failed && !message.deleted && !message.attachment && !message.media) || null;
+    .find(isEditableOwnMessage) || null;
 
   const openEditMessage = () => startInlineMessageEdit(menuMessage);
 
@@ -10590,18 +10595,16 @@
   app.addEventListener('auxclick', handleExternalMessageLink);
   app.addEventListener('contextmenu', (event) => {
     const message = event.target.closest('.message-row[data-message-id]');
-    if (message && !event.target.closest('button, a, input, textarea, video, audio')) {
+    if (message && !event.target.closest('[data-inline-message-editor], input, textarea, select, video, audio, [contenteditable="true"]')) {
+      // A right click may extend an existing text selection before the
+      // contextmenu event fires. It must still open Takt's message actions;
+      // selected text remains available to copy with the keyboard.
+      event.preventDefault();
       if (mobileLayoutPreference.matches) {
-        event.preventDefault();
         clearMobileMessageSelection();
         openMessageMenu(message, { x: event.clientX, y: event.clientY });
         return;
       }
-      if (hasSelectedTextWithin(message) || messageSelectionContextRow === message) {
-        messageSelectionContextRow = null;
-        return;
-      }
-      event.preventDefault();
       openMessageMenu(message, { x: event.clientX, y: event.clientY });
       return;
     }
@@ -10963,7 +10966,6 @@
     // Native scrollbar gestures target the scrollport, not its message rows.
     if (event.target === messageArea) releaseConversationEnd();
     const row = event.target.closest?.('.message-row[data-message-id]');
-    messageSelectionContextRow = event.button === 2 && hasSelectedTextWithin(row) ? row : null;
     if (typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches && row && event.isPrimary && event.button === 0) {
       messagePointerGesture = { row, x: event.clientX, y: event.clientY, startedAt: Date.now(), moved: false };
     }

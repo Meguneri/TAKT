@@ -1740,6 +1740,16 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
     assert [item["name"] for item in album_message["attachments"]] == ["first.png", "second.png"]
     assert album_message["attachment"] == album_message["attachments"][0]
     assert client.get(album_message["attachments"][0]["url"]).data == b"first-image"
+    edited_album = client.patch(
+        f"/api/messages/{album_message['id']}",
+        headers=auth_headers(token),
+        json={"body": "Исправленная подпись к фото"},
+    )
+    assert edited_album.status_code == 200
+    assert edited_album.get_json()["message"]["body"] == "Исправленная подпись к фото"
+    assert [item["id"] for item in edited_album.get_json()["message"]["attachments"]] == [
+        item["id"] for item in album_message["attachments"]
+    ]
     chat_preview = next(chat for chat in client.get("/api/state").get_json()["chats"] if chat["id"] == 1)
     assert chat_preview["last_attachment"]["name"] == "first.png"
     assert chat_preview["last_attachment_count"] == 2
