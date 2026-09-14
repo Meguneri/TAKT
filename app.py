@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import as_completed
+
 import base64
 import gzip
 import hashlib
@@ -15,6 +17,7 @@ import unicodedata
 import uuid
 import warnings
 from io import BytesIO
+from itertools import zip_longest
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -47,6 +50,7 @@ from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
 from takt_media import attachment_playback, attachment_preview, store_uploaded_preview, warm_video_playback, MAX_PREVIEW_BYTES
 from takt_realtime import EventWakeups, RealtimeConnection
+from takt_push_delivery import push_delivery_pool
 
 
 def message_links(body: str | None) -> list[str]:
@@ -1957,6 +1961,7 @@ def send_web_push(config: dict[str, Any], subscription: sqlite3.Row | dict[str, 
         vapid_claims={"sub": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com")},
         ttl=60,
         timeout=6,
+        headers={"Urgency": "high"},
     )
 
 
@@ -2046,28 +2051,39 @@ def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: i
     successful_native_ids: list[int] = []
     expired_native_ids: list[int] = []
     failure_dimensions: list[str] = []
-    for subscription in eligible_web_subscriptions:
+    def deliver_subscription(channel, subscription):
         user_id = int(subscription["user_id"])
+        recipient_payload = payload | {"badge_count": unread_counts[user_id], "user_id": user_id}
         try:
-            send_web_push(config, subscription, payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
-            successful_web_ids.append(int(subscription["id"]))
+            if channel == "web":
+                send_web_push(config, subscription, recipient_payload)
+            else:
+                send_fcm_push(config, str(subscription["token"]), recipient_payload)
+            return channel, int(subscription["id"]), None
         except Exception as error:
-            response = getattr(error, "response", None)
-            status = int(getattr(response, "status_code", 0) or 0)
-            dimension = "expired" if status in {404, 410} else "rejected" if status else "network"
+            if channel == "web":
+                response = getattr(error, "response", None)
+                status = int(getattr(response, "status_code", 0) or 0)
+                dimension = "expired" if status in {404, 410} else "rejected" if status else "network"
+            else:
+                expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
+                dimension = "expired" if expired else "rejected"
+            return channel, int(subscription["id"]), dimension
+
+    # Interleave providers so Android is not queued behind every browser device.
+    deliveries = [push_delivery_pool.submit(deliver_subscription, channel, dict(subscription))
+                  for web, native in zip_longest(eligible_web_subscriptions, eligible_native_subscriptions)
+                  for channel, subscription in (("web", web), ("native", native)) if subscription is not None]
+    for delivery in as_completed(deliveries):
+        channel, subscription_id, dimension = delivery.result()
+        successful = successful_web_ids if channel == "web" else successful_native_ids
+        expired = expired_web_ids if channel == "web" else expired_native_ids
+        if dimension is None:
+            successful.append(subscription_id)
+        else:
             failure_dimensions.append(dimension)
             if dimension == "expired":
-                expired_web_ids.append(int(subscription["id"]))
-    for subscription in eligible_native_subscriptions:
-        user_id = int(subscription["user_id"])
-        try:
-            send_fcm_push(config, str(subscription["token"]), payload | {"badge_count": unread_counts[user_id], "user_id": user_id})
-            successful_native_ids.append(int(subscription["id"]))
-        except Exception as error:
-            expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
-            failure_dimensions.append("expired" if expired else "rejected")
-            if expired:
-                expired_native_ids.append(int(subscription["id"]))
+                expired.append(subscription_id)
 
     if not any((successful_web_ids, expired_web_ids, successful_native_ids, expired_native_ids, failure_dimensions)):
         return

@@ -3427,50 +3427,62 @@
   };
   const nativeNotificationAvatar = async (avatarUrl) => {
     if (!avatarUrl) return '';
-    const response = await fetch(avatarUrl, { cache: 'force-cache' });
-    if (!response.ok) return '';
-    const blob = await response.blob();
-    if (!blob.type.startsWith('image/') || blob.size > 768 * 1024) return '';
-    const avatar = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(blob);
-    });
-    if (!avatar || !packagedMac) return avatar;
-    const loadImage = (source) => new Promise((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = reject;
-      image.src = source;
-    });
-    const [portrait, takt] = await Promise.all([
-      loadImage(avatar),
-      loadImage('/static/icons/favicon.svg'),
-    ]);
-    const canvas = document.createElement('canvas');
-    canvas.width = 192;
-    canvas.height = 192;
-    const context = canvas.getContext('2d');
-    if (!context) return avatar;
-    const sourceSize = Math.min(portrait.naturalWidth, portrait.naturalHeight);
-    const sourceX = (portrait.naturalWidth - sourceSize) / 2;
-    const sourceY = (portrait.naturalHeight - sourceSize) / 2;
-    context.save();
-    context.beginPath();
-    context.arc(92, 92, 84, 0, Math.PI * 2);
-    context.clip();
-    context.drawImage(portrait, sourceX, sourceY, sourceSize, sourceSize, 8, 8, 168, 168);
-    context.restore();
-    context.beginPath();
-    context.arc(150, 150, 37, 0, Math.PI * 2);
-    context.fillStyle = '#f7f7fb';
-    context.fill();
-    context.lineWidth = 6;
-    context.strokeStyle = '#ffffff';
-    context.stroke();
-    context.drawImage(takt, 123, 123, 54, 54);
-    return canvas.toDataURL('image/png');
+    const cache = nativeNotificationAvatar.requests ||= new Map();
+    const key = `${packagedMac ? 'mac' : 'native'}:${avatarUrl}`;
+    const existing = cache.get(key);
+    if (existing && existing.expires > Date.now()) return existing.promise;
+    const promise = (async () => {
+      const response = await fetch(avatarUrl, { cache: 'force-cache' });
+      if (!response.ok) return '';
+      const blob = await response.blob();
+      if (!blob.type.startsWith('image/') || blob.size > 768 * 1024) return '';
+      const avatar = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      });
+      if (!avatar || !packagedMac) return avatar;
+      const loadImage = (source) => new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = source;
+      });
+      const [portrait, takt] = await Promise.all([
+        loadImage(avatar),
+        loadImage('/static/icons/favicon.svg'),
+      ]);
+      const canvas = document.createElement('canvas');
+      canvas.width = 192;
+      canvas.height = 192;
+      const context = canvas.getContext('2d');
+      if (!context) return avatar;
+      const sourceSize = Math.min(portrait.naturalWidth, portrait.naturalHeight);
+      const sourceX = (portrait.naturalWidth - sourceSize) / 2;
+      const sourceY = (portrait.naturalHeight - sourceSize) / 2;
+      context.save();
+      context.beginPath();
+      context.arc(92, 92, 84, 0, Math.PI * 2);
+      context.clip();
+      context.drawImage(portrait, sourceX, sourceY, sourceSize, sourceSize, 8, 8, 168, 168);
+      context.restore();
+      context.beginPath();
+      context.arc(150, 150, 37, 0, Math.PI * 2);
+      context.fillStyle = '#f7f7fb';
+      context.fill();
+      context.lineWidth = 6;
+      context.strokeStyle = '#ffffff';
+      context.stroke();
+      context.drawImage(takt, 123, 123, 54, 54);
+      return canvas.toDataURL('image/png');
+    })();
+    const entry = { promise, expires: Date.now() + 60000 };
+    cache.delete(key); cache.set(key, entry);
+    while (cache.size > 24) cache.delete(cache.keys().next().value);
+    const discard = () => { if (cache.get(key) === entry) cache.delete(key); };
+    promise.then(value => { if (!value) discard(); }, discard);
+    return promise;
   };
   const desktopNativeSoundSupported = () => packagedDesktop
     && nativeNotificationsSupported() && !nativeFcmSupported();
@@ -7009,33 +7021,41 @@
 
   let realtimeRefreshConversationPending = false;
   let realtimeRefreshStatePending = false;
-  let realtimeRefreshTask = null;
+  let realtimeRefreshConversationTask = null;
+  let realtimeRefreshStateTask = null;
   const scheduleRealtimeRefresh = (refreshConversation, refreshState) => {
     realtimeRefreshConversationPending ||= Boolean(refreshConversation);
     realtimeRefreshStatePending ||= Boolean(refreshState);
-    if (realtimeRefreshTask) return realtimeRefreshTask;
-    const run = async () => {
-      while (realtimeRefreshConversationPending || realtimeRefreshStatePending) {
-        const syncConversation = realtimeRefreshConversationPending;
-        const syncState = realtimeRefreshStatePending;
-        realtimeRefreshConversationPending = false;
-        realtimeRefreshStatePending = false;
-        const chatId = Number(activeChatId);
-        if (syncConversation && chatId && !document.hidden) {
-          try { await openChat(chatId, true, app.classList.contains('chat-open')); }
-          catch { /* openChat already preserves and reports its visible fallback. */ }
+    // Each resource stays ordered and coalesces bursts independently. A slow
+    // conversation must never hold up unread counts or other chat updates.
+    if (realtimeRefreshConversationPending && !realtimeRefreshConversationTask) {
+      realtimeRefreshConversationTask = (async () => {
+        while (realtimeRefreshConversationPending) {
+          realtimeRefreshConversationPending = false;
+          const chatId = Number(activeChatId);
+          if (chatId && !document.hidden) {
+            try { await openChat(chatId, true, app.classList.contains('chat-open')); }
+            catch { /* Preserve the visible conversation fallback. */ }
+          }
         }
-        if (syncState) {
+      })().finally(() => {
+        realtimeRefreshConversationTask = null;
+        if (realtimeRefreshConversationPending) scheduleRealtimeRefresh(false, false);
+      });
+    }
+    if (realtimeRefreshStatePending && !realtimeRefreshStateTask) {
+      realtimeRefreshStateTask = (async () => {
+        while (realtimeRefreshStatePending) {
+          realtimeRefreshStatePending = false;
           try { await loadState(true); }
-          catch { /* The durable event stream will schedule the next state sync. */ }
+          catch { /* The durable event stream schedules the next state sync. */ }
         }
-      }
-    };
-    realtimeRefreshTask = run().finally(() => {
-      realtimeRefreshTask = null;
-      if (realtimeRefreshConversationPending || realtimeRefreshStatePending) scheduleRealtimeRefresh(false, false);
-    });
-    return realtimeRefreshTask;
+      })().finally(() => {
+        realtimeRefreshStateTask = null;
+        if (realtimeRefreshStatePending) scheduleRealtimeRefresh(false, false);
+      });
+    }
+    return Promise.allSettled([realtimeRefreshConversationTask, realtimeRefreshStateTask]);
   };
 
   let realtimeGeneration = 0;
@@ -8091,15 +8111,18 @@
 
   let stateRequestSequence = 0;
   let stateCommittedSequence = 0;
+  let stateCommittedEventCursor = 0;
   const beginStateRequest = () => ++stateRequestSequence;
   const resetStateSynchronization = () => {
     stateCommittedSequence = ++stateRequestSequence;
     realtimeCursor = 0;
+    stateCommittedEventCursor = 0;
   };
   const stateSnapshotCanCommit = (requestSequence, eventCursor) => {
     if (requestSequence < stateCommittedSequence) return false;
-    if (serverState && Number(eventCursor || 0) < realtimeCursor) return false;
+    if (serverState && Number(eventCursor || 0) < Math.max(realtimeCursor, stateCommittedEventCursor)) return false;
     stateCommittedSequence = requestSequence;
+    stateCommittedEventCursor = Math.max(stateCommittedEventCursor, Number(eventCursor || 0));
     return true;
   };
 
@@ -8109,7 +8132,9 @@
     const nextEventCursor = Number(nextState.event_cursor || 0);
     if (!stateSnapshotCanCommit(requestSequence, nextEventCursor)) return serverState;
     const previousSignature = listStateSignature(serverState);
-    realtimeCursor = Math.max(realtimeCursor, nextEventCursor);
+    // A snapshot can arrive ahead of the event stream. It must not acknowledge
+    // unseen messages, receipts or calls while that stream is running/retrying.
+    if (!realtimeRunning) realtimeCursor = Math.max(realtimeCursor, nextEventCursor);
     const activeChatIsVisible = conversationCanMarkRead(activeChatId);
     if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
       const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);

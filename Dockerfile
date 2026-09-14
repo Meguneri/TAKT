@@ -20,6 +20,7 @@ COPY takt_maintenance.py ./
 COPY takt_release.py ./
 COPY takt_media.py ./
 COPY takt_realtime.py ./
+COPY takt_push_delivery.py ./
 COPY scripts/takt-data.py ./scripts/takt-data.py
 COPY static ./static
 COPY templates ./templates

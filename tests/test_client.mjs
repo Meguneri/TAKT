@@ -1400,7 +1400,7 @@ test('Android message notifications show the sender avatar with a Takt app badge
   assert.match(androidPushService, /Person\.Builder\(\)\s*\.setName\(title\)/);
   assert.match(androidPushService, /IconCompat\.createWithAdaptiveBitmap\(it\)/);
   assert.match(androidPushService, /NotificationCompat\.MessagingStyle\(localUser\)/);
-  assert.match(androidPushService, /\.addMessage\(body, System\.currentTimeMillis\(\), sender\)/);
+  assert.match(androidPushService, /\.addMessage\(body, postedAt, sender\)/);
   assert.match(androidPushService, /\.setGroupConversation\(false\)/);
   assert.match(androidPushService, /\.setSubText\("Такт"\)/);
   assert.match(androidPushService, /\.setSmallIcon\(R\.drawable\.ic_takt_notification\)/);

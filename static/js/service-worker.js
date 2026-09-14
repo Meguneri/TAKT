@@ -78,12 +78,15 @@ self.addEventListener('push', (event) => {
     try { payload = event.data?.json() || {}; } catch { payload = { body: event.data?.text() || '' }; }
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const visibleWindow = windows.find((client) => client.visibilityState === 'visible');
-    if (typeof self.registration.setAppBadge === 'function' && payload.badge_count !== undefined) {
-      if (Number(payload.badge_count) > 0) await self.registration.setAppBadge(Number(payload.badge_count));
-      else if (typeof self.registration.clearAppBadge === 'function') await self.registration.clearAppBadge();
-    }
+    const badgeUpdate = (async () => {
+      if (typeof self.registration.setAppBadge === 'function' && payload.badge_count !== undefined) {
+        if (Number(payload.badge_count) > 0) await self.registration.setAppBadge(Number(payload.badge_count));
+        else if (typeof self.registration.clearAppBadge === 'function') await self.registration.clearAppBadge();
+      }
+    })().catch(() => {});
     if (visibleWindow && !payload.force_show) {
       visibleWindow.postMessage({ type: 'takt-push', payload });
+      await badgeUpdate;
       return;
     }
     await self.registration.showNotification(payload.title || 'Такт', {
@@ -95,6 +98,7 @@ self.addEventListener('push', (event) => {
       silent: Boolean(payload.silent),
       data: { chat_id: payload.chat_id || null, url: payload.url || '/' },
     });
+    await badgeUpdate;
   })());
 });
 

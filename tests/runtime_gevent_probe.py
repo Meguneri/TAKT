@@ -88,6 +88,22 @@ if ffmpeg:
     gevent.joinall(video_jobs, timeout=10, raise_error=True)
     assert all(job.ready() and job.value for job in video_jobs)
     assert video.read_bytes() == original
+from takt_push_delivery import push_delivery_pool
+from gevent.event import Event
+provider_started = Event()
+provider_release = Event()
+def slow_provider():
+    provider_started.set()
+    provider_release.wait(timeout=3)
+slow_push = push_delivery_pool.submit(slow_provider)
+assert provider_started.wait(timeout=1)
+try:
+    fast_push = push_delivery_pool.submit(lambda: request('/api/state'))
+    assert fast_push.result(timeout=1)['current_user']['id'] == 1
+    assert not slow_push.done()
+finally:
+    provider_release.set()
+    slow_push.result(timeout=1)
 server.stop()
 print(json.dumps({'long_polls': 40, 'state_ms': round(elapsed * 1000, 2), 'coalesced_previews': 8,
                   'video_previews': 4 if ffmpeg else 0, 'video_state_ms': video_state_ms}))

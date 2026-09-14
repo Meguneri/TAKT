@@ -540,6 +540,7 @@ def test_flask_web_push_can_save_delete_and_test_a_subscription(tmp_path, monkey
     assert tested.status_code == 200
     assert sent[-1]["subscription_info"]["endpoint"] == endpoint
     assert sent[-1]["vapid_claims"] == {"sub": "mailto:test@example.test"}
+    assert sent[-1]["headers"] == {"Urgency": "high"}
     assert '\"force_show\":true' in sent[-1]["data"]
 
     deleted = client.delete("/api/push/subscription", headers=auth_headers(token), json={"endpoint": endpoint})
@@ -587,9 +588,10 @@ def test_message_push_never_holds_sqlite_write_lock_during_provider_io(tmp_path,
 
     def stalled_web_push(_config, subscription, _payload):
         calls.append(int(subscription["id"]))
-        if len(calls) == 2:
-            second_provider_call.set()
+        if len(calls) == 1:
             assert release_provider.wait(5)
+        else:
+            second_provider_call.set()
 
     def deliver():
         try:

@@ -88,6 +88,15 @@ test('an older successful state response remains usable when the later request f
  assert.equal(context.commit(successful,8),true);
 });
 
+test('snapshot ordering remains monotonic without acknowledging unseen stream events',()=>{
+ const context=vm.createContext({serverState:{chats:[]},realtimeCursor:8});
+ vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;',context);
+ assert.equal(context.commit(context.begin(),12),true);
+ assert.equal(context.realtimeCursor,8);
+ assert.equal(context.commit(context.begin(),10),false);
+ assert.equal(context.commit(context.begin(),12),true);
+});
+
 test('switching accounts invalidates old state responses and resets the per-user event cursor',()=>{
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:91});
  vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;globalThis.reset=resetStateSynchronization;',context);

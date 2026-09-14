@@ -388,7 +388,7 @@ async function sendWebPush(env, subscription, payload) {
       'content-encoding': 'aes128gcm',
       'content-type': 'application/octet-stream',
       ttl: '60',
-      urgency: 'normal',
+      urgency: 'high',
     },
     body,
   });
