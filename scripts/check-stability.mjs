@@ -60,7 +60,7 @@ try {
     'tests/test_performance_worker.mjs',
     'tests/test_private_relay.mjs',
   ]);
-  run('Server regressions', python, ['-m', 'pytest', '-q', '--basetemp', serverBaseTemp]);
+  run('Server regressions', python, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', serverBaseTemp]);
   run('Patch integrity', 'git', ['diff', '--check']);
 } catch (error) {
   failure = error;

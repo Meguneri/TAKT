@@ -22,6 +22,7 @@ test('server regressions use a per-run temp directory inside the workspace', () 
   assert.match(gate, /\.test-tmp/);
   assert.match(gate, /process\.pid/);
   assert.match(gate, /--basetemp/);
+  assert.match(gate, /-p['"],\s*['"]no:cacheprovider/);
   assert.match(gate, /finally\s*\{[\s\S]*?rmSync\(serverBaseTemp/);
   assert.match(gate, /maxRetries:\s*5/);
   assert.match(gate, /retryDelay:\s*200/);
