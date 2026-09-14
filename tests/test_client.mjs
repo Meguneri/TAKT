@@ -3309,3 +3309,21 @@ test('reading a chat clears only Android notifications through the read watermar
 test('global history search has an accessible name independent of its placeholder', () => {
   assert.match(html, /<input type="search"[^>]*aria-label="Поиск по вашей истории"[^>]*data-global-search>/);
 });
+
+test('Ctrl+F and Command+F open message search in the active chat on every client', () => {
+  const context = vm.createContext({ Number });
+  vm.runInContext(`${section('  const isMessageSearchShortcut =', '  const openSearch =')}
+    globalThis.isShortcut = isMessageSearchShortcut;
+    globalThis.scope = messageSearchChatScope;`, context);
+  assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }), true);
+  assert.equal(context.isShortcut({ key: 'F', ctrlKey: false, metaKey: true, altKey: false, shiftKey: false }), true);
+  assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }), false);
+  assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true }), false);
+  assert.equal(context.isShortcut({ key: 'k', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }), false);
+  assert.equal(context.scope('42'), 42);
+  assert.equal(context.scope(null), null);
+  const keyHandler = section("  document.addEventListener('keydown', (event) => {", "  document.addEventListener('visibilitychange',");
+  assert.match(keyHandler, /isMessageSearchShortcut\(event\)[\s\S]*?event\.preventDefault\(\);[\s\S]*?openSearch\(messageSearchChatScope\(activeChatId\)\);[\s\S]*?return;/);
+  assert.match(html, /data-action="search"[^>]*aria-keyshortcuts="Control\+F Meta\+F"/);
+  assert.match(script, /\['Поиск \(Ctrl\/⌘\+F\)', 'Search \(Ctrl\/⌘\+F\)'\]/);
+});

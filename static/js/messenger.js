@@ -154,7 +154,7 @@
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
-    ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'],
+    ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'], ['Поиск (Ctrl/⌘+F)', 'Search (Ctrl/⌘+F)'],
     ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
     ['Скачать новую версию', 'Download latest version'], ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
@@ -8561,10 +8561,13 @@
     if (searchDialog.open) searchScrollTop = event.target.scrollTop;
   }, { passive: true });
   const searchContextKey = () => JSON.stringify([Number(serverState?.current_user?.id), globalSearch.value, ...searchFilters.map(field => field.value)]);
-  const openSearch = (chatId = null) => {
+  const isMessageSearchShortcut = (event) => !event.altKey && !event.shiftKey
+    && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f';
+  const messageSearchChatScope = (chatId) => Number(chatId) || null;
+  const openSearch = (chatId = undefined) => {
     closeFloatingMenus();
     const chatFilter = searchFilters.find((field) => field.dataset.searchFilter === 'chat_id');
-    const selected = chatId === null ? chatFilter.value : String(chatId);
+    const selected = chatId === undefined ? chatFilter.value : chatId === null ? '' : String(chatId);
     chatFilter.replaceChildren(new Option(tr('Все чаты', 'All chats'), ''));
     (serverState?.chats || []).forEach((chat) => chatFilter.append(new Option(chat.title, String(chat.id))));
     chatFilter.value = [...chatFilter.options].some((option) => option.value === selected) ? selected : '';
@@ -11214,6 +11217,11 @@
     if (!clickedWithin('[data-theme-control], [data-action="theme"]')) setThemePickerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
+    if (isMessageSearchShortcut(event) && serverState) {
+      event.preventDefault();
+      openSearch(messageSearchChatScope(activeChatId));
+      return;
+    }
     if (topAppDialog() === mediaViewer) {
       if (event.key === 'ArrowLeft') { event.preventDefault(); navigateMediaViewer(-1); }
       if (event.key === 'ArrowRight') { event.preventDefault(); navigateMediaViewer(1); }
