@@ -122,3 +122,47 @@ node --check static/js/messenger.js
 npm run test:client
 npm run test:worker
 ```
+
+## Продолжение релиза 0.8.69 на Windows
+
+Браузерная версия и macOS 0.8.69 уже выпущены; кодовое исправление меню и редактирования находится в `ea14e92`. На Windows следующий шаг — собрать подписанные Windows- и Android-пакеты из ветки `codex/takt-messenger`, не менять версию и не развёртывать сервер повторно.
+
+Сначала получите точное состояние Git и убедитесь, что рабочее дерево чистое:
+
+```powershell
+git fetch origin
+git switch codex/takt-messenger
+git pull --ff-only origin codex/takt-messenger
+git status --short --branch
+git merge-base --is-ancestor ea14e92 HEAD
+npm ci
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+Один полный release-gate можно безопасно переиспользовать обеими сборками в течение 60 минут. Если Android-сборка начнётся позже, повторите gate и получите свежую квитанцию.
+
+```powershell
+$env:TAKT_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe)
+if (-not (Test-Path .build-temp)) { New-Item -ItemType Directory .build-temp | Out-Null }
+$receipt = (Join-Path (Resolve-Path .build-temp) 'windows-release-gate.json')
+$env:TAKT_RELEASE_RECEIPT = $receipt
+npm run test:release
+Remove-Item Env:TAKT_RELEASE_RECEIPT
+
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -ReleaseGateReceipt $receipt
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-release.ps1 -ReleaseGateReceipt $receipt
+
+$publishDir = Join-Path $env:TEMP ("takt-publish-0.8.69-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $publishDir | Out-Null
+Copy-Item -LiteralPath artifacts\apps\Takt-0.8.69-windows-x64-setup.exe $publishDir
+Copy-Item -LiteralPath artifacts\apps\Takt-0.8.69-windows-x64-setup.exe.sig $publishDir
+Copy-Item -LiteralPath artifacts\apps\Takt-0.8.69-android-universal-release.apk $publishDir
+try {
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-app-updates.ps1 -AppsDirectory $publishDir
+}
+finally {
+    Remove-Item -LiteralPath $publishDir -Recurse -Force
+}
+```
+
+Сборщики сами проверяют подписи, кладут готовые файлы в `artifacts/apps/` и очищают пересоздаваемые Cargo/Gradle-кэши. Перед публикацией должны существовать `Takt-0.8.69-windows-x64-setup.exe`, его `.sig`, Android APK и AAB; сертификат APK должен совпасть с постоянной подписью Такта. macOS-пакет на Windows пересобирать не нужно. После публикации установите EXE и APK поверх предыдущих версий и физически проверьте сохранение входа, ПКМ/касание по сообщению, пункт «Изменить», редактирование обычного текста и подписи к фото, realtime-доставку и обновление при слабой сети.
