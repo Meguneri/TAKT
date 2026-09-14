@@ -53,6 +53,9 @@ test('browser audits cover 200 percent text and repeated-navigation resource gro
   assert.match(performance, /HeapProfiler\.collectGarbage/);
   assert.match(performance, /result\.soak/);
   assert.match(performance, /soak\.after\.nodes<=soak\.before\.nodes\+500/);
+  assert.match(performance, /viewerNavigationButton/);
+  assert.match(performance, /viewer-next[\s\S]*viewer-previous/);
+  assert.doesNotMatch(performance, /locator\('\[data-action="viewer-next"\]'\)\.click\(\)/);
 });
 
 test('P0 avatar gates bind every rendered image to its direct-chat peer', () => {

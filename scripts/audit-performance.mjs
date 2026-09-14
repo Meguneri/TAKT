@@ -316,7 +316,11 @@ try {
     await downloadButton.click();
     assert.equal(await downloadButton.getAttribute('data-download-progress'),'50%');
     assert.equal(await downloadButton.isDisabled(),true);
-    await page.locator('[data-action="viewer-next"]').click();
+    const viewerNextButton=page.locator('[data-action="viewer-next"]');
+    const viewerPreviousButton=page.locator('[data-action="viewer-previous"]');
+    const viewerNavigationButton=await viewerNextButton.isEnabled()?viewerNextButton:viewerPreviousButton;
+    assert.equal(await viewerNavigationButton.isEnabled(),true,`${name}: opened media has no navigable gallery neighbour`);
+    await viewerNavigationButton.click();
     assert.equal(await downloadButton.isDisabled(),true,'Changing gallery items reset an active download');
     await page.screenshot({path:resolve(output,`${name}-download-progress.png`)});
     await page.evaluate(()=>window.auditFinishDownload());
