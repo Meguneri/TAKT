@@ -5,8 +5,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tauri_root="$repo_root/src-tauri"
 
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || [ -z "${TAKT_UPDATER_PUBLIC_KEY:-}" ]; then
-  echo "Desktop updater signing variables are missing. Set TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD and TAKT_UPDATER_PUBLIC_KEY." >&2
-  exit 1
+  exec node "$repo_root/scripts/with-updater-signing.mjs" sh "$0" "$@"
 fi
 decoded_updater_key=$(printf '%s' "$TAKT_UPDATER_PUBLIC_KEY" | base64 -D 2>/dev/null) || {
   echo "TAKT_UPDATER_PUBLIC_KEY is not valid base64." >&2
