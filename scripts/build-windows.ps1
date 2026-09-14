@@ -123,7 +123,10 @@ finally {
 
 $config = Get-Content -LiteralPath (Join-Path $tauriRoot "tauri.conf.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $config.version
-$cargoTargetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $repoRoot) } else { Join-Path $tauriRoot 'target' }
+$cargoTargetRoot = if ($env:CARGO_TARGET_DIR) {
+    $configuredTarget = if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { Join-Path $repoRoot $env:CARGO_TARGET_DIR }
+    [IO.Path]::GetFullPath($configuredTarget)
+} else { Join-Path $tauriRoot 'target' }
 $installerPath = Join-Path $cargoTargetRoot "release\bundle\nsis\$($config.productName)_$($version)_x64-setup.exe"
 $installer = Get-Item -LiteralPath $installerPath -ErrorAction Stop
 $installerSignaturePath = "$installerPath.sig"
