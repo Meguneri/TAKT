@@ -1390,15 +1390,22 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(script, /takt-open-chat/);
 });
 
-test('Android message notifications identify both the sender and Takt without a bulky media card', () => {
+test('Android message notifications show the sender avatar with a Takt app badge', () => {
   assert.match(androidPushService, /Person\.Builder\(\)\s*\.setName\(title\)/);
-  assert.match(androidPushService, /avatar\?\.let \{ IconCompat\.createWithBitmap\(it\) \}/);
+  assert.match(androidPushService, /IconCompat\.createWithAdaptiveBitmap\(it\)/);
   assert.match(androidPushService, /NotificationCompat\.MessagingStyle\(localUser\)/);
   assert.match(androidPushService, /\.addMessage\(body, System\.currentTimeMillis\(\), sender\)/);
   assert.match(androidPushService, /\.setGroupConversation\(false\)/);
   assert.match(androidPushService, /\.setSubText\("Такт"\)/);
-  assert.match(androidPushService, /Build\.VERSION\.SDK_INT < Build\.VERSION_CODES\.P/);
+  assert.match(androidPushService, /\.setSmallIcon\(R\.drawable\.ic_takt_notification\)/);
+  assert.match(androidPushService, /ShortcutInfoCompat\.Builder\(this, shortcutId\)/);
+  assert.match(androidPushService, /\.setActivity\(ComponentName\(this, MainActivity::class\.java\)\)/);
+  assert.match(androidPushService, /\.setPerson\(sender\)/);
+  assert.match(androidPushService, /\.setIsConversation\(\)/);
+  assert.match(androidPushService, /ShortcutManagerCompat\.pushDynamicShortcut\(this, shortcut\)/);
+  assert.match(androidPushService, /\.setShortcutInfo\(shortcut\)/);
   assert.match(androidPushService, /avatar\?\.let\(builder::setLargeIcon\)/);
+  assert.doesNotMatch(androidPushService, /Build\.VERSION\.SDK_INT < Build\.VERSION_CODES\.P/);
   assert.doesNotMatch(androidPushService, /BigTextStyle\(\)\.bigText\(body\)/);
 });
 

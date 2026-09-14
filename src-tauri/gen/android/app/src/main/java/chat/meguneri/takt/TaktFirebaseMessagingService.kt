@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -101,6 +104,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       putLong(NotificationReadState.MESSAGE, messageId ?: 0L)
     }
     val intent = Intent(this, MainActivity::class.java).apply {
+      action = Intent.ACTION_VIEW
       flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       if (chatId != null) putExtra(NativePushBridge.EXTRA_CHAT_ID, chatId)
     }
@@ -117,12 +121,37 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val avatar = notificationAvatar(data["avatar_url"])
     val sender = Person.Builder()
       .setName(title)
-      .setIcon(avatar?.let { IconCompat.createWithBitmap(it) })
+      .setKey("takt-chat-${chatId ?: "general"}")
+      .setIcon(avatar?.let { IconCompat.createWithAdaptiveBitmap(it) })
       .build()
     val localUser = Person.Builder().setName("Вы").build()
     val messageStyle = NotificationCompat.MessagingStyle(localUser)
       .addMessage(body, System.currentTimeMillis(), sender)
       .setGroupConversation(false)
+    val shortcut = chatId?.let {
+      val shortcutId = "takt-user-$userId-chat-$it"
+      ShortcutInfoCompat.Builder(this, shortcutId)
+        .setActivity(ComponentName(this, MainActivity::class.java))
+        .setShortLabel(title.take(40))
+        .setLongLabel(title)
+        .setIcon(avatar?.let { bitmap -> IconCompat.createWithAdaptiveBitmap(bitmap) }
+          ?: IconCompat.createWithResource(this, R.mipmap.ic_launcher_round))
+        .setPerson(sender)
+        .setIntent(intent)
+        .setIsConversation()
+        .build()
+    }
+    if (shortcut != null) {
+      try {
+        // Android 11+ requires a published long-lived conversation shortcut
+        // to render the sender portrait together with the app's small badge.
+        ShortcutManagerCompat.pushDynamicShortcut(this, shortcut)
+      } catch (_: IllegalArgumentException) {
+        // Keep showing the notification if an OEM rejects shortcut metadata.
+      } catch (_: IllegalStateException) {
+        // The user may still be locked while an FCM message is delivered.
+      }
+    }
     val builder = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
       .addExtras(metadata)
       .setSmallIcon(R.drawable.ic_takt_notification)
@@ -137,10 +166,10 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       .setOnlyAlertOnce(false)
       .setContentIntent(pendingIntent)
       .setNumber(badgeCount)
-    // Older Android launchers do not render Person icons. Keep the former
-    // large icon only there; modern notification layouts show the sender's
-    // portrait in the compact conversation slot and retain Takt as the app.
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) avatar?.let(builder::setLargeIcon)
+    if (shortcut != null) builder.setShortcutInfo(shortcut)
+    // Keep the portrait as the standard large-icon fallback for OEM layouts
+    // while the small monochrome Takt icon remains the application badge.
+    avatar?.let(builder::setLargeIcon)
     val notification = builder.build()
     NotificationManagerCompat.from(this).notify(messageId?.hashCode() ?: requestCode, notification)
   }
