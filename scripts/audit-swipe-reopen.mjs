@@ -99,22 +99,45 @@ try {
       }));
       throw new Error(`Jump did not reach the end: ${JSON.stringify({ start: jumpStart, end: metrics })}`, { cause: error });
     }
-    assert.equal(await jumpBottom.isHidden(), true, 'Jump-to-bottom control stayed over the composer at the end');
-    const point = await page.locator('.message-area').evaluate(area => {
+    // Scroll position settles before the throttled requestAnimationFrame that
+    // synchronizes this affordance. Verify the painted state, not the gap
+    // between those two browser frames.
+    await jumpBottom.waitFor({ state: 'hidden', timeout: 2000 });
+    // The virtualized history can replace its estimated spacer for a few
+    // animation frames after the jump. Wait for the settled, painted row
+    // geometry before choosing the gesture target, especially under the CPU
+    // throttling used by this audit.
+    await page.waitForFunction(() => {
+      const area=document.querySelector('.message-area');
+      if (!area) return false;
+      const bounds=area.getBoundingClientRect();
+      return [...area.querySelectorAll('.message-row:not(.is-system):not(.is-deleted):not(.is-pending):not(.is-failed)')]
+        .some(row=>row.querySelector('.message-body') && (()=>{
+          const rect=row.querySelector('.message-bubble')?.getBoundingClientRect();
+          return rect && rect.bottom >= bounds.top+16 && rect.top <= bounds.bottom-16;
+        })());
+    }, null, {timeout:5000});
+    const pointState = await page.locator('.message-area').evaluate(area => {
       const bounds = area.getBoundingClientRect();
       for (const row of [...area.querySelectorAll('.message-row')].reverse()) {
         if (row.matches('.is-system, .is-deleted, .is-pending, .is-failed')) continue;
+        // Exercise the row swipe itself. Media controls are covered separately
+        // above and can occupy the entire last visible bubble on short screens.
+        if (!row.querySelector('.message-body')) continue;
         const bubble = row.querySelector('.message-bubble');
         const rect = bubble?.getBoundingClientRect();
         if (!rect || rect.bottom < bounds.top+16 || rect.top > bounds.bottom-16) continue;
         const x = Math.max(95, Math.min(innerWidth - 100, rect.left + rect.width / 2));
         const y = Math.max(bounds.top+16, Math.min(bounds.bottom-16, rect.top + Math.min(20, rect.height / 2)));
-        const hit = document.elementFromPoint(x, y);
-        if (hit?.closest('button, audio, video, a') || !hit?.closest('.message-row')) continue;
-        return {x,y,id:row.dataset.messageId};
+        return {point:{x,y,id:row.dataset.messageId}};
       }
+      return {point:null,bounds:{top:bounds.top,bottom:bounds.bottom},rows:[...area.querySelectorAll('.message-row')].slice(-8).map(row=>{
+        const rect=row.querySelector('.message-bubble')?.getBoundingClientRect();
+        return {id:row.dataset.messageId,classes:row.className,hasBody:Boolean(row.querySelector('.message-body')),top:rect?.top,bottom:rect?.bottom};
+      })};
     });
-    assert.ok(point, 'A visible message is needed');
+    const point = pointState.point;
+    assert.ok(point, `A visible message is needed: ${JSON.stringify(pointState)}`);
     const touch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:point.x+dx,y:point.y+dy,id:71}]});
     const touchCard = async (chatId) => {
       const center = await page.locator(`.view-card[data-chat-id="${chatId}"]`).evaluate(card => {

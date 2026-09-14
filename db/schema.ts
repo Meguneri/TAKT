@@ -89,6 +89,13 @@ export const schemaStatements = [
     position INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (message_id, attachment_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS chat_pinned_messages (
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    pinned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    pinned_at TEXT NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS message_reactions (
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -299,6 +306,7 @@ export const schemaStatements = [
   `CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name)`,
   `CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_message_attachments_attachment ON message_attachments(attachment_id, message_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_pinned_messages_recent ON chat_pinned_messages(chat_id, pinned_at DESC, message_id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_uploader_client ON attachments(uploader_id, client_id) WHERE client_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_api_rate_limits_bucket ON api_rate_limits(bucket_start)`,

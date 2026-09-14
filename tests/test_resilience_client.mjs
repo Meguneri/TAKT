@@ -42,6 +42,26 @@ test('returning from back-forward cache restarts realtime, polling and queued se
  vm.runInContext(source.slice(start,end),context);callback({persisted:false});assert.deepEqual(calls,[]);callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
 });
 
+test('desktop foreground coalesces wake events and refreshes both the chat list and open conversation',async()=>{
+ let release;const calls=[];
+ const context=vm.createContext({serverState:{current_user:{id:1}},activeChatId:7,
+  presenceSurfaceActive:()=>true,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),
+  scheduleOutboxFlush:()=>calls.push('outbox'),loadState:()=>new Promise(resolve=>{release=()=>resolve({chats:[{id:7}]});}),
+  openChat:async(...args)=>calls.push(['chat',...args]),checkConnection:()=>calls.push('connection'),
+  app:{classList:{contains:name=>name==='chat-open'}},Number});
+ vm.runInContext(section('  let foregroundSyncTask =','  document.addEventListener(\'visibilitychange\',')+'globalThis.resume=resumeForegroundSync;',context);
+ const first=context.resume();const duplicate=context.resume();
+ assert.equal(first,duplicate);assert.deepEqual(calls,['realtime','poll','outbox']);
+ release();await first;
+ assert.deepEqual(calls.at(-1),['chat',7,true,true]);
+});
+
+test('a failed cached refresh keeps visible messages and switches to automatic connection recovery',()=>{
+ const openChat=section('  const openChat =','  const focusConversationMessage =');
+ assert.match(openChat,/if \(chatChanged && !displayedCachedConversation\) showToast\(error\.message\);/);
+ assert.match(openChat,/else void checkConnection\(\);/);
+});
+
 test('restored selection cannot overwrite its saved draft before the composer renders',async()=>{
  let saved='caption before update',input='';let writes=0,mergedLatestId=-1;
  const noop=()=>{};

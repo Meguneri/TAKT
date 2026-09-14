@@ -65,6 +65,7 @@
     <symbol id="icon-volume-off" viewBox="0 0 24 24"><path d="M5 10h4l4-4v12l-4-4H5v-4ZM17 9l4 4M21 9l-4 4"/></symbol>
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
+    <symbol id="icon-pin" viewBox="0 0 24 24"><path d="m8 3 8 8M14 3l7 7-4 1-5 5-1 4-7-7 4-1 5-5 1-4ZM8 16l-5 5"/></symbol>
     <symbol id="icon-forward" viewBox="0 0 24 24"><path d="m14 7 5 5-5 5"/><path d="M19 12h-8a6 6 0 0 0-6 6"/></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></symbol>
     <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
@@ -178,12 +179,19 @@
           </div>
         </header>
 
+        <div class="pinned-message-bar" data-pinned-message hidden>
+          <button class="pinned-message-open" type="button" data-action="open-pinned-message">
+            <span class="pinned-message-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-pin"/></svg></span>
+            <span class="pinned-message-copy"><span><strong>Закреплённое сообщение</strong><small data-pinned-message-count></small></span><span data-pinned-message-copy></span></span>
+          </button>
+          <button class="pinned-message-unpin" type="button" data-action="unpin-current-message" aria-label="Открепить сообщение" title="Открепить сообщение"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </div>
         <div class="history-actions" data-history-actions hidden>
           <button type="button" class="history-return" data-action="latest-messages" data-history-return>К последним сообщениям</button>
           <button type="button" class="history-return history-return-context" data-action="return-to-results" data-history-return-context hidden>Назад к результатам</button>
         </div>
-        <time class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"></time>
         <div class="message-stage">
+          <time class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"></time>
           <section class="message-area" aria-live="polite" aria-busy="true"></section>
           <button class="conversation-jump-bottom" type="button" data-action="jump-to-bottom" data-conversation-jump-bottom hidden aria-label="К последнему сообщению" title="К последнему сообщению"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
         </div>
@@ -703,6 +711,7 @@
       <p class="settings-section-label">Данные и поддержка</p>
       <a class="settings-download-link" href="https://151.243.181.177/downloads/access" target="_blank" rel="noopener noreferrer"><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Скачать новую версию</a>
       <button type="button" data-action="clear-cache"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Очистить кэш</button>
+      <div class="cache-settings-summary"><span aria-hidden="true"><svg class="ui-icon"><use href="#icon-file"/></svg></span><span><small>Кэш сейчас</small><output data-cache-current>Считаем…</output></span></div>
       <small class="cache-settings-hint" data-cache-settings-hint>Превью сжаты в WebP. Быстрый кэш: до 16 МБ в памяти. Дисковым кэшем управляет браузер. Очистка сохраняет сообщения и черновики.</small>
       <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
@@ -742,6 +751,7 @@
       <button type="button" data-action="menu-forward">Переслать</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
+      <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
       <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
       <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
       <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>

@@ -32,6 +32,10 @@ const MAX_RESOURCE_CACHE_ENTRIES: usize = 64;
 const MAX_DISK_RESOURCE_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 128;
 const MAX_DISK_RESOURCE_CACHE_AGE: Duration = Duration::from_secs(2 * 60 * 60);
+
+fn request_timeout(method: &Method, path: &str) -> Option<Duration> {
+    (method == Method::GET && path == "/api/events").then(|| Duration::from_secs(32))
+}
 const RESOURCE_CACHE_MAGIC: &[u8; 8] = b"TKMEDIA1";
 const RESOURCE_CACHE_NONCE_BYTES: usize = 12;
 const TOKEN_HEADER: &str = "x-takt-native-token";
@@ -883,7 +887,14 @@ impl NativeApi {
             }
         }
         let bounded_range = Self::bounded_media_range(&request, &target);
+        let timeout = request_timeout(&method, target.path());
         let mut upstream = self.client.request(method, target);
+        if let Some(timeout) = timeout {
+            // A cancelled blocking reqwest call cannot be interrupted from the
+            // WebView. Bound long polls close to the JS watchdog so broken
+            // links cannot occupy all native request slots for five minutes.
+            upstream = upstream.timeout(timeout);
+        }
         for name in [
             "accept",
             "accept-language",
@@ -1041,6 +1052,13 @@ pub fn native_cache_stats(api: tauri::State<'_, Arc<NativeApi>>) -> NativeCacheS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn realtime_transport_is_bounded_without_shortening_other_requests() {
+        assert_eq!(request_timeout(&Method::GET, "/api/events"), Some(Duration::from_secs(32)));
+        assert_eq!(request_timeout(&Method::GET, "/api/state"), None);
+        assert_eq!(request_timeout(&Method::POST, "/api/events"), None);
+    }
 
     #[test]
     fn restart_restores_session_cookie_but_rotates_process_transport_token() {

@@ -1167,7 +1167,9 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
         json={"body": "Событие приходит без секундного опроса", "client_id": "realtime-message-1"},
     )
     message_id = sent.get_json()["message"]["id"]
-    incoming = anton.get(f"/api/events?after={anton_cursor}&wait=0").get_json()
+    incoming_response = anton.get(f"/api/events?after={anton_cursor}&wait=0")
+    assert incoming_response.headers["Cache-Control"] == "private, no-store, max-age=0"
+    incoming = incoming_response.get_json()
     message_event = next(event for event in incoming["events"] if event["kind"] == "message")
     assert message_event["chat_id"] == chat_id
     assert message_event["payload"]["message_id"] == message_id
@@ -1214,6 +1216,63 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     last_hidden = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-2", "active": False})
     assert last_hidden.get_json()["online"] is False
     assert next(chat for chat in alexey.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)["online"] is False
+
+
+def test_every_chat_member_can_pin_and_unpin_messages_for_everyone(tmp_path):
+    app = make_test_app(tmp_path)
+    alexey = app.test_client()
+    alexey_token = demo_login(alexey)
+    anton = app.test_client()
+    anton_token = anton.post(
+        "/api/auth/login", json={"username": "anton", "password": "demo12345"}
+    ).get_json()["csrf_token"]
+    chat_id = 1
+    alexey_cursor = alexey.get("/api/state").get_json()["event_cursor"]
+    anton_cursor = anton.get("/api/state").get_json()["event_cursor"]
+    first = alexey.post(
+        f"/api/chats/{chat_id}/messages",
+        headers=auth_headers(alexey_token),
+        json={"body": "Первое важное сообщение", "client_id": "pin-message-first"},
+    ).get_json()["message"]
+    second = alexey.post(
+        f"/api/chats/{chat_id}/messages",
+        headers=auth_headers(alexey_token),
+        json={"body": "Самое новое закрепление", "client_id": "pin-message-second"},
+    ).get_json()["message"]
+
+    assert anton.put(f"/api/messages/{first['id']}/pin").status_code == 403
+    pinned_first = anton.put(
+        f"/api/messages/{first['id']}/pin", headers=auth_headers(anton_token)
+    )
+    assert pinned_first.status_code == 200
+    pinned_second = alexey.put(
+        f"/api/messages/{second['id']}/pin", headers=auth_headers(alexey_token)
+    )
+    assert pinned_second.status_code == 200
+    assert [item["id"] for item in pinned_second.get_json()["pinned_messages"]] == [second["id"], first["id"]]
+
+    visible_to_anton = anton.get(f"/api/chats/{chat_id}/messages?peek=1").get_json()
+    assert [item["id"] for item in visible_to_anton["pinned_messages"]] == [second["id"], first["id"]]
+    assert visible_to_anton["pinned_messages"][0]["sender"] == "Алексей Соколов"
+    alexey_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()["events"]
+    assert any(
+        event["kind"] == "chat" and event["payload"] == {"action": "message-pinned", "message_id": first["id"]}
+        for event in alexey_events
+    )
+
+    unpinned = anton.delete(
+        f"/api/messages/{second['id']}/pin", headers=auth_headers(anton_token)
+    )
+    assert unpinned.status_code == 200
+    assert [item["id"] for item in unpinned.get_json()["pinned_messages"]] == [first["id"]]
+    anton_events = anton.get(f"/api/events?after={anton_cursor}&wait=0").get_json()["events"]
+    assert any(
+        event["kind"] == "chat" and event["payload"] == {"action": "message-unpinned", "message_id": second["id"]}
+        for event in anton_events
+    )
+
+    assert alexey.delete(f"/api/messages/{first['id']}", headers=auth_headers(alexey_token)).status_code == 200
+    assert anton.get(f"/api/chats/{chat_id}/messages?peek=1").get_json()["pinned_messages"] == []
 
 
 def test_operational_metrics_are_aggregated_without_personal_identifiers(tmp_path):
@@ -2308,8 +2367,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
-    assert "[[392, 0, .14, .026], [523.25, .035, .17, .018]]" in script
-    assert "packagedDesktop && !packagedMac ? [.22, .16] : [.105, .075]" in script
+    assert "const sentVolumes = packagedMac ? [.42, .30] : [.026, .018]" in script
+    assert "[[392, 0, .14, sentVolumes[0]], [523.25, .035, .17, sentVolumes[1]]]" in script
+    assert "packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]" in script
     assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in script
     assert "kind === 'sent' ? 'triangle' : 'sine'" in script
     assert "toneFilter.type = 'lowpass'" in script

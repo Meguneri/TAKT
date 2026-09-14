@@ -2,7 +2,7 @@ use tauri::Manager;
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn notification_avatar_file(app: &tauri::AppHandle, value: &str) -> Option<std::path::PathBuf> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use sha2::{Digest, Sha256};
@@ -57,7 +57,9 @@ mod native_api;
 mod desktop_update;
 mod native_download;
 mod native_request;
-#[cfg(target_os = "windows")]
+#[cfg(target_os = "macos")]
+mod macos_notification;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 mod notification_sound;
 mod private_mls;
 mod private_relay;
@@ -274,10 +276,10 @@ async fn request_native_notification_permission(app: tauri::AppHandle) -> Result
 
 #[tauri::command]
 async fn play_native_notification_sound() -> Result<(), String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     tauri::async_runtime::spawn_blocking(move || notification_sound::play())
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())??;
     Ok(())
 }
 
@@ -318,14 +320,30 @@ async fn show_native_notification(
                 notification = notification.icon(Path::new(&path), IconCrop::Circular, "");
             }
             notification.show().map_err(|error| error.to_string())?;
-            if sound.unwrap_or(true) { notification_sound::play(); }
+            if sound.unwrap_or(true) { notification_sound::play()?; }
             return Ok(());
         }
         #[cfg(not(target_os = "windows"))]
         {
+        #[cfg(target_os = "macos")]
+        {
+            macos_notification::enable_foreground_presentation()?;
+            if let Some(path) = avatar
+                .as_deref()
+                .and_then(|value| notification_avatar_file(&app, value))
+            {
+                macos_notification::show_with_sender_avatar(
+                    if title.is_empty() { "Такт" } else { title.as_str() },
+                    if body.is_empty() { "Новое сообщение" } else { body.as_str() },
+                    &path,
+                )?;
+                if sound.unwrap_or(true) { notification_sound::play()?; }
+                return Ok(());
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
         let _ = avatar;
-        let _ = sound;
-        app.notification()
+        let notification = app.notification()
             .builder()
             .title(if title.is_empty() {
                 "Такт"
@@ -336,9 +354,13 @@ async fn show_native_notification(
                 "Новое сообщение"
             } else {
                 body.as_str()
-            })
-            .show()
-            .map_err(|error| error.to_string())
+            });
+        notification.show().map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        if sound.unwrap_or(true) { notification_sound::play()?; }
+        #[cfg(not(target_os = "macos"))]
+        let _ = sound;
+        Ok(())
         }
     })
     .await

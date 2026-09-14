@@ -101,6 +101,8 @@ try {
     await page.locator('[data-action="clear-cache"]').click();
     await toast.waitFor();
     assert.equal(await toast.evaluate(el=>el.closest('dialog')?.open),true,'Modal status must remain inside the active dialog');
+    const modalShape=await toast.evaluate(el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,popover:el.hasAttribute('popover'),dialogToast:el.classList.contains('is-dialog-toast')};});
+    assert.ok(modalShape.width<=320 && modalShape.height<=72 && !modalShape.popover && modalShape.dialogToast,JSON.stringify(modalShape));
     await page.waitForTimeout(350);
     await page.screenshot({path:resolve(output,`${name}-modal.png`)});
     await toast.locator('[data-toast-dismiss]').click();
@@ -109,7 +111,7 @@ try {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.locator('[data-action="clear-cache"]').click();await toast.waitFor();
     assert.equal(await toast.evaluate(el=>el.getAnimations().filter(a=>a.playState==='running').length),0);
-    report.scenarios.push({name,shape,draftPreserved:true,attachmentPreview:true,spoilerPreserved:true,independentRemove:true,modalDismiss:true,reducedMotion:true});
+    report.scenarios.push({name,shape,modalShape,draftPreserved:true,attachmentPreview:true,spoilerPreserved:true,independentRemove:true,modalDismiss:true,reducedMotion:true});
     await context.close();
   }
   assert.deepEqual(report.errors, []);

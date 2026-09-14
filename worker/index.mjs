@@ -937,6 +937,25 @@ const messageJson = (row, userId) => {
   });
 };
 
+async function pinnedMessagesForChat(db, chatId, userId) {
+  const pins = await db.prepare(`
+    SELECT pinned.message_id, pinned.pinned_by, pinned.pinned_at
+    FROM chat_pinned_messages pinned
+    JOIN messages ON messages.id = pinned.message_id AND messages.chat_id = pinned.chat_id
+    WHERE pinned.chat_id = ? AND messages.deleted_at IS NULL
+    ORDER BY pinned.pinned_at DESC, pinned.message_id DESC LIMIT 50
+  `).bind(chatId).all();
+  if (!pins.results.length) return [];
+  const placeholders = pins.results.map(() => '?').join(',');
+  const rows = await db.prepare(messageSql(`m.id IN (${placeholders})`))
+    .bind(...pins.results.map((pin) => pin.message_id)).all();
+  const byId = new Map(rows.results.map((row) => [Number(row.id), messageJson(row, userId)]));
+  return pins.results.flatMap((pin) => {
+    const message = byId.get(Number(pin.message_id));
+    return message ? [{ ...message, pinned_by: pin.pinned_by, pinned_at: pin.pinned_at }] : [];
+  });
+}
+
 async function isMember(db, chatId, userId) {
   return Boolean(await db.prepare('SELECT 1 AS ok FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId, userId).first());
 }
@@ -1440,7 +1459,13 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     rows = latest.results.reverse();
   }
   const nextBefore = rows.length && await db.prepare('SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1').bind(chatId, rows[0].id).first() ? rows[0].id : null;
-  return json({ chat: await chatForUser(db, rawChat, user.id), messages: rows.map((row) => messageJson(row, user.id)), focus_message_id: focusId, next_before: nextBefore });
+  return json({
+    chat: await chatForUser(db, rawChat, user.id),
+    messages: rows.map((row) => messageJson(row, user.id)),
+    pinned_messages: await pinnedMessagesForChat(db, chatId, user.id),
+    focus_message_id: focusId,
+    next_before: nextBefore,
+  });
 }
 
 async function sendMessage(request, db, chatId, user, runtime = null) {
@@ -2269,6 +2294,36 @@ async function updateMessage(request, db, messageId, user) {
   return json({ message: messageJson(row, user.id) });
 }
 
+async function updatePinnedMessage(request, db, messageId, user) {
+  const message = await db.prepare('SELECT id, chat_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
+  if (!message || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
+  if (message.deleted_at) return json({ error: 'Удалённое сообщение нельзя закрепить' }, 409);
+  let changed = 0;
+  const action = request.method === 'PUT' ? 'message-pinned' : 'message-unpinned';
+  if (request.method === 'PUT') {
+    const existing = await db.prepare('SELECT 1 AS ok FROM chat_pinned_messages WHERE chat_id = ? AND message_id = ?')
+      .bind(message.chat_id, messageId).first();
+    if (!existing) {
+      const total = await db.prepare('SELECT COUNT(*) AS total FROM chat_pinned_messages WHERE chat_id = ?').bind(message.chat_id).first();
+      if (Number(total?.total || 0) >= 50) return json({ error: 'В чате уже закреплено максимальное число сообщений' }, 409);
+    }
+    const result = await db.prepare(`INSERT OR IGNORE INTO chat_pinned_messages
+      (chat_id, message_id, pinned_by, pinned_at) VALUES (?, ?, ?, ?)`)
+      .bind(message.chat_id, messageId, user.id, new Date().toISOString()).run();
+    changed = result.meta.changes;
+  } else {
+    const result = await db.prepare('DELETE FROM chat_pinned_messages WHERE chat_id = ? AND message_id = ?')
+      .bind(message.chat_id, messageId).run();
+    changed = result.meta.changes;
+  }
+  if (changed) await emitChatEvent(db, message.chat_id, 'chat', { action, message_id: messageId });
+  return json({
+    ok: true,
+    pinned: request.method === 'PUT',
+    pinned_messages: await pinnedMessagesForChat(db, message.chat_id, user.id),
+  });
+}
+
 async function deleteMessage(db, messageId, user) {
   const current = await db.prepare('SELECT chat_id, sender_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
   if (!current || current.sender_id !== user.id || !await isMember(db, current.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
@@ -2277,6 +2332,7 @@ async function deleteMessage(db, messageId, user) {
     await db.batch([
       db.prepare("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?").bind(deletedAt, messageId),
       db.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(messageId),
+      db.prepare('DELETE FROM chat_pinned_messages WHERE message_id = ?').bind(messageId),
       db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?").bind(messageId),
     ]);
     await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-deleted', message_id: messageId }, user.id);
@@ -2713,7 +2769,10 @@ async function exportUserData(db, user) {
   const inbox = await db.prepare('SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id').bind(user.id).all();
   const drafts = await db.prepare('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at').bind(user.id).all();
   const favorites = await db.prepare('SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at').bind(user.id).all();
-  return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results });
+  const pinnedMessages = await db.prepare(`SELECT pinned.* FROM chat_pinned_messages pinned
+    JOIN chat_members membership ON membership.chat_id = pinned.chat_id
+    WHERE membership.user_id = ? ORDER BY pinned.chat_id, pinned.pinned_at`).bind(user.id).all();
+  return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results, pinned_messages: pinnedMessages.results });
 }
 
 const summaryItem = (row) => ({ message_id: row.id, text: String(row.transcript || row.body || row.original_name || '').slice(0, 240), sender: row.display_name, created_at: row.created_at });
@@ -2994,6 +3053,8 @@ async function handleRequest(request, env, context) {
       if (reportReviewMatch && request.method === 'PATCH') return reviewReport(request, env.DB, Number(reportReviewMatch[1]), user);
       const messageReportMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/reports$/);
       if (messageReportMatch && request.method === 'POST') return reportMessage(request, env.DB, Number(messageReportMatch[1]), user);
+      const messagePinMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/pin$/);
+      if (messagePinMatch && ['PUT', 'DELETE'].includes(request.method)) return updatePinnedMessage(request, env.DB, Number(messagePinMatch[1]), user);
       const messageMatch = url.pathname.match(/^\/api\/messages\/(\d+)$/);
       if (messageMatch && request.method === 'PATCH') return updateMessage(request, env.DB, Number(messageMatch[1]), user);
       if (messageMatch && request.method === 'DELETE') return deleteMessage(env.DB, Number(messageMatch[1]), user);

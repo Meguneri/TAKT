@@ -152,6 +152,8 @@
     ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
+    ['Закрепить', 'Pin'], ['Открепить', 'Unpin'], ['Закреплённое сообщение', 'Pinned message'], ['Открепить сообщение', 'Unpin message'],
+    ['Кэш сейчас', 'Cache now'], ['Считаем…', 'Calculating…'], ['Недоступно', 'Unavailable'],
     ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
     ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'], ['Поиск (Ctrl/⌘+F)', 'Search (Ctrl/⌘+F)'],
@@ -209,6 +211,9 @@
   const messageArea = app.querySelector('.message-area');
   const conversationJumpBottom = app.querySelector('[data-conversation-jump-bottom]');
   const dateScrollIndicator = app.querySelector('[data-date-scroll-indicator]');
+  const pinnedMessageBar = app.querySelector('[data-pinned-message]');
+  const pinnedMessageCopy = app.querySelector('[data-pinned-message-copy]');
+  const pinnedMessageCount = app.querySelector('[data-pinned-message-count]');
   const messageInput = app.querySelector('[data-message-input]');
   const composerRow = app.querySelector('.composer-row');
   const composerCharacterCount = app.querySelector('[data-composer-character-count]');
@@ -807,6 +812,8 @@
   let viewerRenderToken = 0;
   let viewerVideoControlsTimer = 0;
   const messagesById = new Map();
+  const pinnedMessageIds = new Set();
+  let activePinnedMessages = [];
   const manuallyUnreadChats = new Set();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   let cosmosParallaxFrame = 0;
@@ -2176,7 +2183,9 @@
 
   const waitForClientOperation = (operation, timeoutMs = 12000, cancel = () => {}) => new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
-      reject(new Error(tr('Загрузка не завершилась вовремя. Нажмите «Повторить».', 'Loading timed out. Please retry.')));
+      const error = new Error(tr('Загрузка не завершилась вовремя. Нажмите «Повторить».', 'Loading timed out. Please retry.'));
+      error.code = 'CLIENT_TIMEOUT';
+      reject(error);
       cancel();
     }, timeoutMs);
     Promise.resolve(operation).then(resolve, reject).finally(() => window.clearTimeout(timer));
@@ -2205,9 +2214,23 @@
     request.addEventListener('error', () => finish(request.error));
     request.addEventListener('blocked', () => finish(new Error('Local storage is busy. Please retry.')));
   });
-  const requestStartupJson = (url) => {
-    const controller = new AbortController();
-    return waitForClientOperation(requestJson(url, { signal: controller.signal }), 12000, () => controller.abort());
+  const requestStartupJson = async (url) => {
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      try {
+        // The native transport allows up to 15 seconds just to establish a
+        // connection. Keep enough room for TLS and the JSON body on weak links.
+        return await waitForClientOperation(requestJson(url, { signal: controller.signal, cache: 'no-store' }), 20000, () => controller.abort());
+      } catch (error) {
+        lastError = error;
+        const retryable = error?.code !== 'CLIENT_TIMEOUT'
+          && (!error?.status || [408, 425, 429].includes(error.status) || error.status >= 500);
+        if (attempt || !retryable || navigator.onLine === false) throw error;
+        await wait(250 + Math.round(Math.random() * 200));
+      }
+    }
+    throw lastError;
   };
 
   const prepareDeviceKey = async () => {
@@ -2242,7 +2265,7 @@
     activeAnimations.get(toast)?.cancel();
     toast.classList.remove('is-visible');
     toastTimer = window.setTimeout(() => {
-      if (!toast.classList.contains('is-visible')) toast.hidePopover?.();
+      if (!toast.classList.contains('is-visible') && toast.hasAttribute('popover') && toast.matches(':popover-open')) toast.hidePopover?.();
     }, motionPreference.matches ? 0 : motionValue('--motion-ui', 200));
   };
   const scheduleToastDismiss = () => {
@@ -2259,7 +2282,17 @@
     toast.dataset.duration = String(Math.min(8000, Math.max(3200, String(text).length * 38)));
     const host = topAppDialog() || app;
     if (toast.parentElement !== host) host.append(toast);
-    if (typeof toast.showPopover === 'function') {
+    const dialogToast = host !== app;
+    toast.classList.toggle('is-dialog-toast', dialogToast);
+    if (dialogToast) {
+      if (toast.hasAttribute('popover') && toast.matches(':popover-open')) toast.hidePopover?.();
+      // Safari/WKWebView can stretch a popover nested in a modal dialog to the
+      // dialog's full box. The dialog is already top-layer and owns this card.
+      toast.removeAttribute('popover');
+    } else {
+      toast.setAttribute('popover', 'manual');
+    }
+    if (!dialogToast && typeof toast.showPopover === 'function') {
       if (!toast.matches(':popover-open')) toast.showPopover();
     }
     toast.classList.add('is-visible');
@@ -2307,11 +2340,12 @@
     const now = audioContext.currentTime;
     const output = soundOutput();
     if (!output) return;
-    const incomingVolumes = packagedDesktop && !packagedMac ? [.22, .16] : [.105, .075];
+    const incomingVolumes = packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075];
+    const sentVolumes = packagedMac ? [.42, .30] : [.026, .018];
     const notes = kind === 'call'
       ? [[440, 0, .17, .28], [587.33, .19, .24, .32]]
       : kind === 'sent'
-        ? [[392, 0, .14, .026], [523.25, .035, .17, .018]]
+        ? [[392, 0, .14, sentVolumes[0]], [523.25, .035, .17, sentVolumes[1]]]
         : [[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]];
     const toneFilter = kind === 'call' ? null : audioContext.createBiquadFilter?.();
     if (toneFilter) {
@@ -2478,7 +2512,9 @@
     try { response = await fetch(url, { ...options, headers, credentials: 'same-origin' }); }
     catch (error) {
       if (error.name === 'AbortError') throw error;
-      throw new Error(tr('Не удалось связаться с сервером. Проверьте соединение и повторите попытку.', 'Could not reach the server. Check your connection and retry.'));
+      const networkError = new Error(tr('Не удалось связаться с сервером. Проверьте соединение и повторите попытку.', 'Could not reach the server. Check your connection and retry.'));
+      networkError.code = 'NETWORK_UNAVAILABLE';
+      throw networkError;
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -3396,17 +3432,51 @@
     if (!response.ok) return '';
     const blob = await response.blob();
     if (!blob.type.startsWith('image/') || blob.size > 768 * 1024) return '';
-    return new Promise((resolve) => {
+    const avatar = await new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
       reader.onerror = () => resolve('');
       reader.readAsDataURL(blob);
     });
+    if (!avatar || !packagedMac) return avatar;
+    const loadImage = (source) => new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = source;
+    });
+    const [portrait, takt] = await Promise.all([
+      loadImage(avatar),
+      loadImage('/static/icons/favicon.svg'),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = 192;
+    canvas.height = 192;
+    const context = canvas.getContext('2d');
+    if (!context) return avatar;
+    const sourceSize = Math.min(portrait.naturalWidth, portrait.naturalHeight);
+    const sourceX = (portrait.naturalWidth - sourceSize) / 2;
+    const sourceY = (portrait.naturalHeight - sourceSize) / 2;
+    context.save();
+    context.beginPath();
+    context.arc(92, 92, 84, 0, Math.PI * 2);
+    context.clip();
+    context.drawImage(portrait, sourceX, sourceY, sourceSize, sourceSize, 8, 8, 168, 168);
+    context.restore();
+    context.beginPath();
+    context.arc(150, 150, 37, 0, Math.PI * 2);
+    context.fillStyle = '#f7f7fb';
+    context.fill();
+    context.lineWidth = 6;
+    context.strokeStyle = '#ffffff';
+    context.stroke();
+    context.drawImage(takt, 123, 123, 54, 54);
+    return canvas.toDataURL('image/png');
   };
-  const windowsNativeSoundSupported = () => packagedDesktop && !packagedMac
+  const desktopNativeSoundSupported = () => packagedDesktop
     && nativeNotificationsSupported() && !nativeFcmSupported();
   const playNativeNotificationSound = async () => {
-    if (!soundsEnabled || !windowsNativeSoundSupported()) return false;
+    if (!soundsEnabled || !desktopNativeSoundSupported()) return false;
     await waitForNotification(nativeNotificationInvoke()('play_native_notification_sound'));
     return true;
   };
@@ -3424,6 +3494,11 @@
       avatar,
       sound: soundsEnabled,
     }));
+    return true;
+  };
+  const requireNotificationTestDelivery = async (operation) => {
+    const delivered = await operation;
+    if (delivered === false) throw new Error(tr('Тестовое уведомление не было отправлено', 'The test notification was not sent'));
     return true;
   };
   const pushKeyMatches = (subscription, publicKey) => {
@@ -6258,7 +6333,6 @@
     dateScrollIndicator.textContent = activeDivider.textContent;
     dateScrollIndicator.dateTime = activeDivider.dateTime;
     dateScrollIndicator.setAttribute('aria-label', activeDivider.getAttribute('aria-label') || activeDivider.textContent);
-    dateScrollIndicator.style.setProperty('--date-scroll-indicator-top', `${messageArea.offsetTop + 8}px`);
     dateScrollIndicator.hidden = false;
   };
 
@@ -6332,9 +6406,29 @@
     if (!conversationWindowFrame) conversationWindowFrame = window.requestAnimationFrame(updateConversationWindow);
   };
 
+  const syncPinnedMessages = (pinnedMessages = []) => {
+    activePinnedMessages = pinnedMessages.filter((message) => message && !message.deleted);
+    pinnedMessageIds.clear();
+    activePinnedMessages.forEach((message) => pinnedMessageIds.add(String(message.id)));
+    const current = activePinnedMessages[0];
+    pinnedMessageBar.hidden = !current;
+    if (!current) {
+      delete pinnedMessageBar.dataset.messageId;
+      pinnedMessageCopy.textContent = '';
+      pinnedMessageCount.textContent = '';
+      return;
+    }
+    pinnedMessageBar.dataset.messageId = String(current.id);
+    pinnedMessageCopy.textContent = compactMessagePreviewText(current);
+    pinnedMessageCount.textContent = activePinnedMessages.length > 1 ? `· ${activePinnedMessages.length}` : '';
+    pinnedMessageBar.querySelector('.pinned-message-open')?.setAttribute('aria-label',
+      `${tr('Закреплённое сообщение', 'Pinned message')}: ${pinnedMessageCopy.textContent}`);
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     const renderStarted = Date.now();
     messageArea.removeAttribute('aria-busy');
+    syncPinnedMessages(payload.pinned_messages || []);
     payload = { ...payload, messages: payload.messages
       .map((message) => applyOutboxOperations(message, Number(payload.chat.id)))
       .filter((message) => message && !message.deleted) };
@@ -6796,15 +6890,19 @@
       const row = messageArea.querySelector(`[data-message-id="${normalizedMessageId}"]`);
       if (row) { releaseObservedMedia(row); row.remove(); }
       messagesById.delete(String(normalizedMessageId));
+      if (Number(activeChatId) === normalizedChatId && pinnedMessageIds.has(String(normalizedMessageId))) {
+        syncPinnedMessages(activePinnedMessages.filter((message) => Number(message.id) !== normalizedMessageId));
+      }
       return Boolean(row);
     }
     const messages = cached.messages
       .filter((message) => Number(message.id) !== normalizedMessageId)
       .map((message) => Number(message.reply?.id) === normalizedMessageId
         ? { ...message, reply: null, reply_to_id: null } : message);
-    if (messages.length === cached.messages.length
+    const pinnedMessages = (cached.pinned_messages || []).filter((message) => Number(message.id) !== normalizedMessageId);
+    if (messages.length === cached.messages.length && pinnedMessages.length === (cached.pinned_messages || []).length
       && !cached.messages.some((message) => Number(message.reply?.id) === normalizedMessageId)) return false;
-    const updated = { ...cached, messages,
+    const updated = { ...cached, messages, pinned_messages: pinnedMessages,
       focus_message_id: Number(cached.focus_message_id) === normalizedMessageId ? 0 : cached.focus_message_id };
     discardConversationView(normalizedChatId);
     rememberConversation(updated);
@@ -6813,7 +6911,7 @@
   };
 
   const playIncomingRealtimeSound = () => {
-    if (!windowsNativeSoundSupported()) { playSound('incoming'); return; }
+    if (!desktopNativeSoundSupported()) { playSound('incoming'); return; }
     void playNativeNotificationSound().then((played) => { if (!played) playSound('incoming'); })
       .catch(() => playSound('incoming'));
   };
@@ -6850,6 +6948,22 @@
       }
       if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
         removeConversationMessage(event.chat_id, event.payload.message_id);
+      }
+      if (event.kind === 'chat' && ['message-pinned', 'message-unpinned'].includes(event.payload?.action)) {
+        const chatId = Number(event.chat_id);
+        const messageId = Number(event.payload?.message_id);
+        conversationDirty.add(chatId);
+        if (chatId === Number(activeChatId) && messageId) {
+          if (event.payload.action === 'message-unpinned') {
+            syncPinnedMessages(activePinnedMessages.filter((message) => Number(message.id) !== messageId));
+          } else {
+            const cachedMessage = messagesById.get(String(messageId))
+              || conversationCache.get(chatId)?.messages?.find((message) => Number(message.id) === messageId);
+            if (cachedMessage && !pinnedMessageIds.has(String(messageId))) {
+              syncPinnedMessages([cachedMessage, ...activePinnedMessages]);
+            }
+          }
+        }
       }
       if (event.kind === 'delivery' || event.kind === 'read') applyRealtimeReceipt(event);
       if (event.chat_id && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
@@ -6937,21 +7051,30 @@
         try {
           const payload = await waitForClientOperation(requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
             signal: requestController.signal,
+            cache: 'no-store',
           }), 30000, () => requestController.abort());
           if (generation !== realtimeGeneration || !realtimeRunning) break;
+          const wasConnected = realtimeConnected;
+          await handleRealtimeEvents(payload.events || []);
+          realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
           if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
           realtimeReconnectPending = false;
           realtimeEverConnected = true;
           realtimeConnected = true;
           realtimeRetryMs = 500;
-          await handleRealtimeEvents(payload.events || []);
-          realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
+          if (!wasConnected) schedulePoll();
         } catch (error) {
           if (generation !== realtimeGeneration || !realtimeRunning) break;
+          const fallbackJustActivated = realtimeConnected;
           realtimeConnected = false;
           if (realtimeEverConnected) realtimeReconnectPending = true;
-          await wait(realtimeRetryMs + Math.round(Math.random() * 250));
-          realtimeRetryMs = Math.min(10000, realtimeRetryMs * 2);
+          if (fallbackJustActivated) {
+            schedulePoll();
+            void poll();
+          }
+          const retryCap = navigator.onLine === false || document.hidden ? 10000 : 4000;
+          await wait(Math.min(realtimeRetryMs, retryCap) + Math.round(Math.random() * 250));
+          realtimeRetryMs = Math.min(retryCap, realtimeRetryMs * 2);
         }
       }
       if (generation === realtimeGeneration) {
@@ -7418,6 +7541,7 @@
     renderedChatId = null;
     lastMessageId = 0;
     messagesById.clear();
+    syncPinnedMessages([]);
     clearReply();
     messageInput.value = '';
     messageInput.style.height = 'auto';
@@ -7571,7 +7695,11 @@
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
       if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
-      showToast(error.message);
+      // A background/realtime refresh may briefly fail while a desktop WebView
+      // is waking. Keep the usable cached conversation visible and let the
+      // connection surface recover automatically instead of asking to reload.
+      if (chatChanged && !displayedCachedConversation) showToast(error.message);
+      else void checkConnection();
       return null;
     } finally {
       if (chatNavigationToken === requestToken) chatNavigationToken = 0;
@@ -8787,7 +8915,9 @@
           const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
           const preview = compactMediaPreview(result, 'search-media-preview');
           const resultLabel = result.body || attachmentPreviewLabel(attachments[0], attachments.length);
-          copy.append(make('strong', '', `${result.chat_title} · ${result.sender}`), make('span', '', resultLabel));
+          const heading = make('span', 'search-source-heading');
+          heading.append(make('strong', '', result.sender), make('span', 'search-source-chat', result.chat_title));
+          copy.append(heading, make('span', 'search-source-excerpt', resultLabel));
           card.append(avatar); if (preview) card.append(preview);
           card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(currentLocale === 'en' ? 'en-GB' : 'ru-RU')));
           searchResults.append(card);
@@ -8931,6 +9061,10 @@
     messageMenu.querySelector('[data-edit-own-message]').hidden = !message.mine || Boolean(message.attachment) || Boolean(message.media);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
+    const pinAction = messageMenu.querySelector('[data-menu-pin-label]');
+    const isPinned = pinnedMessageIds.has(String(message.id));
+    pinAction.textContent = isPinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin');
+    pinAction.setAttribute('aria-label', pinAction.textContent);
     const mediaAction = messageMenu.querySelector('[data-media-message]');
     mediaAction.hidden = !message.media?.provider_id;
     if (message.media?.provider_id) {
@@ -9102,8 +9236,12 @@
       if (!input.isConnected || editingMessageId !== messageId) return;
       releaseConversationEnd();
       resizeInlineMessageEditor(input);
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(input.value.length, input.value.length);
+      // Do not move the caret after a fast tap, paste or accessibility action
+      // has already focused and changed the editor in this same frame.
+      if (document.activeElement !== input) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
       row.scrollIntoView({ block: 'nearest' });
     });
     return true;
@@ -9114,6 +9252,21 @@
     .find((message) => message?.mine && !message.pending && !message.failed && !message.deleted && !message.attachment && !message.media) || null;
 
   const openEditMessage = () => startInlineMessageEdit(menuMessage);
+
+  const updatePinnedMessage = async (message, pinned) => {
+    const messageId = Number(message?.id);
+    const chatId = Number(message?.chat_id || activeChatId);
+    if (!messageId || !chatId || message?.deleted) return;
+    const mutation = { url: `/api/messages/${messageId}/pin`, method: pinned ? 'PUT' : 'DELETE' };
+    closeFloatingMenus();
+    try {
+      const payload = await requestJson(mutation.url, { method: mutation.method });
+      const cached = conversationCache.get(chatId);
+      if (cached) rememberConversation({ ...cached, pinned_messages: payload.pinned_messages || [] }, { persist: false });
+      if (Number(activeChatId) === chatId) syncPinnedMessages(payload.pinned_messages || []);
+      showToast(pinned ? tr('Сообщение закреплено', 'Message pinned') : tr('Сообщение откреплено', 'Message unpinned'));
+    } catch (error) { showToast(error.message); }
+  };
 
   const deleteSelectedMessage = async () => {
     const selectedMessage = menuMessage;
@@ -9776,23 +9929,53 @@
     showToast(currentLocale === 'en' ? 'English interface enabled' : 'Русский интерфейс включён');
   };
 
+  const measureStaticCacheBytes = async () => {
+    if (!window.caches) return null;
+    try {
+      const names = (await window.caches.keys()).filter((name) => name.startsWith('takt-static-'));
+      let total = 0;
+      for (const name of names) {
+        const cache = await window.caches.open(name);
+        for (const request of await cache.keys()) {
+          const response = await cache.match(request);
+          if (!response) continue;
+          const recorded = Number(response.headers.get('x-takt-cache-bytes'));
+          total += Number.isFinite(recorded) && recorded >= 0 ? recorded : (await response.blob()).size;
+        }
+      }
+      return total;
+    } catch { return null; }
+  };
+
   const refreshCacheSettingsHint = async () => {
     const hint = app.querySelector('[data-cache-settings-hint]');
-    if (!hint) return;
+    const cacheCurrent = app.querySelector('[data-cache-current]');
+    if (!hint || !cacheCurrent) return;
+    cacheCurrent.textContent = tr('Считаем…', 'Calculating…');
     const native = app.dataset.appShell === 'native';
     const base = native
       ? tr('Лимит медиакэша: 128 МБ на диске и 32 МБ в памяти; быстрые превью — ещё до 16 МБ в памяти. Просроченные файлы удаляются при запуске.', 'Media-cache limit: 128 MB on disk and 32 MB in memory; ready previews use up to another 16 MB in memory. Expired files are removed at startup.')
       : tr('Служебный кэш ограничен 32 МБ; быстрые превью — до 16 МБ в памяти. Дисковым HTTP-кэшем управляет браузер.', 'The static cache is limited to 32 MB; ready previews use up to 16 MB in memory. The browser manages its HTTP disk cache.');
     hint.textContent = base;
-    const [estimate, nativeStats] = await Promise.all([
+    const [estimate, staticCacheBytes, nativeStats] = await Promise.all([
       navigator.storage?.estimate?.().catch(() => null) || null,
+      measureStaticCacheBytes(),
       native && typeof window.__TAURI__?.core?.invoke === 'function'
         ? window.__TAURI__.core.invoke('native_cache_stats').catch(() => null)
         : null,
     ]);
     const details = [];
     if (Number.isFinite(Number(estimate?.usage))) details.push(`${tr('Данные сайта сейчас', 'Site data now')}: ${formatSize(Number(estimate.usage))}`);
+    if (Number.isFinite(Number(staticCacheBytes))) details.push(`${tr('Служебный кэш', 'Static cache')}: ${formatSize(Number(staticCacheBytes))}`);
     if (Number.isFinite(Number(nativeStats?.diskBytes))) details.push(`${tr('Нативный медиакэш сейчас', 'Native media cache now')}: ${formatSize(Number(nativeStats.diskBytes))}`);
+    if (Number.isFinite(Number(nativeStats?.memoryBytes))) details.push(`${tr('В памяти приложения', 'In app memory')}: ${formatSize(Number(nativeStats.memoryBytes))}`);
+    if (readyMediaPreviewBytes) details.push(`${tr('Быстрые превью', 'Ready previews')}: ${formatSize(readyMediaPreviewBytes)}`);
+    const cacheParts = [staticCacheBytes, nativeStats?.diskBytes, nativeStats?.memoryBytes, readyMediaPreviewBytes]
+      .map(Number).filter((value) => Number.isFinite(value) && value >= 0);
+    if (cacheParts.length) {
+      const totalBytes = cacheParts.reduce((sum, value) => sum + value, 0);
+      cacheCurrent.textContent = formatSize(totalBytes);
+    } else cacheCurrent.textContent = tr('Недоступно', 'Unavailable');
     hint.textContent = `${details.length ? `${details.join(' · ')}. ` : ''}${base} ${tr('Очистка сохраняет сообщения и черновики.', 'Clearing keeps messages and drafts.')}`;
   };
 
@@ -9948,7 +10131,7 @@
         : currentPushSubscription().then((subscription) => requestNotificationJson('/api/push/test', {
           method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
         }));
-      void operation.then(() => showToast(tr('Тестовое уведомление отправлено', 'Test notification sent')))
+      void requireNotificationTestDelivery(operation).then(() => showToast(tr('Тестовое уведомление и звук проверены', 'Test notification and sound checked'), { tone: 'success' }))
         .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
     }
     if (action === 'logout') {
@@ -10075,6 +10258,18 @@
     if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
+    if (action === 'menu-pin' && menuMessage) {
+      void updatePinnedMessage(menuMessage, !pinnedMessageIds.has(String(menuMessage.id)));
+    }
+    if (action === 'open-pinned-message') {
+      const messageId = Number(pinnedMessageBar.dataset.messageId);
+      if (messageId) void jumpToReplySource(messageId, target);
+    }
+    if (action === 'unpin-current-message') {
+      const messageId = Number(pinnedMessageBar.dataset.messageId);
+      const message = activePinnedMessages.find((item) => Number(item.id) === messageId);
+      if (message) void updatePinnedMessage(message, false);
+    }
     if (action === 'menu-report') openReportMessage();
     if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
       const stored = favoriteMedia.get(String(menuMessage.media.provider_id));
@@ -11244,14 +11439,30 @@
     messageInput.setRangeText(event.key, start, end, 'end');
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  let foregroundSyncTask = null;
+  const resumeForegroundSync = () => {
+    if (!serverState?.current_user || !presenceSurfaceActive()) return foregroundSyncTask;
+    // macOS can deliver visibility, focus and online together. One authoritative
+    // refresh is enough; do not abort the replacement realtime request again.
+    if (foregroundSyncTask) return foregroundSyncTask;
+    restartRealtime();
+    schedulePoll();
+    scheduleOutboxFlush();
+    foregroundSyncTask = (async () => {
+      const state = await loadState(true);
+      const chatId = Number(activeChatId);
+      if (chatId && presenceSurfaceActive() && state.chats.some((chat) => Number(chat.id) === chatId)) {
+        await openChat(chatId, true, app.classList.contains('chat-open'));
+      }
+    })().catch(() => { void checkConnection(); }).finally(() => { foregroundSyncTask = null; });
+    return foregroundSyncTask;
+  };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { suspendYoutubePlayback(); void persistDraft().catch(() => {}); }
     if (presenceSurfaceActive()) {
       notePresenceActivity();
-      void poll();
       void heartbeatPresence();
-      restartRealtime();
-      if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
+      void resumeForegroundSync();
       focusComposer();
     } else suspendPresence();
     schedulePoll();
@@ -11261,7 +11472,7 @@
     if (!serverState) return;
     notePresenceActivity();
     void heartbeatPresence();
-    if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
+    void resumeForegroundSync();
   });
   window.addEventListener('blur', () => suspendPresence());
   for (const eventName of ['pointerdown', 'keydown', 'wheel']) {
@@ -11279,10 +11490,8 @@
       return;
     }
     notePresenceActivity();
-    void poll();
     void heartbeatPresence();
-    restartRealtime();
-    if (conversationCanMarkRead(activeChatId)) void openChat(activeChatId, true, true).catch(() => {});
+    void resumeForegroundSync();
   });
   window.addEventListener('takt-open-chat', (event) => {
     if (!serverState) return;
@@ -11290,7 +11499,7 @@
     const chatId = Number(event.detail?.chatId || pendingChatId);
     if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
   });
-  window.addEventListener('online', () => { restartRealtime(); void checkConnection(); void flushOperationalMetrics(); });
+  window.addEventListener('online', () => { void resumeForegroundSync(); void checkConnection(); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => { void checkConnection(); });
   window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 10000);
   let brandMessageTimer = 0;

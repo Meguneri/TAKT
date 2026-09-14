@@ -1,12 +1,21 @@
+#[cfg(target_os = "windows")]
 use std::sync::OnceLock;
+#[cfg(target_os = "macos")]
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+#[cfg(target_os = "windows")]
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+#[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
 
 // The same C5/E5 pair and envelopes as the louder Windows in-app tone.
 // Memory remains alive for asynchronous WinMM playback; no temporary sound files.
+#[cfg(target_os = "windows")]
 static INCOMING: OnceLock<Vec<u8>> = OnceLock::new();
 
-fn incoming_wave() -> Vec<u8> {
+fn incoming_wave(master_gain: f64) -> Vec<u8> {
     let rate = 44_100_u32;
     let count = (rate as f64 * 0.52) as u32;
     let mut wave = Vec::with_capacity(44 + count as usize * 2);
@@ -31,28 +40,59 @@ fn incoming_wave() -> Vec<u8> {
         let cutoff = 1850.0_f64 * (1050.0_f64 / 1850.0).powf((time / 0.42).min(1.0));
         let alpha = 1.0 - (-std::f64::consts::TAU * cutoff / rate as f64).exp();
         filtered += alpha * (sample - filtered);
-        wave.extend_from_slice(&((filtered * i16::MAX as f64) as i16).to_le_bytes());
+        let amplified = (filtered * master_gain).clamp(-0.94, 0.94);
+        wave.extend_from_slice(&((amplified * i16::MAX as f64) as i16).to_le_bytes());
     }
     wave
 }
 
-pub fn play() {
+#[cfg(target_os = "windows")]
+pub fn play() -> Result<(), String> {
     let mut state = 0;
     // Respect presentation/quiet modes rather than sounding behind a suppressed toast.
-    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 || state != QUNS_ACCEPTS_NOTIFICATIONS { return; }
-    let wave = INCOMING.get_or_init(incoming_wave);
+    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 || state != QUNS_ACCEPTS_NOTIFICATIONS { return Ok(()); }
+    let wave = INCOMING.get_or_init(|| incoming_wave(1.0));
     // Keep the tone in Takt's own audio session. SND_SYSTEM routes it through
     // Windows' separately-muted "System Sounds" mixer and can make a visible
     // toast completely silent even while application audio is enabled.
     // SND_NODEFAULT still prevents Windows' default chime if playback fails.
-    unsafe { PlaySoundW(wave.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
+    let played = unsafe { PlaySoundW(wave.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+    if played == 0 { return Err(std::io::Error::last_os_error().to_string()); }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn play() -> Result<(), String> {
+    // WKWebView can keep WebAudio suspended after launch or wake. afplay uses
+    // the normal macOS audio output without requiring a web user gesture.
+    // A secure temporary file exists only for the half-second playback.
+    let mut audio = tempfile::Builder::new()
+        .prefix("takt-notification-")
+        .suffix(".wav")
+        .tempfile()
+        .map_err(|error| error.to_string())?;
+    // The previous PCM peak was roughly a quarter of the available range and
+    // remained hard to hear beside normal desktop notifications. Amplify the
+    // samples themselves: afplay's volume is already at its documented maximum.
+    audio.write_all(&incoming_wave(4.0)).map_err(|error| error.to_string())?;
+    audio.flush().map_err(|error| error.to_string())?;
+    let status = Command::new("/usr/bin/afplay")
+        .args(["-v", "1.0"])
+        .arg(audio.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() { return Err(format!("afplay exited with {status}")); }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn incoming_tone_is_an_audible_complete_pcm_wave() {
-        let wave = super::incoming_wave();
+        let wave = super::incoming_wave(1.0);
         assert_eq!(&wave[..4], b"RIFF");
         assert_eq!(&wave[8..12], b"WAVE");
         assert_eq!(u32::from_le_bytes(wave[40..44].try_into().unwrap()) as usize, wave.len() - 44);
@@ -61,5 +101,19 @@ mod tests {
         assert!((6000..15000).contains(&peak));
         assert_eq!(*samples.first().unwrap(), 0);
         assert!(samples.last().unwrap().abs() < 2);
+    }
+
+    #[test]
+    fn macos_notification_tone_uses_most_of_the_pcm_range_without_clipping() {
+        let quiet = super::incoming_wave(1.0);
+        let loud = super::incoming_wave(4.0);
+        let peak = |wave: &[u8]| wave[44..]
+            .chunks_exact(2)
+            .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]).unsigned_abs())
+            .max()
+            .unwrap();
+        assert!(peak(&loud) >= 26_000);
+        assert!(peak(&loud) > peak(&quiet) * 2);
+        assert!(peak(&loud) < i16::MAX as u16);
     }
 }

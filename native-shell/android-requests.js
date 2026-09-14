@@ -63,7 +63,10 @@
     })();
     try { return await result; } finally { signal.removeEventListener('abort', abort); }
   };
-  let nativeReads = false;
+  // WKWebView's custom-protocol fetch can remain suspended after macOS wakes
+  // or the app regains focus. Route API reads through the same cancellable IPC
+  // transport as mutations from the start; media keeps its cached WebView path.
+  let nativeReads = /Macintosh|Mac OS X/i.test(navigator.userAgent);
   window.fetch = async (input, init = {}) => {
     const path = apiPath(input);
     const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();

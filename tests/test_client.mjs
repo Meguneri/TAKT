@@ -1135,7 +1135,7 @@ test('desktop app badges follow unread messages and clear after reading', async 
   assert.match(script, /action === 'mark-chat-unread'[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
 });
 
-test('incoming notifications use a soft low-pass two-note chime', () => {
+test('message sounds keep browser and Windows levels while macOS is clearly louder', () => {
   const oscillators = [];
   const gains = [];
   const filters = [];
@@ -1201,6 +1201,12 @@ test('incoming notifications use a soft low-pass two-note chime', () => {
   context.packagedDesktop = true;
   vm.runInContext(`playSound('incoming');`, context);
   assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.22, .16]);
+
+  context.packagedMac = true;
+  vm.runInContext(`playSound('incoming'); playSound('sent');`, context);
+  assert.deepEqual(gains.slice(-4, -2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.42, .30]);
+  assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.42, .30]);
+  assert.deepEqual(oscillators.slice(-2).map((item) => item.type), ['triangle', 'triangle']);
 });
 
 test('chat and inbox refreshes reuse decoded avatar elements', () => {
@@ -2054,11 +2060,11 @@ test('Windows realtime shows foreground toasts for other chats and uses one nati
   assert.deepEqual(nativeSounds, ['toast', 'standalone', 'toast', 'standalone']);
 });
 
-test('Windows realtime sound falls back to WebAudio only when its native command fails', async () => {
+test('Desktop realtime sound falls back to WebAudio only when its native command fails', async () => {
   const sounds = [];
   let result = true;
   const context = vm.createContext({
-    windowsNativeSoundSupported: () => true,
+    desktopNativeSoundSupported: () => true,
     playNativeNotificationSound: async () => result,
     playSound: (kind) => sounds.push(kind),
   });
@@ -2146,6 +2152,8 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
   assert.match(css, /\.message-row\.is-editing \.message-bubble/);
   assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
     /releaseConversationEnd\(\);[\s\S]*row\.scrollIntoView/);
+  assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
+    /if \(document\.activeElement !== input\) \{[\s\S]*input\.setSelectionRange/);
 });
 
 test('boot screen and floating menus hide controls and cosmos attribution beneath them', () => {
@@ -2786,8 +2794,9 @@ test('GIF favorite action appears on tile hover while remaining available on tou
 
 test('native settings report current site data and bounded media-cache use', async () => {
   const hint = { textContent: '' };
+  const current = { textContent: '' };
   const context = vm.createContext({
-    app: { dataset: { appShell: 'native' }, querySelector: () => hint },
+    app: { dataset: { appShell: 'native' }, querySelector: (selector) => selector === '[data-cache-current]' ? current : hint },
     navigator: { storage: { estimate: async () => ({ usage: 20 * 1024 * 1024 }) } },
     window: { __TAURI__: { core: { invoke: async (command) => {
       assert.equal(command, 'native_cache_stats');
@@ -2795,10 +2804,12 @@ test('native settings report current site data and bounded media-cache use', asy
     } } } },
     tr: (ru) => ru,
     formatSize: (bytes) => `${bytes / 1024 / 1024} МБ`,
+    readyMediaPreviewBytes: 3 * 1024 * 1024,
   });
-  vm.runInContext(`${section('  const refreshCacheSettingsHint =', '  const handleAction =')}
+  vm.runInContext(`${section('  const measureStaticCacheBytes =', '  const handleAction =')}
     globalThis.refreshCacheSettingsHint = refreshCacheSettingsHint;`, context);
   await context.refreshCacheSettingsHint();
+  assert.equal(current.textContent, '15 МБ');
   assert.match(hint.textContent, /Данные сайта сейчас: 20 МБ/);
   assert.match(hint.textContent, /Нативный медиакэш сейчас: 12 МБ/);
   assert.match(hint.textContent, /128 МБ на диске/);
@@ -3326,4 +3337,37 @@ test('Ctrl+F and Command+F open message search in the active chat on every clien
   assert.match(keyHandler, /isMessageSearchShortcut\(event\)[\s\S]*?event\.preventDefault\(\);[\s\S]*?openSearch\(messageSearchChatScope\(activeChatId\)\);[\s\S]*?return;/);
   assert.match(html, /data-action="search"[^>]*aria-keyshortcuts="Control\+F Meta\+F"/);
   assert.match(script, /\['Поиск \(Ctrl\/⌘\+F\)', 'Search \(Ctrl\/⌘\+F\)'\]/);
+});
+
+test('the floating conversation date is contained by the message stage instead of covering the header', () => {
+  assert.match(html, /<div class="message-stage">\s*<time class="date-scroll-indicator"[\s\S]*?<section class="message-area"/);
+  assert.match(css, /\.date-scroll-indicator \{[^}]*top: 8px;/);
+  assert.doesNotMatch(script, /--date-scroll-indicator-top/);
+});
+
+test('settings show an explicit current cache size in browser and packaged clients', () => {
+  assert.match(html, /data-cache-current[^>]*>Считаем…</);
+  assert.match(script, /const measureStaticCacheBytes = async/);
+  assert.match(script, /readyMediaPreviewBytes/);
+  assert.match(script, /nativeStats\?\.diskBytes/);
+  assert.match(script, /cacheCurrent\.textContent = formatSize\(totalBytes\)/);
+  assert.match(script, /cacheCurrent\.textContent = tr\('Недоступно', 'Unavailable'\)/);
+});
+
+test('message search uses a spacious responsive shell and structured result cards', () => {
+  assert.match(css, /\.search-shell \{[^}]*width: min\(780px,/);
+  assert.match(css, /\.search-source \{[^}]*display: grid;[^}]*grid-template-columns:/);
+  assert.match(css, /@media \(max-width: 520px\)[\s\S]*?\.search-shell \{/);
+  assert.match(script, /search-source-heading/);
+  assert.match(script, /search-source-chat/);
+});
+
+test('every member can pin messages and the shared compact banner follows realtime changes', () => {
+  assert.match(html, /data-pinned-message[^>]*hidden/);
+  assert.match(html, /data-action="menu-pin"[^>]*data-menu-pin-label/);
+  assert.match(script, /const syncPinnedMessages = \(pinnedMessages = \[\]\)/);
+  assert.match(script, /pinnedMessageIds\.has\(String\(message\.id\)\)/);
+  assert.match(script, /url: `\/api\/messages\/\$\{messageId\}\/pin`/);
+  assert.match(script, /\['message-pinned', 'message-unpinned'\]\.includes\(event\.payload\?\.action\)/);
+  assert.match(css, /\.pinned-message-bar \{[^}]*min-height:/);
 });

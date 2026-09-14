@@ -11,6 +11,50 @@ const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+const databaseSchema = readFileSync(new URL('../db/schema.ts', import.meta.url), 'utf8');
+
+test('Sites and local deployments expose the same shared pinned-message model', () => {
+  assert.match(databaseSchema, /CREATE TABLE IF NOT EXISTS chat_pinned_messages/);
+  assert.match(workerSource, /async function pinnedMessagesForChat/);
+  assert.match(workerSource, /async function updatePinnedMessage/);
+  assert.match(workerSource, /messagePinMatch[^\n]+\/pin/);
+  assert.match(workerSource, /emitChatEvent\(db, message\.chat_id, 'chat', \{ action, message_id: messageId \}\)/);
+  assert.match(workerSource, /DELETE FROM chat_pinned_messages WHERE message_id = \?/);
+});
+
+test('Sites lets any current chat member pin and unpin a message', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
+      (1, 'one', 'One', '', '2026-09-14'), (2, 'two', 'Two', '', '2026-09-14');
+      INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-14');
+      INSERT INTO chat_members (chat_id, user_id) VALUES (1, 1), (1, 2);
+      INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES (10, 1, 1, 'Shared', '2026-09-14');`);
+    const db = { prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return { args: [], bind(...args) { this.args = args; return this; },
+        async first() { return statement.get(...this.args) || null; },
+        async run() { const result = statement.run(...this.args); return { meta: { changes: result.changes } }; } };
+    } };
+    const events = [];
+    const context = vm.createContext({
+      json: (data, status = 200) => ({ data, status }), Date,
+      isMember: async (_db, chatId, userId) => Boolean(sqlite.prepare('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?').get(chatId, userId)),
+      emitChatEvent: async (...args) => events.push(args),
+      pinnedMessagesForChat: async () => sqlite.prepare('SELECT message_id AS id FROM chat_pinned_messages ORDER BY pinned_at DESC').all(),
+    });
+    const start = workerSource.indexOf('async function updatePinnedMessage(');
+    const end = workerSource.indexOf('async function deleteMessage(', start);
+    vm.runInContext(`${workerSource.slice(start, end)}; globalThis.updatePinnedMessage = updatePinnedMessage;`, context);
+    const pinned = await context.updatePinnedMessage({ method: 'PUT' }, db, 10, { id: 2 });
+    assert.deepEqual(Array.from(pinned.data.pinned_messages, (item) => item.id), [10]);
+    const unpinned = await context.updatePinnedMessage({ method: 'DELETE' }, db, 10, { id: 1 });
+    assert.deepEqual(Array.from(unpinned.data.pinned_messages), []);
+    assert.deepEqual(events.map((event) => event[3].action), ['message-pinned', 'message-unpinned']);
+  } finally { sqlite.close(); }
+});
 
 test('Worker rejects truncated or MIME-disguised avatars and accepts a complete PNG', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -69,6 +113,7 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       json: (data, status = 200) => ({ data, status }),
       messageJson: (row) => ({ id: row.id, attachments: JSON.parse(row.attachments_json) }),
       chatForUser: async (_db, row) => row, URL,
+      pinnedMessagesForChat: async () => [],
     });
     vm.runInContext(`${sourceSection('const messageSql =', 'const messageJson =')}
       ${sourceSection('async function isMember(', 'async function blockState(')}
@@ -194,6 +239,7 @@ class MemoryD1 {
         if (sql.startsWith('SELECT m.*')) return { results: [] };
         if (sql.startsWith('SELECT * FROM inbox_items')) return { results: [] };
         if (sql.startsWith('SELECT * FROM drafts')) return { results: [] };
+        if (sql.startsWith('SELECT pinned.* FROM chat_pinned_messages')) return { results: [] };
         throw new Error(`Unsupported MemoryD1 all(): ${sql}`);
       },
       async run() {
@@ -433,8 +479,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.doesNotMatch(messengerCss, /has-update|update-ready-frame/);
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
-  assert.match(messengerSource, /\[\[392, 0, \.14, \.026\], \[523\.25, \.035, \.17, \.018\]\]/);
-  assert.match(messengerSource, /packagedDesktop && !packagedMac \? \[\.22, \.16\] : \[\.105, \.075\]/);
+  assert.match(messengerSource, /const sentVolumes = packagedMac \? \[\.42, \.30\] : \[\.026, \.018\]/);
+  assert.match(messengerSource, /packagedMac \? \[\.42, \.30\] : packagedDesktop \? \[\.22, \.16\] : \[\.105, \.075\]/);
   assert.match(messengerSource, /\[\[523\.25, 0, \.32, incomingVolumes\[0\]\], \[659\.25, \.085, \.38, incomingVolumes\[1\]\]\]/);
   assert.match(messengerSource, /kind === 'sent' \? 'triangle' : 'sine'/);
   assert.match(messengerSource, /toneFilter\.type = 'lowpass'/);

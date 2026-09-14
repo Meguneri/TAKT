@@ -103,7 +103,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 29
+DATABASE_SCHEMA_VERSION = 30
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -213,6 +213,13 @@ CREATE TABLE IF NOT EXISTS message_attachments (
     position INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (message_id, attachment_id)
 );
+CREATE TABLE IF NOT EXISTS chat_pinned_messages (
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    pinned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    pinned_at TEXT NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+);
 CREATE TABLE IF NOT EXISTS profile_avatars (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     storage_key TEXT NOT NULL UNIQUE,
@@ -230,6 +237,8 @@ CREATE TABLE IF NOT EXISTS profile_avatar_events (
 );
 CREATE INDEX IF NOT EXISTS idx_profile_avatar_events_user_created
     ON profile_avatar_events(user_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_chat_pinned_messages_recent
+    ON chat_pinned_messages(chat_id, pinned_at DESC, message_id DESC);
 CREATE TABLE IF NOT EXISTS inbox_items (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1098,7 +1107,7 @@ def init_database(app: Flask) -> None:
             )
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0029_saved_chat", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0030_chat_pinned_messages", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1502,6 +1511,31 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
             "media": reply_media,
         } if row["reply_to_id"] and not row["reply_deleted_at"] else None,
     }
+
+
+def pinned_messages_for_chat(connection: sqlite3.Connection, chat_id: int, user_id: int) -> list[dict[str, Any]]:
+    pins = connection.execute(
+        """
+        SELECT pinned.message_id, pinned.pinned_by, pinned.pinned_at
+        FROM chat_pinned_messages pinned
+        JOIN messages ON messages.id = pinned.message_id AND messages.chat_id = pinned.chat_id
+        WHERE pinned.chat_id = ? AND messages.deleted_at IS NULL
+        ORDER BY pinned.pinned_at DESC, pinned.message_id DESC LIMIT 50
+        """,
+        (chat_id,),
+    ).fetchall()
+    if not pins:
+        return []
+    message_ids = [int(pin["message_id"]) for pin in pins]
+    placeholders = ",".join("?" for _ in message_ids)
+    rows = connection.execute(message_select(f"m.id IN ({placeholders})"), message_ids).fetchall()
+    by_id = {int(row["id"]): serialize_message(row, user_id) for row in rows}
+    return [
+        by_id[int(pin["message_id"])] | {
+            "pinned_by": pin["pinned_by"], "pinned_at": pin["pinned_at"],
+        }
+        for pin in pins if int(pin["message_id"]) in by_id
+    ]
 
 
 def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row], user_id: int) -> dict[str, dict]:
@@ -3571,7 +3605,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                     }, separators=(",", ":")), delivered_at),
                 )
         connection.commit()
-        return jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
+        response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
+        # Event cursors are user-specific and the same URL is intentionally
+        # reused until an event arrives. Cellular proxies must never replay an
+        # earlier empty long-poll response.
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        return response
 
     @app.post("/api/metrics")
     @login_required
@@ -3965,7 +4004,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         next_before = int(rows[0]["id"]) if rows and connection.execute(
             "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1", (chat_id, rows[0]["id"])
         ).fetchone() else None
-        return jsonify({"chat": chat_for_user(connection, chat, user_id), "messages": [serialize_message(row, user_id) for row in rows], "focus_message_id": focus_id, "next_before": next_before})
+        return jsonify({
+            "chat": chat_for_user(connection, chat, user_id),
+            "messages": [serialize_message(row, user_id) for row in rows],
+            "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),
+            "focus_message_id": focus_id,
+            "next_before": next_before,
+        })
 
     @app.post("/api/chats/<int:chat_id>/typing")
     @login_required
@@ -4425,6 +4470,49 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)})
 
+    @app.route("/api/messages/<int:message_id>/pin", methods=["PUT", "DELETE"])
+    @login_required
+    @csrf_required
+    def api_pin_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        message = connection.execute(
+            "SELECT id, chat_id, deleted_at FROM messages WHERE id = ?", (message_id,),
+        ).fetchone()
+        if not message or not require_membership(connection, int(message["chat_id"]), user_id):
+            return jsonify({"error": "Сообщение не найдено"}), 404
+        if message["deleted_at"]:
+            return jsonify({"error": "Удалённое сообщение нельзя закрепить"}), 409
+        chat_id = int(message["chat_id"])
+        if request.method == "PUT":
+            existing = connection.execute(
+                "SELECT 1 FROM chat_pinned_messages WHERE chat_id = ? AND message_id = ?", (chat_id, message_id),
+            ).fetchone()
+            if not existing:
+                total = int(connection.execute(
+                    "SELECT COUNT(*) FROM chat_pinned_messages WHERE chat_id = ?", (chat_id,),
+                ).fetchone()[0])
+                if total >= 50:
+                    return jsonify({"error": "В чате уже закреплено максимальное число сообщений"}), 409
+            changed = connection.execute(
+                """INSERT OR IGNORE INTO chat_pinned_messages (chat_id, message_id, pinned_by, pinned_at)
+                   VALUES (?, ?, ?, ?)""",
+                (chat_id, message_id, user_id, utc_now()),
+            ).rowcount
+            action = "message-pinned"
+        else:
+            changed = connection.execute(
+                "DELETE FROM chat_pinned_messages WHERE chat_id = ? AND message_id = ?", (chat_id, message_id),
+            ).rowcount
+            action = "message-unpinned"
+        if changed:
+            emit_chat_event(connection, chat_id, "chat", {"action": action, "message_id": message_id})
+        connection.commit()
+        return jsonify({
+            "ok": True,
+            "pinned": request.method == "PUT",
+            "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),
+        })
+
     @app.delete("/api/messages/<int:message_id>")
     @login_required
     @csrf_required
@@ -4435,6 +4523,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if not current["deleted_at"]:
             connection.execute("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?", (utc_now(), message_id))
+            connection.execute("DELETE FROM chat_pinned_messages WHERE message_id = ?", (message_id,))
             connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
             connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?", (message_id,))
             emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-deleted", "message_id": message_id}, user_id)
@@ -5080,7 +5169,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         inbox = connection.execute("SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
         drafts = connection.execute("SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at", (user_id,)).fetchall()
         favorites = connection.execute("SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at", (user_id,)).fetchall()
-        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts], "media_favorites": [dict(row) for row in favorites]})
+        pinned_messages = connection.execute(
+            """SELECT pinned.* FROM chat_pinned_messages pinned
+               JOIN chat_members membership ON membership.chat_id = pinned.chat_id
+               WHERE membership.user_id = ? ORDER BY pinned.chat_id, pinned.pinned_at""",
+            (user_id,),
+        ).fetchall()
+        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts], "media_favorites": [dict(row) for row in favorites], "pinned_messages": [dict(row) for row in pinned_messages]})
 
     @app.get("/api/chats/<int:chat_id>/summary")
     @login_required

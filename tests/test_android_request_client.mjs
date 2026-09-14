@@ -75,16 +75,26 @@ test('aborted XHR emits abort/loadend and cancels native work', async () => {
   xhr.send('fixture');await done;
   assert.equal(aborted,true);assert.equal(xhr.status,0);assert.ok(h.calls.some(call=>call.command==='native_request_cancel'));
 });
-test('GET and external requests retain their existing transport on every native platform', async () => {
+test('Android and Windows GET and external requests retain their existing transport', async () => {
   const h=harness(); assert.equal(await (await h.window.fetch('/api/session')).text(),'fallback');
   assert.equal(await (await h.window.fetch('https://outside.test/api/send',{method:'POST',body:'x'})).text(),'fallback');
   assert.equal(h.calls.length,0);
-  for (const platform of ['Macintosh', 'Windows']) {
+  for (const platform of ['Windows']) {
     const desktop=harness({platform});
     assert.equal(await (await desktop.window.fetch('/api/session')).text(),'fallback');
     assert.equal(await (await desktop.window.fetch('https://outside.test/api/send',{method:'POST',body:'x'})).text(),'fallback');
     assert.equal(desktop.calls.length,0);
   }
+});
+test('macOS uses cancellable IPC for API reads while media and external URLs retain their cached transport', async () => {
+  const h=harness({platform:'Macintosh'});
+  assert.deepEqual(await (await h.window.fetch('/api/session')).json(),{ok:true});
+  assert.deepEqual(await (await h.window.fetch('/api/events?after=4&wait=20000')).json(),{ok:true});
+  assert.equal(await (await h.window.fetch('/api/users/1/avatar')).text(),'fallback');
+  assert.equal(await (await h.window.fetch('https://outside.test/api/state')).text(),'fallback');
+  const reads=h.calls.filter(call=>call.command==='native_request_start');
+  assert.deepEqual(reads.map(call=>call.args.path),['/api/session','/api/events?after=4&wait=20000']);
+  assert.ok(reads.every(call=>call.args.method==='GET'&&call.args.total===0));
 });
 test('already aborted login never reaches native transport', async () => {
   const h=harness(),controller=new AbortController();controller.abort();
