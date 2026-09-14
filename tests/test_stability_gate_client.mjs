@@ -129,6 +129,14 @@ test('successful native builders clean generated caches after copying app artifa
   assert.match(macos, /artifacts\/apps[\s\S]*clean-native-build-caches\.sh/);
 });
 
+test('Windows packaging preserves a shared release receipt for the following Android build', () => {
+  const cleanup = read('../scripts/clean-native-build-caches.ps1');
+  const windows = read('../scripts/build-windows.ps1');
+  assert.match(cleanup, /PreserveReleaseGateReceipt/);
+  assert.match(cleanup, /Skipping shared release receipt directory/);
+  assert.match(windows, /clean-native-build-caches\.ps1['"]?\)[\s\S]*?-PreserveReleaseGateReceipt\s+\$receiptPath/);
+});
+
 test('Android production builds reuse only a bounded dependency cache outside the repository', () => {
   const android = read('../scripts/build-android-release.ps1');
   assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);

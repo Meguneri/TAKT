@@ -1,5 +1,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
-param()
+param(
+    [string]$PreserveReleaseGateReceipt = ''
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -8,6 +10,18 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd(
     [IO.Path]::AltDirectorySeparatorChar
 )
 $repoPrefix = $repoRoot + [IO.Path]::DirectorySeparatorChar
+$preservedReceiptDirectory = ''
+if ($PreserveReleaseGateReceipt) {
+    $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
+    $receiptPath = [IO.Path]::GetFullPath($PreserveReleaseGateReceipt)
+    if (-not $receiptPath.StartsWith($receiptRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Preserved release gate receipt must be inside the repository .build-temp directory.'
+    }
+    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+        throw 'Preserved release gate receipt does not exist.'
+    }
+    $preservedReceiptDirectory = $receiptRoot
+}
 $cachePaths = @(
     '.pytest_cache',
     '.test-tmp',
@@ -33,6 +47,10 @@ foreach ($relativePath in $cachePaths) {
         [StringComparison]::OrdinalIgnoreCase
     )) {
         throw "Refusing to clean a path outside the repository: $candidate"
+    }
+    if ($preservedReceiptDirectory -and $candidate.Equals($preservedReceiptDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host "Skipping shared release receipt directory: $candidate"
+        continue
     }
     if (-not (Test-Path -LiteralPath $candidate -PathType Container)) {
         continue
