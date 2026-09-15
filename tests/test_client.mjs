@@ -494,16 +494,26 @@ test('video viewer falls back to the untouched upload only once when compatible 
 });
 
 test('macOS native video uses a complete authenticated blob while other clients keep streaming', () => {
-  const source = section('  const releaseViewerVideoSource =', '  const syncViewerVideoControls =');
+  const source = section('  const fetchMacVideoBlobSource =', '  const syncViewerVideoControls =');
   assert.match(source, /if \(!packagedMac \|\| !isNativeApiResource\(item\.url\)\) return item\.url/);
   assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
-  assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal: controller\.signal \}\)/);
+  assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
   assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
   assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='), /prepareViewerVideoSource\(item, token\)/);
   assert.match(readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8'),
     /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
-  assert.match(section("    const mediaTrigger = event.target.closest('[data-open-media]');", "    const summarySource = event.target.closest('[data-summary-message-id]');"),
-    /&& !mobileLayoutPreference\.matches && !packagedMac/);
+});
+
+test('macOS desktop video replaces its preview in place without an intermediate fullscreen viewer', () => {
+  const player = section('  const playYoutubeCard =', '  const handleYoutubeMessageLink =');
+  const click = section("    const mediaTrigger = event.target.closest('[data-open-media]');", "    const summarySource = event.target.closest('[data-summary-message-id]');");
+  assert.match(click, /mediaKind === 'video'[\s\S]*?!mobileLayoutPreference\.matches\)/);
+  assert.doesNotMatch(click, /!mobileLayoutPreference\.matches && !packagedMac/);
+  assert.match(player, /requiresMacVideoBlob = nativeVideo && packagedMac && isNativeApiResource\(url\.href\)/);
+  assert.match(player, /if \(!requiresMacVideoBlob\) frame\.src = nativeVideo \? url\.href : youtubeEmbedUrl\(url\)/);
+  assert.match(player, /const source = await fetchMacVideoBlobSource\(url\.href, controller\.signal\)/);
+  assert.match(player, /inlineVideoAbortController\?\.abort\(\)/);
+  assert.match(player, /URL\.revokeObjectURL\(inlineVideoBlobUrl\)/);
 });
 
 test('only the Android app hides gallery arrows and keeps swipe navigation', () => {
@@ -2928,6 +2938,8 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(playerSource, /const previewRect = nativeVideo \? card\.getBoundingClientRect/);
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-width'/);
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-height'/);
+  assert.match(playerSource, /const requiresMacVideoBlob = nativeVideo && packagedMac/);
+  assert.match(playerSource, /if \(requiresMacVideoBlob\) void loadInlineNativeVideo\(\)/);
   assert.match(playerSource, /bubble\?\.classList\.toggle\('has-native-video-player', nativeVideo\)/);
   assert.match(playerSource, /const enterAppFullscreen = \(\) =>/);
   assert.match(playerSource, /player\.classList\.add\('is-app-fullscreen'\)/);

@@ -4941,6 +4941,15 @@
 
   let viewerVideoBlobUrl = '';
   let viewerVideoAbortController = null;
+  const fetchMacVideoBlobSource = async (source, signal) => {
+    const url = new URL(source, location.href);
+    url.searchParams.set('__takt_native_complete', '1');
+    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal });
+    if (!response.ok || !String(response.headers.get('content-type') || '').toLowerCase().startsWith('video/')) {
+      throw new Error('Native video is unavailable');
+    }
+    return URL.createObjectURL(await response.blob());
+  };
   const releaseViewerVideoSource = () => {
     viewerVideoAbortController?.abort();
     viewerVideoAbortController = null;
@@ -4952,16 +4961,10 @@
     if (!packagedMac || !isNativeApiResource(item.url)) return item.url;
     const controller = new AbortController();
     viewerVideoAbortController = controller;
-    const url = new URL(item.url, location.href);
     // WKWebView does not reliably hand a custom URI scheme to AVFoundation.
     // Fetch the server-normalized MP4 through the authenticated native bridge,
     // then give WebKit a local blob it can seek and decode normally.
-    url.searchParams.set('__takt_native_complete', '1');
-    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
-    if (!response.ok || !String(response.headers.get('content-type') || '').toLowerCase().startsWith('video/')) {
-      throw new Error('Native video is unavailable');
-    }
-    const objectUrl = URL.createObjectURL(await response.blob());
+    const objectUrl = await fetchMacVideoBlobSource(item.url, controller.signal);
     if (token !== viewerRenderToken || controller.signal.aborted) {
       URL.revokeObjectURL(objectUrl);
       return '';
@@ -5516,11 +5519,12 @@
       player.classList.add('has-video-ambient');
     }
     const frame = make(nativeVideo ? 'video' : 'iframe');
+    const requiresMacVideoBlob = nativeVideo && packagedMac && isNativeApiResource(url.href);
     frame.title = nativeVideo ? tr('Видеоплеер', 'Video player') : tr('Видеоплеер YouTube', 'YouTube video player');
     frame.referrerPolicy = 'strict-origin';
     frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     frame.allowFullscreen = true;
-    frame.src = nativeVideo ? url.href : youtubeEmbedUrl(url);
+    if (!requiresMacVideoBlob) frame.src = nativeVideo ? url.href : youtubeEmbedUrl(url);
     if (nativeVideo) {
       frame.controls = true; frame.playsInline = true; frame.preload = 'metadata';
       frame.addEventListener('loadedmetadata', () => {
@@ -5559,6 +5563,14 @@
     fullscreen.innerHTML = `${iconMarkup('expand')}<span>${tr('На весь экран', 'Fullscreen')}</span>`;
     const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
     let disposed = false;
+    let inlineVideoBlobUrl = '';
+    let inlineVideoAbortController = null;
+    const releaseInlineVideoSource = () => {
+      inlineVideoAbortController?.abort();
+      inlineVideoAbortController = null;
+      if (inlineVideoBlobUrl) URL.revokeObjectURL(inlineVideoBlobUrl);
+      inlineVideoBlobUrl = '';
+    };
     const syncFullscreenButton = () => {
       const expanded = player.classList.contains('is-app-fullscreen') || Boolean(fullscreenElement());
       const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('На весь экран', 'Fullscreen');
@@ -5634,6 +5646,7 @@
       }, 12000);
     };
     const fallbackToOriginal = () => {
+      if (requiresMacVideoBlob) return false;
       const fallback = viewerVideoFallbackUrl({ originalUrl: originalUrl.href }, frame.currentSrc || frame.src, attemptedOriginal);
       if (!fallback) return false;
       attemptedOriginal = true;
@@ -5641,13 +5654,36 @@
       void frame.play().catch(() => {});
       return true;
     };
+    const loadInlineNativeVideo = async () => {
+      releaseInlineVideoSource();
+      const controller = new AbortController();
+      inlineVideoAbortController = controller;
+      waiting();
+      try {
+        const source = await fetchMacVideoBlobSource(url.href, controller.signal);
+        if (disposed || controller.signal.aborted) { URL.revokeObjectURL(source); return; }
+        inlineVideoAbortController = null;
+        inlineVideoBlobUrl = source;
+        frame.src = source;
+        frame.load();
+        void frame.play().catch((error) => {
+          if (error?.name !== 'NotAllowedError') frame.dispatchEvent(new Event('error'));
+        });
+      } catch (error) {
+        if (disposed || error?.name === 'AbortError') return;
+        window.clearTimeout(loadingTimer);
+        status.textContent = tr('Не удалось загрузить видео. Проверьте соединение.', 'Could not load video. Check your connection.');
+        status.hidden = false;
+        retry.hidden = retryCount >= 2;
+      }
+    };
     waiting();
     if (nativeVideo) {
       frame.addEventListener('loadeddata', loaded); frame.addEventListener('playing', loaded);
       frame.addEventListener('waiting', waiting);
       frame.addEventListener('error', () => {
         if (disposed) return;
-        if (fallbackToOriginal()) return;
+        if (!requiresMacVideoBlob && fallbackToOriginal()) return;
         window.clearTimeout(loadingTimer); status.hidden = false;
         status.textContent = frame.error?.code === 4
           ? tr('Этот формат не поддерживается плеером. Откройте видео снаружи.', 'This format is unsupported. Open the video externally.')
@@ -5658,13 +5694,15 @@
     retry.addEventListener('click', () => {
       if (retryCount >= 2) return;
       retryCount++; retry.hidden = true; waiting();
-      if (nativeVideo) { frame.load(); void frame.play().catch(() => {}); }
+      if (requiresMacVideoBlob) void loadInlineNativeVideo();
+      else if (nativeVideo) { frame.load(); void frame.play().catch(() => {}); }
       else frame.src = youtubeEmbedUrl(url);
     });
     card.hidden = true;
     card.after(player);
     if (mobileInlinePlayer) enterAppFullscreen();
-    if (nativeVideo) void frame.play().catch((error) => {
+    if (requiresMacVideoBlob) void loadInlineNativeVideo();
+    else if (nativeVideo) void frame.play().catch((error) => {
       if (error?.name !== 'NotAllowedError') fallbackToOriginal();
       /* Native controls and the error handler remain available. */
     });
@@ -5683,6 +5721,7 @@
         if (exit) void Promise.resolve(exit.call(document)).catch(() => {});
       }
       if (nativeVideo) { frame.pause(); frame.removeAttribute('src'); frame.load(); }
+      releaseInlineVideoSource();
       player.remove();
       card.hidden = false;
       bubble?.classList.remove('has-youtube-player', 'has-native-video-player');
@@ -10469,7 +10508,7 @@
         event.stopPropagation();
         return;
       }
-      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches && !packagedMac) {
+      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
         const url = safeMessageUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
       } else openMediaViewer(mediaTrigger);
