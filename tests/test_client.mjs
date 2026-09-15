@@ -8,6 +8,7 @@ const html = readFileSync(new URL('../templates/messenger.html', import.meta.url
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const downloadsScript = readFileSync(new URL('../static/js/downloads.js', import.meta.url), 'utf8');
 const downloadsHtml = readFileSync(new URL('../templates/downloads.html', import.meta.url), 'utf8');
+const nativeTransport = readFileSync(new URL('../native-shell/native-transport.js', import.meta.url), 'utf8');
 const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
 const androidPushService = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt', import.meta.url), 'utf8');
 const androidPushBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativePushBridge.kt', import.meta.url), 'utf8');
@@ -490,6 +491,26 @@ test('video viewer falls back to the untouched upload only once when compatible 
   assert.equal(context.fallback({ originalUrl: 'http://[' }, '', false), '');
   assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='),
     /viewerVideoFallbackUrl\(item, mediaViewerVideo\.currentSrc \|\| mediaViewerVideo\.src, attemptedOriginal\)/);
+});
+
+test('macOS native video uses a complete authenticated blob while other clients keep streaming', () => {
+  const source = section('  const releaseViewerVideoSource =', '  const syncViewerVideoControls =');
+  assert.match(source, /if \(!packagedMac \|\| !isNativeApiResource\(item\.url\)\) return item\.url/);
+  assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
+  assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal: controller\.signal \}\)/);
+  assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
+  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='), /prepareViewerVideoSource\(item, token\)/);
+  assert.match(readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8'),
+    /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
+  assert.match(section("    const mediaTrigger = event.target.closest('[data-open-media]');", "    const summarySource = event.target.closest('[data-summary-message-id]');"),
+    /&& !mobileLayoutPreference\.matches && !packagedMac/);
+});
+
+test('only the Android app hides gallery arrows and keeps swipe navigation', () => {
+  assert.match(nativeTransport, /dataset\.nativePlatform = \/Android\/i\.test\(navigator\.userAgent\) \? 'android'/);
+  assert.match(css, /html\[data-native-platform="android"\] \.media-viewer-nav \{ display: none; \}/);
+  assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.media-viewer-nav \{ display: none; \}/);
+  assert.match(script, /navigateMediaViewer\(dx < 0 \? 1 : -1\)/);
 });
 
 function viewerHarness({ mobile = false } = {}) {

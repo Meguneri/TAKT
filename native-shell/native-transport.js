@@ -9,6 +9,9 @@
     if (typeof invoke !== 'function') throw new Error('Native bridge is unavailable');
     const token = await invoke('native_transport_token');
     if (typeof token !== 'string' || token.length < 32) throw new Error('Native transport token is unavailable');
+    document.documentElement.dataset.nativePlatform = /Android/i.test(navigator.userAgent) ? 'android'
+      : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? 'macos'
+        : /Windows/i.test(navigator.userAgent) ? 'windows' : 'other';
 
     const scheme = location.protocol === 'http:' || location.protocol === 'https:'
       ? location.protocol

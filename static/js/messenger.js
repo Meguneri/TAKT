@@ -1483,6 +1483,7 @@
     return match ? Number(match[1]) : 0;
   };
   const isNativeApiImageSource = (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || ''));
+  const isNativeApiResource = (value) => isNativeApiImageSource(value);
   // Share concurrent copies only; release the URL after every consumer loads.
   // Revision and authentication parameters remain part of the exact cache key.
   const protectedImageLoads = new Map();
@@ -4938,6 +4939,38 @@
     } catch { return ''; }
   };
 
+  let viewerVideoBlobUrl = '';
+  let viewerVideoAbortController = null;
+  const releaseViewerVideoSource = () => {
+    viewerVideoAbortController?.abort();
+    viewerVideoAbortController = null;
+    if (viewerVideoBlobUrl) URL.revokeObjectURL(viewerVideoBlobUrl);
+    viewerVideoBlobUrl = '';
+  };
+  const prepareViewerVideoSource = async (item, token) => {
+    releaseViewerVideoSource();
+    if (!packagedMac || !isNativeApiResource(item.url)) return item.url;
+    const controller = new AbortController();
+    viewerVideoAbortController = controller;
+    const url = new URL(item.url, location.href);
+    // WKWebView does not reliably hand a custom URI scheme to AVFoundation.
+    // Fetch the server-normalized MP4 through the authenticated native bridge,
+    // then give WebKit a local blob it can seek and decode normally.
+    url.searchParams.set('__takt_native_complete', '1');
+    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+    if (!response.ok || !String(response.headers.get('content-type') || '').toLowerCase().startsWith('video/')) {
+      throw new Error('Native video is unavailable');
+    }
+    const objectUrl = URL.createObjectURL(await response.blob());
+    if (token !== viewerRenderToken || controller.signal.aborted) {
+      URL.revokeObjectURL(objectUrl);
+      return '';
+    }
+    viewerVideoAbortController = null;
+    viewerVideoBlobUrl = objectUrl;
+    return objectUrl;
+  };
+
   const syncViewerVideoControls = () => {
     const duration = Number.isFinite(mediaViewerVideo.duration) ? mediaViewerVideo.duration : 0;
     const currentTime = Number.isFinite(mediaViewerVideo.currentTime) ? mediaViewerVideo.currentTime : 0;
@@ -4985,6 +5018,7 @@
     mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
     mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
     mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src');
+    releaseViewerVideoSource();
     mediaViewerStage.classList.add('is-loading');
     mediaViewerStage.classList.remove('has-error');
     mediaViewerStage.setAttribute('aria-busy', 'true');
@@ -5055,6 +5089,7 @@
         : '';
       if (videoFallback) {
         attemptedOriginal = true;
+        releaseViewerVideoSource();
         mediaViewerVideo.src = videoFallback;
         mediaViewerVideo.load();
         void mediaViewerVideo.play().catch(() => { syncViewerVideoControls(); showViewerVideoControls(true); });
@@ -5076,10 +5111,15 @@
     if (isVideo) {
       mediaViewerVideo.onloadeddata = () => { reveal(); syncViewerVideoControls(); showViewerVideoControls(); };
       mediaViewerVideo.onerror = showError;
-      mediaViewerVideo.src = item.url; mediaViewerVideo.load();
-      void mediaViewerVideo.play().catch((error) => {
-        if (error?.name !== 'NotAllowedError') showError();
-        syncViewerVideoControls(); showViewerVideoControls(true);
+      void prepareViewerVideoSource(item, token).then((source) => {
+        if (!source || token !== viewerRenderToken) return;
+        mediaViewerVideo.src = source; mediaViewerVideo.load();
+        void mediaViewerVideo.play().catch((error) => {
+          if (error?.name !== 'NotAllowedError') showError();
+          syncViewerVideoControls(); showViewerVideoControls(true);
+        });
+      }).catch((error) => {
+        if (error?.name !== 'AbortError' && token === viewerRenderToken) showError();
       });
       syncViewerVideoControls();
     } else {
@@ -5232,6 +5272,7 @@
       mediaViewerImage.classList.remove('is-video-poster');
       mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
       mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
+      releaseViewerVideoSource();
       mediaViewerVideoControls.hidden = true;
       mediaViewerVideoPlay.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
@@ -10428,7 +10469,7 @@
         event.stopPropagation();
         return;
       }
-      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
+      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches && !packagedMac) {
         const url = safeMessageUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
       } else openMediaViewer(mediaTrigger);

@@ -40,6 +40,7 @@ const RESOURCE_CACHE_MAGIC: &[u8; 8] = b"TKMEDIA1";
 const RESOURCE_CACHE_NONCE_BYTES: usize = 12;
 const TOKEN_HEADER: &str = "x-takt-native-token";
 const TOKEN_QUERY: &str = "__takt_native_token";
+const COMPLETE_MEDIA_QUERY: &str = "__takt_native_complete";
 const LOCAL_ORIGINS: &[&str] = &[
     "http://tauri.localhost",
     "https://tauri.localhost",
@@ -340,7 +341,7 @@ impl NativeApi {
         {
             let mut query = target.query_pairs_mut();
             for (key, value) in incoming.query_pairs() {
-                if key != TOKEN_QUERY {
+                if key != TOKEN_QUERY && key != COMPLETE_MEDIA_QUERY {
                     query.append_pair(&key, &value);
                 }
             }
@@ -442,8 +443,9 @@ impl NativeApi {
         Ok(lock)
     }
 
-    fn bounded_media_range(request: &Request<Vec<u8>>, target: &Url) -> Option<String> {
+    fn bounded_media_range(request: &Request<Vec<u8>>, target: &Url, complete_media: bool) -> Option<String> {
         if request.method() != Method::GET || !target.path().starts_with("/api/attachments/")
+            || complete_media
             || target.query_pairs().any(|(key, value)| key == "download" && value == "1") { return None; }
         let range = match request.headers().get("range") {
             Some(value) => value.to_str().ok()?,
@@ -836,6 +838,9 @@ impl NativeApi {
         let Ok(incoming_url) = Url::parse(&raw_uri) else {
             return Self::response(StatusCode::BAD_REQUEST, "Invalid URL", local_origin);
         };
+        let complete_media = incoming_url
+            .query_pairs()
+            .any(|(key, value)| key == COMPLETE_MEDIA_QUERY && value == "1");
         let target = match Self::upstream_url(&incoming_url) {
             Ok(target) => target,
             Err(error) if error == "Not found" => {
@@ -855,7 +860,14 @@ impl NativeApi {
         };
         let clears_resource_cache = method == Method::POST
             && matches!(target.path(), "/api/auth/logout" | "/api/cache/clear");
-        let cache_identity = self.resource_cache_key(&request, &target, &method);
+        // A complete macOS playback file must never reuse the cached first
+        // range chunk that shares the same upstream URL after private query
+        // parameters are stripped.
+        let cache_identity = if complete_media {
+            None
+        } else {
+            self.resource_cache_key(&request, &target, &method)
+        };
         let resource_lock = match cache_identity
             .as_ref()
             .map(|identity| self.resource_lock(&identity.id))
@@ -886,7 +898,7 @@ impl NativeApi {
                 return Self::resource_response(resource, local_origin);
             }
         }
-        let bounded_range = Self::bounded_media_range(&request, &target);
+        let bounded_range = Self::bounded_media_range(&request, &target, complete_media);
         let timeout = request_timeout(&method, target.path());
         let mut upstream = self.client.request(method, target);
         if let Some(timeout) = timeout {
@@ -1447,16 +1459,17 @@ mod tests {
     fn media_ranges_are_bounded_without_changing_explicit_ranges_or_downloads() {
         let target = Url::parse("https://151.243.181.177/api/attachments/7").unwrap();
         let request = |range| Request::builder().header("range", range).body(Vec::new()).unwrap();
-        assert_eq!(NativeApi::bounded_media_range(&request("bytes=0-"), &target).as_deref(), Some("bytes=0-2097151"));
-        assert_eq!(NativeApi::bounded_media_range(&request("bytes=4194304-"), &target).as_deref(), Some("bytes=4194304-6291455"));
+        assert_eq!(NativeApi::bounded_media_range(&request("bytes=0-"), &target, false).as_deref(), Some("bytes=0-2097151"));
+        assert_eq!(NativeApi::bounded_media_range(&request("bytes=4194304-"), &target, false).as_deref(), Some("bytes=4194304-6291455"));
         for range in ["bytes=0-1023", "bytes=-512", "bytes=0-1,4-5", "bytes=18446744073709551615-"] {
-            assert!(NativeApi::bounded_media_range(&request(range), &target).is_none());
+            assert!(NativeApi::bounded_media_range(&request(range), &target, false).is_none());
         }
         let download = Url::parse("https://151.243.181.177/api/attachments/7?download=1").unwrap();
-        assert!(NativeApi::bounded_media_range(&request("bytes=0-"), &download).is_none());
+        assert!(NativeApi::bounded_media_range(&request("bytes=0-"), &download, false).is_none());
         let playback = Url::parse("https://151.243.181.177/api/attachments/7?playback=1").unwrap();
         let initial = Request::builder().body(Vec::new()).unwrap();
-        assert_eq!(NativeApi::bounded_media_range(&initial, &playback).as_deref(), Some("bytes=0-2097151"));
+        assert_eq!(NativeApi::bounded_media_range(&initial, &playback, false).as_deref(), Some("bytes=0-2097151"));
+        assert!(NativeApi::bounded_media_range(&initial, &playback, true).is_none());
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store".to_vec())]), 0);
     }
