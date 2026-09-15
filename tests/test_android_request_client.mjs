@@ -23,7 +23,11 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
     calls.push({command, args});
     if (command === 'native_request_start') {
       pending.set(args.id, {...args, chunks:[], loaded:0});
-      if (args.total === 0 && !hold) args.events.onmessage({type:'response', status:200, headers:{'content-type':'application/json'}, body:Buffer.from('{"ok":true}').toString('base64')});
+      if (args.total === 0 && !hold) {
+        const media = args.path.includes('__takt_native_complete=1');
+        args.events.onmessage({type:'response', status:200, headers:{'content-type':media?'video/mp4':'application/json'},
+          body:Buffer.from(media?'video-fixture':'{"ok":true}').toString('base64')});
+      }
     }
     if (command === 'native_request_cancel') pending.delete(args.id);
     if (command === 'native_request_chunk') {
@@ -95,6 +99,20 @@ test('macOS uses cancellable IPC for API reads while media and external URLs ret
   const reads=h.calls.filter(call=>call.command==='native_request_start');
   assert.deepEqual(reads.map(call=>call.args.path),['/api/session','/api/events?after=4&wait=20000']);
   assert.ok(reads.every(call=>call.args.method==='GET'&&call.args.total===0));
+});
+test('macOS complete video Blob bypasses the unsupported custom-protocol fetch through IPC', async () => {
+  const h=harness({platform:'Macintosh'});
+  const response=await h.window.fetch('takt-api://localhost/api/attachments/7?playback=1&__takt_native_token=secret&__takt_native_complete=1');
+  assert.equal(response.headers.get('content-type'),'video/mp4');
+  assert.equal(await response.text(),'video-fixture');
+  const reads=h.calls.filter(call=>call.command==='native_request_start');
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].args.path,'/api/attachments/7?playback=1&__takt_native_complete=1');
+  assert.equal(reads[0].args.method,'GET');
+  assert.equal(reads[0].args.total,0);
+  const android=harness({platform:'Android'});
+  assert.equal(await (await android.window.fetch('/api/attachments/7?__takt_native_complete=1')).text(),'fallback');
+  assert.equal(android.calls.length,0);
 });
 test('already aborted login never reaches native transport', async () => {
   const h=harness(),controller=new AbortController();controller.abort();

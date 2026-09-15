@@ -66,11 +66,19 @@
   // WKWebView's custom-protocol fetch can remain suspended after macOS wakes
   // or the app regains focus. Route API reads through the same cancellable IPC
   // transport as mutations from the start; media keeps its cached WebView path.
-  let nativeReads = /Macintosh|Mac OS X/i.test(navigator.userAgent);
+  const macOS = /Macintosh|Mac OS X/i.test(navigator.userAgent);
+  let nativeReads = macOS;
   window.fetch = async (input, init = {}) => {
     const path = apiPath(input);
     const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (path && mutation(method)) return send(input, init);
+    // WKWebView cannot reliably fetch the custom media protocol into a Blob.
+    // Only the explicit complete macOS playback request crosses IPC; ordinary
+    // previews and Range media retain the cached WebView transport.
+    const completeMacMedia = macOS && method === 'GET'
+      && /^\/api\/attachments\/\d+(?:\?|$)/.test(path || '')
+      && new URL(path, location.href).searchParams.get('__takt_native_complete') === '1';
+    if (completeMacMedia) return send(path, init);
     // Keep images/video on the cached resource transport. Only API reads may
     // retry; mutations must never be sent twice after an ambiguous failure.
     if (!path || method !== 'GET' || /^\/api\/(?:attachments\/\d+|users\/\d+\/avatar)(?:\?|$)/.test(path)) return originalFetch(input, init);
