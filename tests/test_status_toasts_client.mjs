@@ -33,8 +33,8 @@ test('modal status avoids Safari nested-popover sizing and restores popover outs
  h.setDialog(null);h.showToast('Global');assert.equal(h.toast.parentElement!==dialog,true);assert.equal(h.attributes.get('popover'),'manual');assert.equal(h.toast.classList.contains('is-dialog-toast'),false);
 });
 test('native notifications receive the current sound preference without changing title, body or avatar',async()=>{
- const calls=[];const context=vm.createContext({soundsEnabled:false,nativeUpdateState:()=>({installed_version:'0.8.54'}),nativeFcmSupported:()=>false,nativeNotificationInvoke:()=>async(...args)=>calls.push(args),nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',nativeNotificationAvatar:async()=> 'avatar',waitForNotification:p=>p,tr:ru=>ru});
- vm.runInContext(part('  const showNativeNotification =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
+ const calls=[];const context=vm.createContext({soundsEnabled:false,nativeUpdateState:()=>({installed_version:'0.8.54'}),nativeFcmSupported:()=>false,nativeNotificationInvoke:()=>async(...args)=>calls.push(args),nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',nativeNotificationAvatar:async()=> 'avatar',waitForNotification:p=>p,tr:ru=>ru,window:{setTimeout,clearTimeout}});
+ vm.runInContext(part('  const boundedNativeNotificationAvatar =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
  await context.show('Sender','Message','/avatar');assert.equal(calls[0][1].sound,false);assert.equal(calls[0][1].avatar,'avatar');
  context.soundsEnabled=true;await context.show('Sender','Message');assert.equal(calls[1][1].sound,true);
  const native=readFileSync(new URL('../src-tauri/src/lib.rs',import.meta.url),'utf8');
