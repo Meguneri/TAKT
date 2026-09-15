@@ -1449,7 +1449,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /rememberRegistration/);
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\) \}/);
-  assert.match(realtimeSource, /!presenceSurfaceActive\(\) \|\| \(packagedDesktop && !packagedMac && !incomingConversationVisible\)/);
+  assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
   assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
@@ -2059,7 +2059,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
   await handling;
 });
 
-test('Windows realtime shows foreground toasts for other chats and uses one native sound channel', async () => {
+test('Windows realtime always shows a toast and uses one native sound channel', async () => {
   const sounds = [];
   const nativeSounds = [];
   const notifications = [];
@@ -2110,22 +2110,31 @@ test('Windows realtime shows foreground toasts for other chats and uses one nati
 
   surfaceActive = true;
   await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sounds, []);
-  assert.equal(notifications.length, 1);
-  assert.deepEqual(nativeSounds, ['toast', 'standalone']);
+  assert.equal(notifications.length, 2, 'The open active conversation must still produce a Windows toast');
+  assert.deepEqual(nativeSounds, ['toast', 'toast']);
 
   context.activeChatId = 9;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.length, 2);
-  assert.deepEqual(nativeSounds, ['toast', 'standalone', 'toast']);
+  assert.equal(notifications.length, 3);
+  assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast']);
 
   notificationResult = false;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sounds, []);
-  assert.equal(notifications.length, 3);
-  assert.deepEqual(nativeSounds, ['toast', 'standalone', 'toast', 'standalone']);
+  assert.equal(notifications.length, 4);
+  assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast', 'standalone']);
+});
+
+test('native notification avatar loading has a deadline and cannot block the toast', () => {
+  const notificationSource = section('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery =');
+  assert.match(notificationSource, /Promise\.race\(/);
+  assert.match(notificationSource, /timeoutMs = 1200/);
+  assert.match(notificationSource, /show_native_notification/);
+  assert.match(notificationSource, /boundedNativeNotificationAvatar\(avatarUrl\)/);
 });
 
 test('Desktop realtime sound falls back to WebAudio only when its native command fails', async () => {

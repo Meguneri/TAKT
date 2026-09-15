@@ -3492,6 +3492,17 @@
     await waitForNotification(nativeNotificationInvoke()('play_native_notification_sound'));
     return true;
   };
+  const boundedNativeNotificationAvatar = async (avatarUrl, timeoutMs = 1200) => {
+    let timeout = 0;
+    try {
+      return await Promise.race([
+        nativeNotificationAvatar(avatarUrl).catch(() => ''),
+        new Promise((resolve) => { timeout = window.setTimeout(() => resolve(''), timeoutMs); }),
+      ]);
+    } finally {
+      if (timeout) window.clearTimeout(timeout);
+    }
+  };
   const showNativeNotification = async (title, body, avatarUrl = '') => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
@@ -3499,7 +3510,9 @@
     if (typeof invoke !== 'function' || nativeNotificationsOptedOut()) return false;
     const permission = await nativeNotificationPermission(false);
     if (permission !== 'granted') return false;
-    const avatar = await nativeNotificationAvatar(avatarUrl).catch(() => '');
+    // A slow or unavailable avatar endpoint must never hold the notification
+    // itself. The original request remains cached for the next notification.
+    const avatar = await boundedNativeNotificationAvatar(avatarUrl);
     await waitForNotification(invoke('show_native_notification', {
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
@@ -7082,13 +7095,12 @@
       }
     }
     scheduleRealtimeRefresh(refreshConversation, refreshState);
-    const incomingConversationVisible = Boolean(
-      incomingNotification && presenceSurfaceActive()
-      && Number(incomingNotification.chat_id) === Number(activeChatId)
-    );
+    const windowsNativeNotification = packagedDesktop && !packagedMac;
     const useNativeSystemNotification = Boolean(
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
-      && (!presenceSurfaceActive() || (packagedDesktop && !packagedMac && !incomingConversationVisible))
+      // Windows users expect an OS notification even while Takt is focused and
+      // the incoming conversation is already open, as in Discord and Telegram.
+      && (windowsNativeNotification || !presenceSurfaceActive())
     );
     if (incomingMessage) {
       // Windows uses the same native application-audio path in the foreground
@@ -7100,12 +7112,10 @@
     if (useNativeSystemNotification) {
       void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url)
         .then((shown) => {
-          if (!shown && incomingMessage && presenceSurfaceActive()) {
-            playIncomingRealtimeSound();
-          }
+          if (!shown && incomingMessage) playIncomingRealtimeSound();
         })
         .catch(() => {
-          if (incomingMessage && presenceSurfaceActive()) playIncomingRealtimeSound();
+          if (incomingMessage) playIncomingRealtimeSound();
         });
     }
     if (callSignal && currentCall) void pollCallSignals();
