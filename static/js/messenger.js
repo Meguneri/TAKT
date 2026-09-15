@@ -3512,7 +3512,9 @@
     if (permission !== 'granted') return false;
     // A slow or unavailable avatar endpoint must never hold the notification
     // itself. The original request remains cached for the next notification.
-    const avatar = await boundedNativeNotificationAvatar(avatarUrl);
+    const avatar = packagedDesktop && !packagedMac
+      ? await boundedNativeNotificationAvatar(avatarUrl)
+      : await nativeNotificationAvatar(avatarUrl).catch(() => '');
     await waitForNotification(invoke('show_native_notification', {
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),

@@ -2134,7 +2134,8 @@ test('native notification avatar loading has a deadline and cannot block the toa
   assert.match(notificationSource, /Promise\.race\(/);
   assert.match(notificationSource, /timeoutMs = 1200/);
   assert.match(notificationSource, /show_native_notification/);
-  assert.match(notificationSource, /boundedNativeNotificationAvatar\(avatarUrl\)/);
+  assert.match(notificationSource, /packagedDesktop && !packagedMac[\s\S]*boundedNativeNotificationAvatar\(avatarUrl\)/);
+  assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)\.catch/);
 });
 
 test('Desktop realtime sound falls back to WebAudio only when its native command fails', async () => {
