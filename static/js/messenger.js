@@ -5254,7 +5254,9 @@
 
   const attachmentContentSignature = (attachment) => {
     if (!attachment) return attachment;
-    const { width, height, ...content } = attachment;
+    // Geometry and upload progress are mutable presentation state. Rebuilding
+    // the media subtree for every progress event visibly flashes images/video.
+    const { width, height, upload_state, upload_progress, ...content } = attachment;
     return content;
   };
 
@@ -10924,24 +10926,25 @@
     compressUploads = compressUploadsInput.checked;
     try { localStorage.setItem('takt.compressUploads', compressUploads ? 'on' : 'off'); } catch {}
   });
-  chatPanel.addEventListener('dragenter', (event) => {
+  const fileDropSurface = document;
+  fileDropSurface.addEventListener('dragenter', (event) => {
     if (!dragHasFiles(event)) return;
     event.preventDefault();
     fileDragDepth += 1;
     showAttachmentDropZone();
   });
-  chatPanel.addEventListener('dragover', (event) => {
+  fileDropSurface.addEventListener('dragover', (event) => {
     if (!dragHasFiles(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
     showAttachmentDropZone();
   });
-  chatPanel.addEventListener('dragleave', (event) => {
+  fileDropSurface.addEventListener('dragleave', (event) => {
     if (!fileDragDepth) return;
     fileDragDepth = Math.max(0, fileDragDepth - 1);
     if (!fileDragDepth) hideAttachmentDropZone();
   });
-  chatPanel.addEventListener('drop', (event) => {
+  fileDropSurface.addEventListener('drop', (event) => {
     if (!dragHasFiles(event)) return;
     event.preventDefault();
     const files = [...(event.dataTransfer?.files || [])];

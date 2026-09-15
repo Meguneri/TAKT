@@ -243,6 +243,24 @@ test('dimension backfills and receipts do not reconstruct media rows, content ch
   assert.equal(h.messageSignature(gif), h.messageSignature({ media: { ...gif.media, width: 480, height: 360 } }));
 });
 
+test('attachment upload progress updates in place without flashing its media node', () => {
+  const h = mediaHarness();
+  const first = {
+    id: 'pending-upload', pending: true,
+    attachment: { url: 'blob:stable-preview', content_type: 'image/jpeg', upload_state: 'queued', upload_progress: 0 },
+    attachments: [{ url: 'blob:stable-preview', content_type: 'image/jpeg', upload_state: 'queued', upload_progress: 0 }],
+  };
+  const uploading = {
+    ...first, upload_progress: 67,
+    attachment: { ...first.attachment, upload_state: 'uploading', upload_progress: 67 },
+    attachments: [{ ...first.attachments[0], upload_state: 'uploading', upload_progress: 67 }],
+  };
+  assert.equal(h.messageSignature(first), h.messageSignature(uploading));
+  assert.notEqual(h.messageSignature(first), h.messageSignature({
+    ...uploading, attachment: { ...uploading.attachment, url: '/api/attachments/42' },
+  }));
+});
+
 test('a newer chat-card preview is shown immediately while the full conversation refreshes', () => {
   const context = vm.createContext({
     serverState: { current_user: { id: 7, display_name: 'Me', avatar: '/me' } },

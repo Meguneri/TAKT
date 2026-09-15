@@ -2185,7 +2185,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "compressImageForUpload" in script
     assert "data-attachment-drop-zone" in page.get_data(as_text=True)
     assert "data-composer-attachments" in page.get_data(as_text=True)
-    assert "chatPanel.addEventListener('drop'" in script
+    assert "const fileDropSurface = document" in script
+    assert "fileDropSurface.addEventListener('drop'" in script
+    assert '"dragDropEnabled": false' in (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
     assert "stageComposerFiles" in script
     assert "composerAttachmentDrafts" in script
     assert "upload_progress: message.upload_progress" not in script
