@@ -5345,6 +5345,16 @@
   };
 
   const firstMessageUrl = (body) => safeMessageUrl(extractMessageLinks(body)[0]?.href);
+  const safeInlineVideoUrl = (value) => {
+    const web = safeMessageUrl(value);
+    if (web) return web;
+    try {
+      const parsed = new URL(String(value || ''));
+      return packagedDesktop && isNativeApiResource(parsed.href)
+        && /^\/api\/attachments\/\d+(?:\/|$)/.test(parsed.pathname)
+        && !parsed.username && !parsed.password ? parsed : null;
+    } catch { return null; }
+  };
 
   const hasSelectedTextWithin = (element) => {
     const selection = window.getSelection?.();
@@ -10509,7 +10519,7 @@
         return;
       }
       if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
-        const url = safeMessageUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
+        const url = safeInlineVideoUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
       } else openMediaViewer(mediaTrigger);
       return;

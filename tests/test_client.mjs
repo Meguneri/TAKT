@@ -514,6 +514,25 @@ test('macOS desktop video replaces its preview in place without an intermediate 
   assert.match(player, /const source = await fetchMacVideoBlobSource\(url\.href, controller\.signal\)/);
   assert.match(player, /inlineVideoAbortController\?\.abort\(\)/);
   assert.match(player, /URL\.revokeObjectURL\(inlineVideoBlobUrl\)/);
+  assert.match(click, /const url = safeInlineVideoUrl\(new URL\(mediaTrigger\.dataset\.mediaUrl, window\.location\.href\)\.href\)/);
+});
+
+test('packaged desktop accepts only its protected attachment URL for inline video', () => {
+  const source = section('  const safeMessageUrl =', '  const extractMessageLinks =')
+    + section('  const safeInlineVideoUrl =', '  const hasSelectedTextWithin =');
+  const evaluate = (packagedDesktop) => {
+    const context = { URL, packagedDesktop,
+      isNativeApiResource: (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || '')) };
+    vm.runInNewContext(`${source}; globalThis.safeInline = safeInlineVideoUrl;`, context);
+    return context.safeInline;
+  };
+  const native = evaluate(true);
+  assert.equal(native('takt-api://localhost/api/attachments/7?playback=1').pathname, '/api/attachments/7');
+  assert.equal(native('https://takt-api.localhost/api/attachments/8?playback=1').pathname, '/api/attachments/8');
+  assert.equal(native('takt-api://localhost/api/users/1/avatar'), null);
+  assert.equal(native('takt-api://evil.test/api/attachments/7'), null);
+  assert.equal(evaluate(false)('takt-api://localhost/api/attachments/7'), null);
+  assert.equal(native('https://example.test/video.mp4').href, 'https://example.test/video.mp4');
 });
 
 test('only the Android app hides gallery arrows and keeps swipe navigation', () => {
