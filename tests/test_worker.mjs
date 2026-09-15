@@ -790,7 +790,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /navigator\.locks\.request\('takt-outbox-flush'/);
   assert.match(script, /request\.upload\.addEventListener\('progress'/);
   assert.match(script, /compressImageForUpload/);
-  assert.match(script, /chatPanel\.addEventListener\('drop'/);
+  assert.match(script, /const fileDropSurface = document/);
+  assert.match(script, /fileDropSurface\.addEventListener\('drop'/);
   assert.match(page, /data-attachment-drop-zone/);
   assert.doesNotMatch(script, /upload_progress: message\.upload_progress/);
   assert.match(script, /cancel-outbox/);
