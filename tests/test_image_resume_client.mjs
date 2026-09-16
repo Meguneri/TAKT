@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+function setup(){
+ const calls=[];let now=10000;
+ const node=(kind,visible=true,spoiler=false)=>({dataset:{avatarRetryValue:'/api/users/7/avatar?v=one',avatarExpectedUserId:'7'},
+  textContent:'AB',getBoundingClientRect:()=>visible?{top:20,bottom:50,left:0,right:30,width:30,height:30}:{top:1200,bottom:1230,left:0,right:30,width:30,height:30},
+  closest:()=>spoiler?{}:null,click:()=>calls.push(kind)});
+ const avatars=[node('avatar'),node('offscreen-avatar',false)];
+ const media=[node('media'),node('offscreen-media',false),node('spoiler',true,true)];
+ const context=vm.createContext({Date:{now:()=>now},document:{hidden:false},navigator:{onLine:true},
+  window:{innerWidth:1280,innerHeight:800},app:{querySelectorAll:s=>s.includes('avatar')?avatars:media},
+  setAvatar:(_node,url,fallback,id)=>calls.push({url,fallback,id})});
+ const start=source.indexOf('  let lastImageRecoveryAt =');
+ assert.ok(start>=0,'Missing reconnect image recovery');
+ vm.runInContext(source.slice(start,source.indexOf('  const makeAvatar =',start))+'globalThis.retry=retryVisibleImages;',context);
+ return {context,calls,tick:()=>now+=1001};
+}
+test('reconnecting retries only visible failed media and avatars, preserving concealed spoilers',()=>{
+ const {context,calls}=setup();context.retry();
+ assert.deepEqual(calls,[{url:'/api/users/7/avatar?v=one',fallback:'AB',id:'7'},'media']);
+ context.retry();assert.equal(calls.length,2,'Simultaneous focus/online events must not duplicate retry work');
+});
+test('image recovery stays idle offline and hidden, then retries immediately when foregrounded',()=>{
+ const {context,calls}=setup();context.navigator.onLine=false;context.retry();assert.equal(calls.length,0);
+ context.navigator.onLine=true;context.document.hidden=true;context.retry();assert.equal(calls.length,0);
+ context.document.hidden=false;context.retry();assert.equal(calls.length,2);
+});
+test('foreground image recovery starts even when a previous state refresh is still pending',()=>{
+ let retries=0;const pending=new Promise(()=>{});
+ const context=vm.createContext({serverState:{current_user:{id:1}},presenceSurfaceActive:()=>true,
+  retryVisibleImages:()=>retries++,restartRealtime(){},schedulePoll(){},scheduleOutboxFlush(){},activeChatId:0,
+  loadState:()=>pending,checkConnection(){}});
+ const start=source.indexOf('  let foregroundSyncTask =');
+ vm.runInContext(source.slice(start,source.indexOf("  document.addEventListener('visibilitychange',",start))+'globalThis.resume=resumeForegroundSync;',context);
+ context.resume();context.resume();assert.equal(retries,2);
+});

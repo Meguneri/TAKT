@@ -28,6 +28,9 @@ with sqlite3.connect(app.config['DATABASE']) as db:
             (user_id, avatar_name, 'image/webp', avatar_path.stat().st_size, now.isoformat(timespec='seconds')),
         )
         db.execute('UPDATE users SET avatar=? WHERE id=?', (f'/api/users/{user_id}/avatar?v=audit-{user_id}', user_id))
+    # A real image in the media conversation header exercises offline avatar
+    # recovery on both layouts (the demo group normally uses text initials).
+    db.execute('UPDATE chats SET avatar=? WHERE id=2', ('/api/users/3/avatar?v=audit-3',))
     for index in range(600):
         created = (now - timedelta(days=600-index)).isoformat(timespec='seconds')
         db.execute('INSERT INTO messages(chat_id,sender_id,body,kind,client_id,created_at) VALUES(?,?,?,?,?,?)',

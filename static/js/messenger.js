@@ -1598,7 +1598,7 @@
     const cached = readyMediaPreviews.get(url);
     if (!cached) return null;
     readyMediaPreviews.delete(url);
-    if (Date.now() - cached.at > 3600000) { readyMediaPreviewBytes -= cached.bytes; return null; }
+    if (Date.now() - cached.at > 86400000) { readyMediaPreviewBytes -= cached.bytes; return null; }
     readyMediaPreviews.set(url, cached);
     return cached.image;
   };
@@ -1813,6 +1813,7 @@
     else delete node.dataset.avatarUserId;
     if (node.dataset.avatarValue === avatarValue && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) return node;
     node.dataset.avatarValue = avatarValue;
+    delete node.dataset.avatarRetryValue;
     const token = crypto.randomUUID();
     node.dataset.avatarLoadToken = token;
     const currentDot = () => [...node.children].find((child) => child.classList.contains('online-dot')) || null;
@@ -1848,12 +1849,31 @@
     loadImageSource(image, avatarValue, { protectedBlob: true, onError: () => {
       if (node.dataset.avatarLoadToken !== token) return;
       delete node.dataset.avatarValue;
+      node.dataset.avatarRetryValue = avatarValue;
       node.classList.remove('has-avatar-image');
       node.dataset.avatarState = 'error';
       commitFallback();
     } });
     if (!node.childNodes.length) commitFallback();
     return node;
+  };
+  let lastImageRecoveryAt = -Infinity;
+  const retryVisibleImages = () => {
+    if (document.hidden || navigator.onLine === false || Date.now() - lastImageRecoveryAt < 1000) return;
+    lastImageRecoveryAt = Date.now();
+    const visible = (node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
+    };
+    // Do not wait for state/history to change: unchanged rows are deliberately
+    // retained during sync, including images which failed while offline.
+    app.querySelectorAll('[data-avatar-retry-value]').forEach((node) => {
+      if (visible(node)) setAvatar(node, node.dataset.avatarRetryValue, node.textContent, node.dataset.avatarExpectedUserId);
+    });
+    app.querySelectorAll('.message-media.is-unavailable .media-load-retry').forEach((button) => {
+      if (visible(button) && !button.closest('.is-spoiler')) button.click();
+    });
   };
   const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
 
@@ -2686,7 +2706,7 @@
       .filter((record) => chatIds.has(Number(record.chatId)) && record.payload?.chat?.id)
       .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
       .slice(-conversationCacheLimit)
-      .forEach((record) => conversationCache.set(Number(record.chatId), record.payload));
+      .forEach((record) => conversationCache.set(Number(record.chatId), window.taktNativeNormalizeApiUrls?.(record.payload) || record.payload));
     const recentDimensions = dimensions
       .filter((record) => record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0)
       .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
@@ -11593,6 +11613,7 @@
   const suspendForegroundSync = () => { foregroundSyncTask = null; };
   const resumeForegroundSync = () => {
     if (!serverState?.current_user || !presenceSurfaceActive()) return foregroundSyncTask;
+    retryVisibleImages();
     // macOS can deliver visibility, focus and online together. One authoritative
     // refresh is enough; do not abort the replacement realtime request again.
     if (foregroundSyncTask) return foregroundSyncTask;

@@ -48,7 +48,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
-from takt_media import attachment_playback, attachment_preview, store_uploaded_preview, warm_video_playback, MAX_PREVIEW_BYTES
+from takt_media import attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 
@@ -4323,6 +4323,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         elif not message_created and attachment_cursor.rowcount:
             emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True}, user_id)
         connection.commit()
+        warm_attachment_previews(target, content_type)
         warm_video_playback(target, content_type)
         if message_created:
             schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
@@ -4377,7 +4378,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return response
             warm_video_playback(path, str(row["content_type"]))
             response = make_response(send_file(preview, mimetype="image/webp", conditional=True))
-            response.headers["Cache-Control"] = "private, max-age=3600"
+            response.headers["Cache-Control"] = "private, max-age=86400"
             response.headers["Vary"] = "Cookie"
             return response
         display_inline = not force_download and (

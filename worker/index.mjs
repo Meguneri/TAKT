@@ -2197,7 +2197,7 @@ async function getAttachment(request, env, attachmentId, user) {
     if (!preview) return json({ error: 'Превью пока недоступно', code: 'PREVIEW_UNAVAILABLE' }, 503);
     return new Response(preview.body, { headers: {
       'content-type': preview.httpMetadata?.contentType || 'image/webp',
-      'content-length': String(preview.size), 'cache-control': 'private, max-age=3600',
+      'content-length': String(preview.size), 'cache-control': 'private, max-age=86400',
       vary: 'Cookie', 'x-content-type-options': 'nosniff',
     } });
   }

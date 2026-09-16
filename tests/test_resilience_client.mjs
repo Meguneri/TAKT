@@ -45,7 +45,7 @@ test('returning from back-forward cache restarts realtime, polling and queued se
 test('desktop foreground coalesces wake events and refreshes both the chat list and open conversation',async()=>{
  let release;const calls=[];
  const context=vm.createContext({serverState:{current_user:{id:1}},activeChatId:7,
-  presenceSurfaceActive:()=>true,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),
+  retryVisibleImages(){},presenceSurfaceActive:()=>true,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),
   scheduleOutboxFlush:()=>calls.push('outbox'),loadState:()=>new Promise(resolve=>{release=()=>resolve({chats:[{id:7}]});}),
   openChat:async(...args)=>calls.push(['chat',...args]),checkConnection:()=>calls.push('connection'),
   app:{classList:{contains:name=>name==='chat-open'}},Number});

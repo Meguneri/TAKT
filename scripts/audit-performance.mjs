@@ -459,19 +459,20 @@ try {
     await context.close();
   }
   if(process.env.TAKT_AUDIT_AVATARS_ONLY!=='1') {
-  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  for(const [name,width,height,cpu] of [['desktop',1440,900,1],['mobile',390,844,4]]) {
+  const context=await browser.newContext({viewport:{width,height},isMobile:name==='mobile',hasTouch:name==='mobile',serviceWorkers:'block'});
   await context.request.post(base+'api/auth/demo');
   await context.addInitScript(()=>localStorage.setItem('takt.theme','dark'));
   const page=await context.newPage(),cdp=await context.newCDPSession(page);
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:100000});
-  await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+  await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
   const bootStarted=Date.now();await page.goto(base,{waitUntil:'domcontentloaded'});
   await page.waitForSelector('.view-card[data-chat-id="2"]',{timeout:60000});
   const chatListReadyMs=Date.now()-bootStarted;
   const started=Date.now();await page.locator('.view-card[data-chat-id="2"]').click();
   await page.waitForFunction(()=>{const images=[...document.querySelectorAll('.message-area .attachment-image img')];return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>0);},null,{timeout:15000});
-  const media={name:'media',chatListReadyMs,allPreviewsMs:Date.now()-started};report.scenarios.push(media);
+  const media={name:`${name}-media`,chatListReadyMs,allPreviewsMs:Date.now()-started};report.scenarios.push(media);
   assert.ok(media.allPreviewsMs<3500,`Slow previews: ${media.allPreviewsMs}ms`);
   await page.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image img')]
     .every(image=>image.dataset.previewQuality==='display'&&image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>96),null,{timeout:15000});
@@ -479,11 +480,28 @@ try {
   media.requests=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/attachments/')).map(e=>({url:new URL(e.name).pathname+new URL(e.name).search,bytes:e.encodedBodySize,duration:e.duration})));
   assert.ok(media.requests.every(request=>request.url.includes('preview=')), 'The list or conversation fetched original images');
   assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.includes('cosmos-real-sky'))),false);
-  await page.screenshot({path:resolve(output,'mobile-media.png')});
+  await page.screenshot({path:resolve(output,`${name}-media.png`)});
+  // A new document has no decoded-image map: prove the authenticated browser
+  // cache supplies already-seen previews without downloading the bytes again.
+  await page.reload({waitUntil:'load'});
+  const warmStarted=Date.now();
+  await page.locator('.view-card[data-chat-id="2"]').evaluate(card=>card.click());
+  await page.waitForFunction(()=>{
+    const images=[...document.querySelectorAll('.message-area .attachment-image img')];
+    return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&image.dataset.previewQuality==='display');
+  },null,{timeout:5000});
+  media.warmPreviewsMs=Date.now()-warmStarted;
+  media.warmPreviewRequests=await page.evaluate(()=>performance.getEntriesByType('resource')
+    .filter(entry=>/\/api\/attachments\/\d+\?preview=/.test(entry.name))
+    .map(entry=>({bytes:entry.transferSize,decoded:entry.decodedBodySize})));
+  assert.ok(media.warmPreviewRequests.length>0,'Warm load did not request cached previews');
+  assert.ok(media.warmPreviewRequests.every(entry=>entry.bytes===0&&entry.decoded>0),'Warm previews downloaded bytes again');
+  assert.ok(media.warmPreviewsMs<1200,`Warm preview render was delayed: ${media.warmPreviewsMs}ms`);
   await page.locator('.message-area .message-media-open').first().click();
   await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
   assert.equal(await page.locator('[data-media-viewer-counter]').textContent(),'1 / 4');
   await context.close();
+  }
   }
   }
   if(process.env.TAKT_AUDIT_AVATARS_ONLY!=='1') {
@@ -501,6 +519,8 @@ try {
       if(mode==='all-failed'||(mode==='thumb-failed'&&variant==='thumb')) return route.fulfill({status:503,body:'Unavailable',headers:{'cache-control':'no-store'}});
       return route.continue();
     });
+    await recoveryPage.route(/\/api\/users\/\d+\/avatar(?:\?|$)/,route=>mode==='all-failed'
+      ? route.fulfill({status:503,body:'Unavailable',headers:{'cache-control':'no-store'}}) : route.continue());
     await recoveryPage.goto(base,{waitUntil:'load'});
     await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
     await recoveryPage.waitForFunction(()=>{
@@ -517,6 +537,7 @@ try {
     await failingMedia.scrollIntoViewIfNeeded();
     const retry=recoveryPage.locator('.message-area .media-load-retry:visible').first();
     await retry.waitFor({timeout:15000});
+    await recoveryPage.locator('.chat-header [data-avatar-retry-value]').waitFor({timeout:10000});
     const before=await retry.locator('..').boundingBox();
     await recoveryPage.screenshot({path:resolve(output,`${name}-media-retry.png`)});
     mode='healthy';await retry.click();
@@ -528,6 +549,20 @@ try {
     await recoveryPage.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:30000});
     report.scenarios.push({name:`${name}-media-recovery`,displayFallback:true,retry:true,originalViewer:true});
     await recoveryPage.keyboard.press('Escape');
+    const anotherFailed=recoveryPage.locator('.message-area .attachment-image.is-unavailable').first();
+    await anotherFailed.scrollIntoViewIfNeeded();
+    const failedId=await anotherFailed.evaluate(node=>node.closest('[data-message-id]').dataset.messageId);
+    await recoveryPage.locator('[data-message-input]').fill('Черновик после восстановления картинки');
+    const reconnectedAt=Date.now();
+    await recoveryPage.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await recoveryPage.waitForFunction(id=>{
+      const figure=document.querySelector(`[data-message-id="${id}"] .attachment-image`);
+      const image=figure?.querySelector('img');
+      return image?.complete&&image.naturalWidth>0&&!figure.classList.contains('is-unavailable')&&!figure.classList.contains('is-loading');
+    },failedId,{timeout:5000});
+    await recoveryPage.locator('.chat-header .avatar[data-avatar-state="visible"]').waitFor({timeout:5000});
+    assert.equal(await recoveryPage.locator('[data-message-input]').inputValue(),'Черновик после восстановления картинки');
+    report.scenarios.push({name:`${name}-image-reconnect`,recoveryMs:Date.now()-reconnectedAt,avatarRecovered:true,draftPreserved:true});
     if(name==='mobile')await recoveryPage.locator('[data-action="mobile-back"]').click();
     await recoveryPage.locator(`.view-card[data-chat-id="${name==='mobile'?4:3}"]`).click();
     await recoveryPage.locator('[data-file-input]').setInputFiles(resolve(output,'uploads/audit-image-0.png'));

@@ -46,6 +46,22 @@ test('startup retains only a bounded recent media-dimension cache and prunes old
   assert.equal(deleted.length,76);
 });
 
+test('restored conversation snapshots renew native media credentials before the first render',async()=>{
+  const payload={chat:{id:2},messages:[{attachment:{url:'previous-launch'}}]};
+  let normalized=0;
+  const stores={snapshots:{index:()=>({getAll:()=>Promise.resolve([{chatId:2,payload}])})},
+    mediaDimensions:{index:()=>({getAll:()=>Promise.resolve([])})}};
+  const context=vm.createContext({window:{taktNativeNormalizeApiUrls:value=>{
+    normalized++;value.messages[0].attachment.url='current-launch';return value;
+  }},conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
+    conversationCache:new Map(),openConversationDatabase:async()=>({transaction:name=>({objectStore:()=>stores[name]})}),
+    indexedRequest:request=>request});
+  vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
+  await context.hydrate(1,[{id:2}]);
+  assert.equal(normalized,1);
+  assert.equal(context.conversationCache.get(2).messages[0].attachment.url,'current-launch');
+});
+
 test('attachment previews preserve native credentials, originals and legacy video fallback', () => {
   const loads = [], nodes = [], captured = [];
   const context = vm.createContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},

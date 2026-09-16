@@ -1,6 +1,7 @@
 import io
 import shutil
 import subprocess
+import threading
 import pytest
 from PIL import Image
 import app as app_module
@@ -46,12 +47,44 @@ def test_private_previews_keep_original_and_download_bytes(tmp_path):
         with Image.open(io.BytesIO(response.data)) as image:
             assert max(image.size) <= limit
         assert response.headers['Vary'] == 'Cookie'
+        assert response.headers['Cache-Control'] == 'private, max-age=86400'
         assert client.get(url + '?preview=' + variant, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
     assert client.get(url).data == raw
     assert client.get(url + '?preview=thumb&download=1').data == raw
     assert client.get(url, headers={'Range': 'bytes=0-31'}).data == raw[:32]
     assert app.test_client().get(url + '?preview=thumb').status_code == 401
     assert client.get(url + '?preview=huge').status_code == 400
+
+
+def test_upload_prepares_previews_without_waiting_or_repeating_decode(tmp_path, monkeypatch):
+    import takt_media
+    started, release = threading.Event(), threading.Event()
+    calls = []
+    generate = takt_media._generate
+    def blocked(source, kind, directory):
+        calls.append(source)
+        started.set()
+        assert release.wait(5), 'Upload waited for preview generation'
+        generate(source, kind, directory)
+    monkeypatch.setattr(takt_media, '_generate', blocked)
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    raw = io.BytesIO()
+    Image.new('RGB', (800, 600), 'blue').save(raw, format='PNG')
+    try:
+        sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={
+            'file': (io.BytesIO(raw.getvalue()), 'photo.png'), 'client_id': 'prewarm-image',
+        })
+        assert sent.status_code == 201
+        assert started.wait(1), 'Upload did not start preview preparation'
+    finally:
+        release.set()
+    url = sent.get_json()['message']['attachment']['url']
+    assert client.get(url + '?preview=thumb').status_code == 200
+    assert client.get(url + '?preview=display').status_code == 200
+    assert len(calls) == 1
+    assert client.get(url).data == raw.getvalue()
 
 
 def test_uploaded_video_poster_is_used_without_decoding_original(tmp_path, monkeypatch):

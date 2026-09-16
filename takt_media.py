@@ -225,24 +225,43 @@ def store_uploaded_preview(source: Path, data: bytes) -> bool:
         return False
 
 
-def attachment_preview(source: Path, content_type: str, variant: str) -> Path | None:
-    if variant not in {'thumb', 'display'}:
-        return None
+def _preview_future(source: Path, content_type: str):
     directory = preview_directory(source)
-    target = directory / f'{variant}.webp'
-    if target.is_file():
-        return target
+    if all((directory / f'{variant}.webp').is_file() for variant in ('thumb', 'display')):
+        return directory, None
     key = str(directory)
     with _lock:
         if _failures.get(key, 0) > time.monotonic():
-            return None
+            return directory, None
         future = _jobs.get(key)
         if future is None:
             if len(_jobs) >= 8:
-                return None
+                return directory, None
             future = _executor().submit(_generate, source, content_type, directory)
             _jobs[key] = future
     future.add_done_callback(lambda done: _completed(key, done))
+    return directory, future
+
+
+def warm_attachment_previews(source: Path, content_type: str) -> None:
+    """Prepare small images before recipients ask, without delaying delivery."""
+    if content_type.startswith(('image/', 'video/')):
+        try:
+            _preview_future(source, content_type)
+        except (OSError, RuntimeError):
+            # Prewarming is best effort; the upload has already been committed.
+            pass
+
+
+def attachment_preview(source: Path, content_type: str, variant: str) -> Path | None:
+    if variant not in {'thumb', 'display'}:
+        return None
+    target = preview_directory(source) / f'{variant}.webp'
+    if target.is_file():
+        return target
+    _, future = _preview_future(source, content_type)
+    if future is None:
+        return target if target.is_file() else None
     try:
         future.result(timeout=9)
         return target if target.is_file() else None

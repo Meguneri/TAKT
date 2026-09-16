@@ -8,7 +8,7 @@ const section = (start, end) => source.slice(source.indexOf(start), source.index
 test('overnight resume starts the selected conversation before slow state resolves and coalesces wake events', async () => {
   let finishState; const calls = [];
   const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
-    presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
+    retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => { finishState = () => resolve({ chats: [{ id: 7 }] }); }),
     openChat: async id => calls.push(id), checkConnection() {}, app: { classList: { contains: () => true } } });
   vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") + 'globalThis.resume=resumeForegroundSync;', context);
@@ -22,7 +22,7 @@ test('overnight resume starts the selected conversation before slow state resolv
 test('a suspended refresh cannot block the next wake or clear its replacement task', async () => {
   const states = [], chats = [];
   const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
-    presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
+    retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => states.push(resolve)), openChat: async id => chats.push(id),
     checkConnection() {}, app: { classList: { contains: () => true } } });
   vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") +

@@ -12,7 +12,7 @@ function setup(){
   const start=source.indexOf('  const attachmentPreviewUrl =');
   vm.runInContext(source.slice(start,source.indexOf('  const prepareVideoThumbnail =',start))+
     'globalThis.api={rememberMediaPreview,cachedMediaPreview,clearReadyMediaPreviews,attachmentPreviewImage};',context);
-  return {api:context.api,loads,tick:()=>now+=3600001};
+  return {api:context.api,loads,tick:(hours=25)=>now+=hours*3600000};
 }
 test('warm cards start with the clear preview and retain no message DOM node',()=>{
   const {api,loads}=setup(),url='https://takt.test/api/attachments/1?preview=display';
@@ -35,4 +35,12 @@ test('expired previews and late loads from a previous session are not reused',()
   api.rememberMediaPreview('b',node,0);api.clearReadyMediaPreviews();
   api.rememberMediaPreview('late',node,0);
   assert.equal(api.cachedMediaPreview('b'),null);assert.equal(api.cachedMediaPreview('late'),null);
+});
+
+test('an overnight return reuses the clear preview without a thumbnail round trip',()=>{
+  const {api,loads,tick}=setup(),url='https://takt.test/api/attachments/1?preview=display';
+  api.rememberMediaPreview(url,{naturalWidth:960,naturalHeight:540},0);
+  tick(12);
+  api.attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display');
+  assert.equal(loads[0],url);
 });

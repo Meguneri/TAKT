@@ -22,8 +22,10 @@
 
     const apiUrl = (value, includeQueryToken = false) => {
       const string = value instanceof URL ? value.href : String(value);
-      if (!string.startsWith('/api/') && string !== '/api') return string;
+      const relative = string.startsWith('/api/') || string === '/api' || string.startsWith('/api?');
+      if (!relative && !string.startsWith(`${apiOrigin}/api/`) && !string.startsWith(`${apiOrigin}/api?`) && string !== `${apiOrigin}/api`) return string;
       const url = new URL(string, `${apiOrigin}/`);
+      // Snapshots survive process restarts; their local resource token does not.
       if (includeQueryToken) url.searchParams.set('__takt_native_token', token);
       return url.href;
     };
@@ -57,6 +59,7 @@
       }
       return value;
     };
+    window.taktNativeNormalizeApiUrls = normalizeApiUrls;
     const originalJson = Response.prototype.json;
     Response.prototype.json = async function () {
       return normalizeApiUrls(await originalJson.call(this));

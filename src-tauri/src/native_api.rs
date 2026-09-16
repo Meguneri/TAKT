@@ -30,8 +30,8 @@ const MEDIA_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_ENTRIES: usize = 64;
 const MAX_DISK_RESOURCE_CACHE_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 128;
-const MAX_DISK_RESOURCE_CACHE_AGE: Duration = Duration::from_secs(2 * 60 * 60);
+const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 512;
+const MAX_DISK_RESOURCE_CACHE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn request_timeout(method: &Method, path: &str) -> Option<Duration> {
     (method == Method::GET && path == "/api/events").then(|| Duration::from_secs(32))
@@ -102,6 +102,7 @@ pub struct NativeApi {
     resource_cache_path: Mutex<Option<PathBuf>>,
     disk_cache_lock: Mutex<()>,
     disk_cache_sender: Mutex<Option<SyncSender<(ResourceCacheIdentity, CachedResource, u64)>>>,
+    preview_cache_sender: Mutex<Option<SyncSender<(ResourceCacheIdentity, CachedResource, u64)>>>,
     cache_generation: AtomicU64,
 }
 
@@ -167,6 +168,7 @@ impl NativeApi {
             resource_cache_path: Mutex::new(None),
             disk_cache_lock: Mutex::new(()),
             disk_cache_sender: Mutex::new(None),
+            preview_cache_sender: Mutex::new(None),
             cache_generation: AtomicU64::new(0),
         }))
     }
@@ -477,7 +479,7 @@ impl NativeApi {
         for directive in value.split(',').map(str::trim) {
             if directive.eq_ignore_ascii_case("no-store") || directive.eq_ignore_ascii_case("no-cache") { return 0; }
             if let Some(value) = directive.strip_prefix("max-age=") {
-                age = value.trim_matches('"').parse::<u64>().unwrap_or(0).min(3600);
+                age = value.trim_matches('"').parse::<u64>().unwrap_or(0).min(MAX_DISK_RESOURCE_CACHE_AGE.as_secs());
             }
         }
         age
@@ -660,9 +662,14 @@ impl NativeApi {
     }
 
     fn queue_disk_resource(self: &Arc<Self>, identity: ResourceCacheIdentity, resource: CachedResource, generation: u64) {
-        let Ok(mut sender) = self.disk_cache_sender.lock() else { return; };
+        // A burst of tiny avatars/posters must not be discarded behind two
+        // large video writes. The additional queue retains at most 8 MiB and
+        // shares immutable buffers; the original large-resource bound remains.
+        let small = resource.body.len() <= 512 * 1024;
+        let queue = if small { &self.preview_cache_sender } else { &self.disk_cache_sender };
+        let Ok(mut sender) = queue.lock() else { return; };
         if sender.is_none() {
-            let (tx, rx) = sync_channel::<(ResourceCacheIdentity, CachedResource, u64)>(2);
+            let (tx, rx) = sync_channel::<(ResourceCacheIdentity, CachedResource, u64)>(if small { 16 } else { 2 });
             let api = Arc::downgrade(self);
             if std::thread::Builder::new().name("takt-media-cache".into()).spawn(move || {
                 while let Ok((identity, resource, generation)) = rx.recv() {
@@ -1425,7 +1432,7 @@ mod tests {
     fn startup_prunes_an_existing_phone_media_cache_to_the_current_bound() {
         assert_eq!(MAX_RESOURCE_CACHE_BYTES, 32 * 1024 * 1024);
         assert_eq!(MAX_DISK_RESOURCE_CACHE_BYTES, 128 * 1024 * 1024);
-        assert_eq!(MAX_DISK_RESOURCE_CACHE_ENTRIES, 128);
+        assert_eq!(MAX_DISK_RESOURCE_CACHE_ENTRIES, 512);
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).unwrap();
         let directory = std::env::temp_dir().join(format!(
@@ -1472,6 +1479,62 @@ mod tests {
         assert!(NativeApi::bounded_media_range(&initial, &playback, true).is_none());
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store".to_vec())]), 0);
+    }
+
+    #[test]
+    fn private_previews_survive_an_overnight_restart_but_respect_server_expiry() {
+        let directory = tempfile::tempdir().unwrap();
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(directory.path()).unwrap();
+        let identity = ResourceCacheIdentity { id: "overnight-preview".into(), encryption_key: [9; 32] };
+        let resource = CachedResource {
+            status: StatusCode::OK,
+            headers: vec![("cache-control".into(), b"private, max-age=86400".to_vec())],
+            body: Arc::new(b"private-preview".to_vec()),
+            expires_at: SystemTime::now() + Duration::from_secs(86400),
+        };
+        api.store_disk_resource(&identity, &resource);
+        let path = api.resource_cache_file(&identity).unwrap();
+        File::options().write(true).open(&path).unwrap().set_times(std::fs::FileTimes::new()
+            .set_modified(SystemTime::now() - Duration::from_secs(12 * 3600))).unwrap();
+        NativeApi::prune_disk_resources(path.parent().unwrap());
+        let restarted = NativeApi::new().unwrap();
+        restarted.configure_storage(directory.path()).unwrap();
+        assert_eq!(restarted.load_disk_resource(&identity).unwrap().body.as_slice(), b"private-preview");
+        File::options().write(true).open(&path).unwrap().set_times(std::fs::FileTimes::new()
+            .set_modified(SystemTime::now() - Duration::from_secs(25 * 3600))).unwrap();
+        assert!(restarted.load_disk_resource(&identity).is_none());
+        assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
+        assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store, max-age=86400".to_vec())]), 0);
+        assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"max-age=999999999".to_vec())]), 86400);
+    }
+
+    #[test]
+    fn visible_preview_burst_is_persisted_without_blocking_network_responses() {
+        let directory = tempfile::tempdir().unwrap();
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(directory.path()).unwrap();
+        let identities: Vec<_> = (0..16).map(|index| ResourceCacheIdentity {
+            id: format!("visible-preview-{index}"), encryption_key: [7; 32],
+        }).collect();
+        let resource = CachedResource {
+            status: StatusCode::OK,
+            headers: vec![("cache-control".into(), b"private, max-age=86400".to_vec())],
+            body: Arc::new(vec![42; 1024]),
+            expires_at: SystemTime::now() + Duration::from_secs(86400),
+        };
+        let disk = api.disk_cache_lock.lock().unwrap();
+        for identity in &identities {
+            api.queue_disk_resource(identity.clone(), resource.clone(), api.cache_generation.load(Ordering::Acquire));
+        }
+        drop(disk);
+        for _ in 0..300 {
+            if identities.iter().all(|key| api.resource_cache_file(key).unwrap().is_file()) { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for identity in &identities {
+            assert_eq!(api.load_disk_resource(identity).unwrap().body.as_slice(), resource.body.as_slice());
+        }
     }
 
     #[test]
