@@ -183,6 +183,12 @@ try {
       continue;
     }
     // A voice message must keep playing when its row leaves the rendered window.
+    // A previous viewport's overnight batch can move the seeded voice message
+    // out of the virtual tail. Bring it into view before starting playback.
+    for(let attempt=0;attempt<20 && await page.locator('.message-area audio').count()===0;attempt++) {
+      await page.locator('.message-area').evaluate(area=>{area.scrollTop=Math.max(0,area.scrollTop-area.clientHeight);});
+      await delay(180);
+    }
     await page.locator('.message-area audio').evaluate(async audio=>{window.auditAudio=audio;audio.loop=true;await audio.play();});
     const started=await page.evaluate(()=>performance.now());
     if(process.env.TAKT_AUDIT_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
