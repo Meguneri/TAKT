@@ -148,6 +148,7 @@ try {
     await page.waitForFunction(text => document.querySelector('[data-toast].is-visible [data-toast-copy]')?.textContent.includes(text), body);
     assert.equal(await page.evaluate(text => window.auditNativeNotifications.filter(n => n.body === text).length, body), 1);
     assert.equal(await page.locator('[data-message-input]').inputValue(), 'Сохранённый черновик');
+    await page.waitForTimeout(350);
     await page.screenshot({ path: resolve(output, `windows-${label}-notification.png`) });
     await page.locator('[data-toast-dismiss]').click();
   }
