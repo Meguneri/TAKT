@@ -106,7 +106,19 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.waitForSelector('.message-row');await delay(400);
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
-    result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.message-area [data-avatar-expected-user-id="2"]').first(),2,`${name}:peer-message`));
+    const peerMessageAvatar=page.locator('.message-area [data-avatar-expected-user-id="2"]').first();
+    // The preceding desktop resume leaves a long same-sender group. Its single
+    // avatar can be above the virtual window on mobile; scroll to the identity
+    // instead of assuming every visible message repeats an avatar.
+    for(let attempt=0;attempt<6 && await peerMessageAvatar.count()===0;attempt++) {
+      await page.locator('.message-area').evaluate(area=>{area.scrollTop=Math.max(0,area.scrollTop-area.clientHeight);});
+      await delay(180);
+    }
+    result.peerAvatars.push(await inspectPeerAvatar(page,peerMessageAvatar,2,`${name}:peer-message`));
+    for(let attempt=0;attempt<5;attempt++) {
+      await page.locator('.message-area').evaluate(area=>{area.scrollTop=area.scrollHeight;});
+      await delay(180);
+    }
     await page.locator('.chat-profile-trigger').click();
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('[data-peer-profile-avatar]'),2,`${name}:peer-profile`));
     await page.keyboard.press('Escape');
