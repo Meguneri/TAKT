@@ -51,7 +51,7 @@ test('desktop foreground coalesces wake events and refreshes both the chat list 
   app:{classList:{contains:name=>name==='chat-open'}},Number});
  vm.runInContext(section('  let foregroundSyncTask =','  document.addEventListener(\'visibilitychange\',')+'globalThis.resume=resumeForegroundSync;',context);
  const first=context.resume();const duplicate=context.resume();
- assert.equal(first,duplicate);assert.deepEqual(calls,['realtime','poll','outbox']);
+ assert.equal(first,duplicate);assert.deepEqual(calls,['realtime','poll','outbox',['chat',7,true,true]]);
  release();await first;
  assert.deepEqual(calls.at(-1),['chat',7,true,true]);
 });

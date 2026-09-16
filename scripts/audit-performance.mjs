@@ -400,6 +400,43 @@ try {
     assert.ok(soak.after.nodes<=soak.before.nodes+500,`${name}: repeated navigation leaked DOM nodes ${JSON.stringify(soak)}`);
     assert.ok(soak.after.usedSize<=soak.before.usedSize+8*1024*1024,`${name}: repeated navigation retained excessive JS heap ${JSON.stringify(soak)}`);
     result.soak=soak;
+    await delay(500);
+    // Simulate a sleeping transport and messages sent while this device was away.
+    // A slow state snapshot must not serialize the visible conversation behind it.
+    let releaseEvents, releaseState;
+    const eventsHeld=new Promise(resolve=>{releaseEvents=resolve;});
+    const stateHeld=new Promise(resolve=>{releaseState=resolve;});
+    const holdEvents=async route=>{await eventsHeld;await route.continue().catch(()=>{});};
+    const holdState=async route=>{await stateHeld;await route.continue().catch(()=>{});};
+    await page.route('**/api/events?*',holdEvents);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await delay(300);
+    let overnightBody='';
+    for(let index=0;index<20;index++) {
+      overnightBody=`Resume ${name} ${Date.now()} ${index}`;
+      const response=await senderContext.request.post(base+'api/chats/1/messages',{
+        headers:{'X-CSRF-Token':senderSession.csrf_token},
+        data:{body:overnightBody,client_id:`audit-resume-${name}-${Date.now()}-${index}`},
+      });
+      assert.equal(response.status(),201,`${name}: overnight message send failed`);
+    }
+    await page.route('**/api/state',holdState);
+    const resumeStarted=Date.now();
+    try {
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(expected=>[...document.querySelectorAll('.message-area .message-body')]
+        .some(node=>node.textContent===expected),overnightBody,{timeout:1500});
+      result.resumeWithBlockedStateMs=Date.now()-resumeStarted;
+    } finally {
+      releaseEvents();releaseState();
+      await page.unroute('**/api/events?*',holdEvents);
+      await page.unroute('**/api/state',holdState);
+    }
+    await delay(350);
+    result.resumeUniqueMessages=await page.locator('.message-row[data-message-id]').evaluateAll(rows=>{
+      const ids=rows.map(row=>row.dataset.messageId);return new Set(ids).size===ids.length;
+    });
+    assert.equal(result.resumeUniqueMessages,true,`${name}: resume duplicated messages`);
     await senderContext.close();
     await context.close();
   }

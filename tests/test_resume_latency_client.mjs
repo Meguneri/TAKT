@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import test from 'node:test';
+const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+
+test('overnight resume starts the selected conversation before slow state resolves and coalesces wake events', async () => {
+  let finishState; const calls = [];
+  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
+    presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
+    loadState: () => new Promise(resolve => { finishState = () => resolve({ chats: [{ id: 7 }] }); }),
+    openChat: async id => calls.push(id), checkConnection() {}, app: { classList: { contains: () => true } } });
+  vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") + 'globalThis.resume=resumeForegroundSync;', context);
+  const first = context.resume(); const duplicate = context.resume();
+  assert.deepEqual(calls, [7], 'history must not wait for a large /api/state response');
+  assert.equal(first, duplicate);
+  finishState(); await first;
+  assert.deepEqual(calls, [7]);
+});
+
+test('a suspended refresh cannot block the next wake or clear its replacement task', async () => {
+  const states = [], chats = [];
+  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
+    presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
+    loadState: () => new Promise(resolve => states.push(resolve)), openChat: async id => chats.push(id),
+    checkConnection() {}, app: { classList: { contains: () => true } } });
+  vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") +
+    'globalThis.resume=resumeForegroundSync;globalThis.suspend=suspendForegroundSync;', context);
+  const abandoned = context.resume(); context.suspend();
+  const current = context.resume();
+  assert.notEqual(current, abandoned);
+  assert.deepEqual(chats, [7, 7]);
+  states[0]({ chats: [{ id: 7 }] }); await abandoned;
+  assert.equal(context.resume(), current, 'old completion must not clear the new refresh');
+  states[1]({ chats: [{ id: 7 }] }); await current;
+});
+
+function previewHarness() {
+  const cache = new Map([[7, { chat: { id: 7 }, messages: [], next_before: null }]]);
+  const renders = [], writes = [];
+  const context = vm.createContext({ conversationCache: cache, activeChatId: 7, renderedChatId: 7,
+    serverState: { current_user: { id: 1 }, chats: [{ id: 7, last_message_id: 0 }] },
+    compareMessagesChronologically: (a, b) => a.id - b.id,
+    rememberConversation: (payload, options) => { cache.set(7, payload); if (options?.persist !== false) writes.push(payload); },
+    renderMessages: payload => renders.push(payload),
+  });
+  vm.runInContext(section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =') + 'globalThis.preview=applyRealtimeMessagePreview;', context);
+  return { context, cache, renders, writes };
+}
+test('100 queued overnight previews retain every message without 100 DOM renders and disk writes', () => {
+  const h = previewHarness();
+  for (let id = 1; id <= 100; id++) h.context.preview({ chat_id: 7, payload: { message_id: id, body: String(id), sender_id: 2 } }, { defer: true });
+  assert.equal(h.cache.get(7).messages.length, 100);
+  assert.equal(h.renders.length, 0);
+  assert.equal(h.writes.length, 0);
+});
+test('replaying older queued messages cannot roll back a newer chat snapshot', () => {
+  const h = previewHarness();
+  Object.assign(h.context.serverState.chats[0], { last_message_id: 100, last_message: 'latest from other device' });
+  h.context.preview({ chat_id: 7, payload: { message_id: 25, body: 'old', sender_id: 2 } });
+  assert.equal(h.context.serverState.chats[0].last_message_id, 100);
+  assert.equal(h.context.serverState.chats[0].last_message, 'latest from other device');
+});
+
+test('real event handler commits the complete backlog once and retains authoritative refresh and dirty state', async () => {
+  const h = previewHarness(), persisted = [], refreshes = [];
+  Object.assign(h.context, { conversationDirty: new Set(), currentCall: null, packagedDesktop: false, packagedMac: false,
+    nativeNotificationsSupported: () => false, nativeFcmSupported: () => false, presenceSurfaceActive: () => true,
+    playIncomingRealtimeSound() {}, animateBrandMessage() {},
+    persistConversationSnapshot: async payload => persisted.push(payload),
+    scheduleRealtimeRefresh: (...args) => refreshes.push(args) });
+  vm.runInContext(section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =') + 'globalThis.handle=handleRealtimeEvents;', h.context);
+  await h.context.handle(Array.from({ length: 100 }, (_, i) => ({ kind: 'message', chat_id: 7,
+    payload: { message_id: i + 1, body: String(i + 1), sender_id: i % 2 ? 1 : 2 } })));
+  assert.equal(h.renders.length, 1);
+  assert.equal(persisted.length, 1);
+  assert.equal(h.writes.length, 0);
+  assert.equal(persisted[0].messages.length, 100);
+  assert.equal(h.context.conversationDirty.has(7), true);
+  assert.deepEqual(refreshes, [[true, true]]);
+});

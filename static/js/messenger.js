@@ -6774,7 +6774,7 @@
     (latest, message) => message.provisional ? latest : (Number(message.id) || latest), 0,
   );
 
-  const applyRealtimeMessagePreview = (event) => {
+  const applyRealtimeMessagePreview = (event, { defer = false } = {}) => {
     const chatId = Number(event?.chat_id);
     const messageId = Number(event?.payload?.message_id);
     if (!chatId || !messageId) return false;
@@ -6794,14 +6794,16 @@
       last_media: event.payload.media || null,
       updated_at: event.created_at || new Date().toISOString(),
     };
-    if (stateChat) Object.assign(stateChat, previewChat);
+    // A fresh snapshot may already include newer messages from another device.
+    // Replaying the durable event backlog must never move its summary backwards.
+    if (stateChat && messageId >= Number(stateChat.last_message_id || 0)) Object.assign(stateChat, previewChat);
     const current = conversationCache.get(chatId) || {
       chat: previewChat, messages: [], next_before: null, focus_message_id: 0,
     };
     const merged = mergeLatestChatSummary(current, previewChat);
     if (!merged.added) return false;
-    rememberConversation(merged.payload);
-    if (Number(activeChatId) === chatId && Number(renderedChatId) === chatId) {
+    rememberConversation(merged.payload, { persist: !defer });
+    if (!defer && Number(activeChatId) === chatId && Number(renderedChatId) === chatId) {
       renderMessages(merged.payload, true);
     }
     return true;
@@ -7036,6 +7038,7 @@
 
   const handleRealtimeEvents = async (events) => {
     if (!events.length || !serverState) return;
+    const previewChats = new Set();
     let refreshState = false;
     let refreshConversation = false;
     let callSignal = false;
@@ -7056,7 +7059,7 @@
         continue;
       }
       if (event.kind === 'message') {
-        applyRealtimeMessagePreview(event);
+        if (applyRealtimeMessagePreview(event, { defer: true })) previewChats.add(Number(event.chat_id));
         const ownMessage = Number(event.payload?.sender_id) === Number(serverState.current_user?.id);
         if (!ownMessage) {
           latestTabSender = String(event.payload?.sender || '');
@@ -7095,6 +7098,14 @@
       if (Number(event.chat_id) === Number(activeChatId) && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {
         refreshConversation = true;
       }
+    }
+    // Commit each changed conversation once per event page, rather than
+    // rebuilding the DOM and writing the whole cache for every overnight message.
+    for (const chatId of previewChats) {
+      const payload = conversationCache.get(chatId);
+      if (!payload) continue;
+      if (!payload.focus_message_id) void persistConversationSnapshot(payload).catch(() => {});
+      if (chatId === Number(activeChatId) && chatId === Number(renderedChatId)) renderMessages(payload, true);
     }
     scheduleRealtimeRefresh(refreshConversation, refreshState);
     const windowsNativeNotification = packagedDesktop && !packagedMac;
@@ -11572,6 +11583,7 @@
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   let foregroundSyncTask = null;
+  const suspendForegroundSync = () => { foregroundSyncTask = null; };
   const resumeForegroundSync = () => {
     if (!serverState?.current_user || !presenceSurfaceActive()) return foregroundSyncTask;
     // macOS can deliver visibility, focus and online together. One authoritative
@@ -11580,17 +11592,21 @@
     restartRealtime();
     schedulePoll();
     scheduleOutboxFlush();
-    foregroundSyncTask = (async () => {
-      const state = await loadState(true);
+    const task = (async () => {
       const chatId = Number(activeChatId);
-      if (chatId && presenceSurfaceActive() && state.chats.some((chat) => Number(chat.id) === chatId)) {
-        await openChat(chatId, true, app.classList.contains('chat-open'));
-      }
-    })().catch(() => { void checkConnection(); }).finally(() => { foregroundSyncTask = null; });
+      // The selected conversation is known locally. Fetch it immediately;
+      // a large chat list or a slow state response must not hold it hostage.
+      const conversation = chatId ? openChat(chatId, true, app.classList.contains('chat-open')) : Promise.resolve();
+      const results = await Promise.allSettled([loadState(true), conversation]);
+      if (results.some((result) => result.status === 'rejected')) void checkConnection();
+    })().catch(() => { void checkConnection(); }).finally(() => {
+      if (foregroundSyncTask === task) foregroundSyncTask = null;
+    });
+    foregroundSyncTask = task;
     return foregroundSyncTask;
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { suspendYoutubePlayback(); void persistDraft().catch(() => {}); }
+    if (document.hidden) { suspendForegroundSync(); suspendYoutubePlayback(); void persistDraft().catch(() => {}); }
     if (presenceSurfaceActive()) {
       notePresenceActivity();
       void heartbeatPresence();
@@ -11615,6 +11631,7 @@
     syncNativeVisibleConversation();
     if (nativeAppForeground) void refreshOpenNotificationStatus();
     if (!nativeAppForeground) {
+      suspendForegroundSync();
       suspendYoutubePlayback();
       void persistDraft().catch(() => {});
       stopTyping();
@@ -11670,6 +11687,7 @@
       ? openChat(activeChatId, true, app.classList.contains('chat-open')).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
   window.addEventListener('pagehide', (event) => {
+    suspendForegroundSync();
     suspendYoutubePlayback();
     if (currentCall) cleanupCall('', false);
     captureLocalComposer();
