@@ -114,6 +114,46 @@ try {
     report.scenarios.push({name,shape,modalShape,draftPreserved:true,attachmentPreview:true,spoilerPreserved:true,independentRemove:true,modalDismiss:true,reducedMotion:true});
     await context.close();
   }
+  // Exercise actual realtime delivery on isolated demo accounts with the
+  // Windows bridge reporting a suppressed popup. No production messages.
+  const nativeContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  await nativeContext.request.post(base + 'api/auth/demo');
+  await nativeContext.addInitScript(() => {
+    localStorage.setItem('takt.native-notifications', 'on');
+    localStorage.setItem('takt.native-notification-prompted-v2', 'yes');
+    window.auditNativeNotifications = [];
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === 'native_notification_permission') return 'granted';
+      if (command === 'show_native_notification') { window.auditNativeNotifications.push(args); return false; }
+      return null;
+    } } };
+  });
+  page = await nativeContext.newPage();
+  page.on('pageerror', error => report.errors.push(`windows-foreground: ${error.message}`));
+  await page.goto(base);
+  await page.locator('.view-card[data-chat-id="1"]').click();
+  await page.locator('.message-row').first().waitFor();
+  const sender = await browser.newContext({ serviceWorkers: 'block' });
+  const login = await sender.request.post(base + 'api/auth/login', { data: { username: 'anton', password: 'demo12345' } });
+  assert.equal(login.status(), 200);
+  const session = await login.json();
+  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3']]) {
+    await page.locator(`.view-card[data-chat-id="${chat}"]`).click();
+    await page.locator('[data-message-input]').fill('Сохранённый черновик');
+    const body = `Windows foreground ${label} ${Date.now()}`;
+    const response = await sender.request.post(base + 'api/chats/1/messages', {
+      headers: { 'X-CSRF-Token': session.csrf_token }, data: { body, client_id: body },
+    });
+    assert.equal(response.status(), 201);
+    await page.waitForFunction(text => document.querySelector('[data-toast].is-visible [data-toast-copy]')?.textContent.includes(text), body);
+    assert.equal(await page.evaluate(text => window.auditNativeNotifications.filter(n => n.body === text).length, body), 1);
+    assert.equal(await page.locator('[data-message-input]').inputValue(), 'Сохранённый черновик');
+    await page.screenshot({ path: resolve(output, `windows-${label}-notification.png`) });
+    await page.locator('[data-toast-dismiss]').click();
+  }
+  report.scenarios.push({ name: 'windows-foreground', openChatBanner: true, otherChatBanner: true, systemNotificationPreserved: true, draftPreserved: true });
+  await sender.close();
+  await nativeContext.close();
   assert.deepEqual(report.errors, []);
 } catch (error) {
   await page?.screenshot({ path: resolve(output, 'failure.png') }).catch(() => {});

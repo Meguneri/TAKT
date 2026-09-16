@@ -57,6 +57,32 @@ test('native notifications receive the current sound preference without changing
  assert.match(css,/\.toast\.is-dialog-toast \{[^}]*position: absolute;[^}]*inline-size: max-content;[^}]*block-size: auto;/s);
  assert.match(css,/max-width: min\(320px,/);
 });
+test('Windows suppressed system popup has a visible foreground fallback without a second sound',async()=>{
+ const banners=[],calls=[];
+ const context=vm.createContext({soundsEnabled:true,packagedDesktop:true,packagedMac:false,
+  nativeUpdateState:()=>({installed_version:'0.8.78'}),nativeFcmSupported:()=>false,
+  nativeNotificationInvoke:()=>async(...args)=>{calls.push(args);return context.popup;},
+  nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',
+  nativeNotificationAvatar:async()=>'',waitForNotification:p=>p,tr:ru=>ru,
+  document:{hidden:false,hasFocus:()=>true},showToast:text=>banners.push(text),
+  window:{setTimeout,clearTimeout},popup:false});
+ vm.runInContext(part('  const boundedNativeNotificationAvatar =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
+ assert.equal(await context.show('Sender','<b>Message</b>'),true);
+ assert.deepEqual(banners,['Sender: <b>Message</b>']);
+ assert.equal(calls.length,1);assert.equal(calls[0][1].sound,true);
+ context.document.hidden=true;await context.show('Sender','Background');assert.equal(banners.length,1);
+ context.document.hidden=false;context.document.hasFocus=()=>false;
+ await context.show('Sender','Unfocused');assert.equal(banners.length,1);
+ context.document.hasFocus=()=>true;
+ for(const result of [true,null,undefined]){context.popup=result;await context.show('Sender','Legacy');}
+ assert.equal(banners.length,1,'Accepted popups and older native shells must not duplicate banners');
+ context.popup=false;context.packagedMac=true;await context.show('Sender','Mac');assert.equal(banners.length,1);
+ context.packagedMac=false;context.nativeNotificationsOptedOut=()=>true;
+ assert.equal(await context.show('Sender','Disabled'),false);assert.equal(banners.length,1);
+ context.nativeNotificationsOptedOut=()=>false;context.nativeNotificationPermission=async()=>'denied';
+ assert.equal(await context.show('Sender','Denied'),false);assert.equal(banners.length,1);
+});
+
 test('macOS sender portrait is cropped and receives a compact Takt badge',async()=>{
  const draws=[];const arcs=[];
  class Reader {readAsDataURL(){this.result='data:image/jpeg;base64,cG9ydHJhaXQ=';this.onload();}}

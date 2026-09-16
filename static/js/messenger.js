@@ -3515,12 +3515,19 @@
     const avatar = packagedDesktop && !packagedMac
       ? await boundedNativeNotificationAvatar(avatarUrl)
       : await nativeNotificationAvatar(avatarUrl).catch(() => '');
-    await waitForNotification(invoke('show_native_notification', {
+    const systemPopup = await waitForNotification(invoke('show_native_notification', {
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
       avatar,
       sound: soundsEnabled,
     }));
+    // Windows can accept a toast into its history while suppressing the popup
+    // because our own foreground window is considered busy. Keep the system
+    // notification and its single sound, but make the message visible here too.
+    // Older shells return null: only an explicit fallback request is actionable.
+    if (systemPopup === false && packagedDesktop && !packagedMac && !document.hidden && document.hasFocus()) {
+      showToast(`${String(title || tr('Такт', 'Takt')).slice(0, 120)}: ${String(body || tr('Новое сообщение', 'New message')).slice(0, 500)}`);
+    }
     return true;
   };
   const requireNotificationTestDelivery = async (operation) => {

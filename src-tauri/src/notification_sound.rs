@@ -8,7 +8,39 @@ use std::{
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY};
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+#[cfg(target_os = "windows")]
+fn foreground_busy(state: i32, own_foreground: bool) -> bool {
+    state == QUNS_BUSY && own_foreground
+}
+
+#[cfg(target_os = "windows")]
+fn notification_state() -> (i32, bool) {
+    let mut state = 0;
+    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 { return (0, false); }
+    let mut process = 0;
+    let window = unsafe { GetForegroundWindow() };
+    if !window.is_null() { unsafe { GetWindowThreadProcessId(window, &mut process); } }
+    (state, process == std::process::id())
+}
+
+#[cfg(target_os = "windows")]
+pub fn needs_foreground_banner() -> bool {
+    let (state, own_foreground) = notification_state();
+    foreground_busy(state, own_foreground)
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn only_our_busy_foreground_window_requests_a_banner_and_sound() {
+    for state in 0..=7 {
+        assert_eq!(foreground_busy(state, true), state == QUNS_BUSY);
+        assert!(!foreground_busy(state, false));
+    }
+}
 
 // The same C5/E5 pair and envelopes as the louder Windows in-app tone.
 // Memory remains alive for asynchronous WinMM playback; no temporary sound files.
@@ -48,9 +80,11 @@ fn incoming_wave(master_gain: f64) -> Vec<u8> {
 
 #[cfg(target_os = "windows")]
 pub fn play() -> Result<(), String> {
-    let mut state = 0;
-    // Respect presentation/quiet modes rather than sounding behind a suppressed toast.
-    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 || state != QUNS_ACCEPTS_NOTIFICATIONS { return Ok(()); }
+    let (state, own_foreground) = notification_state();
+    // BUSY can describe Takt's own active window. Its in-app banner should keep
+    // the application tone. Other apps, quiet/presentation and locked states
+    // retain the existing suppression policy.
+    if state != QUNS_ACCEPTS_NOTIFICATIONS && !foreground_busy(state, own_foreground) { return Ok(()); }
     let wave = INCOMING.get_or_init(|| incoming_wave(1.0));
     // Keep the tone in Takt's own audio session. SND_SYSTEM routes it through
     // Windows' separately-muted "System Sounds" mixer and can make a visible

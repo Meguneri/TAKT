@@ -290,7 +290,7 @@ async fn show_native_notification(
     body: String,
     avatar: Option<String>,
     sound: Option<bool>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let title = title.trim().chars().take(120).collect::<String>();
         let body = body.trim().chars().take(500).collect::<String>();
@@ -321,7 +321,7 @@ async fn show_native_notification(
             }
             notification.show().map_err(|error| error.to_string())?;
             if sound.unwrap_or(true) { notification_sound::play()?; }
-            return Ok(());
+            return Ok(!notification_sound::needs_foreground_banner());
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -338,7 +338,7 @@ async fn show_native_notification(
                     &path,
                 )?;
                 if sound.unwrap_or(true) { notification_sound::play()?; }
-                return Ok(());
+                return Ok(true);
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -360,7 +360,7 @@ async fn show_native_notification(
         if sound.unwrap_or(true) { notification_sound::play()?; }
         #[cfg(not(target_os = "macos"))]
         let _ = sound;
-        Ok(())
+        Ok(true)
         }
     })
     .await
