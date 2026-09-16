@@ -549,10 +549,14 @@ try {
     await recoveryPage.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:30000});
     report.scenarios.push({name:`${name}-media-recovery`,displayFallback:true,retry:true,originalViewer:true});
     await recoveryPage.keyboard.press('Escape');
+    await recoveryPage.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open);
     const anotherFailed=recoveryPage.locator('.message-area .attachment-image.is-unavailable').first();
-    await anotherFailed.scrollIntoViewIfNeeded();
     const failedId=await anotherFailed.evaluate(node=>node.closest('[data-message-id]').dataset.messageId);
     await recoveryPage.locator('[data-message-input]').fill('Черновик после восстановления картинки');
+    assert.equal(await recoveryPage.locator('[data-message-input]').inputValue(),'Черновик после восстановления картинки');
+    // Focusing the composer may scroll to the tail; recover an image which is
+    // actually visible at the time the network returns.
+    await anotherFailed.scrollIntoViewIfNeeded();
     const reconnectedAt=Date.now();
     await recoveryPage.evaluate(()=>window.dispatchEvent(new Event('online')));
     await recoveryPage.waitForFunction(id=>{
