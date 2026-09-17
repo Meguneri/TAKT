@@ -48,6 +48,31 @@ const section = (start, end) => {
   return script.slice(from, to);
 };
 
+test('chat card actions stay a compact menu and remain inside the viewport at text zoom', () => {
+  assert.match(css, /\.chat-card-menu\s*\{[^}]*width:\s*min\(264px,\s*calc\(100vw - 16px\)\)/);
+  assert.match(css, /\.chat-card-menu button\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  const menu = {
+    hidden: true,
+    style: {},
+    getBoundingClientRect: () => ({ width: 264, height: 260 }),
+    querySelector: () => ({ focus() {} }),
+  };
+  const context = vm.createContext({
+    chatCardMenu: menu,
+    window: { innerWidth: 800, innerHeight: 600 },
+    showPopover: (node) => { node.hidden = false; },
+  });
+  vm.runInContext(`${section('  const positionChatCardMenu =', '  const openChatCardMenu =')}
+    globalThis.positionMenu = positionChatCardMenu;`, context);
+  context.positionMenu(760, 560);
+  assert.equal(menu.hidden, false);
+  assert.equal(menu.style.left, '528px');
+  assert.equal(menu.style.top, '332px');
+  context.positionMenu(350, 100, true);
+  assert.equal(menu.style.left, '86px');
+  assert.equal(menu.style.top, '100px');
+});
+
 function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) {
   const frames = new Map();
   const listeners = new Map();

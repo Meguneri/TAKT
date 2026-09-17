@@ -9206,12 +9206,12 @@
     popover.style.left = `${left}px`; popover.style.top = `${top}px`;
   };
 
-  const positionChatCardMenu = (x, y) => {
-    const width = 220;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, x));
-    const top = Math.max(8, Math.min(window.innerHeight - 190, y));
-    chatCardMenu.style.left = `${left}px`; chatCardMenu.style.top = `${top}px`;
+  const positionChatCardMenu = (x, y, alignRight = false) => {
     showPopover(chatCardMenu);
+    const { width, height } = chatCardMenu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, alignRight ? x - width : x));
+    const top = Math.max(8, Math.min(window.innerHeight - height - 8, y));
+    chatCardMenu.style.left = `${left}px`; chatCardMenu.style.top = `${top}px`;
     chatCardMenu.querySelector('button')?.focus({ preventScroll: true });
   };
 
@@ -9229,7 +9229,7 @@
     if (coordinates) positionChatCardMenu(coordinates.x, coordinates.y);
     else {
       const rect = target.getBoundingClientRect();
-      positionChatCardMenu(rect.right - 220, rect.bottom + 5);
+      positionChatCardMenu(rect.right, rect.bottom + 5, true);
     }
   };
 

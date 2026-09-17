@@ -169,6 +169,28 @@ const auditLayout = () => evaluate(`(() => {
   }));
   return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), unlabelledControls: unlabelledControls.slice(0, 40), positiveTabIndex: positiveTabIndex.slice(0, 40), metrics, stableGeometry };
 })()`);
+const auditChatCardMenu = async () => {
+  const opened = await evaluate(`(() => {
+    const trigger = [...document.querySelectorAll('.view-card-menu-button')]
+      .find((button) => !button.hidden && button.closest('.view-card:not(.is-saved)'));
+    if (!trigger) return false;
+    trigger.click();
+    return true;
+  })()`);
+  if (!opened) throw new Error('Responsive audit has no chat card menu trigger.');
+  await waitFor(`document.querySelector('[data-chat-card-menu]')?.hidden === false`);
+  const geometry = await evaluate(`(() => {
+    const menu = document.querySelector('[data-chat-card-menu]');
+    const rect = menu.getBoundingClientRect();
+    const buttons = [...menu.querySelectorAll('button:not([hidden])')];
+    return {
+      width: rect.width, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+      viewportWidth: innerWidth, viewportHeight: innerHeight,
+      clippedLabels: buttons.filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent.trim()),
+    };
+  })()`);
+  return geometry;
+};
 const auditShortDialogOpening = (selector) => evaluate(`(async () => {
   const dialog = document.querySelector(${JSON.stringify(selector)});
   if (!dialog) throw new Error('Missing dialog: ' + ${JSON.stringify(selector)});
@@ -236,7 +258,7 @@ await call('Page.navigate', { url: appUrl });
 await waitFor(`document.readyState === 'complete'`);
 await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`);
 
-const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {} };
+const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {}, menus: {} };
 if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
   for (const [width, height] of sizes) {
     await setViewport(width, height);
@@ -255,6 +277,9 @@ for (const [width, height] of sizes) {
   await new Promise((done) => setTimeout(done, 450));
   report.list[`${width}x${height}`] = await auditLayout();
   await capture('list', width, height);
+  report.menus[`list-${width}x${height}`] = await auditChatCardMenu();
+  await capture('chat-card-menu', width, height);
+  await evaluate(`document.body.click()`);
 
   await evaluate(`(document.querySelector('.inbox-card, .view-card[data-chat-id]'))?.click()`);
   await waitFor(`document.querySelector('.messenger-app')?.classList.contains('chat-open') || innerWidth > 820`);
@@ -314,6 +339,9 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
   await new Promise((done) => setTimeout(done, 450));
   report.textScale[`list-${width}x${height}`] = await auditLayout();
   await capture('text-scale-200-list', width, height);
+  report.menus[`text-scale-200-${width}x${height}`] = await auditChatCardMenu();
+  await capture('text-scale-200-chat-card-menu', width, height);
+  await evaluate(`document.body.click()`);
 
   await evaluate(`(document.querySelector('.inbox-card, .view-card[data-chat-id]'))?.click()`);
   await waitFor(`document.querySelector('.messenger-app')?.classList.contains('chat-open') || innerWidth > 820`);
@@ -331,6 +359,13 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
 }
 
 report.findings = [];
+for (const [name, menu] of Object.entries(report.menus)) {
+  if (menu.width > 265 || menu.left < 7 || menu.top < 7
+      || menu.right > menu.viewportWidth - 7 || menu.bottom > menu.viewportHeight - 7
+      || menu.clippedLabels.length) {
+    report.findings.push({ section: 'menus', name, kind: 'chatCardMenuGeometry', items: [menu] });
+  }
+}
 for (const section of ['auth', 'list', 'chat', 'settings', 'dialogs', 'themes', 'textScale']) {
   for (const [name, result] of Object.entries(report[section])) {
     for (const kind of ['overflow', 'smallTargets', 'clippedText', 'unlabelledControls', 'positiveTabIndex']) {
