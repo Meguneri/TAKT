@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 tauri_root="$repo_root/src-tauri"
 
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || [ -z "${TAKT_UPDATER_PUBLIC_KEY:-}" ]; then
@@ -82,8 +82,25 @@ version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.j
 app_path="$CARGO_TARGET_DIR/release/bundle/macos/Такт.app"
 updater_path="$app_path.tar.gz"
 updater_signature_path="$updater_path.sig"
-dmg_path=$(find "$CARGO_TARGET_DIR/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
-if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$dmg_path" ] || [ ! -f "$updater_path" ] || [ ! -f "$updater_signature_path" ]; then
+dmg_dir="$CARGO_TARGET_DIR/release/bundle/dmg"
+dmg_path=''
+if [ -d "$dmg_dir" ]; then
+  for candidate in "$dmg_dir"/*.dmg; do
+    [ -f "$candidate" ] || continue
+    case "${candidate##*/}" in
+      *"_${version}_${rust_arch}.dmg"|*"_${version}_${artifact_arch}.dmg") ;;
+      *) continue ;;
+    esac
+    [ "$candidate" -nt "$updater_config" ] || continue
+    if [ -n "$dmg_path" ]; then
+      echo "Multiple fresh macOS DMGs match $version/$rust_arch; refusing to publish an ambiguous bundle." >&2
+      exit 1
+    fi
+    dmg_path="$candidate"
+  done
+fi
+if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$updater_path" ] || [ ! -f "$updater_signature_path" ] ||
+   [ "$updater_path" -ot "$updater_config" ] || [ "$updater_signature_path" -ot "$updater_config" ]; then
   echo "Tauri did not produce the expected macOS bundles." >&2
   exit 1
 fi

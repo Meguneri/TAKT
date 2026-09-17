@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -10,8 +10,60 @@ const source = resolve('scripts/clean-native-build-caches.sh');
 test('macOS release keeps its warmed Cargo target outside the repository', () => {
   const builder = readFileSync(resolve('scripts/build-macos.sh'), 'utf8');
   assert.match(builder, /CARGO_TARGET_DIR=.*macos-cargo-target/);
+  assert.match(builder, /repo_root=.*pwd -P/);
+  assert.match(builder, /CARGO_TARGET_DIR=\$\(CDPATH= cd -- "\$CARGO_TARGET_DIR" && pwd -P\)/);
   assert.match(builder, /app_path="\$CARGO_TARGET_DIR\/release\/bundle\/macos\/Такт\.app"/);
+  assert.match(builder, /\*"_\$\{version\}_\$\{rust_arch\}\.dmg"/);
+  assert.match(builder, /"\$candidate" -nt "\$updater_config"/);
+  assert.match(builder, /Multiple fresh macOS DMGs match/);
   assert.match(builder, /clean-native-build-caches\.sh/);
+});
+
+test('macOS release selects only a fresh DMG for the current version and architecture', {
+  skip: !existsSync(process.platform === 'win32' ? 'C:/Program Files/Git/usr/bin/sh.exe' : '/bin/sh'),
+}, () => {
+  const shell = process.platform === 'win32' ? 'C:/Program Files/Git/usr/bin/sh.exe' : '/bin/sh';
+  const builder = readFileSync(resolve('scripts/build-macos.sh'), 'utf8');
+  const selection = builder.slice(builder.indexOf('dmg_dir='), builder.indexOf('if [ ! -d "$app_path" ]'));
+  assert.ok(selection.startsWith('dmg_dir='));
+  const fixture = mkdtempSync(join(tmpdir(), 'takt-macos-dmg-'));
+  const shellPath = (path) => path.replaceAll('\\', '/');
+  const target = join(fixture, 'cargo-target');
+  const dmgDir = join(target, 'release/bundle/dmg');
+  const marker = join(fixture, 'build-start');
+  const oldTime = new Date('2020-01-01T00:00:00Z');
+  const newTime = new Date('2030-01-01T00:00:00Z');
+  const select = () => execFileSync(shell, ['-c', `${selection}\nprintf '%s' "$dmg_path"`], {
+    encoding: 'utf8',
+    env: { ...process.env, CARGO_TARGET_DIR: shellPath(target), updater_config: shellPath(marker),
+      version: '0.8.80', rust_arch: 'aarch64', artifact_arch: 'arm64' },
+  });
+  try {
+    mkdirSync(dmgDir, { recursive: true });
+    writeFileSync(marker, 'start');
+    utimesSync(marker, oldTime, oldTime);
+    const stale = join(dmgDir, 'Такт_0.8.79_aarch64.dmg');
+    const similarVersion = join(dmgDir, 'Такт_0.8.800_aarch64.dmg');
+    const oldSameVersion = join(dmgDir, 'Такт_0.8.80_aarch64.dmg');
+    const wrongArch = join(dmgDir, 'Такт_0.8.80_x86_64.dmg');
+    writeFileSync(stale, 'old version');
+    writeFileSync(similarVersion, 'different version');
+    writeFileSync(oldSameVersion, 'old attempt');
+    writeFileSync(wrongArch, 'wrong architecture');
+    utimesSync(stale, oldTime, oldTime);
+    utimesSync(similarVersion, newTime, newTime);
+    utimesSync(oldSameVersion, oldTime, oldTime);
+    utimesSync(wrongArch, newTime, newTime);
+    assert.equal(select(), '');
+    utimesSync(oldSameVersion, newTime, newTime);
+    assert.equal(select(), shellPath(oldSameVersion));
+    const ambiguous = join(dmgDir, 'Такт_0.8.80_arm64.dmg');
+    writeFileSync(ambiguous, 'second current bundle');
+    utimesSync(ambiguous, newTime, newTime);
+    assert.throws(select, /Multiple fresh macOS DMGs match/);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });
 
 test('macOS native cache cleanup supports dry-run and preserves application artifacts', {
