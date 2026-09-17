@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-function boot(items, {mobile = false, now = Date.now()} = {}) {
+function boot(items, {mobile = false, now = Date.now(), sendFailure = null} = {}) {
   const stored = new Map(items.map(item => [item.clientId, structuredClone(item)]));
   const sent = [], scheduled = [], opened = [];
   const context = vm.createContext({
@@ -18,14 +18,15 @@ function boot(items, {mobile = false, now = Date.now()} = {}) {
     putOutboxItem: async item => stored.set(item.clientId, structuredClone(item)),
     deleteOutboxItem: async item => stored.delete(item.clientId),
     withOutboxLock: operation => operation(), scheduleOutboxFlush: delay => scheduled.push(delay),
-    sendOutboxItem: async item => {sent.push(item.clientId); return {message: {id: 10}};},
+    sendOutboxItem: async item => {sent.push(item.clientId); if (sendFailure) throw sendFailure; return {message: {id: 10}};},
     renderOutboxItem() {}, registerOutboxOperation() {}, removeOutboxOperation() {},
     removeOutboxVisual() {}, releaseOutboxPreview() {}, markComposerDraftSynced() {},
     applyConfirmedOutboxResponse() {}, playSound() {}, outboxChannel: null,
     loadState: async () => {}, openChat: async (...args) => opened.push(args),
     app: {classList: {contains: () => !mobile}},
   });
-  vm.runInContext(`${section('  async function flushOutbox()', '  const enqueueOutboxItem =')}
+  vm.runInContext(`${section('  const retryDelay =', '  const appleWebKitUpload =')}
+    ${section('  async function flushOutbox()', '  const enqueueOutboxItem =')}
     globalThis.api = {flushOutbox, restoreOutbox};`, context);
   return {...context.api, sent, scheduled, stored, opened};
 }
@@ -55,4 +56,31 @@ test('restart restores a pending retry timer without sending early or touching p
   await due.restoreOutbox(); await due.flushOutbox();
   assert.deepEqual(due.sent, ['same-id-after-restart']);
   assert.deepEqual([...due.stored.keys()], ['permanent']);
+});
+
+test('rate-limited outbox waits for Retry-After and keeps its durable id', async () => {
+  const failure = Object.assign(new Error('Rate limited'), {status: 429, retryAfter: 90});
+  const h = boot([item()], {now: 1000, sendFailure: failure});
+  await h.flushOutbox();
+  const pending = h.stored.values().next().value;
+  assert.equal(pending.clientId, 'same-id-after-restart');
+  assert.equal(pending.status, 'queued');
+  assert.equal(pending.autoRetry, true);
+  assert.equal(pending.nextAttemptAt, 91000);
+  assert.deepEqual(h.scheduled, [90000]);
+});
+
+test('transient failure still auto-retries after its visible retry control appears', async () => {
+  const failure = Object.assign(new Error('Network unavailable'), {status: 0});
+  const h = boot([item({attempts: 11})], {now: 1000, sendFailure: failure});
+  await h.flushOutbox();
+  const pending = h.stored.values().next().value;
+  assert.equal(pending.attempts, 12);
+  assert.equal(pending.status, 'failed');
+  assert.equal(pending.autoRetry, true);
+  assert.ok(h.scheduled[0] > 0);
+  const retry = boot([pending], {now: pending.nextAttemptAt});
+  await retry.flushOutbox();
+  assert.deepEqual(retry.sent, ['same-id-after-restart']);
+  assert.equal(retry.stored.size, 0);
 });

@@ -1106,6 +1106,20 @@ def test_login_and_authenticated_mutations_are_rate_limited(tmp_path):
     assert blocked_mutation.get_json()["retry_after"] >= 1
 
 
+def test_upload_rate_limit_allows_mobile_album_retry_budget(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    for _ in range(60):
+        # Invalid uploads still count against the same route budget, without
+        # creating files or messages in this rate-limit regression test.
+        assert client.put("/api/profile/avatar", headers=auth_headers(token)).status_code == 400
+    limited = client.put("/api/profile/avatar", headers=auth_headers(token))
+    assert limited.status_code == 429
+    assert limited.headers["RateLimit-Limit"] == "60"
+    assert int(limited.headers["Retry-After"]) > 0
+
+
 def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     app = make_test_app(tmp_path)
     alexey = app.test_client()
@@ -1175,6 +1189,8 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     message_event = next(event for event in incoming["events"] if event["kind"] == "message")
     assert message_event["chat_id"] == chat_id
     assert message_event["payload"]["message_id"] == message_id
+    # Replaying a response with the same cursor must not create another delivery receipt.
+    anton.get(f"/api/events?after={anton_cursor}&wait=0")
     delivered = next(message for message in alexey.get(f"/api/chats/{chat_id}/messages").get_json()["messages"] if message["id"] == message_id)
     assert delivered["delivered_at"] is not None
     assert delivered["read_at"] is None
@@ -1195,7 +1211,9 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     assert typing.status_code == 200
     alexey_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()
     assert any(event["kind"] == "typing" and event["payload"]["typing"] for event in alexey_events["events"])
-    assert any(event["kind"] == "delivery" and event["payload"].get("delivered_at") and event["payload"]["message_id"] == message_id for event in alexey_events["events"])
+    delivery_events = [event for event in alexey_events["events"] if event["kind"] == "delivery" and event["payload"]["message_id"] == message_id]
+    assert len(delivery_events) == 1
+    assert delivery_events[0]["payload"].get("delivered_at")
     alexey_cursor = alexey_events["cursor"]
 
     anton.get(f"/api/chats/{chat_id}/messages?read=1")
@@ -1218,6 +1236,49 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     last_hidden = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-2", "active": False})
     assert last_hidden.get_json()["online"] is False
     assert next(chat for chat in alexey.get("/api/state").get_json()["chats"] if chat["id"] == chat_id)["online"] is False
+
+
+def test_reply_quote_is_present_in_realtime_and_chat_summary(tmp_path):
+    app = make_test_app(tmp_path)
+    alexey = app.test_client()
+    alexey_token = demo_login(alexey)
+    anton = app.test_client()
+    anton_token = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()["csrf_token"]
+    original = alexey.post(
+        "/api/chats/1/messages", headers=auth_headers(alexey_token),
+        json={"body": "Исходное сообщение", "client_id": "realtime-quote-original"},
+    ).get_json()["message"]
+    cursor = alexey.get("/api/state").get_json()["event_cursor"]
+    reply = anton.post(
+        "/api/chats/1/messages", headers=auth_headers(anton_token),
+        json={"body": "Ответ", "reply_to_id": original["id"], "client_id": "realtime-quote-reply"},
+    )
+    assert reply.status_code == 201
+    event = next(event for event in alexey.get(f"/api/events?after={cursor}&wait=0").get_json()["events"] if event["kind"] == "message")
+    assert event["payload"]["reply_to_id"] == original["id"]
+    assert event["payload"]["reply"]["body"] == "Исходное сообщение"
+    summary = next(chat for chat in alexey.get("/api/state").get_json()["chats"] if chat["id"] == 1)
+    assert summary["last_reply"]["body"] == "Исходное сообщение"
+    assert summary["last_reply_to_id"] == original["id"]
+
+    photo = alexey.post(
+        "/api/chats/1/attachments", headers=auth_headers(alexey_token),
+        data={"kind": "image", "client_id": "realtime-quote-photo",
+              "file": (io.BytesIO(image_bytes()), "photo.png")},
+        content_type="multipart/form-data",
+    )
+    assert photo.status_code == 201
+    photo_message = photo.get_json()["message"]
+    photo_cursor = alexey.get("/api/state").get_json()["event_cursor"]
+    photo_reply = anton.post(
+        "/api/chats/1/messages", headers=auth_headers(anton_token),
+        json={"body": "Это фото", "reply_to_id": photo_message["id"], "client_id": "realtime-quote-photo-reply"},
+    )
+    assert photo_reply.status_code == 201
+    photo_event = next(event for event in alexey.get(f"/api/events?after={photo_cursor}&wait=0").get_json()["events"] if event["kind"] == "message")
+    assert photo_event["payload"]["reply"]["attachment"]["id"] == photo_message["attachment"]["id"]
+    photo_summary = next(chat for chat in alexey.get("/api/state").get_json()["chats"] if chat["id"] == 1)
+    assert photo_summary["last_reply"]["attachment"]["id"] == photo_message["attachment"]["id"]
 
 
 def test_every_chat_member_can_pin_and_unpin_messages_for_everyone(tmp_path):

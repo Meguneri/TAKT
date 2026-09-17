@@ -2548,6 +2548,7 @@
       const error = new Error(data.error || tr('Не удалось выполнить запрос', 'The request could not be completed'));
       error.status = response.status;
       error.code = data.code || '';
+      error.retryAfter = retryAfterSeconds(data.retry_after ?? response.headers.get('Retry-After'));
       throw error;
     }
     return data;
@@ -3008,6 +3009,15 @@
 
   const retryDelay = (attempts) => Math.min(30000, 800 * (2 ** Math.min(5, Math.max(0, attempts - 1))));
   const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
+  // Keep transient sends visibly queued while a mobile connection settles.
+  // After this threshold the retry control appears, but background retries continue.
+  const TRANSIENT_ATTEMPT_LIMIT = 12;
+  // A 429 tells us exactly how long to wait. Without it the retry budget burns in
+  // milliseconds while the server window is still closed.
+  const retryAfterSeconds = (value) => {
+    const seconds = Number(String(value ?? '').trim());
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(3600, Math.ceil(seconds)) : 0;
+  };
 
   const appleWebKitUpload = /(?:Macintosh|iPhone|iPad|iPod)/i.test(navigator.userAgent);
   const materializeUploadBlob = async (value, fileName = '') => {
@@ -3056,7 +3066,12 @@
       activeUploadRequests.delete(item.clientId);
       const data = request.response || {};
       if (request.status >= 200 && request.status < 300) resolve(data);
-      else { const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded')); error.status = request.status; reject(error); }
+      else {
+        const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded'));
+        error.status = request.status;
+        error.retryAfter = retryAfterSeconds(data.retry_after ?? request.getResponseHeader('Retry-After'));
+        reject(error);
+      }
     });
     request.addEventListener('error', () => { activeUploadRequests.delete(item.clientId); reject(new TypeError('Network request failed')); });
     request.addEventListener('abort', () => {
@@ -3214,17 +3229,20 @@
             await deleteOutboxItem(item, false); removeOutboxOperation(item); changed = true;
             showToast(error.message); blockedChats.add(item.chatId); continue;
           }
-          item.status = retryable && item.attempts < 4 ? 'queued' : 'failed';
+          item.status = retryable && item.attempts < TRANSIENT_ATTEMPT_LIMIT ? 'queued' : 'failed';
           if (item.type === 'operation' && retryable) item.status = 'queued';
           if (item.type === 'attachment') item.uploadState = item.status;
           if (item.type === 'album' && item.attachments?.length) {
             const currentAttachment = item.attachments[Math.max(0, Number(item.uploadIndex || 1) - 1)];
             if (currentAttachment) currentAttachment.uploadState = item.status;
           }
-          item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + retryDelay(item.attempts) : 0;
+          // Honour the server's Retry-After: a rate-limited upload retried after
+          // 800 ms is just another wasted attempt against a closed window.
+          const waitMs = Math.max(retryDelay(item.attempts), retryAfterSeconds(error.retryAfter) * 1000);
+          item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + waitMs : 0;
           await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
           blockedChats.add(item.chatId);
-          if (retryable) scheduleOutboxFlush(retryDelay(item.attempts));
+          if (retryable) scheduleOutboxFlush(waitMs);
         } finally {
           const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
@@ -6773,7 +6791,8 @@
       sender_id: chat.last_sender_id, sender: mine ? currentUser?.display_name : chat.last_sender,
       avatar: mine ? currentUser?.avatar : chat.kind === 'direct' ? chat.avatar : (chat.last_avatar || ''),
       attachment, attachments: attachment ? [attachment] : [], media: chat.last_media || null,
-      reactions: [], reply: null, forward: null, provisional: true,
+      reactions: [], reply: chat.last_reply || null, reply_to_id: chat.last_reply_to_id || null,
+      forward: null, provisional: true,
     };
     return {
       payload: { ...payload, chat: { ...payload.chat, ...chat },
@@ -6819,6 +6838,8 @@
       last_attachment: event.payload.attachment || null,
       last_attachment_count: Number(event.payload.attachment_count || (event.payload.attachment ? 1 : 0)),
       last_media: event.payload.media || null,
+      last_reply: event.payload.reply || null,
+      last_reply_to_id: Number(event.payload.reply_to_id) || null,
       updated_at: event.created_at || new Date().toISOString(),
     };
     // A fresh snapshot may already include newer messages from another device.
