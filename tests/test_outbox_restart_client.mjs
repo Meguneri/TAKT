@@ -33,6 +33,26 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null} = {}
 const item = (extra = {}) => ({clientId: 'same-id-after-restart', userId: 1, chatId: 7,
   type: 'text', status: 'queued', createdAt: '2026-09-10T00:00:00Z', ...extra});
 
+test('another tab settling an item cannot resurrect a stale durable outbox copy', async () => {
+  const persisted = [item({clientId: 'remote-updated', status: 'queued', attempts: 2})];
+  const memory = new Map([
+    ['remote-updated', item({clientId: 'remote-updated', status: 'sending', attempts: 1})],
+    ['remote-deleted', item({clientId: 'remote-deleted', status: 'sending'})],
+    ['volatile', item({clientId: 'volatile', volatile: true})],
+  ]);
+  const database = {transaction: () => ({objectStore: () => ({index: () => ({getAll: () => {
+    const listeners = new Map();
+    const request = {result: persisted.map(entry => structuredClone(entry)), addEventListener: (name, fn) => listeners.set(name, fn)};
+    queueMicrotask(() => listeners.get('success')?.());
+    return request;
+  }})})})};
+  const context = vm.createContext({outboxMemory: memory, openOutboxDatabase: async () => database, Map});
+  vm.runInContext(`${section('  const listOutboxItems =', '  const outboxPreviewUrl =')}globalThis.list = listOutboxItems;`, context);
+  const listed = await context.list(1);
+  assert.deepEqual(Array.from(listed, entry => entry.clientId).sort(), ['remote-updated', 'volatile']);
+  assert.equal(listed.find(entry => entry.clientId === 'remote-updated').attempts, 2);
+});
+
 test('restart resumes an interrupted send with its original id without reopening mobile chat', async () => {
   for (const mobile of [false, true]) {
     const h = boot([item({status: 'sending'})], {mobile});

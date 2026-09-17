@@ -37,6 +37,44 @@ test('Worker realtime message includes its own photo and reply on first paint', 
   assert.equal(events[0][3].reply.id, 8);
 });
 
+test('Worker read receipt does not acknowledge messages newer than the visible one', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
+      (1, 'sender', 'Sender', '', '2026-09-17'), (2, 'reader', 'Reader', '', '2026-09-17');
+      INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-17');
+      INSERT INTO chat_members (chat_id, user_id) VALUES (1, 1), (1, 2);
+      INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES
+        (10, 1, 1, 'visible', '2026-09-17'), (11, 1, 1, 'newer', '2026-09-17');
+      INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at) VALUES
+        (2, 1, 10, 'message', 'active', '2026-09-17'), (2, 1, 11, 'message', 'active', '2026-09-17');`);
+    const db = {prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return {args: [], bind(...args) { this.args = args; return this; },
+        async all() { return {results: statement.all(...this.args)}; },
+        async first() { return statement.get(...this.args) || null; },
+        async run() { const result = statement.run(...this.args); return {meta: {changes: result.changes}}; }};
+    }, async batch(statements) { for (const statement of statements) await statement.run(); }};
+    const events = [];
+    const context = vm.createContext({json: data => ({data, status: 200}), Date,
+      isMember: async () => true, messageSql: clause => `SELECT m.* FROM messages m WHERE ${clause}`,
+      messageJson: row => ({id: row.id, read_at: row.read_at}), chatForUser: async (_db, chat) => chat,
+      pinnedMessagesForChat: async () => [], recordDeliveryLatency: async () => {},
+      emitChatEvent: async (_db, _chatId, kind, payload) => events.push({kind, payload})});
+    const start = workerSource.indexOf('async function messages('), end = workerSource.indexOf('async function sendMessage(', start);
+    vm.runInContext(`${workerSource.slice(start, end)}globalThis.messages = messages;`, context);
+    const response = await context.messages(db, 1, {id: 2}, true, 0, 0, 10);
+    assert.equal(response.status, 200);
+    assert.ok(sqlite.prepare('SELECT read_at FROM messages WHERE id = 10').get().read_at);
+    assert.equal(sqlite.prepare('SELECT read_at FROM messages WHERE id = 11').get().read_at, null);
+    assert.equal(sqlite.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = 2 AND chat_id = 1').get().last_read_message_id, 10);
+    assert.equal(sqlite.prepare('SELECT status FROM inbox_items WHERE message_id = 11').get().status, 'active');
+    assert.equal(events.find(event => event.kind === 'read')?.payload.last_read_message_id, 10);
+  } finally { sqlite.close(); }
+});
+
 test('Sites and local deployments expose the same shared pinned-message model', () => {
   assert.match(databaseSchema, /CREATE TABLE IF NOT EXISTS chat_pinned_messages/);
   assert.match(workerSource, /async function pinnedMessagesForChat/);
@@ -760,7 +798,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /\/api\/notifications\/settings/);
   assert.match(script, /activeChatIsVisible/);
   assert.match(script, /visibleChat\.unread_count = 0/);
-  assert.match(script, /closeReadInboxItems\(Number\(chat\.id\)\)/);
+  assert.match(script, /closeReadInboxItems\(Number\(chat\.id\), readThrough\)/);
   assert.match(workerSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
   assert.match(script, /document\.startViewTransition\(applyTheme\)/);
   const themeSource = script.slice(script.indexOf('  const setTheme ='), script.indexOf('  const syncMessageColorControls ='));

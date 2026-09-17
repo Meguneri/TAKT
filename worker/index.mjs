@@ -1424,9 +1424,10 @@ async function sharedMessages(db, chatId, user, params) {
   return json({ messages: page.map((row) => messageJson(row, user.id)), next_before: rows.results.length > limit ? page.at(-1).id : null });
 }
 
-async function messages(db, chatId, user, markRead = false, focusId = 0, beforeId = 0) {
+async function messages(db, chatId, user, markRead = false, focusId = 0, beforeId = 0, throughId = null) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  if (!Number.isSafeInteger(focusId) || focusId < 0 || !Number.isSafeInteger(beforeId) || beforeId < 0 || (focusId && beforeId)) return json({ error: 'Некорректное сообщение' }, 400);
+  if (!Number.isSafeInteger(focusId) || focusId < 0 || !Number.isSafeInteger(beforeId) || beforeId < 0 || (focusId && beforeId)
+    || (throughId !== null && (!Number.isSafeInteger(throughId) || throughId < 0))) return json({ error: 'Некорректное сообщение' }, 400);
   if (focusId && !await db.prepare('SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL').bind(focusId, chatId).first()) {
     return json({ error: 'Сообщение больше недоступно' }, 404);
   }
@@ -1435,28 +1436,29 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     const previousRead = await db.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?')
       .bind(user.id, chatId).first();
     const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?').bind(chatId).first();
+    const readThrough = throughId === null ? Number(latest?.id || 0) : Math.min(throughId, Number(latest?.id || 0));
     const newlyDelivered = await db.prepare(
-      'SELECT created_at FROM messages WHERE chat_id = ? AND sender_id != ? AND delivered_at IS NULL'
-    ).bind(chatId, user.id).all();
+      'SELECT created_at FROM messages WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL'
+    ).bind(chatId, readThrough, user.id).all();
     await db.batch([
-      db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL')
-        .bind(readAt, readAt, chatId, user.id),
+      db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL')
+        .bind(readAt, readAt, chatId, readThrough, user.id),
       db.prepare(`
         INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
-        SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
+        VALUES (?, ?, ?, ?)
         ON CONFLICT(user_id, chat_id) DO UPDATE SET
           last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
           updated_at = excluded.updated_at
-      `).bind(user.id, chatId, readAt, chatId),
-      db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'")
-        .bind(user.id, chatId),
+      `).bind(user.id, chatId, readThrough, readAt),
+      db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)")
+        .bind(user.id, chatId, readThrough),
     ]);
     for (const deliveredMessage of newlyDelivered.results) {
       await recordDeliveryLatency(db, deliveredMessage.created_at, readAt).catch(() => {});
     }
-    if (Number(latest?.id || 0) > Number(previousRead?.last_read_message_id || 0)) {
+    if (readThrough > Number(previousRead?.last_read_message_id || 0)) {
       await emitChatEvent(db, chatId, 'read', {
-        user_id: user.id, last_read_message_id: Number(latest?.id || 0), read_at: readAt,
+        user_id: user.id, last_read_message_id: readThrough, read_at: readAt,
       }, user.id);
     }
   }
@@ -3077,7 +3079,8 @@ async function handleRequest(request, env, context) {
       const postponeMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/later$/);
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
-      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0), Number(url.searchParams.get('before') || 0));
+      if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0), Number(url.searchParams.get('before') || 0),
+        url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null);
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
       const sharedMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/shared$/);
       if (sharedMatch && request.method === 'GET') return sharedMessages(env.DB, Number(sharedMatch[1]), user, url.searchParams);

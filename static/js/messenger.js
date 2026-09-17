@@ -2843,7 +2843,9 @@
       request.addEventListener('error', () => reject(request.error));
     });
     const merged = new Map(persisted.map((item) => [item.clientId, item]));
-    for (const item of outboxMemory.values()) if (item.userId === userId) merged.set(item.clientId, item);
+    // IndexedDB is authoritative for durable items. Another tab can settle or
+    // advance one while this tab still holds an older in-memory copy.
+    for (const item of outboxMemory.values()) if (item.userId === userId && item.volatile) merged.set(item.clientId, item);
     return [...merged.values()];
   };
 
@@ -4452,9 +4454,9 @@
     });
   };
 
-  const closeReadInboxItems = (chatId) => {
+  const closeReadInboxItems = (chatId, readThrough) => {
     for (const item of serverState?.inbox || []) {
-      if (item.chat_id === chatId && item.status === 'active') item.status = 'done';
+      if (item.chat_id === chatId && item.status === 'active' && Number(item.message_id || 0) <= readThrough) item.status = 'done';
     }
     syncAttentionIndicator();
   };
@@ -6975,7 +6977,7 @@
     if (typingReadPending.has(key)) return typingReadPending.get(key);
     // A typing signal is not proof of reading on its own. Only the visible end
     // of this conversation may confirm it, using the existing read endpoint.
-    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1`, { cache: 'no-store' })
+    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}`, { cache: 'no-store' })
       .then(() => {
         if (Number(serverState?.current_user?.id) !== userId) return false;
         // The response summary can already contain a message that arrived
@@ -7770,15 +7772,15 @@
     messageArea.replaceChildren(placeholder);
   };
 
-  const syncOpenChatChrome = (chat, { markRead = conversationCanMarkRead(chat?.id) } = {}) => {
+  const syncOpenChatChrome = (chat, { markRead = conversationCanMarkRead(chat?.id), readThrough = Number(chat?.last_message_id || 0) } = {}) => {
     if (!chat) return;
     const stateChat = serverState?.chats.find((item) => Number(item.id) === Number(chat.id));
     if (stateChat) {
-      if (markRead) stateChat.unread_count = 0;
       Object.assign(stateChat, { ...stateChat, ...chat });
+      if (markRead && Number(stateChat.last_message_id || 0) <= readThrough) stateChat.unread_count = 0;
     }
     if (markRead) {
-      closeReadInboxItems(Number(chat.id));
+      closeReadInboxItems(Number(chat.id), readThrough);
       void syncAppBadge();
       syncTabNotification();
     }
@@ -7800,11 +7802,10 @@
     chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
   };
 
-  const clearNativeReadNotifications = (chatId, messages) => {
+  const clearNativeReadNotifications = (chatId, readThrough) => {
     const bridge = nativeFcmBridge();
     if (bridge?.supportsReadSync?.() !== true) return;
     const userId = Number(serverState?.current_user?.id);
-    const readThrough = Math.max(0, ...messages.map((message) => Number(message.id) || 0));
     if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(chatId) || !Number.isSafeInteger(readThrough)
       || userId <= 0 || chatId <= 0 || readThrough <= 0) return;
     // Keep the fourth argument for compatibility with 0.8.28, but never ask that
@@ -7945,7 +7946,7 @@
       const markRead = !focusMessageId && conversationCanMarkRead(chatId);
       const readStartedThrough = markRead ? Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) : 0;
       if (markRead) manuallyUnreadChats.delete(chatId);
-      let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
+      let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${markRead ? `&through=${readStartedThrough}` : ''}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
@@ -7958,12 +7959,12 @@
         payload = mergePendingMessagePreviews(current, payload, stateChat?.last_message_id);
       }
       rememberConversation(payload);
-      syncOpenChatChrome(payload.chat, { markRead });
+      syncOpenChatChrome(payload.chat, { markRead, readThrough: readStartedThrough });
       if (markRead) {
         const key = `${Number(serverState?.current_user?.id)}:${chatId}`;
         typingReadConfirmed.set(key, Math.max(Number(typingReadConfirmed.get(key) || 0),
           readStartedThrough));
-        clearNativeReadNotifications(chatId, payload.messages);
+        clearNativeReadNotifications(chatId, readStartedThrough);
       }
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
@@ -7971,7 +7972,7 @@
         pendingConversationViewport = null;
         scrollConversationToEnd(false);
       }
-      syncActiveConversationCard(chatId, { markRead });
+      syncActiveConversationCard(chatId, { markRead: markRead && Number(payload.chat.last_message_id || 0) <= readStartedThrough });
       if (focusMessageId && !preserveScroll) {
         const row = messageArea.querySelector(`[data-message-id="${Number(focusMessageId)}"]`);
         releaseConversationEnd();

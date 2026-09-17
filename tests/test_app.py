@@ -1165,6 +1165,37 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     assert delivered["read_at"] is not None
 
 
+def test_read_receipt_stops_at_last_message_known_to_reader(tmp_path):
+    app = make_test_app(tmp_path)
+    sender = app.test_client()
+    token = demo_login(sender)
+    reader = app.test_client()
+    assert reader.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'}).status_code == 200
+    chat_id = 1
+    first = sender.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(token),
+                        json={'body': 'Already visible', 'client_id': 'bounded-read-first'}).get_json()['message']['id']
+    cursor = sender.get('/api/state').get_json()['event_cursor']
+    second = sender.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(token),
+                         json={'body': 'Arrived during read', 'client_id': 'bounded-read-second'}).get_json()['message']['id']
+    assert second > first
+
+    response = reader.get(f'/api/chats/{chat_id}/messages?read=1&through={first}')
+    assert response.status_code == 200
+    rows = {message['id']: message for message in sender.get(f'/api/chats/{chat_id}/messages').get_json()['messages']}
+    assert rows[first]['read_at'] is not None
+    assert rows[second]['read_at'] is None
+    state = reader.get('/api/state').get_json()
+    assert next(chat for chat in state['chats'] if chat['id'] == chat_id)['unread_count'] == 1
+    assert any(item['message_id'] == second for item in state['inbox'])
+    events = sender.get(f'/api/events?after={cursor}&wait=0').get_json()['events']
+    assert [event['payload']['last_read_message_id'] for event in events if event['kind'] == 'read'] == [first]
+
+    reader.get(f'/api/chats/{chat_id}/messages?read=1&through={second}')
+    rows = {message['id']: message for message in sender.get(f'/api/chats/{chat_id}/messages').get_json()['messages']}
+    assert rows[second]['read_at'] is not None
+    assert next(chat for chat in reader.get('/api/state').get_json()['chats'] if chat['id'] == chat_id)['unread_count'] == 0
+
+
 def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     app = make_test_app(tmp_path)
     alexey = app.test_client()
@@ -2442,7 +2473,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'data-view="inbox" aria-label="Входящие"' in page.get_data(as_text=True)
-    assert "closeReadInboxItems(Number(chat.id))" in script
+    assert "closeReadInboxItems(Number(chat.id), readThrough)" in script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script

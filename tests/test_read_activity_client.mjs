@@ -59,14 +59,28 @@ test('composing at the visible end confirms reading once, but scrolling above do
  vm.runInContext(section('  const publishTyping =','  const presenceId =')+'globalThis.confirmRead=confirmReadWhileComposing;',context);
  await context.confirmRead(1);
  await context.confirmRead(1);
- assert.deepEqual(requests,['/api/chats/1/messages?read=1']);
+ assert.deepEqual(requests,['/api/chats/1/messages?read=1&through=12']);
  context.serverState.chats[0].last_message_id=13;
  await context.confirmRead(1);
  assert.equal(requests.length,2,'a newer message seen in the response still needs its own read confirmation');
+ assert.equal(requests[1],'/api/chats/1/messages?read=1&through=13');
  context.serverState.chats[0].last_message_id=14;
  canRead=false;
  await context.confirmRead(1);
  assert.equal(requests.length,2);
+});
+test('newer inbox and Android notifications survive a bounded read',()=>{
+ const inbox=[{chat_id:1,message_id:10,status:'active'},{chat_id:1,message_id:11,status:'active'}];
+ const context=vm.createContext({serverState:{current_user:{id:7},inbox},syncAttentionIndicator(){},
+  nativeFcmBridge:()=>({supportsReadSync:()=>true,clearReadNotifications:(...args)=>calls.push(args)}),Number,String});
+ const calls=[];
+ vm.runInContext(section('  const closeReadInboxItems =','  const renderInbox =')+'globalThis.close=closeReadInboxItems;',context);
+ vm.runInContext(section('  const clearNativeReadNotifications =','  const renderNoActiveChat =')+'globalThis.clearNative=clearNativeReadNotifications;',context);
+ context.close(1,10);
+ context.clearNative(1,10);
+ assert.equal(inbox[0].status,'done');
+ assert.equal(inbox[1].status,'active');
+ assert.deepEqual(calls,[['7','1','10',-1]]);
 });
 test('typing visual is in the conversation surface with a reduced-motion fallback',()=>{
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');

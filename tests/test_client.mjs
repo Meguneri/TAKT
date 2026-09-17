@@ -3549,7 +3549,7 @@ test('reading a chat clears only Android notifications through the read watermar
   assert.match(script, /read_sync: readSync/);
   assert.match(script, /const clearNativeReadNotifications =/);
   assert.match(script, /bridge\.clearReadNotifications\(String\(userId\), String\(chatId\), String\(readThrough\), -1\)/);
-  assert.match(script, /if \(markRead\) \{[\s\S]*?clearNativeReadNotifications\(chatId, payload\.messages\)/);
+  assert.match(script, /if \(markRead\) \{[\s\S]*?clearNativeReadNotifications\(chatId, readStartedThrough\)/);
   assert.match(androidPushService, /data\["type"\] == "read_sync"/);
   assert.match(androidPushService, /NotificationReadState\.clear\(this, user, chat, through/);
   assert.match(androidPushService, /NotificationReadState\.alreadyRead/);

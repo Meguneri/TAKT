@@ -4101,6 +4101,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 raise ValueError
         except ValueError:
             return jsonify({"error": "Некорректное сообщение"}), 400
+        try:
+            through_value = request.args.get("through")
+            read_through = int(through_value) if through_value is not None else None
+            if read_through is not None and not 0 <= read_through <= 9007199254740991:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "Некорректное сообщение"}), 400
         if focus_id and not connection.execute(
             "SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL", (focus_id, chat_id)
         ).fetchone():
@@ -4111,37 +4118,38 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
             ).fetchone()
             latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
+            read_through = min(read_through, int(latest["id"])) if read_through is not None else int(latest["id"])
             newly_delivered = connection.execute(
-                "SELECT created_at FROM messages WHERE chat_id = ? AND sender_id != ? AND delivered_at IS NULL",
-                (chat_id, user_id),
+                "SELECT created_at FROM messages WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL",
+                (chat_id, read_through, user_id),
             ).fetchall()
             connection.execute(
-                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND sender_id != ? AND read_at IS NULL",
-                (read_at, read_at, chat_id, user_id),
+                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL",
+                (read_at, read_at, chat_id, read_through, user_id),
             )
             for delivered_message in newly_delivered:
                 record_delivery_latency(connection, delivered_message["created_at"], read_at)
             connection.execute(
                 """
                 INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
-                SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM messages WHERE chat_id = ?
+                VALUES (?, ?, ?, ?)
                 ON CONFLICT(user_id, chat_id) DO UPDATE SET
                     last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
                     updated_at = excluded.updated_at
                 """,
-                (user_id, chat_id, read_at, chat_id),
+                (user_id, chat_id, read_through, read_at),
             )
             connection.execute(
-                "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active'",
-                (user_id, chat_id),
+                "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)",
+                (user_id, chat_id, read_through),
             )
-            if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
+            if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
                 emit_chat_event(connection, chat_id, "read", {
-                    "user_id": user_id, "last_read_message_id": int(latest["id"] if latest else 0), "read_at": read_at,
+                    "user_id": user_id, "last_read_message_id": read_through, "read_at": read_at,
                 }, user_id)
             connection.commit()
-            if int(latest["id"] if latest else 0) > int(previous_read["last_read_message_id"] if previous_read else 0):
-                schedule_notification_read_sync(current_app.config, user_id, chat_id, int(latest["id"]))
+            if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
+                schedule_notification_read_sync(current_app.config, user_id, chat_id, read_through)
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if focus_id:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
