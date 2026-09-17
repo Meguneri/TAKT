@@ -360,6 +360,77 @@ test('an incoming realtime message is rendered before the history request finish
   assert.equal(rendered.preserve, true);
 });
 
+test('incoming photo uses its own preview, then a text reply clears that preview immediately', () => {
+  let rendered;
+  const sentPhoto = { id: 20, name: 'mine.jpg', content_type: 'image/jpeg', url: '/api/attachments/20' };
+  const incomingPhoto = { id: 21, name: 'theirs.jpg', content_type: 'image/jpeg', url: '/api/attachments/21' };
+  const chat = { id: 3, kind: 'direct', title: 'Peer', last_message_id: 10, last_attachment: sentPhoto };
+  const cache = new Map([[3, { chat, messages: [{ id: 10, body: 'mine', attachment: sentPhoto }] }]]);
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7 }, chats: [chat] }, conversationCache: cache,
+    activeChatId: 3, renderedChatId: 3,
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+    rememberConversation: (payload) => cache.set(3, payload),
+    renderMessages: (payload) => { rendered = payload; },
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
+  assert.equal(context.applyRealtime({ chat_id: 3, payload: {
+    message_id: 11, sender_id: 9, sender: 'Peer', body: 'theirs.jpg',
+    attachment: incomingPhoto, attachments: [incomingPhoto],
+  } }), true);
+  assert.equal(rendered.messages.at(-1).attachment.id, 21);
+  assert.equal(chat.last_attachment.id, 21);
+  assert.equal(context.applyRealtime({ chat_id: 3, payload: {
+    message_id: 12, sender_id: 9, sender: 'Peer', body: 'Комментарий',
+  } }), true);
+  assert.equal(rendered.messages.at(-1).attachment, null);
+  assert.equal(chat.last_attachment, null);
+});
+
+test('late realtime events cannot replace a newer chat summary or photo', () => {
+  const newerPhoto = { id: 90, url: '/api/attachments/90', content_type: 'image/jpeg' };
+  const chat = { id: 3, kind: 'direct', last_message_id: 20, last_message: 'newer.jpg', last_attachment: newerPhoto };
+  const cache = new Map([[3, { chat, messages: [{ id: 17, body: 'old' }] }]]);
+  let renders = 0;
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7 }, chats: [chat] }, conversationCache: cache,
+    activeChatId: 3, renderedChatId: 3,
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+    rememberConversation: (payload) => cache.set(3, payload),
+    renderMessages: () => { renders++; },
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
+  assert.equal(context.applyRealtime({ chat_id: 3, payload: {
+    message_id: 18, sender_id: 9, sender: 'Peer', body: 'older.jpg',
+    attachment: { id: 80, url: '/api/attachments/80', content_type: 'image/jpeg' },
+  } }), false);
+  assert.equal(cache.get(3).chat.last_message_id, 20);
+  assert.equal(cache.get(3).chat.last_attachment.id, 90);
+  assert.equal(renders, 0);
+});
+
+test('incoming two-photo message previews both of its own attachments', () => {
+  let rendered;
+  const photos = [{ id: 31, url: '/api/attachments/31' }, { id: 32, url: '/api/attachments/32' }];
+  const chat = { id: 3, kind: 'direct', last_message_id: 10 };
+  const cache = new Map([[3, { chat, messages: [{ id: 10, body: 'old' }] }]]);
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7 }, chats: [chat] }, conversationCache: cache,
+    activeChatId: 3, renderedChatId: 3,
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+    rememberConversation: (payload) => cache.set(3, payload),
+    renderMessages: (payload) => { rendered = payload; },
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
+  context.applyRealtime({ chat_id: 3, payload: { message_id: 11, sender_id: 9, sender: 'Peer',
+    body: 'Two photos', attachment: photos[0], attachments: photos } });
+  assert.deepEqual(Array.from(rendered.messages.at(-1).attachments, photo => photo.id), [31, 32]);
+  assert.equal(chat.last_attachment_count, 2);
+});
+
 test('an incoming reply shows its quoted message in the very first paint', () => {
   let rendered;
   const quote = {

@@ -1122,7 +1122,8 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
                   created_at = excluded.created_at, remind_at = NULL, note = ''
   `).bind(chatId, messageId, createdAt, messageId, chatId, senderId).run();
   const sender = await db.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first();
-  const message = await db.prepare('SELECT body FROM messages WHERE id = ?').bind(messageId).first();
+  const message = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
+  const serialized = message ? messageJson(message, senderId) : null;
   const media = providerMediaFromBody(message?.body || '');
   const messageLabel = systemEventLabel(message?.body || '');
   const saved = await db.prepare('SELECT 1 AS ok FROM chats WHERE id = ? AND saved_owner_id = ?').bind(chatId, senderId).first();
@@ -1131,6 +1132,17 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     sender_id: senderId,
     sender: sender?.display_name || '',
     body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240)),
+    kind: serialized?.kind || 'text',
+    avatar: serialized?.avatar || '',
+    attachment: serialized?.attachment || null,
+    attachments: serialized?.attachments || [],
+    media: serialized?.media || media,
+    ...(serialized?.reply ? { reply_to_id: serialized.reply.id, reply: {
+      id: serialized.reply.id, sender: String(serialized.reply.sender || ''),
+      body: String(serialized.reply.body || '').slice(0, 240),
+      attachment: serialized.reply.attachment, attachments: serialized.reply.attachments || [],
+      media: serialized.reply.media,
+    } } : {}),
   }, saved ? null : senderId);
 }
 

@@ -133,6 +133,21 @@ test('Android picker-backed photos are detached before IndexedDB rejects them as
   assert.equal(status.hidden, true);
 });
 
+test('Android sends the detached photo from its durable outbox, not the picker-backed original', async () => {
+  const db = storage();
+  const original = new File(['camera-photo'], 'camera.jpg', { type: 'image/jpeg' });
+  db.invalidBlobPredicate = (value) => value.file === original
+    || value.pendingItems?.some((item) => item.file === original);
+  const { context } = harness(db, 1, 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36');
+  context.composerAttachmentDrafts.set(7, [{ id: 'camera-photo', file: original, kind: 'image' }]);
+  await context.api.sendMessage();
+  const queued = [...db.items.values()].find((item) => item.type === 'attachment');
+  assert.ok(queued, 'The file remains durably queued after the composer clears');
+  assert.notEqual(queued.file, original);
+  assert.equal(await queued.file.text(), 'camera-photo');
+  assert.equal(queued.volatile, undefined);
+});
+
 test('InvalidBlob on another WebView is retried once with a detached file', async () => {
   const db = storage();
   const original = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });

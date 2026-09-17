@@ -144,6 +144,17 @@ test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',a
  assert.match(section('  const uploadOutboxAttachment =','  const requestOutboxJson ='),/const uploadFile = await materializeUploadBlob\(attachment\.file, attachment\.fileName\)/);
 });
 
+test('Android verifies an ordinary photo before multipart encoding and identifies an unreadable file',async()=>{
+ const context=vm.createContext({navigator:{userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36'},Blob,File,Date,tr:ru=>ru});
+ vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
+ const original=new File([Uint8Array.from([1,2,3])],'photo.jpg',{type:'image/jpeg'});
+ const copied=await context.materialize(original,'photo.jpg');
+ assert.notEqual(copied,original);assert.equal(await copied.text(),'\x01\x02\x03');
+ class BrokenBlob extends Blob { async arrayBuffer(){throw new Error('picker lost access');} }
+ await assert.rejects(context.materialize(new BrokenBlob(['photo'],{type:'image/jpeg'}),'photo.jpg'),
+  error=>error.code==='LOCAL_FILE_UNREADABLE'&&error.status===422);
+});
+
 test('cancellation between album files prevents the next network upload',async()=>{
  let requests=0;const cancelled=new Set(['album']);
  const context=vm.createContext({cancelledUploadIds:cancelled,XMLHttpRequest:class{constructor(){requests++;}},navigator:{userAgent:'Android'},Blob,File});

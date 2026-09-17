@@ -6,9 +6,36 @@ const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 test('album stops before its next file when the signed-in account changes',async()=>{
  let finish;let uploads=0;
- const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,uploadOutboxAttachment:()=>{uploads++;return uploads===1?new Promise(resolve=>finish=resolve):Promise.resolve({});},renderOutboxItem(){}});
+ const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,uploadOutboxAttachment:()=>{uploads++;return uploads===1?new Promise(resolve=>finish=resolve):Promise.resolve({});},putOutboxItem:async()=>{},renderOutboxItem(){}});
  vm.runInContext(section('  const sendOutboxItem =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
  const sending=context.send({type:'album',userId:1,attachments:[{},{}]});context.serverState={current_user:{id:2}};finish({});await assert.rejects(sending,e=>e.cancelled===true);assert.equal(uploads,1);
+});
+test('album retry skips confirmed photos and persists each newly completed position',async()=>{
+ const uploaded=[],persisted=[];
+ const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,
+  uploadOutboxAttachment:async (_item,_progress,attachment,position)=>{uploaded.push({id:attachment.clientId,position});return {message:{id:42}};},
+  putOutboxItem:async item=>persisted.push(item.attachments.map(attachment=>attachment.uploadState)),renderOutboxItem(){}});
+ vm.runInContext(section('  const sendOutboxItem =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
+ const item={type:'album',userId:1,attachments:[
+  {clientId:'photo-1',uploadState:'sent'},
+  {clientId:'photo-2',uploadState:'queued'},
+  {clientId:'photo-3',uploadState:'queued'},
+ ]};
+ await context.send(item);
+ assert.deepEqual(uploaded,[{id:'photo-2',position:1},{id:'photo-3',position:2}]);
+ assert.deepEqual(persisted,[['sent','sent','queued'],['sent','sent','sent']]);
+});
+test('manual album retry preserves already confirmed photos',async()=>{
+ const item={clientId:'album-1',type:'album',attachments:[
+  {clientId:'photo-1',uploadState:'sent',uploadProgress:100},
+  {clientId:'photo-2',uploadState:'failed',uploadProgress:35},
+ ]};
+ const context=vm.createContext({cancelledUploadIds:new Set(),serverState:{current_user:{id:1}},
+  listOutboxItems:async()=>[item],putOutboxItem:async()=>{},renderOutboxItem(){},scheduleOutboxFlush(){}});
+ vm.runInContext(section('  const retryOutboxItem =','  const cancelOutboxItem =')+'globalThis.retry=retryOutboxItem;',context);
+ await context.retry('album-1');
+ assert.deepEqual(item.attachments.map(attachment=>attachment.uploadState),['sent','queued']);
+ assert.equal(item.attachments[0].uploadProgress,100);
 });
 test('closing search during debounce cannot retain old results under the new query',()=>{
  let close;const context=vm.createContext({searchDialog:{open:false,addEventListener:(_name,fn)=>close=fn,querySelector:()=>({scrollTop:25})},retainedSearch:null,searchController:null,searchTimer:42,searchRequestToken:1,searchContextKey:()=> 'new query',window:{clearTimeout(){}}});

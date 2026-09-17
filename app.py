@@ -1895,6 +1895,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     raw_body = str(message["body"] if message else "")
     media = provider_media_from_body(raw_body)
     body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240])
+    serialized_message = serialize_message(message, sender_id) if message else None
     saved = connection.execute(
         "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, sender_id),
     ).fetchone()
@@ -1902,10 +1903,15 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         "message_id": message_id, "sender_id": sender_id,
         "sender": sender["display_name"] if sender else "", "body": body,
         "avatar_url": notification_avatar_url(str(current_app.config["SECRET_KEY"]), sender_id),
+        "kind": serialized_message["kind"] if serialized_message else "text",
+        "avatar": serialized_message["avatar"] if serialized_message else "",
+        "attachment": serialized_message["attachment"] if serialized_message else None,
+        "attachments": serialized_message["attachments"] if serialized_message else [],
+        "media": serialized_message["media"] if serialized_message else media,
     }
     # The quote travels with the event so a client can show the reply context in the
     # very first paint instead of after the authoritative history request lands.
-    quoted = serialize_message(message, sender_id)["reply"] if message else None
+    quoted = serialized_message["reply"] if serialized_message else None
     if quoted:
         event_payload["reply_to_id"] = quoted["id"]
         event_payload["reply"] = {

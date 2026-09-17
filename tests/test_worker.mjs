@@ -13,6 +13,30 @@ const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const databaseSchema = readFileSync(new URL('../db/schema.ts', import.meta.url), 'utf8');
 
+test('Worker realtime message includes its own photo and reply on first paint', async () => {
+  const events = [];
+  const photo = { id: 42, url: '/api/attachments/42', content_type: 'image/jpeg' };
+  const serialized = { kind: 'text', avatar: '/avatar', attachment: photo, attachments: [photo], media: null,
+    reply: { id: 8, body: 'Earlier photo', attachment: photo, attachments: [photo] }, reply_to_id: 8 };
+  const db = { prepare(sql) { return { bind() { return this; }, async run() {}, async first() {
+    if (sql.includes('SELECT display_name FROM users')) return { display_name: 'Peer' };
+    if (sql.includes('SELECT 1 AS ok FROM chats')) return null;
+    return { body: 'Photo' };
+  } }; } };
+  const context = vm.createContext({
+    messageSql: () => 'serialized-message', messageJson: () => serialized,
+    providerMediaFromBody: () => null, systemEventLabel: () => null,
+    emitChatEvent: async (...args) => events.push(args),
+  });
+  const start = workerSource.indexOf('async function notifyMembers(');
+  const end = workerSource.indexOf('async function ensureSavedChat(', start);
+  vm.runInContext(`${workerSource.slice(start, end)}; globalThis.notifyMembers = notifyMembers;`, context);
+  await context.notifyMembers(db, 3, 9, 7, '2026-09-17');
+  assert.equal(events.length, 1);
+  assert.equal(events[0][3].attachment.id, 42);
+  assert.equal(events[0][3].reply.id, 8);
+});
+
 test('Sites and local deployments expose the same shared pinned-message model', () => {
   assert.match(databaseSchema, /CREATE TABLE IF NOT EXISTS chat_pinned_messages/);
   assert.match(workerSource, /async function pinnedMessagesForChat/);

@@ -1261,6 +1261,7 @@ def test_reply_quote_is_present_in_realtime_and_chat_summary(tmp_path):
     assert summary["last_reply"]["body"] == "Исходное сообщение"
     assert summary["last_reply_to_id"] == original["id"]
 
+    anton_cursor = anton.get("/api/state").get_json()["event_cursor"]
     photo = alexey.post(
         "/api/chats/1/attachments", headers=auth_headers(alexey_token),
         data={"kind": "image", "client_id": "realtime-quote-photo",
@@ -1269,6 +1270,9 @@ def test_reply_quote_is_present_in_realtime_and_chat_summary(tmp_path):
     )
     assert photo.status_code == 201
     photo_message = photo.get_json()["message"]
+    incoming_photo = next(event for event in anton.get(f"/api/events?after={anton_cursor}&wait=0").get_json()["events"] if event["kind"] == "message")
+    assert incoming_photo["payload"]["attachment"]["id"] == photo_message["attachment"]["id"]
+    assert incoming_photo["payload"]["attachments"][0]["id"] == photo_message["attachment"]["id"]
     photo_cursor = alexey.get("/api/state").get_json()["event_cursor"]
     photo_reply = anton.post(
         "/api/chats/1/messages", headers=auth_headers(anton_token),

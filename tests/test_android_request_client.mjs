@@ -12,7 +12,7 @@ test('bundled mutation transport is authorized on Android, macOS and Windows onl
   assert.deepEqual(capability.windows, ['main']);
 });
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
-function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false} = {}) {
+function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false, earlyResponse = false} = {}) {
   const calls = [], pending = new Map();
   class XHR extends EventTarget {
     constructor() { super(); this.upload = new EventTarget(); }
@@ -32,6 +32,13 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
     if (command === 'native_request_cancel') pending.delete(args.id);
     if (command === 'native_request_chunk') {
       const request = pending.get(args.id), bytes = Buffer.from(args.body, 'base64');
+      if (earlyResponse && !request.loaded) {
+        pending.delete(args.id);
+        setTimeout(() => request.events.onmessage({type:'response', status:429,
+          headers:{'content-type':'application/json','retry-after':'60'},
+          body:Buffer.from('{"error":"Rate limited","retry_after":60}').toString('base64')}), 0);
+        throw new Error('Request finished');
+      }
       request.chunks.push(bytes); request.loaded += bytes.length;
       request.events.onmessage({type:'progress', loaded:request.loaded, total:request.total});
       if (request.loaded === request.total && !hold) request.events.onmessage({type:'response', status:200, headers:{'content-type':'application/json'}, body:Buffer.from('{"ok":true}').toString('base64')});
@@ -42,6 +49,20 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
     URL, Request, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array, setTimeout, clearTimeout});
   return {window, calls, pending, XHR, fallback};
 }
+test('an early HTTP rejection wins over a late native upload chunk error', async () => {
+  const h = harness({earlyResponse:true}), xhr = new h.XHR();
+  let networkErrors = 0;
+  xhr.open('POST','/api/chats/1/attachments'); xhr.responseType='json';
+  xhr.addEventListener('error',()=>networkErrors++);
+  const done = new Promise(resolve=>xhr.addEventListener('loadend',resolve));
+  const form = new FormData();
+  form.append('file',new Blob([new Uint8Array(150000)],{type:'image/png'}),'photo.png');
+  xhr.send(form); await done;
+  assert.equal(networkErrors,0);
+  assert.equal(xhr.status,429);
+  assert.equal(xhr.response.retry_after,60);
+  assert.equal(xhr.getResponseHeader('Retry-After'),'60');
+});
 for (const platform of ['Android', 'Macintosh', 'Windows']) {
   test(`${platform} forwards exact message JSON and headers through IPC`, async () => {
     const h = harness({platform}), body = JSON.stringify({body:'Сообщение с macOS', client_id:'fixture-id'});

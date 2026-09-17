@@ -3020,14 +3020,22 @@
   };
 
   const appleWebKitUpload = /(?:Macintosh|iPhone|iPad|iPod)/i.test(navigator.userAgent);
+  const androidWebViewUpload = /Android/i.test(navigator.userAgent);
   const materializeUploadBlob = async (value, fileName = '') => {
-    if (!appleWebKitUpload || !(value instanceof Blob)) return value;
-    // Safari/WebKit can restore a File from IndexedDB with the right metadata,
-    // then serialize the containing FormData as an empty HTTP body. Reading it
-    // into a fresh in-memory Blob detaches the upload from that backing store.
-    const bytes = await value.arrayBuffer();
+    if (!(value instanceof Blob)
+      || (!appleWebKitUpload && !(androidWebViewUpload && value.size <= 16 * 1024 * 1024))) return value;
+    // WebViews can restore a File with valid metadata but an unreadable backing
+    // store. Verify and detach ordinary photos just before multipart encoding;
+    // avoid another full in-memory copy for large videos and files.
+    let bytes;
+    try { bytes = await value.arrayBuffer(); }
+    catch {
+      const error = new Error(tr('Устройство не смогло прочитать файл. Удалите неотправленное вложение и выберите его заново.', 'The device could not read this file. Remove the unsent attachment and select it again.'));
+      error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; throw error;
+    }
     if (bytes.byteLength !== value.size) {
-      throw new Error(tr('Не удалось восстановить файл для отправки. Черновик сохранён.', 'The file could not be restored for upload. The draft is retained.'));
+      const error = new Error(tr('Не удалось восстановить файл для отправки. Выберите его заново.', 'The file could not be restored for upload. Select it again.'));
+      error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; throw error;
     }
     const options = { type: value.type || 'application/octet-stream' };
     return fileName
@@ -3073,7 +3081,15 @@
         reject(error);
       }
     });
-    request.addEventListener('error', () => { activeUploadRequests.delete(item.clientId); reject(new TypeError('Network request failed')); });
+    request.addEventListener('error', () => {
+      activeUploadRequests.delete(item.clientId);
+      const unreadable = request.taktTransportFailureCode === 'UPLOAD_BODY_READ';
+      const error = new TypeError(unreadable
+        ? tr('Устройство не смогло прочитать файл. Удалите неотправленное вложение и выберите его заново.', 'The device could not read the file. Remove the unsent attachment and select it again.')
+        : tr('Сбой сети при отправке файла. Такт повторит попытку.', 'Network error while sending the file. Takt will retry.'));
+      if (unreadable) { error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; }
+      reject(error);
+    });
     request.addEventListener('abort', () => {
       activeUploadRequests.delete(item.clientId);
       const error = new Error(stalled ? tr('Сервер не отвечает на загрузку. Повторим отправку.', 'Upload stalled. Sending will be retried.') : tr('Загрузка отменена', 'Upload cancelled'));
@@ -3129,10 +3145,11 @@
       const total = item.attachments.length;
       for (const [position, attachment] of item.attachments.entries()) {
         requireOwner();
+        if (attachment.uploadState === 'sent') continue;
         item.uploadIndex = position + 1;
         item.attachments.forEach((candidate, index) => {
-          candidate.uploadState = index < position ? 'sent' : index === position ? 'uploading' : 'queued';
-          if (index < position) candidate.uploadProgress = 100;
+          if (candidate.uploadState === 'sent') return;
+          candidate.uploadState = index === position ? 'uploading' : 'queued';
         });
         renderOutboxItem(item);
         response = await uploadOutboxAttachment(item, (progress) => {
@@ -3142,6 +3159,9 @@
           renderOutboxItem(item);
         }, attachment, position, total);
         attachment.uploadState = 'sent'; attachment.uploadProgress = 100; renderOutboxItem(item);
+        // Keep the confirmed positions across an app restart without re-uploading
+        // them (which can consume the mobile upload rate-limit again).
+        await putOutboxItem(item, false);
       }
       return response;
     }
@@ -3309,7 +3329,10 @@
     if (!item) return;
     item.status = 'queued'; item.attempts = 0; item.nextAttemptAt = 0; item.error = ''; item.progress = 0; item.autoRetry = true;
     item.uploadState = 'queued'; item.uploadProgress = 0;
-    item.attachments?.forEach((attachment) => { attachment.uploadState = 'queued'; attachment.uploadProgress = 0; });
+    item.attachments?.forEach((attachment) => {
+      if (attachment.uploadState === 'sent') return;
+      attachment.uploadState = 'queued'; attachment.uploadProgress = 0;
+    });
     await putOutboxItem(item); renderOutboxItem(item); scheduleOutboxFlush();
   };
 
@@ -6785,12 +6808,14 @@
     if (messageId <= newestKnownId) return { payload, added: false };
     const mine = Number(chat.last_sender_id) === Number(currentUser?.id);
     const attachment = chat.last_attachment || null;
+    const attachments = Array.isArray(chat.last_attachments) && chat.last_attachments.length
+      ? chat.last_attachments : attachment ? [attachment] : [];
     const message = {
       id: messageId, chat_id: Number(chat.id), body: String(chat.last_message || ''),
       kind: chat.last_kind || 'text', created_at: chat.updated_at, mine,
       sender_id: chat.last_sender_id, sender: mine ? currentUser?.display_name : chat.last_sender,
       avatar: mine ? currentUser?.avatar : chat.kind === 'direct' ? chat.avatar : (chat.last_avatar || ''),
-      attachment, attachments: attachment ? [attachment] : [], media: chat.last_media || null,
+      attachment, attachments, media: chat.last_media || null,
       reactions: [], reply: chat.last_reply || null, reply_to_id: chat.last_reply_to_id || null,
       forward: null, provisional: true,
     };
@@ -6825,6 +6850,10 @@
     const messageId = Number(event?.payload?.message_id);
     if (!chatId || !messageId) return false;
     const stateChat = serverState?.chats?.find((chat) => Number(chat.id) === chatId);
+    const current = conversationCache.get(chatId) || null;
+    // An event can arrive from the durable backlog after a fresher state fetch.
+    // Do not put its older attachment/body back into the chat or cache summary.
+    if (messageId < Math.max(Number(stateChat?.last_message_id || 0), Number(current?.chat?.last_message_id || 0))) return false;
     const previewChat = {
       ...(stateChat || { id: chatId, kind: 'direct' }),
       last_message_id: messageId,
@@ -6836,7 +6865,9 @@
       // A chat summary describes exactly one latest message. Never retain media
       // from the previous summary while the authoritative history is loading.
       last_attachment: event.payload.attachment || null,
-      last_attachment_count: Number(event.payload.attachment_count || (event.payload.attachment ? 1 : 0)),
+      last_attachments: Array.isArray(event.payload.attachments) ? event.payload.attachments : [],
+      last_attachment_count: Number(event.payload.attachment_count
+        || event.payload.attachments?.length || (event.payload.attachment ? 1 : 0)),
       last_media: event.payload.media || null,
       last_reply: event.payload.reply || null,
       last_reply_to_id: Number(event.payload.reply_to_id) || null,
@@ -6845,10 +6876,10 @@
     // A fresh snapshot may already include newer messages from another device.
     // Replaying the durable event backlog must never move its summary backwards.
     if (stateChat && messageId >= Number(stateChat.last_message_id || 0)) Object.assign(stateChat, previewChat);
-    const current = conversationCache.get(chatId) || {
+    const base = current || {
       chat: previewChat, messages: [], next_before: null, focus_message_id: 0,
     };
-    const merged = mergeLatestChatSummary(current, previewChat);
+    const merged = mergeLatestChatSummary(base, previewChat);
     if (!merged.added) return false;
     rememberConversation(merged.payload, { persist: !defer });
     if (!defer && Number(activeChatId) === chatId && Number(renderedChatId) === chatId) {
@@ -8402,7 +8433,12 @@
     const items = snapshot.pendingItems;
     if (!items?.length) return;
     const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
-    const additions = items.filter((item) => !existing.has(item.clientId));
+    const pendingAdditions = items.filter((item) => !existing.has(item.clientId));
+    // The Android composer already detached picker-backed Files for its own
+    // database. Reuse those verified copies in the outbox as well; otherwise
+    // an InvalidBlob-prone original can survive into the native upload path.
+    const additions = androidBlobStorage
+      ? await Promise.all(pendingAdditions.map(durableOutboxCopy)) : pendingAdditions;
     let queuedAdditions = additions;
     if (!snapshot.volatileTransfer) {
       try {

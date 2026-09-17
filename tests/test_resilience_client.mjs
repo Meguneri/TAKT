@@ -23,6 +23,13 @@ test('upload progress renews idle deadline and successful upload clears it',asyn
 test('manual upload cancellation never schedules an automatic retry',async()=>{
  const h=await uploadHarness();const rejection=assert.rejects(h.promise,e=>e.cancelled===true&&!e.status);h.request.abort();await rejection;assert.equal(h.timers.size,0);
 });
+test('an unreadable local photo is actionable instead of retrying a broken Blob forever',async()=>{
+ const h=await uploadHarness();
+ h.request.taktTransportFailureCode='UPLOAD_BODY_READ';
+ const rejection=assert.rejects(h.promise,e=>e.code==='LOCAL_FILE_UNREADABLE'&&e.status===422&&/выберите его заново/.test(e.message));
+ h.request.emit('error');h.request.emit('loadend');
+ await rejection;assert.equal(h.active.size,0);
+});
 test('notification operations serialize startup and manual changes and recover after failure',async()=>{
  let finish;const calls=[];const context=vm.createContext({});vm.runInContext(section('  let notificationOperation =','  let notificationToggleBusy =')+'globalThis.run=runNotificationOperation;',context);
  const startup=context.run(()=>new Promise(resolve=>{calls.push('startup');finish=resolve;}));const disable=context.run(()=>calls.push('disable'));await Promise.resolve();assert.deepEqual(calls,['startup']);finish();await startup;await disable;assert.deepEqual(calls,['startup','disable']);await assert.rejects(context.run(()=>Promise.reject(Error('offline'))));await context.run(()=>calls.push('enable'));assert.equal(calls.at(-1),'enable');

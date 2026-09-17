@@ -22,12 +22,19 @@
     signal.throwIfAborted();
     // Blob keeps multipart bytes and its generated boundary together. Only one
     // 64 KiB slice crosses IPC at a time; Rust applies bounded backpressure.
-    const blob = await effective.blob();
+    let blob;
+    try { blob = await effective.blob(); }
+    catch {
+      const error = new TypeError('Upload body could not be read');
+      error.code = 'UPLOAD_BODY_READ';
+      throw error;
+    }
     if (blob.size > 105 * 1024 * 1024) throw new TypeError('Request is too large');
     signal.throwIfAborted();
     const id = crypto.randomUUID();
     const events = new Channel();
     let settled = false;
+    let earlyResponseTimer = 0;
     let resolveResult, rejectResult;
     const result = new Promise((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
     const cancel = () => { void invoke('native_request_cancel', {id}).catch(() => {}); };
@@ -59,9 +66,16 @@
           if (settled) break;
           await invoke('native_request_chunk', {id, body:encode(bytes)});
         }
-      } catch (error) { fail(new TypeError(String(error))); }
+      } catch (error) {
+        // An upstream 4xx may stop reading the multipart body early. Rust can
+        // remove that request while a chunk call is in flight, before its HTTP
+        // response reaches this channel. Let the response win that short race.
+        if (!settled && /(?:Request finished|Upload interrupted)/.test(String(error))) {
+          earlyResponseTimer = setTimeout(() => fail(new TypeError('Native upload interrupted')), 1500);
+        } else fail(error);
+      }
     })();
-    try { return await result; } finally { signal.removeEventListener('abort', abort); }
+    try { return await result; } finally { clearTimeout(earlyResponseTimer); signal.removeEventListener('abort', abort); }
   };
   // WKWebView's custom-protocol fetch can remain suspended after macOS wakes
   // or the app regains focus. Route API reads through the same cancellable IPC
@@ -108,7 +122,8 @@
   // Preserve the upload XHR interface used by the outbox, including progress,
   // cancellation and JSON error responses. Ordinary GETs retain native XHR.
   const prototype = XMLHttpRequest.prototype;
-  const original = {open:prototype.open, send:prototype.send, abort:prototype.abort, setRequestHeader:prototype.setRequestHeader};
+  const original = {open:prototype.open, send:prototype.send, abort:prototype.abort,
+    setRequestHeader:prototype.setRequestHeader, getResponseHeader:prototype.getResponseHeader};
   const requests = new WeakMap();
   prototype.open = function (method, url, ...rest) {
     requests.delete(this);
@@ -119,6 +134,11 @@
     const state = requests.get(this);
     if (state) state.headers.append(name, value);
     else original.setRequestHeader.call(this, name, value);
+  };
+  prototype.getResponseHeader = function (name) {
+    const state = requests.get(this);
+    if (state) return state.responseHeaders?.get(name) || null;
+    return original.getResponseHeader?.call(this, name) || null;
   };
   prototype.abort = function () {
     const state = requests.get(this);
@@ -142,11 +162,13 @@
       const text = await response.text();
       let value = text;
       if (this.responseType === 'json') { try { value = JSON.parse(text); } catch { value = null; } }
+      state.responseHeaders = response.headers;
       assign({status:response.status, statusText:response.statusText, response:value, responseText:text, readyState:4});
       state.done = true;
       dispatch('readystatechange'); dispatch('load');
-    }).catch(() => {
-      assign({status:0, response:null, readyState:4}); state.done = true;
+    }).catch((error) => {
+      assign({status:0, response:null, readyState:4,
+        taktTransportFailureCode:error?.code === 'UPLOAD_BODY_READ' ? 'UPLOAD_BODY_READ' : 'NETWORK'}); state.done = true;
       dispatch(timedOut ? 'timeout' : state.controller.signal.aborted ? 'abort' : 'error');
     }).finally(() => { clearTimeout(timeout); dispatch('loadend'); });
   };
