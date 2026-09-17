@@ -5,7 +5,7 @@ import { inflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 
-import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
+import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
@@ -61,7 +61,7 @@ test('Worker read receipt does not acknowledge messages newer than the visible o
     const context = vm.createContext({json: data => ({data, status: 200}), Date,
       isMember: async () => true, messageSql: clause => `SELECT m.* FROM messages m WHERE ${clause}`,
       messageJson: row => ({id: row.id, read_at: row.read_at}), chatForUser: async (_db, chat) => chat,
-      pinnedMessagesForChat: async () => [], recordDeliveryLatency: async () => {},
+      pinnedMessagesForChat: async () => [], recordDeliveryLatencyBatch: async () => {},
       emitChatEvent: async (_db, _chatId, kind, payload) => events.push({kind, payload})});
     const start = workerSource.indexOf('async function messages('), end = workerSource.indexOf('async function sendMessage(', start);
     vm.runInContext(`${workerSource.slice(start, end)}globalThis.messages = messages;`, context);
@@ -194,6 +194,13 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const latest = await context.api.messages(db, 1, { id: 1 });
     assert.equal(latest.data.messages.length, 500);
     assert.equal(latest.data.messages.at(-1).id, 620);
+    const recent = await context.api.messages(db, 1, { id: 1 }, false, 0, 0, null, 40);
+    assert.equal(recent.data.messages.length, 40);
+    assert.equal(recent.data.messages.at(-1).id, 620);
+    const older = await context.api.messages(db, 1, { id: 1 }, false, 0, recent.data.next_before, null, 40);
+    assert.equal(older.data.messages.length, 40);
+    assert.equal(older.data.messages.at(-1).id + 1, recent.data.messages[0].id);
+    assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 0, 0, null, 0)).status, 400);
     const previous = await context.api.messages(db, 1, { id: 1 }, true, 0, latest.data.next_before);
     assert.equal(previous.data.next_before, null);
     assert.equal(previous.data.messages.length + latest.data.messages.length, 619);
@@ -602,6 +609,27 @@ test('operational metrics are allowlisted, bounded, and aggregated without ident
     metric: 'delivery_latency_ms', dimension: 'realtime', sample_count: 2,
     value_total: 400, value_max: 275,
   }]);
+});
+
+test('Worker aggregates an offline delivery backlog with one metrics write', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec(`CREATE TABLE operational_metrics (
+      bucket_start INTEGER NOT NULL, metric TEXT NOT NULL, dimension TEXT NOT NULL,
+      sample_count INTEGER NOT NULL, value_total INTEGER NOT NULL, value_max INTEGER NOT NULL,
+      PRIMARY KEY(bucket_start, metric, dimension));`);
+    let metricWrites = 0;
+    const db = {prepare(sql) {const statement = sqlite.prepare(sql); return {args: [], bind(...args) {this.args = args; return this;},
+      async run() {if (sql.includes('INSERT INTO operational_metrics')) metricWrites++;
+        return statement.run(...this.args);}};}};
+    const deliveredAt = '2026-09-17T12:00:00.000Z';
+    const backlog = Array.from({length: 240}, () => ({created_at: '2026-09-17T11:59:59.000Z'}));
+    assert.equal(await recordDeliveryLatencyBatch(db, backlog, deliveredAt), 240);
+    assert.equal(metricWrites, 1);
+    const metric = sqlite.prepare("SELECT sample_count, value_total, value_max FROM operational_metrics WHERE metric = 'delivery_latency_ms'").get();
+    assert.deepEqual({...metric}, {sample_count: 240, value_total: 240000, value_max: 1000});
+    assert.match(workerSource, /recordDeliveryLatencyBatch\(db, newlyDelivered\.results, readAt\)/);
+  } finally {sqlite.close();}
 });
 
 test('published Worker rejects an abusive mutation burst with retry headers', async () => {

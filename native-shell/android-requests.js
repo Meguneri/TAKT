@@ -106,7 +106,8 @@
       try {
         const result = originalFetch(input, {...init, signal:controller.signal});
         // Leave enough of startup's deadline for the independent native path.
-        if (!/^\/api\/(?:version|session|state)(?:\?|$)/.test(path)) return await result;
+        if (!/^\/api\/(?:version|session|state)(?:\?|$)/.test(path)
+          && !/^\/api\/chats\/\d+\/messages(?:\?|$)/.test(path)) return await result;
         return await Promise.race([result, new Promise((_, reject) => {
           timer = setTimeout(() => { reject(new TypeError('WebView request timed out')); controller.abort(); }, 3500);
         })]);

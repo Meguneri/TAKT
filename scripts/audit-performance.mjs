@@ -103,7 +103,19 @@ try {
     await page.goto(base,{waitUntil:'load'});
     result.peerAvatars=[];
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.view-card[data-chat-id="1"] > .avatar'),2,`${name}:chat-list`));
+    const historyResponse=page.waitForResponse(response=>{
+      const url=new URL(response.url());
+      return url.pathname==='/api/chats/1/messages'&&url.searchParams.get('read')==='1';
+    });
+    const historyStarted=Date.now();
     await page.locator('.view-card[data-chat-id="1"]').click();
+    const history=await historyResponse;
+    assert.equal(history.status(),200,`${name}: opening history failed`);
+    assert.equal(new URL(history.url()).searchParams.get('limit'),'80',`${name}: opening history was unbounded`);
+    assert.ok((await history.json()).messages.length<=80,`${name}: server exceeded the opening page`);
+    await page.waitForFunction(()=>document.querySelector('.message-area')?.getAttribute('aria-busy')!=='true');
+    result.chatHistoryReadyMs=Date.now()-historyStarted;
+    assert.ok(result.chatHistoryReadyMs<10000,`${name}: opening history took ${result.chatHistoryReadyMs} ms`);
     await page.waitForSelector('.message-row');await delay(400);
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
     const peerMessageAvatar=page.locator('.message-area [data-avatar-expected-user-id="2"]').first();

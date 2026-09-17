@@ -6803,6 +6803,13 @@
   const mergeHistoryPage = (current, incoming) => {
     if (!current || Number(current.chat.id) !== Number(incoming.chat.id)
         || (current.focus_message_id || 0) !== (incoming.focus_message_id || 0)) return incoming;
+    // A bounded latest page can be entirely newer than an old offline cache.
+    // Keeping both would silently skip the messages between them while making
+    // the "load earlier" cursor point past that gap.
+    const newestConfirmed = current.messages.reduce((latest, message) => message.provisional
+      ? latest : Math.max(latest, Number(message.id) || 0), 0);
+    if (current.messages.length && incoming.messages.length && incoming.next_before
+      && newestConfirmed < Number(incoming.messages[0].id)) return incoming;
     const messages = new Map(current.messages.map((message) => [Number(message.id), message]));
     incoming.messages.forEach((message) => messages.set(Number(message.id), message));
     const keepsEarlierCursor = current.messages.length && incoming.messages.length
@@ -6907,7 +6914,7 @@
     const pending = { epoch }; historyPageRequests.set(chatId, pending); historyLoadErrors.delete(chatId);
     syncEarlierMessagesControl(chatId, conversationRenderStart.get(chatId), initial.next_before);
     try {
-      const page = await requestStartupJson(`/api/chats/${chatId}/messages?peek=1&before=${initial.next_before}`);
+      const page = await requestStartupJson(`/api/chats/${chatId}/messages?peek=1&before=${initial.next_before}&limit=80`);
       if (Number(activeChatId) !== chatId || epoch !== historyNavigationEpoch) return;
       const current = conversationCache.get(chatId);
       if (!current || current.focus_message_id !== initial.focus_message_id) return;
@@ -7701,11 +7708,13 @@
     if (!targetChatId) return Promise.resolve(null);
     if (conversationWarmRequests.has(targetChatId)) return conversationWarmRequests.get(targetChatId);
     const userId = Number(serverState?.current_user?.id);
-    const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1`)
+    const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1&limit=80`)
       .then((payload) => {
         if (Number(serverState?.current_user?.id) !== userId) return null;
         if (conversationCache.get(targetChatId)?.focus_message_id) return conversationCache.get(targetChatId);
-        const merged = mergeHistoryPage(conversationCache.get(targetChatId), payload);
+        const current = conversationCache.get(targetChatId);
+        const stateChat = serverState?.chats.find((chat) => Number(chat.id) === targetChatId);
+        const merged = mergePendingMessagePreviews(current, mergeHistoryPage(current, payload), stateChat?.last_message_id);
         rememberConversation(merged);
         return merged;
       })
@@ -7946,7 +7955,7 @@
       const markRead = !focusMessageId && conversationCanMarkRead(chatId);
       const readStartedThrough = markRead ? Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) : 0;
       if (markRead) manuallyUnreadChats.delete(chatId);
-      let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${markRead ? `&through=${readStartedThrough}` : ''}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
+      let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}&limit=80${markRead ? `&through=${readStartedThrough}` : ''}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');

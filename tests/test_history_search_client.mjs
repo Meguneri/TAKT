@@ -55,7 +55,7 @@ test('older page preserves the reading position at response time and prevents du
   const load = context.api.loadEarlierHistory(7);
   await context.api.loadEarlierHistory(7);
   assert.equal(requests.length, 1);
-  assert.match(requests[0].url, /peek=1&before=10$/);
+  assert.match(requests[0].url, /peek=1&before=10&limit=80$/);
   context.anchorPosition = 42;
   requests[0].resolve(payload([8, 9])); await load;
   assert.deepEqual(Array.from(cache.get(7).messages, (message) => message.id), [8, 9, 10, 11]);

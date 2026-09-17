@@ -4097,7 +4097,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         try:
             focus_id = int(request.args.get("focus", "0"))
             before_id = int(request.args.get("before", "0"))
-            if not 0 <= focus_id <= 9007199254740991 or not 0 <= before_id <= 9007199254740991 or (focus_id and before_id):
+            page_limit = int(request.args.get("limit", "500"))
+            if not 0 <= focus_id <= 9007199254740991 or not 0 <= before_id <= 9007199254740991 or (focus_id and before_id) or not 1 <= page_limit <= 500:
                 raise ValueError
         except ValueError:
             return jsonify({"error": "Некорректное сообщение"}), 400
@@ -4127,8 +4128,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL",
                 (read_at, read_at, chat_id, read_through, user_id),
             )
-            for delivered_message in newly_delivered:
-                record_delivery_latency(connection, delivered_message["created_at"], read_at)
+            record_delivery_latency_batch(connection, [message["created_at"] for message in newly_delivered], read_at)
             connection.execute(
                 """
                 INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
@@ -4155,7 +4155,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
             rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
         else:
-            rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT 500", (chat_id, before_id, before_id)).fetchall()[::-1]
+            rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT ?", (chat_id, before_id, before_id, page_limit)).fetchall()[::-1]
         next_before = int(rows[0]["id"]) if rows and connection.execute(
             "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1", (chat_id, rows[0]["id"])
         ).fetchone() else None

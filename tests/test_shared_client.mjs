@@ -137,7 +137,7 @@ function focusedChatHarness() {
 test('source jump requests context without marking read and refresh preserves that context', async () => {
   const { context, requests, scrolls } = focusedChatHarness();
   const jump = context.openChat(7, false, true, true, 20);
-  assert.match(requests[0].url, /peek=1&focus=20$/);
+  assert.match(requests[0].url, /peek=1&limit=80&focus=20$/);
   requests[0].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20 }); await jump;
   assert.equal(scrolls.length, 1);
   const refresh = context.openChat(7, true, false);

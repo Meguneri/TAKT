@@ -46,7 +46,8 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
   };
   const window = {fetch:fallback, __TAURI__:{core:{invoke, Channel:class {}}}};
   vm.runInNewContext(source, {window, navigator:{userAgent:platform}, location:{href:'https://tauri.localhost/',origin:'https://tauri.localhost'}, XMLHttpRequest:XHR,
-    URL, Request, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array, setTimeout, clearTimeout});
+    URL, Request, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array,
+    setTimeout:(callback, delay)=>setTimeout(callback, stalledReads && delay===3500 ? 10 : delay), clearTimeout});
   return {window, calls, pending, XHR, fallback};
 }
 test('an early HTTP rejection wins over a late native upload chunk error', async () => {
@@ -158,6 +159,15 @@ test('stalled Android startup retries before the connection deadline', async () 
   const h=harness({stalledReads:true});
   assert.deepEqual(await (await h.window.fetch('/api/version?connection=fixture')).json(),{ok:true});
   assert.equal(h.calls[0].args.path,'/api/version?connection=fixture');
+});
+test('stalled Android and Windows history reads move to native transport promptly', async () => {
+  for (const platform of ['Android', 'Windows']) {
+    const h=harness({platform,stalledReads:true});
+    const history=h.window.fetch('/api/chats/1/messages?read=1&through=42&limit=80');
+    const response=await Promise.race([history,new Promise((_,reject)=>setTimeout(()=>reject(Error('history stayed on WebView')),250))]);
+    assert.deepEqual(await response.json(),{ok:true});
+    assert.equal(h.calls.find(call=>call.command==='native_request_start')?.args.path,'/api/chats/1/messages?read=1&through=42&limit=80');
+  }
 });
 test('cancelled Android read never falls back and native fallback remains cancellable', async () => {
   const h=harness({brokenReads:true,hold:true}),controller=new AbortController();

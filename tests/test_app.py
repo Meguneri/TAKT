@@ -48,6 +48,44 @@ def image_bytes(image_format: str = "PNG", size: tuple[int, int] = (4, 3)) -> by
     return output.getvalue()
 
 
+def test_reading_large_backlog_aggregates_delivery_metrics_once(tmp_path, monkeypatch):
+    application = make_test_app(tmp_path)
+    sender = application.test_client()
+    token = demo_login(sender)
+    created = sender.post('/api/chats', headers=auth_headers(token), json={'kind': 'direct', 'usernames': ['anton']})
+    assert created.status_code == 200
+    chat_id = created.get_json()['chat']['id']
+    sender_id = sender.get('/api/state').get_json()['current_user']['id']
+    reader = application.test_client()
+    assert reader.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'}).status_code == 200
+    with application.app_context():
+        connection = app_module.get_db()
+        connection.executemany(
+            "INSERT INTO messages (chat_id, sender_id, body, created_at) VALUES (?, ?, ?, ?)",
+            [(chat_id, sender_id, f'backlog {index}', '2026-09-17T00:00:00+00:00') for index in range(240)],
+        )
+        expected_count = connection.execute(
+            'SELECT COUNT(*) FROM messages WHERE chat_id = ? AND sender_id = ? AND delivered_at IS NULL',
+            (chat_id, sender_id),
+        ).fetchone()[0]
+        connection.commit()
+
+    def per_message_metric_must_not_run(*_args):
+        raise AssertionError('opening a chat must not write one metric per backlogged message')
+    monkeypatch.setattr(app_module, 'record_delivery_latency', per_message_metric_must_not_run)
+    response = reader.get(f'/api/chats/{chat_id}/messages?read=1&limit=80')
+    assert response.status_code == 200
+    assert len(response.get_json()['messages']) == 80
+    with application.app_context():
+        connection = app_module.get_db()
+        metric = connection.execute(
+            "SELECT sample_count, value_total, value_max FROM operational_metrics WHERE metric = 'delivery_latency_ms' AND dimension = 'realtime'"
+        ).fetchone()
+        assert metric['sample_count'] == expected_count
+        assert metric['value_total'] >= metric['value_max'] > 0
+        assert connection.execute('SELECT COUNT(*) FROM messages WHERE chat_id = ? AND read_at IS NOT NULL', (chat_id,)).fetchone()[0] == expected_count
+
+
 def test_takt_is_available_on_root_and_legacy_path(tmp_path):
     client = make_test_app(tmp_path).test_client()
     for path in ("/", "/messenger"):
@@ -1194,6 +1232,35 @@ def test_read_receipt_stops_at_last_message_known_to_reader(tmp_path):
     rows = {message['id']: message for message in sender.get(f'/api/chats/{chat_id}/messages').get_json()['messages']}
     assert rows[second]['read_at'] is not None
     assert next(chat for chat in reader.get('/api/state').get_json()['chats'] if chat['id'] == chat_id)['unread_count'] == 0
+
+
+def test_recent_chat_page_is_bounded_and_older_messages_remain_reachable(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    demo_login(client)
+    user_id = client.get('/api/state').get_json()['current_user']['id']
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        connection.executemany(
+            "INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (1, ?, ?, 'text', ?)",
+            [(user_id, f'Page {index}', '2026-09-17T00:00:00Z') for index in range(125)],
+        )
+        expected = [row[0] for row in connection.execute('SELECT id FROM messages WHERE chat_id = 1 ORDER BY id')]
+    seen = []
+    before = 0
+    while True:
+        query = f'/api/chats/1/messages?peek=1&limit=40' + (f'&before={before}' if before else '')
+        response = client.get(query)
+        assert response.status_code == 200
+        page = response.get_json()
+        assert 0 < len(page['messages']) <= 40
+        seen.extend(message['id'] for message in page['messages'])
+        before = page['next_before']
+        if not before:
+            break
+    assert sorted(seen) == expected
+    assert len(seen) == len(set(seen))
+    assert client.get('/api/chats/1/messages?limit=0').status_code == 400
+    assert client.get('/api/chats/1/messages?limit=501').status_code == 400
 
 
 def test_realtime_events_typing_presence_and_read_receipts(tmp_path):

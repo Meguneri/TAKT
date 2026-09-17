@@ -279,6 +279,35 @@ async function recordDeliveryLatency(db, createdAt, deliveredAt) {
   catch { /* observability must never interrupt message delivery */ }
 }
 
+async function recordDeliveryLatencyBatch(db, rows, deliveredAt) {
+  const deliveredMilliseconds = Date.parse(deliveredAt);
+  if (!Number.isFinite(deliveredMilliseconds)) return 0;
+  let count = 0;
+  let total = 0;
+  let maximum = 0;
+  for (const row of rows) {
+    const createdMilliseconds = Date.parse(String(row.created_at || ''));
+    if (!Number.isFinite(createdMilliseconds)) continue;
+    const latency = Math.max(0, Math.min(24 * 60 * 60 * 1000, Math.round(deliveredMilliseconds - createdMilliseconds)));
+    count += 1;
+    total += latency;
+    maximum = Math.max(maximum, latency);
+  }
+  if (!count) return 0;
+  const bucketStart = Math.floor(Date.now() / 3600000) * 3600;
+  try {
+    await db.prepare(`
+      INSERT INTO operational_metrics (bucket_start, metric, dimension, sample_count, value_total, value_max)
+      VALUES (?, 'delivery_latency_ms', 'realtime', ?, ?, ?)
+      ON CONFLICT(bucket_start, metric, dimension) DO UPDATE SET
+        sample_count = operational_metrics.sample_count + excluded.sample_count,
+        value_total = operational_metrics.value_total + excluded.value_total,
+        value_max = MAX(operational_metrics.value_max, excluded.value_max)
+    `).bind(bucketStart, count, total, maximum).run();
+  } catch { /* observability must never interrupt message delivery */ }
+  return count;
+}
+
 async function safelyRecordOperationalMetric(db, metric, dimension, value = 1) {
   try { return await recordOperationalMetric(db, metric, dimension, value); }
   catch { return false; }
@@ -1424,10 +1453,11 @@ async function sharedMessages(db, chatId, user, params) {
   return json({ messages: page.map((row) => messageJson(row, user.id)), next_before: rows.results.length > limit ? page.at(-1).id : null });
 }
 
-async function messages(db, chatId, user, markRead = false, focusId = 0, beforeId = 0, throughId = null) {
+async function messages(db, chatId, user, markRead = false, focusId = 0, beforeId = 0, throughId = null, pageLimit = 500) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   if (!Number.isSafeInteger(focusId) || focusId < 0 || !Number.isSafeInteger(beforeId) || beforeId < 0 || (focusId && beforeId)
-    || (throughId !== null && (!Number.isSafeInteger(throughId) || throughId < 0))) return json({ error: 'Некорректное сообщение' }, 400);
+    || (throughId !== null && (!Number.isSafeInteger(throughId) || throughId < 0))
+    || !Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 500) return json({ error: 'Некорректное сообщение' }, 400);
   if (focusId && !await db.prepare('SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL').bind(focusId, chatId).first()) {
     return json({ error: 'Сообщение больше недоступно' }, 404);
   }
@@ -1453,9 +1483,7 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
       db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)")
         .bind(user.id, chatId, readThrough),
     ]);
-    for (const deliveredMessage of newlyDelivered.results) {
-      await recordDeliveryLatency(db, deliveredMessage.created_at, readAt).catch(() => {});
-    }
+    await recordDeliveryLatencyBatch(db, newlyDelivered.results, readAt);
     if (readThrough > Number(previousRead?.last_read_message_id || 0)) {
       await emitChatEvent(db, chatId, 'read', {
         user_id: user.id, last_read_message_id: readThrough, read_at: readAt,
@@ -1469,7 +1497,7 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     const after = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?')} ORDER BY m.id LIMIT 30`).bind(chatId, focusId).all();
     rows = [...before.results.reverse(), ...after.results];
   } else {
-    const latest = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)')} ORDER BY m.id DESC LIMIT 500`).bind(chatId, beforeId, beforeId).all();
+    const latest = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)')} ORDER BY m.id DESC LIMIT ?`).bind(chatId, beforeId, beforeId, pageLimit).all();
     rows = latest.results.reverse();
   }
   const nextBefore = rows.length && await db.prepare('SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1').bind(chatId, rows[0].id).first() ? rows[0].id : null;
@@ -3080,7 +3108,7 @@ async function handleRequest(request, env, context) {
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
       if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0), Number(url.searchParams.get('before') || 0),
-        url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null);
+        url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null, Number(url.searchParams.get('limit') || 500));
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
       const sharedMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/shared$/);
       if (sharedMatch && request.method === 'GET') return sharedMessages(env.DB, Number(sharedMatch[1]), user, url.searchParams);
@@ -3158,4 +3186,4 @@ export default {
   }
 };
 
-export { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordOperationalMetric, vapidAuthorization };
+export { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };
