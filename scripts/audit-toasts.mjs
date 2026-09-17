@@ -116,7 +116,9 @@ try {
   }
   // Exercise actual realtime delivery on isolated demo accounts with the
   // Windows bridge reporting a suppressed popup. No production messages.
-  const nativeContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const nativeContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block',
+    // The mocked bridge below is Windows-only even when this audit runs on a Mac.
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' });
   await nativeContext.request.post(base + 'api/auth/demo');
   await nativeContext.addInitScript(() => {
     localStorage.setItem('takt.native-notifications', 'on');
@@ -131,6 +133,7 @@ try {
   page = await nativeContext.newPage();
   page.on('pageerror', error => report.errors.push(`windows-foreground: ${error.message}`));
   await page.goto(base);
+  assert.equal(await page.evaluate(() => /Macintosh|Mac OS X/i.test(navigator.userAgent)), false);
   await page.locator('.view-card[data-chat-id="1"]').click();
   await page.locator('.message-row').first().waitFor();
   const sender = await browser.newContext({ serviceWorkers: 'block' });

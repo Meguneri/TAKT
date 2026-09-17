@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 const source = resolve('scripts/clean-native-build-caches.sh');
+
+test('macOS release keeps its warmed Cargo target outside the repository', () => {
+  const builder = readFileSync(resolve('scripts/build-macos.sh'), 'utf8');
+  assert.match(builder, /CARGO_TARGET_DIR=.*macos-cargo-target/);
+  assert.match(builder, /app_path="\$CARGO_TARGET_DIR\/release\/bundle\/macos\/Такт\.app"/);
+  assert.match(builder, /clean-native-build-caches\.sh/);
+});
 
 test('macOS native cache cleanup supports dry-run and preserves application artifacts', {
   skip: process.platform !== 'darwin',

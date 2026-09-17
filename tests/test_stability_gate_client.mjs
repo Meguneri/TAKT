@@ -171,6 +171,12 @@ test('the release gate cannot package an app without the P0 browser audit', () =
   assert.doesNotMatch(gate, /process\.env\.TAKT_RELEASE_SKIP_BROWSER_GATE\s*===\s*['"]1['"][\s\S]*?return/);
 });
 
+test('Windows notification browser audit uses Windows identity on macOS hosts', () => {
+  const audit = read('../scripts/audit-toasts.mjs');
+  assert.match(audit, /nativeContext = await browser\.newContext\([\s\S]*userAgent: 'Mozilla\/5\.0 \(Windows NT 10\.0/);
+  assert.match(audit, /assert\.equal\(await page\.evaluate\(\(\) => \/Macintosh\|Mac OS X\/i\.test\(navigator\.userAgent\)\), false\)/);
+});
+
 test('native privilege split accepts only a fresh receipt for the exact clean commit', () => {
   const gate = read('../scripts/check-release.mjs');
   const android = read('../scripts/build-android-release.ps1');

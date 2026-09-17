@@ -49,6 +49,21 @@ fi
 cargo_directory=$(dirname -- "$cargo_bin")
 export PATH="$cargo_directory:$HOME/.cargo/bin:$PATH"
 
+# Keep the reusable Cargo target outside the repository: repository cleanup
+# removes generated intermediates but must not turn the next release into a
+# cold compile. Never accept a target inside this checkout.
+if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+  cargo_cache_root="$HOME/Library/Caches/Takt/build-cache"
+  mkdir -p "$cargo_cache_root"
+  CARGO_TARGET_DIR="$cargo_cache_root/macos-cargo-target-$rust_arch"
+fi
+mkdir -p "$CARGO_TARGET_DIR"
+CARGO_TARGET_DIR=$(CDPATH= cd -- "$CARGO_TARGET_DIR" && pwd -P)
+case "$CARGO_TARGET_DIR/" in
+  "$repo_root"/*) echo "CARGO_TARGET_DIR must be outside the repository." >&2; exit 1 ;;
+esac
+export CARGO_TARGET_DIR
+
 if ! command -v sips >/dev/null 2>&1; then
   echo "macOS icon tools are unavailable. Install the Xcode Command Line Tools." >&2
   exit 1
@@ -64,10 +79,10 @@ node scripts/check-release.mjs
 "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")
-app_path="$tauri_root/target/release/bundle/macos/Такт.app"
+app_path="$CARGO_TARGET_DIR/release/bundle/macos/Такт.app"
 updater_path="$app_path.tar.gz"
 updater_signature_path="$updater_path.sig"
-dmg_path=$(find "$tauri_root/target/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+dmg_path=$(find "$CARGO_TARGET_DIR/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
 if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$dmg_path" ] || [ ! -f "$updater_path" ] || [ ! -f "$updater_signature_path" ]; then
   echo "Tauri did not produce the expected macOS bundles." >&2
   exit 1
