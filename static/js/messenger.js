@@ -209,6 +209,8 @@
   const listPanel = app.querySelector('.list-panel');
   const chatPanel = app.querySelector('.chat-panel');
   const messageArea = app.querySelector('.message-area');
+  const typingIndicator = app.querySelector('[data-chat-typing]');
+  const typingIndicatorLabel = app.querySelector('[data-chat-typing-label]');
   const conversationJumpBottom = app.querySelector('[data-conversation-jump-bottom]');
   const dateScrollIndicator = app.querySelector('[data-date-scroll-indicator]');
   const pinnedMessageBar = app.querySelector('[data-pinned-message]');
@@ -534,6 +536,8 @@
   const presenceIdleMs = 60_000;
   let typingTimer = 0;
   let typingExpiryTimer = 0;
+  const typingReadConfirmed = new Map();
+  const typingReadPending = new Map();
   let serviceWorkerRegistration = null;
   let deferredInstallPrompt = null;
   let backgroundPushEnabled = false;
@@ -3982,13 +3986,19 @@
 
   const refreshHeaderStatus = () => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
-    if (!chat) return;
+    if (!chat) { typingIndicator.hidden = true; return; }
     syncHeaderPresence(chat);
     const typers = activeRemoteTypers(activeChatId);
+    const typingNames = chat.kind === 'group'
+      ? typers.slice(0, 2).map((item) => item.name).join(', ') + (typers.length > 2 ? ` +${typers.length - 2}` : '')
+      : chat.title;
+    const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
+    typingIndicatorLabel.textContent = typers.length ? `${typingNames} ${typingVerb}` : '';
+    typingIndicator.hidden = !typers.length;
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     headerStatus.textContent = typers.length
       ? (chat.kind === 'group'
-        ? typers.slice(0, 2).map((item) => item.name).join(', ') + ' ' + tr('печатает', 'typing')
+        ? `${typingNames} ${typingVerb}`
         : tr('печатает', 'typing'))
       : formatPresence(chat);
   };
@@ -6953,6 +6963,32 @@
     } catch { /* typing is intentionally best-effort */ }
   };
 
+  const confirmReadWhileComposing = (chatId) => {
+    const targetChatId = Number(chatId);
+    if (!conversationCanMarkRead(targetChatId)) return Promise.resolve(false);
+    const chat = serverState?.chats.find((item) => Number(item.id) === targetChatId);
+    const userId = Number(serverState?.current_user?.id);
+    const latestId = Number(chat?.last_message_id || 0);
+    if (!userId || !latestId || Number(chat?.last_sender_id) === userId) return Promise.resolve(false);
+    const key = `${userId}:${targetChatId}`;
+    if (Number(typingReadConfirmed.get(key) || 0) >= latestId) return Promise.resolve(true);
+    if (typingReadPending.has(key)) return typingReadPending.get(key);
+    // A typing signal is not proof of reading on its own. Only the visible end
+    // of this conversation may confirm it, using the existing read endpoint.
+    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1`, { cache: 'no-store' })
+      .then(() => {
+        if (Number(serverState?.current_user?.id) !== userId) return false;
+        // The response summary can already contain a message that arrived
+        // after the read transaction. Confirm only the ID known at request start.
+        typingReadConfirmed.set(key, Math.max(latestId, Number(typingReadConfirmed.get(key) || 0)));
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => { if (typingReadPending.get(key) === pending) typingReadPending.delete(key); });
+    typingReadPending.set(key, pending);
+    return pending;
+  };
+
   const stopTyping = (chatId = localTypingChatId) => {
     window.clearTimeout(typingTimer);
     typingTimer = 0;
@@ -6980,6 +7016,7 @@
       localTypingChatId = chatId;
       lastTypingSentAt = now;
       void publishTyping(chatId, true);
+      void confirmReadWhileComposing(chatId);
     }
     window.clearTimeout(typingTimer);
     typingTimer = window.setTimeout(() => stopTyping(chatId), 1800);
@@ -7065,18 +7102,40 @@
       messagesById.set(String(message.id), updated);
       syncMessageRowState(messageArea.querySelector(`[data-message-id="${message.id}"]`), updated, chatKind);
     };
+    const syncCachedReceipts = (matches, changes) => {
+      const cached = conversationCache.get(chatId);
+      if (!cached) return;
+      let changed = false;
+      const messages = cached.messages.map((message) => {
+        if (!message.mine || !matches(message)) return message;
+        const next = { ...message,
+          delivered_at: message.delivered_at || changes.delivered_at || null,
+          read_at: message.read_at || changes.read_at || null };
+        changed ||= next.delivered_at !== message.delivered_at || next.read_at !== message.read_at;
+        return next;
+      });
+      if (changed) rememberConversation({ ...cached, messages }, { persist: false });
+    };
     const deliveredMessageId = Number(payload.message_id || 0);
     if ((event.kind === 'delivery' || (event.kind === 'read' && !payload.last_read_message_id)) && deliveredMessageId) {
       const message = messagesById.get(String(deliveredMessageId));
       if (message?.mine && payload.delivered_at) syncReceipt(message, { delivered_at: payload.delivered_at });
+      if (payload.delivered_at) syncCachedReceipts((candidate) => Number(candidate.id) === deliveredMessageId,
+        { delivered_at: payload.delivered_at });
       return;
     }
     const readThrough = Number(payload.last_read_message_id || 0);
     if (event.kind !== 'read' || !readThrough || !payload.read_at) return;
     if (Number(payload.user_id) === Number(serverState?.current_user?.id)) return;
+    syncCachedReceipts((candidate) => Number(candidate.id) <= readThrough,
+      { delivered_at: payload.read_at, read_at: payload.read_at });
+    const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
+    if (stateChat?.last_sent_message_id && Number(stateChat.last_sent_message_id) <= readThrough) {
+      stateChat.last_sent_read_at ||= payload.read_at;
+    }
     for (const message of messagesById.values()) {
       if (!message.mine || Number(message.chat_id) !== chatId || Number(message.id) > readThrough) continue;
-      syncReceipt(message, { delivered_at: message.delivered_at || payload.read_at, read_at: payload.read_at });
+      syncReceipt(message, { delivered_at: message.delivered_at || payload.read_at, read_at: message.read_at || payload.read_at });
     }
   };
 
@@ -7612,6 +7671,16 @@
   const rememberConversation = (payload, { persist = true } = {}) => {
     const chatId = Number(payload?.chat?.id);
     if (!chatId) return;
+    const priorMessages = new Map((conversationCache.get(chatId)?.messages || [])
+      .filter((message) => message.mine && (message.delivered_at || message.read_at))
+      .map((message) => [Number(message.id), message]));
+    if (priorMessages.size) payload = { ...payload, messages: payload.messages.map((message) => {
+      const previous = priorMessages.get(Number(message.id));
+      if (!previous || !message.mine) return message;
+      return { ...message,
+        delivered_at: message.delivered_at || previous.delivered_at || previous.read_at || null,
+        read_at: message.read_at || previous.read_at || null };
+    }) };
     conversationCache.delete(chatId);
     conversationCache.set(chatId, payload);
     conversationDirty.delete(chatId);
@@ -7751,6 +7820,8 @@
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
     activeChatId = null;
+    typingIndicator.hidden = true;
+    typingIndicatorLabel.textContent = '';
     renderedChatId = null;
     lastMessageId = 0;
     messagesById.clear();
@@ -7872,6 +7943,7 @@
     } else if (reveal) setChatPanelOpen(true, { userInitiated });
     try {
       const markRead = !focusMessageId && conversationCanMarkRead(chatId);
+      const readStartedThrough = markRead ? Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) : 0;
       if (markRead) manuallyUnreadChats.delete(chatId);
       let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
       if (requestToken !== chatRequestToken) return;
@@ -7887,7 +7959,12 @@
       }
       rememberConversation(payload);
       syncOpenChatChrome(payload.chat, { markRead });
-      if (markRead) clearNativeReadNotifications(chatId, payload.messages);
+      if (markRead) {
+        const key = `${Number(serverState?.current_user?.id)}:${chatId}`;
+        typingReadConfirmed.set(key, Math.max(Number(typingReadConfirmed.get(key) || 0),
+          readStartedThrough));
+        clearNativeReadNotifications(chatId, payload.messages);
+      }
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
@@ -8311,6 +8388,11 @@
     stateCommittedSequence = ++stateRequestSequence;
     realtimeCursor = 0;
     stateCommittedEventCursor = 0;
+    remoteTypingByChat.clear();
+    typingReadConfirmed.clear();
+    typingReadPending.clear();
+    typingIndicator.hidden = true;
+    typingIndicatorLabel.textContent = '';
   };
   const stateSnapshotCanCommit = (requestSequence, eventCursor) => {
     if (requestSequence < stateCommittedSequence) return false;

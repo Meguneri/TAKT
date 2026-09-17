@@ -3,8 +3,76 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
 test('read receipts require recent activity and the end of the visible conversation',()=>{
  let active=true;const context=vm.createContext({activeChatId:1,presenceWindowActive:()=>active,conversationFollowsEnd:true,conversationCache:new Map(),document:{querySelector:()=>null},profilePopover:{hidden:true},mobileLayoutPreference:{matches:false}});
  const start=source.indexOf('  const conversationCanMarkRead =');const end=source.indexOf('  const syncMobilePanelAccessibility =',start);vm.runInContext(source.slice(start,end)+'globalThis.canRead=conversationCanMarkRead;',context);
  assert.equal(context.canRead(1),true);active=false;assert.equal(context.canRead(1),false);active=true;context.conversationFollowsEnd=false;assert.equal(context.canRead(1),false);context.conversationFollowsEnd=true;assert.equal(context.canRead(2),false);
+});
+test('read event updates the cached conversation view, not just the visible envelope',()=>{
+ const message={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:null};
+ const cache=new Map([[1,{chat:{id:1},messages:[message]}]]);
+ const visible=new Map([['11',message]]);
+ const context=vm.createContext({conversationCache:cache,messagesById:visible,serverState:{current_user:{id:1},chats:[{id:1,kind:'direct',last_sent_message_id:11}]},
+  messageArea:{querySelector:()=>({})},syncMessageRowState(){},rememberConversation:payload=>cache.set(1,payload)});
+ vm.runInContext(section('  const applyRealtimeReceipt =','  const removeConversationMessage =')+'globalThis.apply=applyRealtimeReceipt;',context);
+ context.apply({kind:'read',chat_id:1,payload:{user_id:2,last_read_message_id:11,read_at:'2026-09-17T10:01:00Z'}});
+ assert.equal(visible.get('11').read_at,'2026-09-17T10:01:00Z');
+ assert.equal(cache.get(1).messages[0].read_at,'2026-09-17T10:01:00Z');
+});
+test('a delayed history response cannot close an envelope already marked read',()=>{
+ const readMessage={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:'2026-09-17T10:01:00Z'};
+ const cache=new Map([[1,{chat:{id:1},messages:[readMessage]}]]);
+ const context=vm.createContext({conversationCache:cache,conversationCacheLimit:20,conversationWindows:new Map(),conversationRenderStart:new Map(),conversationDirty:new Set(),
+  discardConversationView(){},persistConversationSnapshot:async()=>{}});
+ vm.runInContext(section('  const rememberConversation =','  const warmConversation =')+'globalThis.remember=rememberConversation;',context);
+ context.remember({chat:{id:1},messages:[{...readMessage,read_at:null,delivered_at:null}]},{persist:false});
+ assert.equal(cache.get(1).messages[0].read_at,readMessage.read_at);
+});
+test('typing is visible inside the chat and disappears when the signal expires',()=>{
+ const chat={id:1,kind:'direct',title:'Мегунери'};
+ const classes=new Set();
+ const headerStatus={classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},textContent:''};
+ const typingIndicator={hidden:true};
+ const typingIndicatorLabel={textContent:''};
+ const remoteTypingByChat=new Map([[1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]])]]);
+ const context=vm.createContext({activeChatId:1,serverState:{chats:[chat]},remoteTypingByChat,headerStatus,
+  typingIndicator,typingIndicatorLabel,headerAvatar:{querySelector:()=>null},syncHeaderPresence(){},
+  formatPresence:()=> 'в сети',tr:ru=>ru,Date});
+ vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;',context);
+ context.refresh();
+ assert.equal(typingIndicator.hidden,false);
+ assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает');
+ assert.ok(classes.has('is-typing'));
+ remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
+ context.refresh();
+ assert.equal(typingIndicator.hidden,true);
+ assert.equal(headerStatus.textContent,'в сети');
+});
+test('composing at the visible end confirms reading once, but scrolling above does not',async()=>{
+ let canRead=true;
+ const requests=[];
+ const context=vm.createContext({activeChatId:1,serverState:{current_user:{id:7},chats:[{id:1,last_message_id:12,last_sender_id:8}]},
+  conversationCanMarkRead:()=>canRead,typingReadConfirmed:new Map(),typingReadPending:new Map(),
+  requestJson:async url=>{requests.push(url);return {chat:{id:1,last_message_id:13}};},
+  messageInput:{value:'reply'},window:{clearTimeout(){},setTimeout(){return 1;}},typingTimer:0,localTypingChatId:null,lastTypingSentAt:0,Date});
+ vm.runInContext(section('  const publishTyping =','  const presenceId =')+'globalThis.confirmRead=confirmReadWhileComposing;',context);
+ await context.confirmRead(1);
+ await context.confirmRead(1);
+ assert.deepEqual(requests,['/api/chats/1/messages?read=1']);
+ context.serverState.chats[0].last_message_id=13;
+ await context.confirmRead(1);
+ assert.equal(requests.length,2,'a newer message seen in the response still needs its own read confirmation');
+ context.serverState.chats[0].last_message_id=14;
+ canRead=false;
+ await context.confirmRead(1);
+ assert.equal(requests.length,2);
+});
+test('typing visual is in the conversation surface with a reduced-motion fallback',()=>{
+ const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+ assert.match(page, /class="chat-typing-indicator" data-chat-typing/);
+ assert.match(css, /\.chat-typing-indicator \{ position: absolute/);
+ assert.match(css, /prefers-reduced-motion: reduce\) \{ \.chat-typing-signal i \{ animation: none/);
+ assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
 });

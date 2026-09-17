@@ -191,6 +191,19 @@ const auditChatCardMenu = async () => {
   })()`);
   return geometry;
 };
+const showTypingIndicatorForAudit = () => evaluate(`(() => {
+  const indicator = document.querySelector('[data-chat-typing]');
+  const label = document.querySelector('[data-chat-typing-label]');
+  const stage = document.querySelector('.message-stage');
+  if (!indicator || !label || !stage) throw new Error('Chat typing indicator is missing.');
+  label.textContent = 'Мегунери печатает';
+  indicator.hidden = false;
+  const rect = indicator.getBoundingClientRect();
+  const bounds = stage.getBoundingClientRect();
+  return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+    width: rect.width, height: rect.height, stageLeft: bounds.left, stageRight: bounds.right,
+    stageTop: bounds.top, stageBottom: bounds.bottom, viewportWidth: innerWidth };
+})()`);
 const auditShortDialogOpening = (selector) => evaluate(`(async () => {
   const dialog = document.querySelector(${JSON.stringify(selector)});
   if (!dialog) throw new Error('Missing dialog: ' + ${JSON.stringify(selector)});
@@ -258,7 +271,7 @@ await call('Page.navigate', { url: appUrl });
 await waitFor(`document.readyState === 'complete'`);
 await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`);
 
-const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {}, menus: {} };
+const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {}, menus: {}, typing: {} };
 if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
   for (const [width, height] of sizes) {
     await setViewport(width, height);
@@ -286,6 +299,11 @@ for (const [width, height] of sizes) {
   await new Promise((done) => setTimeout(done, 450));
   report.chat[`${width}x${height}`] = await auditLayout();
   await capture('chat', width, height);
+  await evaluate(`document.querySelector('.view-card[data-chat-id]:not(.is-saved)')?.click()`);
+  await new Promise((done) => setTimeout(done, 250));
+  report.typing[`${width}x${height}`] = await showTypingIndicatorForAudit();
+  await capture('chat-typing', width, height);
+  await evaluate(`document.querySelector('[data-chat-typing]').hidden = true`);
 
   await evaluate(`document.querySelector('[data-action="settings"]')?.click()`);
   await waitFor(`document.querySelector('[data-settings-dialog]')?.open === true`);
@@ -359,6 +377,13 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
 }
 
 report.findings = [];
+for (const [name, indicator] of Object.entries(report.typing)) {
+  if (indicator.width < 100 || indicator.height < 25 || indicator.left < indicator.stageLeft - 1
+      || indicator.right > Math.min(indicator.stageRight, indicator.viewportWidth) + 1
+      || indicator.top < indicator.stageTop - 1 || indicator.bottom > indicator.stageBottom + 1) {
+    report.findings.push({ section: 'typing', name, kind: 'typingIndicatorGeometry', items: [indicator] });
+  }
+}
 for (const [name, menu] of Object.entries(report.menus)) {
   if (menu.width > 265 || menu.left < 7 || menu.top < 7
       || menu.right > menu.viewportWidth - 7 || menu.bottom > menu.viewportHeight - 7

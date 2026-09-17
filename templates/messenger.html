@@ -193,6 +193,10 @@
         <div class="message-stage">
           <time class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"></time>
           <section class="message-area" aria-live="polite" aria-busy="true"></section>
+          <div class="chat-typing-indicator" data-chat-typing role="status" aria-live="polite" aria-atomic="true" hidden>
+            <span class="chat-typing-signal" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="chat-typing-label" data-chat-typing-label></span>
+          </div>
           <button class="conversation-jump-bottom" type="button" data-action="jump-to-bottom" data-conversation-jump-bottom hidden aria-label="К последнему сообщению" title="К последнему сообщению"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
         </div>
 
