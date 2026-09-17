@@ -2548,6 +2548,7 @@
       const error = new Error(data.error || tr('Не удалось выполнить запрос', 'The request could not be completed'));
       error.status = response.status;
       error.code = data.code || '';
+      error.retryAfter = retryAfterSeconds(data.retry_after ?? response.headers.get('Retry-After'));
       throw error;
     }
     return data;
@@ -3008,6 +3009,15 @@
 
   const retryDelay = (attempts) => Math.min(30000, 800 * (2 ** Math.min(5, Math.max(0, attempts - 1))));
   const transientOutboxError = (error) => !error.status || [408, 425, 429].includes(error.status) || error.status >= 500;
+  // Four attempts burned through in ~6 seconds while the radio was still coming up;
+  // uploads then went permanently red until the user tapped "Retry".
+  const TRANSIENT_ATTEMPT_LIMIT = 12;
+  // A 429 tells us exactly how long to wait. Without it the retry budget burns in
+  // milliseconds while the server window is still closed.
+  const retryAfterSeconds = (value) => {
+    const seconds = Number(String(value ?? '').trim());
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(3600, Math.ceil(seconds)) : 0;
+  };
 
   const appleWebKitUpload = /(?:Macintosh|iPhone|iPad|iPod)/i.test(navigator.userAgent);
   const materializeUploadBlob = async (value, fileName = '') => {
@@ -3056,7 +3066,12 @@
       activeUploadRequests.delete(item.clientId);
       const data = request.response || {};
       if (request.status >= 200 && request.status < 300) resolve(data);
-      else { const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded')); error.status = request.status; reject(error); }
+      else {
+        const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded'));
+        error.status = request.status;
+        error.retryAfter = retryAfterSeconds(data.retry_after ?? request.getResponseHeader('Retry-After'));
+        reject(error);
+      }
     });
     request.addEventListener('error', () => { activeUploadRequests.delete(item.clientId); reject(new TypeError('Network request failed')); });
     request.addEventListener('abort', () => {
@@ -3210,21 +3225,25 @@
           item.attempts = Number(item.attempts || 0) + 1;
           const retryable = transientOutboxError(error);
           item.autoRetry = retryable;
+          item.transientFailure = retryable;
           if (item.type === 'operation' && !retryable) {
             await deleteOutboxItem(item, false); removeOutboxOperation(item); changed = true;
             showToast(error.message); blockedChats.add(item.chatId); continue;
           }
-          item.status = retryable && item.attempts < 4 ? 'queued' : 'failed';
+          item.status = retryable && item.attempts < TRANSIENT_ATTEMPT_LIMIT ? 'queued' : 'failed';
           if (item.type === 'operation' && retryable) item.status = 'queued';
           if (item.type === 'attachment') item.uploadState = item.status;
           if (item.type === 'album' && item.attachments?.length) {
             const currentAttachment = item.attachments[Math.max(0, Number(item.uploadIndex || 1) - 1)];
             if (currentAttachment) currentAttachment.uploadState = item.status;
           }
-          item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + retryDelay(item.attempts) : 0;
+          // Honour the server's Retry-After: a rate-limited upload retried after
+          // 800 ms is just another wasted attempt against a closed window.
+          const waitMs = Math.max(retryDelay(item.attempts), retryAfterSeconds(error.retryAfter) * 1000);
+          item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + waitMs : 0;
           await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
           blockedChats.add(item.chatId);
-          if (retryable) scheduleOutboxFlush(retryDelay(item.attempts));
+          if (retryable) scheduleOutboxFlush(waitMs);
         } finally {
           const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
@@ -3243,9 +3262,32 @@
     return outboxFlushPromise;
   }
 
+  // Mobile networks drop uploads mid-flight, and the retry budget can run out
+  // while the device is still offline — the item then stays red forever even
+  // though nothing was wrong with it. A transient failure is not a user
+  // decision, so coming back online earns a fresh budget.
+  const reviveTransientOutboxFailures = async (userId) => {
+    const id = Number(userId || serverState?.current_user?.id || 0);
+    if (!id || !navigator.onLine) return;
+    const items = await listOutboxItems(id);
+    for (const item of items) {
+      if (item.status !== 'failed' || !item.transientFailure || item.autoRetry) continue;
+      if (cancelledUploadIds.has(item.clientId)) continue;
+      item.status = 'queued'; item.autoRetry = true; item.attempts = 0; item.nextAttemptAt = 0;
+      if (item.type === 'attachment') item.uploadState = 'queued';
+      if (item.type === 'album' && item.attachments?.length) {
+        for (const attachment of item.attachments) if (attachment.uploadState === 'failed') attachment.uploadState = 'queued';
+      }
+      await putOutboxItem(item, false);
+      if (item.type !== 'operation') renderOutboxItem(item);
+    }
+  };
+
   const restoreOutbox = async () => {
     const userId = Number(serverState?.current_user?.id || 0);
     if (!userId) return;
+    // Revive before listing so the render below shows the queued state.
+    await reviveTransientOutboxFailures(userId).catch(() => {});
     optimisticMessagesByChat.clear(); failedSendsByChat.clear(); outboxOperationsByChat.clear();
     const items = (await listOutboxItems(userId)).sort((left, right) => String(left.createdAt || '').localeCompare(String(right.createdAt || '')));
     for (const item of items) {
@@ -3301,7 +3343,9 @@
     if (!item) return;
     cancelledUploadIds.add(clientId);
     activeUploadRequests.get(clientId)?.abort();
-    item.status = 'failed'; item.autoRetry = false; item.error = tr('Отменено — можно повторить', 'Cancelled — ready to retry'); item.nextAttemptAt = 0;
+    // An explicit cancel is a user decision, never a transient network failure:
+    // clear the flag so returning online does not auto-revive this upload.
+    item.status = 'failed'; item.autoRetry = false; item.transientFailure = false; item.error = tr('Отменено — можно повторить', 'Cancelled — ready to retry'); item.nextAttemptAt = 0;
     item.uploadState = 'failed';
     if (item.attachments?.length) {
       const current = item.attachments[Math.max(0, Number(item.uploadIndex || 1) - 1)];
@@ -6773,7 +6817,8 @@
       sender_id: chat.last_sender_id, sender: mine ? currentUser?.display_name : chat.last_sender,
       avatar: mine ? currentUser?.avatar : chat.kind === 'direct' ? chat.avatar : (chat.last_avatar || ''),
       attachment, attachments: attachment ? [attachment] : [], media: chat.last_media || null,
-      reactions: [], reply: null, forward: null, provisional: true,
+      reactions: [], reply: chat.last_reply || null, reply_to_id: chat.last_reply_to_id || null,
+      forward: null, provisional: true,
     };
     return {
       payload: { ...payload, chat: { ...payload.chat, ...chat },
@@ -6819,6 +6864,8 @@
       last_attachment: event.payload.attachment || null,
       last_attachment_count: Number(event.payload.attachment_count || (event.payload.attachment ? 1 : 0)),
       last_media: event.payload.media || null,
+      last_reply: event.payload.reply || null,
+      last_reply_to_id: Number(event.payload.reply_to_id) || null,
       updated_at: event.created_at || new Date().toISOString(),
     };
     // A fresh snapshot may already include newer messages from another device.
@@ -11619,7 +11666,9 @@
     if (foregroundSyncTask) return foregroundSyncTask;
     restartRealtime();
     schedulePoll();
-    scheduleOutboxFlush();
+    // Give uploads that died on a flaky mobile link another chance now that the
+    // connection is back; cancelled uploads stay cancelled.
+    void reviveTransientOutboxFailures().then(() => scheduleOutboxFlush()).catch(() => scheduleOutboxFlush());
     const task = (async () => {
       const chatId = Number(activeChatId);
       // The selected conversation is known locally. Fetch it immediately;

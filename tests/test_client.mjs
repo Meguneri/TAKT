@@ -335,6 +335,54 @@ test('an incoming realtime message is rendered before the history request finish
   assert.equal(rendered.preserve, true);
 });
 
+test('an incoming reply shows its quoted message in the very first paint', () => {
+  let rendered;
+  const quote = {
+    id: 42, sender: 'Mira', body: 'Отправлю смету позже',
+    attachment: null, attachments: [], media: null,
+  };
+  const chat = { id: 3, kind: 'group', title: 'Room', last_message_id: 10 };
+  const cache = new Map([[3, { chat, messages: [{ id: 10, body: 'old' }] }]]);
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7 }, chats: [chat] }, conversationCache: cache,
+    activeChatId: 3, renderedChatId: 3,
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+    rememberConversation: (payload) => cache.set(3, payload),
+    renderMessages: (payload, preserve) => { rendered = { payload, preserve }; },
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
+  assert.equal(context.applyRealtime({
+    chat_id: 3, created_at: '2026-09-09T20:01:00Z',
+    payload: { message_id: 11, sender_id: 9, sender: 'Peer', body: 'Хорошо', reply_to_id: 42, reply: quote },
+  }), true);
+  const preview = rendered.payload.messages.at(-1);
+  assert.deepEqual(preview.reply, quote);
+  assert.equal(preview.reply_to_id, 42);
+  assert.equal(preview.provisional, true);
+  // The chat summary keeps the quote, so reopening the conversation paints it too.
+  assert.deepEqual(chat.last_reply, quote);
+  assert.equal(chat.last_reply_to_id, 42);
+});
+
+test('a chat summary carries the quote of its latest message when opened from the list', () => {
+  const context = vm.createContext({
+    serverState: { current_user: { id: 7, display_name: 'Me', avatar: '/me' } },
+    compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
+  });
+  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+    globalThis.mergeLatest = mergeLatestChatSummary;`, context);
+  const quote = { id: 42, sender: 'Mira', body: 'Смета', attachment: null, attachments: [], media: null };
+  const merged = context.mergeLatest(
+    { chat: { id: 3, title: 'Peer' }, messages: [] },
+    { id: 3, kind: 'direct', last_message_id: 11, last_message: 'Ок', last_sender_id: 9, last_sender: 'Peer',
+      last_reply: quote, last_reply_to_id: 42, updated_at: '2026-09-09T20:00:00Z' },
+  );
+  assert.equal(merged.added, true);
+  assert.deepEqual(merged.payload.messages[0].reply, quote);
+  assert.equal(merged.payload.messages[0].reply_to_id, 42);
+});
+
 test('a successful send replaces the pending message from the response without waiting for another fetch', () => {
   let rendered;
   const cache = new Map([[3, { chat: { id: 3 }, messages: [{ id: 10, body: 'old' }] }]]);

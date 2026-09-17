@@ -604,7 +604,9 @@ OPERATIONAL_METRIC_DIMENSIONS = {
 }
 CLIENT_OPERATIONAL_METRICS = {"realtime_reconnect", "upload_error", "ui_render_ms", "ui_long_task_ms", "chat_open_ms", "media_preview_ms"}
 OPERATIONAL_METRIC_RETENTION_SECONDS = 90 * 24 * 60 * 60
+REALTIME_EVENT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 _last_operational_metric_cleanup_bucket: int | None = None
+_last_realtime_event_cleanup_bucket: int | None = None
 
 
 def normalize_operational_metric(sample: object, client_only: bool = False) -> tuple[str, str, int] | None:
@@ -665,6 +667,44 @@ def record_delivery_latency(connection: sqlite3.Connection, created_at: object, 
         record_operational_metric(connection, "delivery_latency_ms", "realtime", latency_ms)
     except sqlite3.Error:
         pass
+
+
+def record_delivery_latency_batch(connection: sqlite3.Connection, created_values: list[object], delivered_at: str) -> int:
+    """Aggregate many delivery latencies into a single metrics row.
+
+    Replaying a large offline backlog used to write one metric per message, which
+    dominated the long-poll cost right when the client needed its events fastest.
+    """
+    try:
+        delivered = datetime.fromisoformat(delivered_at.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return 0
+    samples: list[int] = []
+    for created_at in created_values:
+        try:
+            created = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        samples.append(max(0, min(24 * 60 * 60 * 1000, round((delivered - created).total_seconds() * 1000))))
+    if not samples:
+        return 0
+    now = int(time.time())
+    bucket_start = now - now % 3600
+    try:
+        connection.execute(
+            """
+            INSERT INTO operational_metrics (bucket_start, metric, dimension, sample_count, value_total, value_max)
+            VALUES (?, 'delivery_latency_ms', 'realtime', ?, ?, ?)
+            ON CONFLICT(bucket_start, metric, dimension) DO UPDATE SET
+                sample_count = operational_metrics.sample_count + excluded.sample_count,
+                value_total = operational_metrics.value_total + excluded.value_total,
+                value_max = MAX(operational_metrics.value_max, excluded.value_max)
+            """,
+            (bucket_start, len(samples), sum(samples), max(samples)),
+        )
+    except sqlite3.Error:
+        pass
+    return len(samples)
 
 
 def canonical_base64url(value: object, minimum: int, maximum: int) -> tuple[str, bytes] | None:
@@ -1583,6 +1623,20 @@ def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row],
     return result
 
 
+def fetch_chat_rows(connection: sqlite3.Connection, chat_ids: list[int] | tuple[int, ...]) -> dict[int, sqlite3.Row]:
+    """Load chat rows for several items in one pass instead of a query per item."""
+    unique_ids = sorted({int(chat_id) for chat_id in chat_ids if chat_id})
+    if not unique_ids:
+        return {}
+    rows: dict[int, sqlite3.Row] = {}
+    for offset in range(0, len(unique_ids), 400):
+        batch = unique_ids[offset:offset + 400]
+        placeholders = ",".join("?" for _ in batch)
+        for row in connection.execute(f"SELECT * FROM chats WHERE id IN ({placeholders})", batch).fetchall():
+            rows[int(row["id"])] = row
+    return rows
+
+
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int, summaries: dict | None = None) -> dict[str, Any]:
     result = dict(row)
     result["saved"] = int(result.get("saved_owner_id") or 0) == user_id
@@ -1608,6 +1662,18 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
                 "spoiler": bool(last_attachment["spoiler"]), "height": last_attachment["height"], "url": f"/api/attachments/{last_attachment['id']}",
             }
             result["last_attachment_count"] = int(last_attachment["attachment_count"] or 1)
+    # Opening a chat from the list paints a provisional row from the summary alone;
+    # without the quote here the reply context would only appear after the history fetch.
+    result["last_reply"] = None
+    if result.get("last_reply_to_id") and not result.get("last_reply_deleted_at"):
+        result["last_reply"] = {
+            "id": int(result["last_reply_to_id"]),
+            "body": str(result.get("last_reply_body") or "")[:240],
+            "sender": str(result.get("last_reply_sender") or ""),
+            "attachment": None, "attachments": [], "media": None,
+        }
+    for key in ("last_reply_to_id", "last_reply_body", "last_reply_deleted_at", "last_reply_sender"):
+        result.pop(key, None)
     preview_label = system_event_label(str(result.get("last_message") or ""), user_id)
     preview_media = provider_media_from_body(str(result.get("last_message") or ""))
     result["last_media"] = preview_media
@@ -1804,18 +1870,30 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         (chat_id, message_id, created_at, message_id, chat_id, sender_id),
     )
     sender = connection.execute("SELECT display_name FROM users WHERE id = ?", (sender_id,)).fetchone()
-    message = connection.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()
+    message = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
     raw_body = str(message["body"] if message else "")
     media = provider_media_from_body(raw_body)
     body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240])
     saved = connection.execute(
         "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, sender_id),
     ).fetchone()
-    emit_chat_event(connection, chat_id, "message", {
+    event_payload: dict[str, Any] = {
         "message_id": message_id, "sender_id": sender_id,
         "sender": sender["display_name"] if sender else "", "body": body,
         "avatar_url": notification_avatar_url(str(current_app.config["SECRET_KEY"]), sender_id),
-    }, None if saved else sender_id)
+    }
+    # The quote travels with the event so a client can show the reply context in the
+    # very first paint instead of after the authoritative history request lands.
+    quoted = serialize_message(message, sender_id)["reply"] if message else None
+    if quoted:
+        event_payload["reply_to_id"] = quoted["id"]
+        event_payload["reply"] = {
+            "id": quoted["id"], "sender": str(quoted.get("sender") or ""),
+            "body": str(quoted.get("body") or "")[:240],
+            "attachment": quoted.get("attachment"), "attachments": quoted.get("attachments") or [],
+            "media": quoted.get("media"),
+        }
+    emit_chat_event(connection, chat_id, "message", event_payload, None if saved else sender_id)
 
 
 def valid_push_key(value: str, max_length: int = 256) -> bool:
@@ -2330,7 +2408,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
         RATE_LIMIT_MUTATIONS=180,
         RATE_LIMIT_MUTATION_WINDOW=60,
-        RATE_LIMIT_UPLOADS=20,
+        # An album is up to 8 uploads and a flaky mobile link retries them, so the
+        # previous 20/600s budget was exhausted by two albums and then 429'd the rest.
+        RATE_LIMIT_UPLOADS=60,
         RATE_LIMIT_UPLOAD_WINDOW=600,
         RATE_LIMIT_INVITES=20,
         RATE_LIMIT_INVITE_WINDOW=3600,
@@ -3484,6 +3564,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
+                   m.reply_to_id AS last_reply_to_id, last_quoted.body AS last_reply_body,
+                   last_quoted.deleted_at AS last_reply_deleted_at,
+                   last_quoted_sender.display_name AS last_reply_sender,
                    (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
                    (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
                    COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
@@ -3499,6 +3582,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
+            LEFT JOIN messages last_quoted ON last_quoted.id = m.reply_to_id
+            LEFT JOIN users last_quoted_sender ON last_quoted_sender.id = last_quoted.sender_id
             ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
                      COALESCE(m.created_at, c.created_at) DESC, c.id DESC
             """, (user_id, user_id, user_id, user_id, user_id, user_id, user_id),
@@ -3517,13 +3602,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
             """, (user_id,),
         ).fetchall()
+        # Shared enrichment for the inbox/calls loops: they used to re-read a chat row and
+        # presence per item, which made the first sync after a long offline stretch slow.
+        summaries = chat_summary_batch(connection, chats, user_id)
+        chat_rows = fetch_chat_rows(connection, [int(item["chat_id"]) for item in inbox])
         serialized_inbox = []
         for item in inbox:
             data = dict(item)
-            chat_row = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
-            chat = chat_for_user(connection, chat_row, user_id)
-            data["title"], data["avatar"] = chat["title"], chat["avatar"]
-            data["peer_user_id"] = chat.get("peer_user_id")
+            chat_row = chat_rows.get(int(item["chat_id"]))
+            chat = chat_for_user(connection, chat_row, user_id, summaries) if chat_row is not None else {}
+            if chat:
+                data["title"], data["avatar"] = chat["title"], chat["avatar"]
+                data["peer_user_id"] = chat.get("peer_user_id")
             if data.get("sender_id"):
                 data["notification_avatar"] = notification_avatar_url(
                     str(current_app.config["SECRET_KEY"]), int(data["sender_id"])
@@ -3560,16 +3650,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             ORDER BY calls.created_at DESC LIMIT 25
             """, (user_id,),
         ).fetchall()
+        call_chat_rows = fetch_chat_rows(connection, [int(item["chat_id"]) for item in calls])
         serialized_calls = []
         for item in calls:
             data = dict(item)
-            source_chat = connection.execute("SELECT * FROM chats WHERE id = ?", (item["chat_id"],)).fetchone()
-            chat = chat_for_user(connection, source_chat, user_id)
-            data["title"], data["avatar"] = chat["title"], chat["avatar"]
+            source_chat = call_chat_rows.get(int(item["chat_id"]))
+            chat = chat_for_user(connection, source_chat, user_id, summaries) if source_chat is not None else {}
+            if chat:
+                data["title"], data["avatar"] = chat.get("title"), chat.get("avatar")
             serialized_calls.append(data)
         incoming_call = next((call for call in serialized_calls if call["status"] == "ringing" and call["initiator_id"] != user_id), None)
         session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]
-        summaries = chat_summary_batch(connection, chats, user_id)
         return jsonify({
             "current_user": serialize_user(user),
             "appearance": appearance_for_user(connection, user_id),
@@ -3603,23 +3694,38 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 wakeup.clear()
         events = [dict(row) | {"payload": json.loads(row["payload"] or "{}")} for row in rows]
         delivered_at = utc_now()
-        for event in events:
-            if event["kind"] != "message" or not isinstance(event["payload"].get("message_id"), int):
+        # Batch the delivery bookkeeping: a nightly backlog used to cost three
+        # round-trips per message (update + select + insert) inside one long-poll.
+        message_ids = [
+            int(event["payload"]["message_id"])
+            for event in events
+            if event["kind"] == "message" and isinstance(event["payload"].get("message_id"), int)
+        ]
+        for offset in range(0, len(message_ids), 400):
+            batch = message_ids[offset:offset + 400]
+            placeholders = ",".join("?" for _ in batch)
+            pending = connection.execute(
+                f"SELECT id, sender_id, chat_id, created_at FROM messages WHERE id IN ({placeholders}) AND sender_id != ? AND delivered_at IS NULL",
+                [*batch, user_id],
+            ).fetchall()
+            if not pending:
                 continue
-            message_id = int(event["payload"]["message_id"])
-            updated = connection.execute(
-                "UPDATE messages SET delivered_at = ? WHERE id = ? AND sender_id != ? AND delivered_at IS NULL",
-                (delivered_at, message_id, user_id),
+            pending_ids = [int(row["id"]) for row in pending]
+            pending_placeholders = ",".join("?" for _ in pending_ids)
+            connection.execute(
+                f"UPDATE messages SET delivered_at = ? WHERE id IN ({pending_placeholders})",
+                [delivered_at, *pending_ids],
             )
-            if updated.rowcount:
-                sender = connection.execute("SELECT sender_id, chat_id, created_at FROM messages WHERE id = ?", (message_id,)).fetchone()
-                record_delivery_latency(connection, sender["created_at"], delivered_at)
-                connection.execute(
-                    "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'delivery', ?, ?)",
-                    (int(sender["sender_id"]), int(sender["chat_id"]), json.dumps({
-                        "message_id": message_id, "delivered_at": delivered_at,
-                    }, separators=(",", ":")), delivered_at),
-                )
+            record_delivery_latency_batch(connection, [row["created_at"] for row in pending], delivered_at)
+            connection.executemany(
+                "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'delivery', ?, ?)",
+                [
+                    (int(row["sender_id"]), int(row["chat_id"]), json.dumps({
+                        "message_id": int(row["id"]), "delivered_at": delivered_at,
+                    }, separators=(",", ":")), delivered_at)
+                    for row in pending
+                ],
+            )
         connection.commit()
         response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
         # Event cursors are user-specific and the same URL is intentionally

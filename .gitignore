@@ -33,3 +33,4 @@ instance/backups/
 *.takt-backup.zip
 crypto/**/target/
 crypto/**/pkg/
+.aider*
