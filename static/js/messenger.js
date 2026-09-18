@@ -3999,7 +3999,12 @@
       : chat.title;
     const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
     typingIndicatorLabel.textContent = typers.length ? `${typingNames} ${typingVerb}` : '';
+    const typingStarted = typingIndicator.hidden && typers.length > 0;
     typingIndicator.hidden = !typers.length;
+    // The bottom inset grows only while typing is visible. Follow that small
+    // layout change if the reader was already at the end, or the indicator
+    // would cover the last bubble in a long conversation.
+    if (typingStarted && conversationFollowsEnd && Number(renderedChatId) === Number(activeChatId)) scrollConversationToEnd();
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     headerStatus.textContent = typers.length
       ? (chat.kind === 'group'

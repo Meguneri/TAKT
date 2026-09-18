@@ -1,5 +1,13 @@
 (() => {
   const root = document.documentElement;
+  // Paint the macOS titlebar layout before the stylesheet loads. The native
+  // transport repeats this value after its async handshake; this avoids a
+  // visible jump in the first frame without affecting web or PWA layouts.
+  if (root.dataset.appShell === 'native') {
+    root.dataset.nativePlatform = /Android/i.test(navigator.userAgent) ? 'android'
+      : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? 'macos'
+        : /Windows/i.test(navigator.userAgent) ? 'windows' : 'other';
+  }
   try {
     const theme = localStorage.getItem('takt.theme');
     root.dataset.theme = theme === 'light' ? 'light' : 'dark';

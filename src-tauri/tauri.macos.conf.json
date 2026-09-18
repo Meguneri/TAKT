@@ -10,7 +10,7 @@
       "center": true,
       "resizable": true,
       "fullscreen": false,
-      "titleBarStyle": "Transparent",
+      "titleBarStyle": "Overlay",
       "hiddenTitle": true,
       "theme": "Dark",
       "backgroundColor": "#0b1020"

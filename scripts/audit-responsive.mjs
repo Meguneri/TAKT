@@ -195,14 +195,25 @@ const showTypingIndicatorForAudit = () => evaluate(`(() => {
   const indicator = document.querySelector('[data-chat-typing]');
   const label = document.querySelector('[data-chat-typing-label]');
   const stage = document.querySelector('.message-stage');
-  if (!indicator || !label || !stage) throw new Error('Chat typing indicator is missing.');
+  const area = stage?.querySelector('.message-area');
+  if (!indicator || !label || !stage || !area) throw new Error('Chat typing indicator is missing.');
+  indicator.hidden = true;
+  area.scrollTop = area.scrollHeight;
+  const lastMessage = [...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
+  if (!lastMessage) throw new Error('Responsive audit has no conversation message.');
+  const idleBottomPadding = Number.parseFloat(getComputedStyle(area).paddingBottom);
+  const idleLastMessageGap = area.getBoundingClientRect().bottom - lastMessage.getBoundingClientRect().bottom;
   label.textContent = 'Мегунери печатает';
   indicator.hidden = false;
+  area.scrollTop = area.scrollHeight;
+  const typingBottomPadding = Number.parseFloat(getComputedStyle(area).paddingBottom);
+  const typingLastMessageGap = area.getBoundingClientRect().bottom - lastMessage.getBoundingClientRect().bottom;
   const rect = indicator.getBoundingClientRect();
   const bounds = stage.getBoundingClientRect();
   return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
     width: rect.width, height: rect.height, stageLeft: bounds.left, stageRight: bounds.right,
-    stageTop: bounds.top, stageBottom: bounds.bottom, viewportWidth: innerWidth };
+    stageTop: bounds.top, stageBottom: bounds.bottom, viewportWidth: innerWidth,
+    idleBottomPadding, typingBottomPadding, idleLastMessageGap, typingLastMessageGap };
 })()`);
 const auditShortDialogOpening = (selector) => evaluate(`(async () => {
   const dialog = document.querySelector(${JSON.stringify(selector)});
@@ -271,7 +282,7 @@ await call('Page.navigate', { url: appUrl });
 await waitFor(`document.readyState === 'complete'`);
 await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`);
 
-const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {}, menus: {}, typing: {} };
+const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: {}, chat: {}, settings: {}, dialogs: {}, dialogStability: {}, themes: {}, textScale: {}, menus: {}, typing: {}, macTitlebar: {} };
 if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
   for (const [width, height] of sizes) {
     await setViewport(width, height);
@@ -376,11 +387,67 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
   await capture('text-scale-200-settings', width, height);
 }
 
+// Simulate the packaged macOS webview. Its native Overlay keeps traffic lights
+// outside the DOM, so verify the reserved drag region and every grid pane at
+// both the minimum window size and normal desktop widths in all four themes.
+await call('Page.navigate', { url: appUrl });
+await waitFor(`document.readyState === 'complete'`);
+await waitFor(`document.querySelector('[data-auth-dialog]')?.open || !document.querySelector('.messenger-app')?.classList.contains('is-booting')`, 12000);
+if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
+  await evaluate(`document.querySelector('[data-action="demo-login"]')?.click()`);
+  await waitFor(`document.querySelector('[data-auth-dialog]')?.open === false && !document.querySelector('.messenger-app')?.classList.contains('is-booting')`, 12000);
+}
+for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'], ['dark', 'cosmos']]) {
+  for (const [width, height] of [[860, 600], [1280, 800], [1920, 1080]]) {
+    await setViewport(width, height);
+    await evaluate(`(() => {
+      const root = document.documentElement;
+      root.dataset.appShell = 'native';
+      root.dataset.nativePlatform = 'macos';
+      root.dataset.theme = ${JSON.stringify(theme)};
+      root.dataset.themeVariant = ${JSON.stringify(variant)};
+      [...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close());
+    })()`);
+    await new Promise((done) => setTimeout(done, 250));
+    report.macTitlebar[`${variant || theme}-${width}x${height}`] = await evaluate(`(() => {
+      const rect = (selector) => {
+        const element = document.querySelector(selector);
+        const bounds = element.getBoundingClientRect();
+        return { x: bounds.x, y: bounds.y, right: bounds.right, bottom: bounds.bottom, width: bounds.width, height: bounds.height };
+      };
+      return {
+        viewport: { width: innerWidth, height: innerHeight },
+        app: rect('.app-shell'), toolbar: rect('.mac-window-toolbar'),
+        rail: rect('.nav-rail'), list: rect('.list-panel'), chat: rect('.chat-panel'),
+        toolbarVisible: getComputedStyle(document.querySelector('.mac-window-toolbar')).display !== 'none',
+        dragRegion: document.querySelector('.mac-window-toolbar').hasAttribute('data-tauri-drag-region'),
+        titleDragRegion: document.querySelector('.mac-window-title').hasAttribute('data-tauri-drag-region'),
+      };
+    })()`);
+    await capture(`mac-titlebar-${variant || theme}`, width, height);
+  }
+}
+
 report.findings = [];
+for (const [name, layout] of Object.entries(report.macTitlebar)) {
+  const { viewport, app, toolbar, rail, list, chat } = layout;
+  const panes = [rail, list, chat];
+  if (!layout.toolbarVisible || !layout.dragRegion || !layout.titleDragRegion
+      || app.x !== 0 || app.y !== 0 || Math.abs(app.right - viewport.width) > 1
+      || Math.abs(app.bottom - viewport.height) > 1 || toolbar.y !== 0
+      || toolbar.height !== 32 || toolbar.right > viewport.width + 1
+      || panes.some((pane) => pane.y < toolbar.bottom - 1 || pane.bottom > viewport.height + 1)) {
+    report.findings.push({ section: 'macTitlebar', name, kind: 'overlayGeometry', items: [layout] });
+  }
+}
 for (const [name, indicator] of Object.entries(report.typing)) {
   if (indicator.width < 100 || indicator.height < 25 || indicator.left < indicator.stageLeft - 1
       || indicator.right > Math.min(indicator.stageRight, indicator.viewportWidth) + 1
-      || indicator.top < indicator.stageTop - 1 || indicator.bottom > indicator.stageBottom + 1) {
+      || indicator.top < indicator.stageTop - 1 || indicator.bottom > indicator.stageBottom + 1
+      || indicator.idleBottomPadding < 8 || indicator.idleBottomPadding > 30
+      || indicator.typingBottomPadding < 40 || indicator.typingBottomPadding > 50
+      || indicator.idleLastMessageGap < 0 || indicator.idleLastMessageGap > 34
+      || indicator.typingLastMessageGap < 38 || indicator.typingLastMessageGap > 54) {
     report.findings.push({ section: 'typing', name, kind: 'typingIndicatorGeometry', items: [indicator] });
   }
 }

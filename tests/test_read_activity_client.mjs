@@ -36,18 +36,34 @@ test('typing is visible inside the chat and disappears when the signal expires',
  const typingIndicator={hidden:true};
  const typingIndicatorLabel={textContent:''};
  const remoteTypingByChat=new Map([[1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]])]]);
- const context=vm.createContext({activeChatId:1,serverState:{chats:[chat]},remoteTypingByChat,headerStatus,
+ let followCalls=0;
+ const context=vm.createContext({activeChatId:1,renderedChatId:1,serverState:{chats:[chat]},remoteTypingByChat,headerStatus,
   typingIndicator,typingIndicatorLabel,headerAvatar:{querySelector:()=>null},syncHeaderPresence(){},
-  formatPresence:()=> 'в сети',tr:ru=>ru,Date});
+  formatPresence:()=> 'в сети',tr:ru=>ru,Date,conversationFollowsEnd:true,scrollConversationToEnd(){followCalls++;}});
  vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;',context);
  context.refresh();
  assert.equal(typingIndicator.hidden,false);
  assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает');
+ assert.equal(followCalls,1,'showing typing follows the new bottom inset');
  assert.ok(classes.has('is-typing'));
+ context.refresh();
+ assert.equal(followCalls,1,'repeated typing updates do not keep scrolling');
  remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
  context.refresh();
  assert.equal(typingIndicator.hidden,true);
  assert.equal(headerStatus.textContent,'в сети');
+ context.conversationFollowsEnd=false;
+ remoteTypingByChat.set(1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]]));
+ context.refresh();
+ assert.equal(typingIndicator.hidden,false);
+ assert.equal(followCalls,1,'reading earlier messages must not jump to the bottom');
+ remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
+ context.refresh();
+ context.conversationFollowsEnd=true;
+ context.renderedChatId=2;
+ remoteTypingByChat.set(1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]]));
+ context.refresh();
+ assert.equal(followCalls,1,'a chat that has not rendered must not be scrolled');
 });
 test('composing at the visible end confirms reading once, but scrolling above does not',async()=>{
  let canRead=true;
