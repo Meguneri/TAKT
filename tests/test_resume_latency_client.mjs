@@ -5,6 +5,28 @@ import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
+test('cold startup subscribes to messages after cache hydration without waiting for local drafts', async () => {
+  const calls = [];
+  let releaseOutbox, releaseDrafts;
+  const context = vm.createContext({
+    serverState: { current_user: { id: 1 }, chats: [] }, favoritesUserId: 1, activeChatId: null,
+    loadState: async () => ({ current_user: { id: 1 }, chats: [] }),
+    waitForClientOperation: promise => promise,
+    hydrateConversationCache: async () => { calls.push('cache'); },
+    restoreOutbox: () => new Promise(resolve => { releaseOutbox = resolve; }),
+    restoreComposerDrafts: () => new Promise(resolve => { releaseDrafts = resolve; }),
+    loadFavoriteMedia: async () => {}, renderNoActiveChat() {}, scheduleConversationWarm() {},
+    startRealtime: () => calls.push('realtime'), heartbeatPresence() {},
+    nativeNotificationsSupported: () => false, window: {}, completeInitialBoot() {},
+    focusComposer() {}, scheduleOutboxFlush() {},
+  });
+  vm.runInContext(section('  const bootAuthenticated =', '  const prepareComposerItems =') + 'globalThis.boot=bootAuthenticated;', context);
+  const boot = context.boot();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['cache', 'realtime']);
+  releaseOutbox(); releaseDrafts(); await boot;
+});
+
 test('overnight resume starts the selected conversation before slow state resolves and coalesces wake events', async () => {
   let finishState; const calls = [];
   const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,

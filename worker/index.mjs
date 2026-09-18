@@ -221,7 +221,7 @@ const OPERATIONAL_METRIC_DIMENSIONS = {
   push_failure: new Set(['expired', 'rejected', 'network']),
   ui_render_ms: new Set(['mobile', 'desktop']),
   ui_long_task_ms: new Set(['mobile', 'desktop']),
-  chat_open_ms: new Set(['warm', 'cold']),
+  chat_open_ms: new Set(['warm', 'cold', 'history']),
   media_preview_ms: new Set(['image', 'video']),
 };
 const CLIENT_OPERATIONAL_METRICS = new Set(['realtime_reconnect', 'upload_error', 'ui_render_ms', 'ui_long_task_ms', 'chat_open_ms', 'media_preview_ms']);
@@ -1453,9 +1453,10 @@ async function sharedMessages(db, chatId, user, params) {
   return json({ messages: page.map((row) => messageJson(row, user.id)), next_before: rows.results.length > limit ? page.at(-1).id : null });
 }
 
-async function messages(db, chatId, user, markRead = false, focusId = 0, beforeId = 0, throughId = null, pageLimit = 500) {
+async function messages(db, chatId, user, markRead = false, focusId = 0, beforeId = 0, throughId = null, pageLimit = 500, afterId = 0, completeOnly = false) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  if (!Number.isSafeInteger(focusId) || focusId < 0 || !Number.isSafeInteger(beforeId) || beforeId < 0 || (focusId && beforeId)
+  if (!Number.isSafeInteger(focusId) || focusId < 0 || !Number.isSafeInteger(beforeId) || beforeId < 0
+    || !Number.isSafeInteger(afterId) || afterId < 0 || [focusId, beforeId, afterId].filter(Boolean).length > 1
     || (throughId !== null && (!Number.isSafeInteger(throughId) || throughId < 0))
     || !Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 500) return json({ error: 'Некорректное сообщение' }, 400);
   if (focusId && !await db.prepare('SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL').bind(focusId, chatId).first()) {
@@ -1491,11 +1492,26 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     }
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?').bind(chatId).first();
-  let rows;
+  let rows, nextAfter = null;
   if (focusId) {
     const before = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?')} ORDER BY m.id DESC LIMIT 31`).bind(chatId, focusId).all();
     const after = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?')} ORDER BY m.id LIMIT 30`).bind(chatId, focusId).all();
     rows = [...before.results.reverse(), ...after.results];
+  } else if (afterId) {
+    if (completeOnly) {
+      const available = await db.prepare('SELECT id FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?')
+        .bind(chatId, afterId, pageLimit + 1).all();
+      if (available.results.length > pageLimit) {
+        rows = [];
+        nextAfter = available.results[pageLimit - 1].id;
+      }
+    }
+    if (!rows) {
+      const forward = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?')} ORDER BY m.id LIMIT ?`)
+        .bind(chatId, afterId, pageLimit + 1).all();
+      rows = completeOnly && forward.results.length > pageLimit ? [] : forward.results.slice(0, pageLimit);
+      nextAfter = forward.results.length > pageLimit ? forward.results[pageLimit - 1].id : null;
+    }
   } else {
     const latest = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)')} ORDER BY m.id DESC LIMIT ?`).bind(chatId, beforeId, beforeId, pageLimit).all();
     rows = latest.results.reverse();
@@ -1507,6 +1523,7 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     pinned_messages: await pinnedMessagesForChat(db, chatId, user.id),
     focus_message_id: focusId,
     next_before: nextBefore,
+    next_after: nextAfter,
   });
 }
 
@@ -3108,7 +3125,8 @@ async function handleRequest(request, env, context) {
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
       if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0), Number(url.searchParams.get('before') || 0),
-        url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null, Number(url.searchParams.get('limit') || 500));
+        url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null, Number(url.searchParams.get('limit') || 500),
+        Number(url.searchParams.get('after') || 0), url.searchParams.get('complete') === '1');
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
       const sharedMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/shared$/);
       if (sharedMatch && request.method === 'GET') return sharedMessages(env.DB, Number(sharedMatch[1]), user, url.searchParams);

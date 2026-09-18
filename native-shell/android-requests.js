@@ -2,6 +2,8 @@
   const {invoke, Channel} = window.__TAURI__.core;
   const originalFetch = window.fetch.bind(window);
   const mutation = (method) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(method).toUpperCase());
+  const androidRealtimeRead = (path) => /Android/i.test(navigator.userAgent)
+    && /^\/api\/events(?:\?|$)/.test(path || '');
   const apiPath = (input) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const local = url.origin === location.origin || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost') || (url.protocol === 'takt-api:' && url.hostname === 'localhost');
@@ -18,6 +20,7 @@
   const send = async (input, init = {}, progress) => {
     const request = new Request(new URL(input instanceof Request ? input.url : input, location.href), input instanceof Request ? input : init);
     const effective = input instanceof Request ? new Request(request, init) : request;
+    const effectivePath = apiPath(effective);
     const signal = effective.signal;
     signal.throwIfAborted();
     // Blob keeps multipart bytes and its generated boundary together. Only one
@@ -48,9 +51,9 @@
         try {
           const transportError = event.headers?.['x-takt-transport-error'];
           if (['timeout', 'connect', 'network'].includes(transportError)) {
-            window.taktNativeConnectionInfo = {readTransport:nativeReads ? 'ipc' : 'webview', error:transportError};
+            window.taktNativeConnectionInfo = {readTransport:nativeReads || androidRealtimeRead(effectivePath) ? 'ipc' : 'webview', error:transportError};
           } else if (event.status >= 200 && event.status < 300) {
-            window.taktNativeConnectionInfo = {readTransport:nativeReads ? 'ipc' : 'webview'};
+            window.taktNativeConnectionInfo = {readTransport:nativeReads || androidRealtimeRead(effectivePath) ? 'ipc' : 'webview'};
           }
           const response = new Response([204, 205, 304].includes(event.status) ? null : decode(event.body), {status:event.status, headers:event.headers});
           settled = true; resolveResult(response);
@@ -59,7 +62,7 @@
     };
     void (async () => {
       try {
-        await invoke('native_request_start', {id, path:apiPath(effective), method:effective.method, headers:Object.fromEntries(effective.headers), total:blob.size, events});
+        await invoke('native_request_start', {id, path:effectivePath, method:effective.method, headers:Object.fromEntries(effective.headers), total:blob.size, events});
         if (signal.aborted) { cancel(); return; }
         for (let offset = 0; offset < blob.size && !settled; offset += 65536) {
           const bytes = new Uint8Array(await blob.slice(offset, offset + 65536).arrayBuffer());
@@ -86,6 +89,22 @@
     const path = apiPath(input);
     const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (path && mutation(method)) return send(input, init);
+    // Android WebView may suspend a long poll across sleep and ignore its
+    // cancellation. The native request has a bounded timeout and is replaced
+    // immediately when the activity resumes; cached media stays in WebView.
+    if (method === 'GET' && androidRealtimeRead(path)) {
+      const signal = init.signal || (input instanceof Request ? input.signal : null);
+      try {
+        const response = await send(input, init);
+        if (response.status !== 401 && !response.headers.has('x-takt-transport-error')) return response;
+      } catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError') throw error;
+      }
+      // A WebView session may still be valid if the native cookie jar or
+      // network path fails. This is a read-only request, safe to try again.
+      if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+      return originalFetch(input, init);
+    }
     // WKWebView cannot reliably fetch the custom media protocol into a Blob.
     // Only the explicit complete macOS playback request crosses IPC; ordinary
     // previews and Range media retain the cached WebView transport.

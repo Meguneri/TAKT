@@ -1263,6 +1263,47 @@ def test_recent_chat_page_is_bounded_and_older_messages_remain_reachable(tmp_pat
     assert client.get('/api/chats/1/messages?limit=501').status_code == 400
 
 
+def test_new_messages_after_cached_page_are_complete_and_keep_read_semantics(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    demo_login(client)
+    user_id = client.get('/api/state').get_json()['current_user']['id']
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        connection.executemany(
+            "INSERT INTO messages (chat_id, sender_id, body, kind, created_at) VALUES (1, ?, ?, 'text', ?)",
+            [(user_id, f'New {index}', '2026-09-17T00:00:00Z') for index in range(105)],
+        )
+        expected = [row[0] for row in connection.execute('SELECT id FROM messages WHERE chat_id = 1 ORDER BY id')]
+    cursor = expected[5]
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        read_before = connection.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone()
+    seen = []
+    while True:
+        response = client.get(f'/api/chats/1/messages?peek=1&after={cursor}&limit=40')
+        assert response.status_code == 200
+        page = response.get_json()
+        assert 0 < len(page['messages']) <= 40
+        seen.extend(message['id'] for message in page['messages'])
+        cursor = page['next_after']
+        if not cursor:
+            break
+    assert seen == expected[6:]
+    too_large = client.get(f'/api/chats/1/messages?peek=1&after={expected[5]}&limit=40&complete=1').get_json()
+    assert too_large['messages'] == [] and too_large['next_after']
+    complete = client.get(f'/api/chats/1/messages?peek=1&after={expected[-41]}&limit=40&complete=1').get_json()
+    assert [message['id'] for message in complete['messages']] == expected[-40:]
+    assert complete['next_after'] is None
+    assert client.get(f'/api/chats/1/messages?peek=1&after={expected[-1]}&limit=40').get_json()['messages'] == []
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        assert connection.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone() == read_before
+    read_page = client.get(f'/api/chats/1/messages?read=1&after={expected[5]}&limit=40&through={expected[-1]}')
+    assert read_page.status_code == 200
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        assert connection.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone()[0] == expected[-1]
+    for query in ('after=-1', 'after=no', 'after=999999999999999999999', 'after=5&before=10', 'after=5&focus=10'):
+        assert client.get(f'/api/chats/1/messages?{query}').status_code == 400
+
+
 def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     app = make_test_app(tmp_path)
     alexey = app.test_client()
@@ -1449,9 +1490,10 @@ def test_operational_metrics_are_aggregated_without_personal_identifiers(tmp_pat
         {"metric": "realtime_reconnect", "dimension": "events", "value": 1},
         {"metric": "upload_error", "dimension": "network", "value": 1},
         {"metric": "upload_error", "dimension": "network", "value": 1},
+        {"metric": "chat_open_ms", "dimension": "history", "value": 2300},
     ]})
     assert accepted.status_code == 200
-    assert accepted.get_json() == {"accepted": 3}
+    assert accepted.get_json() == {"accepted": 4}
     assert client.post("/api/metrics", headers=auth_headers(token), json={"samples": [
         {"metric": "delivery_latency_ms", "dimension": "realtime", "value": 25},
     ]}).status_code == 400
@@ -1467,6 +1509,7 @@ def test_operational_metrics_are_aggregated_without_personal_identifiers(tmp_pat
     connection.close()
     assert columns == {"bucket_start", "metric", "dimension", "sample_count", "value_total", "value_max"}
     assert rows == [
+        ("chat_open_ms", "history", 1, 2300, 2300),
         ("realtime_reconnect", "events", 1, 1, 1),
         ("upload_error", "network", 2, 2, 1),
     ]
@@ -1529,6 +1572,32 @@ def test_bad_network_delay_replay_and_cursor_recovery(tmp_path):
     assert [event["id"] for event in duplicate_response["events"] if event["kind"] == "message"] == recovered_ids
     caught_up = anton.get(f"/api/events?after={recovered['cursor']}&wait=0").get_json()
     assert caught_up["events"] == []
+
+
+def test_message_wakes_another_session_of_same_account_before_poll_timeout(tmp_path):
+    app = make_test_app(tmp_path)
+    desktop = app.test_client()
+    desktop_token = demo_login(desktop)
+    phone = app.test_client()
+    demo_login(phone)
+    phone_state = phone.get('/api/state').get_json()
+    chat_id = next(chat['id'] for chat in phone_state['chats'] if chat['saved'])
+    cursor = phone_state['event_cursor']
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting = pool.submit(phone.get, f'/api/events?after={cursor}&wait=2000')
+        time.sleep(0.1)
+        sent_at = time.monotonic()
+        sent = desktop.post(f'/api/chats/{chat_id}/messages', headers=auth_headers(desktop_token),
+                            json={'body': 'С другого устройства', 'client_id': 'cross-device-instant-1'})
+        received = waiting.result(timeout=3)
+        latency = time.monotonic() - sent_at
+
+    assert sent.status_code == 201
+    assert received.status_code == 200
+    assert latency < 1.8, f'other session woke only after {latency:.2f} seconds'
+    assert any(event['kind'] == 'message' and event['payload']['message_id'] == sent.get_json()['message']['id']
+               for event in received.get_json()['events'])
 
 
 def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):

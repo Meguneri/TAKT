@@ -12,7 +12,7 @@ test('bundled mutation transport is authorized on Android, macOS and Windows onl
   assert.deepEqual(capability.windows, ['main']);
 });
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
-function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false, earlyResponse = false} = {}) {
+function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false} = {}) {
   const calls = [], pending = new Map();
   class XHR extends EventTarget {
     constructor() { super(); this.upload = new EventTarget(); }
@@ -22,10 +22,11 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
   const invoke = async (command, args) => {
     calls.push({command, args});
     if (command === 'native_request_start') {
+      if (nativeRealtimeFailure && args.path.startsWith('/api/events')) throw new TypeError('Native connection unavailable');
       pending.set(args.id, {...args, chunks:[], loaded:0});
       if (args.total === 0 && !hold) {
         const media = args.path.includes('__takt_native_complete=1');
-        args.events.onmessage({type:'response', status:200, headers:{'content-type':media?'video/mp4':'application/json'},
+        args.events.onmessage({type:'response', status:args.path.startsWith('/api/events') ? nativeRealtimeStatus : 200, headers:{'content-type':media?'video/mp4':'application/json'},
           body:Buffer.from(media?'video-fixture':'{"ok":true}').toString('base64')});
       }
     }
@@ -111,6 +112,30 @@ test('Android and Windows GET and external requests retain their existing transp
     assert.equal(await (await desktop.window.fetch('https://outside.test/api/send',{method:'POST',body:'x'})).text(),'fallback');
     assert.equal(desktop.calls.length,0);
   }
+});
+test('Android realtime uses cancellable native IPC while state and media retain WebView caching', async () => {
+  const h=harness({platform:'Android',hold:true}), controller=new AbortController();
+  assert.equal(await (await h.window.fetch('/api/state')).text(),'fallback');
+  assert.equal(await (await h.window.fetch('/api/attachments/7?preview=thumb')).text(),'fallback');
+  const realtime=h.window.fetch('/api/events?after=4&wait=20000',{signal:controller.signal});
+  await new Promise(resolve=>setImmediate(resolve));
+  const started=h.calls.filter(call=>call.command==='native_request_start');
+  assert.deepEqual(started.map(call=>call.args.path),['/api/events?after=4&wait=20000']);
+  controller.abort();
+  await assert.rejects(realtime,error=>error.name==='AbortError');
+  assert.ok(h.calls.some(call=>call.command==='native_request_cancel'));
+});
+test('Android realtime falls back to WebView if native session or transport fails, but not after cancellation', async () => {
+  for (const options of [{nativeRealtimeStatus:401}, {nativeRealtimeFailure:true}]) {
+    const h=harness({platform:'Android',...options});
+    assert.equal(await (await h.window.fetch('/api/events?after=4&wait=20000')).text(),'fallback');
+    assert.equal(h.calls.filter(call=>call.command==='native_request_start').length,1);
+  }
+  const h=harness({platform:'Android',hold:true}),controller=new AbortController();
+  const request=h.window.fetch('/api/events?after=4&wait=20000',{signal:controller.signal});
+  await new Promise(resolve=>setImmediate(resolve));controller.abort();
+  await assert.rejects(request,{name:'AbortError'});
+  assert.equal(h.calls.filter(call=>call.command==='native_request_start').length,1);
 });
 test('macOS uses cancellable IPC for API reads while media and external URLs retain their cached transport', async () => {
   const h=harness({platform:'Macintosh'});

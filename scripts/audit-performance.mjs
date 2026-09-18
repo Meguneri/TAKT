@@ -467,6 +467,38 @@ try {
       const ids=rows.map(row=>row.dataset.messageId);return new Set(ids).size===ids.length;
     });
     assert.equal(result.resumeUniqueMessages,true,`${name}: resume duplicated messages`);
+    // The next morning's document must join a saved conversation with only
+    // the missing tail, even after another device has posted while it was away.
+    await delay(500);
+    let releaseOvernightEvents;
+    const overnightEventsHeld=new Promise(resolve=>{releaseOvernightEvents=resolve;});
+    const holdOvernightEvents=async route=>{await overnightEventsHeld;await route.continue().catch(()=>{});};
+    await page.route('**/api/events?*',holdOvernightEvents);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await delay(300);
+    let latestAfterReload='';
+    try {
+      for(let index=0;index<3;index++) {
+        latestAfterReload=`Overnight ${name} ${Date.now()} ${index}`;
+        const response=await senderContext.request.post(base+'api/chats/1/messages',{
+          headers:{'X-CSRF-Token':senderSession.csrf_token},
+          data:{body:latestAfterReload,client_id:`audit-overnight-${name}-${Date.now()}-${index}`},
+        });
+        assert.equal(response.status(),201,`${name}: overnight delta message send failed`);
+      }
+      const deltaResponse=page.waitForResponse(response=>response.url().includes('/api/chats/1/messages?')
+        && response.url().includes('after=') && response.url().includes('complete=1'),{timeout:15000});
+      await page.reload({waitUntil:'domcontentloaded'});
+      const delta=await deltaResponse;
+      assert.equal(delta.status(),200,`${name}: cached conversation delta failed`);
+      const deltaPage=await delta.json();
+      assert.equal(deltaPage.next_after,null,`${name}: small overnight delta was incomplete`);
+      assert.equal(deltaPage.messages.at(-1)?.body,latestAfterReload,`${name}: newest overnight message missing from delta`);
+      result.overnightDeltaMessages=deltaPage.messages.length;
+    } finally {
+      releaseOvernightEvents();
+      await page.unroute('**/api/events?*',holdOvernightEvents);
+    }
     await senderContext.close();
     await context.close();
   }

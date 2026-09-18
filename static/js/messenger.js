@@ -504,6 +504,9 @@
   const conversationViewportStorageKey = 'takt.conversation.viewport.v1';
   const conversationDirty = new Set();
   const conversationWarmRequests = new Map();
+  const conversationWarmControllers = new Map();
+  let foregroundHistoryRequests = 0;
+  let conversationWarmTimer = 0;
   const mediaDimensionCache = new Map();
   // A mounted/session-cached preview never changes shape after decoding or a
   // server refresh. Newly discovered dimensions are used after the next reload.
@@ -6818,6 +6821,23 @@
       next_before: keepsEarlierCursor ? current.next_before : incoming.next_before };
   };
 
+  const mergeHistoryDelta = (current, incoming, afterId) => {
+    if (!current?.chat || Number(current.chat.id) !== Number(incoming?.chat?.id)
+        || current.focus_message_id || incoming.next_after) return null;
+    // An "after" page is complete only when the server says there is no next
+    // page. Until then, keep the older cached conversation visible; do not
+    // silently display a discontinuous history around the latest preview.
+    // Reconcile the small overlapping tail too: edits and deletions made on
+    // the other device must not be resurrected from a stale local snapshot.
+    const messages = new Map(current.messages.filter((message) => !message.provisional && Number(message.id) <= afterId)
+      .map((message) => [Number(message.id), message]));
+    incoming.messages.forEach((message) => messages.set(Number(message.id), message));
+    const ordered = [...messages.values()].sort(compareMessagesChronologically);
+    const bounded = ordered.slice(-500);
+    return { ...incoming, messages: bounded,
+      next_before: ordered.length > bounded.length ? bounded[0].id : current.next_before };
+  };
+
   const mergeLatestChatSummary = (payload, chat, currentUser = serverState?.current_user) => {
     const messageId = Number(chat?.last_message_id);
     if (!payload?.chat || !messageId || payload.messages.some((message) => Number(message.id) === messageId)) {
@@ -7708,7 +7728,9 @@
     if (!targetChatId) return Promise.resolve(null);
     if (conversationWarmRequests.has(targetChatId)) return conversationWarmRequests.get(targetChatId);
     const userId = Number(serverState?.current_user?.id);
-    const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1&limit=80`)
+    const controller = new AbortController();
+    conversationWarmControllers.set(targetChatId, controller);
+    const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1&limit=80`, { signal: controller.signal })
       .then((payload) => {
         if (Number(serverState?.current_user?.id) !== userId) return null;
         if (conversationCache.get(targetChatId)?.focus_message_id) return conversationCache.get(targetChatId);
@@ -7721,12 +7743,15 @@
       .catch(() => null)
       .finally(() => {
         if (conversationWarmRequests.get(targetChatId) === request) conversationWarmRequests.delete(targetChatId);
+        if (conversationWarmControllers.get(targetChatId) === controller) conversationWarmControllers.delete(targetChatId);
       });
     conversationWarmRequests.set(targetChatId, request);
     return request;
   };
 
   const warmConversationCache = async (chats = serverState?.chats || []) => {
+    if (foregroundHistoryRequests > 0 || navigator.connection?.saveData
+        || /^(?:slow-2g|2g|3g)$/.test(navigator.connection?.effectiveType || '')) return;
     const candidates = chats
       .filter((chat) => Number(chat.id) !== Number(activeChatId))
       .filter((chat) => !conversationCache.has(Number(chat.id)) || conversationDirty.has(Number(chat.id)))
@@ -7734,11 +7759,29 @@
     let cursor = 0;
     const worker = async () => {
       while (cursor < candidates.length) {
+        if (foregroundHistoryRequests > 0) return;
         const chat = candidates[cursor++];
         await warmConversation(chat.id);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(3, candidates.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(1, candidates.length) }, worker));
+  };
+
+  const scheduleConversationWarm = (chats = serverState?.chats || []) => {
+    window.clearTimeout(conversationWarmTimer);
+    conversationWarmTimer = window.setTimeout(() => {
+      conversationWarmTimer = 0;
+      if (!document.hidden && Number(renderedChatId) === Number(activeChatId)) {
+        const bounds = messageArea.getBoundingClientRect();
+        const pendingVisibleMedia = [...messageArea.querySelectorAll('.message-media img')].some((image) => {
+          const frame = image.getBoundingClientRect();
+          return frame.bottom > bounds.top && frame.top < bounds.bottom
+            && (!image.complete || image.dataset.previewQuality === 'thumb');
+        });
+        if (pendingVisibleMedia) { scheduleConversationWarm(chats); return; }
+      }
+      void warmConversationCache(chats).catch(() => {});
+    }, mobileLayoutPreference.matches ? 12000 : 4000);
   };
 
   const syncActiveConversationCard = (chatId, { markRead = conversationCanMarkRead(chatId) } = {}) => {
@@ -7951,11 +7994,33 @@
         if (displayedCachedConversation) measureOpen('warm');
       }
     } else if (reveal) setChatPanelOpen(true, { userInitiated });
+    window.clearTimeout(conversationWarmTimer);
+    conversationWarmTimer = 0;
+    conversationWarmControllers.forEach((controller) => controller.abort());
+    foregroundHistoryRequests += 1;
     try {
       const markRead = !focusMessageId && conversationCanMarkRead(chatId);
       const readStartedThrough = markRead ? Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) : 0;
       if (markRead) manuallyUnreadChats.delete(chatId);
-      let payload = await requestStartupJson(`/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}&limit=80${markRead ? `&through=${readStartedThrough}` : ''}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
+      const requestBase = `/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}`;
+      const readQuery = markRead ? `&through=${readStartedThrough}` : '';
+      const cachedBeforeRequest = !focusMessageId ? conversationCache.get(chatId) : null;
+      const confirmedCached = (cachedBeforeRequest?.messages || []).filter((message) => !message.provisional);
+      const newestCachedId = latestConfirmedMessageId(confirmedCached);
+      const deltaStartId = confirmedCached[Math.max(0, confirmedCached.length - 21)]?.id || 0;
+      const expectedLatestId = Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0);
+      const canFetchDelta = newestCachedId > 0 && expectedLatestId > newestCachedId
+        && !conversationDirty.has(chatId) && !cachedBeforeRequest?.focus_message_id;
+      let payload = null;
+      if (canFetchDelta) {
+        const delta = await requestStartupJson(`${requestBase}&after=${deltaStartId}&limit=80&complete=1${readQuery}`);
+        if (requestToken !== chatRequestToken) return;
+        if (!delta.next_after && delta.messages.length
+            && Number(delta.messages.at(-1)?.id || 0) >= expectedLatestId) {
+          payload = mergeHistoryDelta(cachedBeforeRequest, delta, deltaStartId);
+        }
+      }
+      if (!payload) payload = await requestStartupJson(`${requestBase}&limit=80${readQuery}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
@@ -7977,6 +8042,7 @@
       }
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
+      if (chatChanged && reveal) recordUiMetric('chat_open_ms', 'history', Date.now() - openStarted);
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
         pendingConversationViewport = null;
         scrollConversationToEnd(false);
@@ -8002,6 +8068,8 @@
       else void checkConnection();
       return null;
     } finally {
+      foregroundHistoryRequests = Math.max(0, foregroundHistoryRequests - 1);
+      if (!foregroundHistoryRequests && serverState?.chats?.length) scheduleConversationWarm(serverState.chats);
       if (chatNavigationToken === requestToken) chatNavigationToken = 0;
       if (requestToken === chatRequestToken) {
         messageArea.removeAttribute('aria-busy');
@@ -8459,7 +8527,7 @@
     if (!activeChatId) renderNoActiveChat();
     if (serverState.incoming_call && (!currentCall || currentCall.id !== serverState.incoming_call.id)) showIncomingCall(serverState.incoming_call);
     refreshHeaderStatus();
-    if (conversationCacheUserId === Number(serverState.current_user?.id)) void warmConversationCache(serverState.chats).catch(() => {});
+    if (conversationCacheUserId === Number(serverState.current_user?.id)) scheduleConversationWarm(serverState.chats);
     return serverState;
   };
 
@@ -8470,19 +8538,27 @@
       ++favoriteRequestToken; favoriteLoadPromise = null;
       favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
     }
-    await waitForClientOperation(Promise.all([
-      hydrateConversationCache(state.current_user.id, state.chats),
-      restoreOutbox(),
-      restoreComposerDrafts(),
-    ]));
+    // Local drafts can take longer to restore after Android wakes. Hydrate
+    // snapshots first so incoming events cannot be overwritten by old disk
+    // data, then subscribe while the independent outbox/drafts finish.
+    const localRestore = Promise.all([restoreOutbox(), restoreComposerDrafts()])
+      .then(() => null, (error) => error);
+    await waitForClientOperation(hydrateConversationCache(state.current_user.id, state.chats));
+    startRealtime();
+    try {
+      const restoreError = await waitForClientOperation(localRestore);
+      if (restoreError) throw restoreError;
+    } catch (error) {
+      realtimeRunning = false;
+      realtimeAbort?.abort();
+      throw error;
+    }
     void loadFavoriteMedia().catch(() => {});
     if (activeChatId) {
       const revealChat = !window.matchMedia('(max-width: 820px)').matches;
       void openChat(activeChatId, false, revealChat).catch(() => {});
-      void warmConversationCache(state.chats).catch(() => {});
     }
-    else renderNoActiveChat();
-    startRealtime();
+    else { renderNoActiveChat(); scheduleConversationWarm(state.chats); }
     void heartbeatPresence();
     if (nativeNotificationsSupported() || ('Notification' in window && Notification.permission === 'granted')) {
       const promptForNativeNotifications = nativeFcmSupported() && nativeNotificationPromptNeeded();

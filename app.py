@@ -599,7 +599,7 @@ OPERATIONAL_METRIC_DIMENSIONS = {
     "push_failure": {"expired", "rejected", "network"},
     "ui_render_ms": {"mobile", "desktop"},
     "ui_long_task_ms": {"mobile", "desktop"},
-    "chat_open_ms": {"warm", "cold"},
+    "chat_open_ms": {"warm", "cold", "history"},
     "media_preview_ms": {"image", "video"},
 }
 CLIENT_OPERATIONAL_METRICS = {"realtime_reconnect", "upload_error", "ui_render_ms", "ui_long_task_ms", "chat_open_ms", "media_preview_ms"}
@@ -4097,8 +4097,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         try:
             focus_id = int(request.args.get("focus", "0"))
             before_id = int(request.args.get("before", "0"))
+            after_id = int(request.args.get("after", "0"))
             page_limit = int(request.args.get("limit", "500"))
-            if not 0 <= focus_id <= 9007199254740991 or not 0 <= before_id <= 9007199254740991 or (focus_id and before_id) or not 1 <= page_limit <= 500:
+            if (not 0 <= focus_id <= 9007199254740991 or not 0 <= before_id <= 9007199254740991
+                    or not 0 <= after_id <= 9007199254740991 or sum(bool(value) for value in (focus_id, before_id, after_id)) > 1
+                    or not 1 <= page_limit <= 500):
                 raise ValueError
         except ValueError:
             return jsonify({"error": "Некорректное сообщение"}), 400
@@ -4154,6 +4157,33 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if focus_id:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
             rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
+        elif after_id:
+            # For a cached mobile conversation, do not transfer an entire old
+            # delta page if it cannot reach the newest message. The client can
+            # fall back to the bounded latest page instead.
+            complete_only = request.args.get("complete") == "1"
+            if complete_only:
+                available = connection.execute(
+                    "SELECT id FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?",
+                    (chat_id, after_id, page_limit + 1),
+                ).fetchall()
+                if len(available) > page_limit:
+                    rows = []
+                    next_after = int(available[page_limit - 1]["id"])
+                else:
+                    forward_rows = connection.execute(
+                        message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT ?",
+                        (chat_id, after_id, page_limit + 1),
+                    ).fetchall()
+                    rows = [] if len(forward_rows) > page_limit else forward_rows
+                    next_after = int(forward_rows[page_limit - 1]["id"]) if len(forward_rows) > page_limit else None
+            else:
+                forward_rows = connection.execute(
+                    message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT ?",
+                    (chat_id, after_id, page_limit + 1),
+                ).fetchall()
+                rows = forward_rows[:page_limit]
+                next_after = int(rows[-1]["id"]) if len(forward_rows) > page_limit else None
         else:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT ?", (chat_id, before_id, before_id, page_limit)).fetchall()[::-1]
         next_before = int(rows[0]["id"]) if rows and connection.execute(
@@ -4165,6 +4195,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),
             "focus_message_id": focus_id,
             "next_before": next_before,
+            "next_after": next_after if after_id else None,
         })
 
     @app.post("/api/chats/<int:chat_id>/typing")

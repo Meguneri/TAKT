@@ -200,6 +200,16 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const older = await context.api.messages(db, 1, { id: 1 }, false, 0, recent.data.next_before, null, 40);
     assert.equal(older.data.messages.length, 40);
     assert.equal(older.data.messages.at(-1).id + 1, recent.data.messages[0].id);
+    const forward = await context.api.messages(db, 1, { id: 1 }, false, 0, 0, null, 40, 580);
+    assert.deepEqual(Array.from(forward.data.messages, item => item.id),
+      Array.from({ length: 39 }, (_, index) => index + 581).filter(id => id !== 619).concat(620));
+    assert.equal(forward.data.next_after, null);
+    const truncated = await context.api.messages(db, 1, { id: 1 }, false, 0, 0, null, 40, 5, true);
+    assert.equal(truncated.data.messages.length, 0);
+    assert.ok(truncated.data.next_after);
+    const complete = await context.api.messages(db, 1, { id: 1 }, false, 0, 0, null, 40, 580, true);
+    assert.deepEqual(Array.from(complete.data.messages, item => item.id), Array.from(forward.data.messages, item => item.id));
+    assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 0, 20, null, 40, 10)).status, 400);
     assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 0, 0, null, 0)).status, 400);
     const previous = await context.api.messages(db, 1, { id: 1 }, true, 0, latest.data.next_before);
     assert.equal(previous.data.next_before, null);
@@ -601,6 +611,9 @@ test('operational metrics are allowlisted, bounded, and aggregated without ident
     metric: 'upload_error', dimension: 'network', value: 1,
   });
   assert.equal(normalizeOperationalMetric({ metric: 'delivery_latency_ms', dimension: 'realtime', value: 25 }, true), null);
+  assert.deepEqual(normalizeOperationalMetric({ metric: 'chat_open_ms', dimension: 'history', value: 2300 }, true), {
+    metric: 'chat_open_ms', dimension: 'history', value: 2300,
+  });
   assert.equal(normalizeOperationalMetric({ metric: 'upload_error', dimension: 'message-text', value: 1 }, true), null);
   await recordOperationalMetric(database, 'delivery_latency_ms', 'realtime', 125, now);
   await recordOperationalMetric(database, 'delivery_latency_ms', 'realtime', 275, now);

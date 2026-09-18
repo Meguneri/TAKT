@@ -1945,6 +1945,8 @@ test('a late chat response cannot replace text typed while it was loading', asyn
     rememberConversation: () => {}, syncOpenChatChrome: () => {}, renderMessages: () => {},
     syncActiveConversationCard: () => {}, applyDraft: () => { input.value = 'saved draft'; },
     showToast: (message) => { throw new Error(message); },
+    window: { clearTimeout() {} }, conversationWarmTimer: 0, foregroundHistoryRequests: 0,
+    conversationWarmControllers: new Map(), scheduleConversationWarm() {}, latestConfirmedMessageId: () => 0, conversationDirty: new Set(),
   });
   vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')}
     globalThis.openChat = openChat;`, context);
