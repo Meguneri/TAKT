@@ -422,15 +422,17 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
         toolbarVisible: getComputedStyle(document.querySelector('.mac-window-toolbar')).display !== 'none',
         dragRegion: document.querySelector('.mac-window-toolbar').hasAttribute('data-tauri-drag-region'),
         duplicateTitle: Boolean(document.querySelector('.mac-window-title')),
-        railBrand: rect('.brand-mark'), listHeader: rect('.list-header'),
+        railBrand: rect('.brand-mark'), listHeader: rect('.list-header'), chatHeader: rect('.chat-header'),
         panelTopPadding: ['.nav-rail', '.list-panel', '.chat-panel'].map((selector) => parseFloat(getComputedStyle(document.querySelector(selector)).paddingTop)),
+        macRailWidth: parseFloat(getComputedStyle(document.querySelector('.app-shell')).getPropertyValue('--mac-rail-width')),
         creditBehindComposer: (() => {
           if (document.documentElement.dataset.themeVariant !== 'cosmos') return true;
           const credit = document.querySelector('.cosmos-credit');
           const bounds = credit.getBoundingClientRect();
           const composer = document.querySelector('.chat-panel .composer').getBoundingClientRect();
           return getComputedStyle(credit).zIndex === '0'
-            && bounds.bottom <= composer.top
+            && credit.parentElement.classList.contains('message-stage')
+            && composer.top - bounds.bottom >= 6 && composer.top - bounds.bottom <= 16
             && !credit.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
         })(),
       };
@@ -446,10 +448,13 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
   if (!layout.toolbarVisible || !layout.dragRegion || layout.duplicateTitle
       || app.x !== 0 || app.y !== 0 || Math.abs(app.right - viewport.width) > 1
       || Math.abs(app.bottom - viewport.height) > 1 || toolbar.y !== 0
-      || toolbar.height !== 32 || toolbar.right > viewport.width + 1
+      || toolbar.height !== 32 || toolbar.right > rail.right + 1
+      || rail.width < 88 || Math.abs(rail.width - layout.macRailWidth) > 1
       || panes.some((pane) => Math.abs(pane.y) > 1 || pane.bottom > viewport.height + 1)
-      || layout.railBrand.y < toolbar.bottom || layout.listHeader.y < toolbar.bottom
-      || layout.panelTopPadding.some((padding) => padding < 32) || !layout.creditBehindComposer) {
+      || layout.railBrand.y < toolbar.bottom
+      || Math.abs(layout.listHeader.y) > 1 || Math.abs(layout.chatHeader.y) > 1
+      || layout.panelTopPadding[0] < 41 || layout.panelTopPadding.slice(1).some((padding) => padding !== 0)
+      || !layout.creditBehindComposer) {
     report.findings.push({ section: 'macTitlebar', name, kind: 'overlayGeometry', items: [layout] });
   }
 }

@@ -23,13 +23,16 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(boot, /root\.dataset\.nativePlatform = .*'macos'/s);
   assert.match(html, /class="mac-window-toolbar" data-tauri-drag-region/);
   assert.doesNotMatch(html, /class="mac-window-title"/);
+  assert.match(html, /class="message-stage">[\s\S]*?class="cosmos-credit"/);
   assert.match(css, /\.mac-window-toolbar \{ display: none;/);
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.messenger-app \{ padding: 0; \}/);
   assert.doesNotMatch(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.app-shell \{[^}]*padding-top:/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.app-shell \{[^}]*--mac-rail-width: 88px;[^}]*grid-template-columns: var\(--mac-rail-width\)/);
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.nav-rail \{ padding-top: 41px; \}/);
-  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] :is\(\.list-panel, \.chat-panel\) \{ padding-top: 32px; \}/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] :is\(\.list-panel, \.chat-panel\) \{ padding-top: 0; \}/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.mac-window-toolbar \{[^}]*width: var\(--mac-rail-width\);/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.composer \{ background: rgba\(15, 12, 29, \.96\); \}/);
-  assert.match(css, /\.cosmos-credit \{[^}]*z-index: 0;/);
+  assert.match(css, /\.cosmos-credit \{ position: absolute;[^}]*bottom: 8px; z-index: 0;/);
 });
 
 test('conversation reserves extra bottom space only while typing is visible', () => {

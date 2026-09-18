@@ -29,7 +29,6 @@
     <img class="cosmos-panorama" data-cosmos-panorama data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" alt="" decoding="async" fetchpriority="high">
     <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830p"></canvas>
   </div>
-  <a class="cosmos-credit" href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noreferrer">Небо: ESO/S. Brunier · звёзды: ESA/Gaia/DPAC</a>
   <svg class="icon-sprite" aria-hidden="true">
     <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 4h16v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Z"/><path d="M4 14h4l2 3h4l2-3h4"/></symbol>
     <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 5h14a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 3v-3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/></symbol>
@@ -193,6 +192,7 @@
         </div>
         <div class="message-stage">
           <time class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"></time>
+          <a class="cosmos-credit" href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noreferrer">Небо: ESO/S. Brunier · звёзды: ESA/Gaia/DPAC</a>
           <section class="message-area" aria-live="polite" aria-busy="true"></section>
           <div class="chat-typing-indicator" data-chat-typing role="status" aria-live="polite" aria-atomic="true" hidden>
             <span class="chat-typing-signal" aria-hidden="true"><i></i><i></i><i></i></span>
