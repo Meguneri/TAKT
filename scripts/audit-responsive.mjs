@@ -434,6 +434,12 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
           }),
         duplicateTitle: Boolean(document.querySelector('.mac-window-title')),
         railBrand: rect('.brand-mark'), listHeader: rect('.list-header'), chatHeader: rect('.chat-header'),
+        railNav: rect('.rail-nav'), railBottom: rect('.rail-bottom'),
+        railButtons: [...document.querySelectorAll('.rail-nav .rail-button:not(.mobile-settings-button)')].map((button) => {
+          const bounds = button.getBoundingClientRect();
+          const icon = button.querySelector('.rail-icon .ui-icon').getBoundingClientRect();
+          return { x: bounds.x, right: bounds.right, y: bounds.y, bottom: bounds.bottom, height: bounds.height, iconWidth: icon.width };
+        }),
         panelTopPadding: ['.nav-rail', '.list-panel', '.chat-panel'].map((selector) => parseFloat(getComputedStyle(document.querySelector(selector)).paddingTop)),
         macRailWidth: parseFloat(getComputedStyle(document.querySelector('.app-shell')).getPropertyValue('--mac-rail-width')),
         creditBehindComposer: (() => {
@@ -464,6 +470,11 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
       || rail.width < 88 || Math.abs(rail.width - layout.macRailWidth) > 1
       || panes.some((pane) => Math.abs(pane.y) > 1 || pane.bottom > viewport.height + 1)
       || layout.railBrand.y < toolbar.bottom
+      || layout.railBrand.right > rail.right || layout.railNav.right > rail.right
+      || layout.railBottom.right > rail.right || layout.railNav.bottom >= layout.railBottom.y
+      || layout.railButtons.length !== 3
+      || layout.railButtons.some((button) => button.height < 60 || button.iconWidth < 25
+        || button.x < layout.railNav.x || button.right > layout.railNav.right)
       || Math.abs(layout.listHeader.y) > 1 || Math.abs(layout.chatHeader.y) > 1
       || layout.panelTopPadding[0] < 41 || layout.panelTopPadding.slice(1).some((padding) => padding !== 0)
       || !layout.creditBehindComposer) {

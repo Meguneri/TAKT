@@ -2601,6 +2601,19 @@ html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
 }
 html[data-app-shell="native"][data-native-platform="macos"] .nav-rail { padding-top: 41px; }
 html[data-app-shell="native"][data-native-platform="macos"] :is(.list-panel, .chat-panel) { padding-top: 0; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 68px; min-height: 66px; gap: 3px; margin-bottom: 9px; padding: 6px; border-radius: 19px; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 40px; height: 40px; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-mark .takt-brand { width: 80px; height: 80px; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-name { font-size: 12.5px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-nav { max-width: 72px; gap: 3px; padding: 4px; border-radius: 20px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-button { grid-template-rows: 30px auto; gap: 3px; min-height: 64px; padding: 6px 2px; border-radius: 16px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-icon { width: 30px; height: 30px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-icon .ui-icon { width: 25px; height: 25px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-button small { font-size: 10.5px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-bottom { width: 64px; gap: 8px; padding: 6px; border-radius: 19px; }
+html[data-app-shell="native"][data-native-platform="macos"] .quiet-mode { width: 42px; height: 42px; border-radius: 13px; }
+html[data-app-shell="native"][data-native-platform="macos"] .theme-control > .quiet-mode .ui-icon { width: 25px; height: 25px; }
+html[data-app-shell="native"][data-native-platform="macos"] .user-avatar { width: 42px; height: 42px; }
 /* Preserve three readable surfaces rather than tinting the whole window as one slab. */
 html[data-app-shell="native"][data-native-platform="macos"][data-theme="light"] .list-panel { background: #f7f9fd; }
 html[data-app-shell="native"][data-native-platform="macos"][data-theme="dark"][data-theme-variant="cosmos"] .list-panel { background: rgba(15, 12, 29, .72); }
@@ -2628,6 +2641,13 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
     --mac-rail-width: 100px;
     grid-template-columns: var(--mac-rail-width) clamp(340px, 16.5vw, 420px) minmax(720px, 1fr);
   }
+  html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 76px; min-height: 72px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 44px; height: 44px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .brand-mark .takt-brand { width: 88px; height: 88px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-nav { max-width: 78px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-icon { width: 32px; height: 32px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-icon .ui-icon { width: 28px; height: 28px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-bottom { width: 70px; }
 }
 
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
