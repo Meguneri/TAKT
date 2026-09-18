@@ -2588,7 +2588,7 @@ html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"],
 html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] body { background: var(--native-chrome-bg); }
 
 /* Each pane reaches the native top edge independently. The invisible drag
-   region reserves the traffic lights without adding a monolithic title band. */
+   region covers the full top edge; interactive header controls sit above it. */
 html[data-app-shell="native"][data-native-platform="macos"] .messenger-app { padding: 0; }
 html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
   --mac-rail-width: 88px;
@@ -2610,9 +2610,13 @@ html[data-app-shell="native"][data-native-platform="macos"] .mac-window-toolbar 
   z-index: 2;
   display: block;
   height: 32px;
-  width: var(--mac-rail-width);
+  width: 100%;
   user-select: none;
   -webkit-user-select: none;
+}
+html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-actions, .chat-profile-trigger, .chat-actions) {
+  position: relative;
+  z-index: 3;
 }
 @media (max-width: 1180px) {
   html[data-app-shell="native"][data-native-platform="macos"] .app-shell {

@@ -421,6 +421,17 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
         rail: rect('.nav-rail'), list: rect('.list-panel'), chat: rect('.chat-panel'),
         toolbarVisible: getComputedStyle(document.querySelector('.mac-window-toolbar')).display !== 'none',
         dragRegion: document.querySelector('.mac-window-toolbar').hasAttribute('data-tauri-drag-region'),
+        dragHitTargets: [
+          [document.querySelector('.nav-rail').getBoundingClientRect().right - 12, 20],
+          [document.querySelector('.list-panel').getBoundingClientRect().x + 12, 20],
+          [document.querySelector('.chat-panel').getBoundingClientRect().x + document.querySelector('.chat-panel').getBoundingClientRect().width / 2, 20],
+        ].map(([x, y]) => document.elementFromPoint(x, y)?.classList.contains('mac-window-toolbar') === true),
+        headerActionsClickable: [...document.querySelectorAll('.list-header-actions button, .chat-header button')]
+          .filter((button) => button.getBoundingClientRect().width > 0)
+          .every((button) => {
+            const bounds = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+          }),
         duplicateTitle: Boolean(document.querySelector('.mac-window-title')),
         railBrand: rect('.brand-mark'), listHeader: rect('.list-header'), chatHeader: rect('.chat-header'),
         panelTopPadding: ['.nav-rail', '.list-panel', '.chat-panel'].map((selector) => parseFloat(getComputedStyle(document.querySelector(selector)).paddingTop)),
@@ -448,7 +459,8 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
   if (!layout.toolbarVisible || !layout.dragRegion || layout.duplicateTitle
       || app.x !== 0 || app.y !== 0 || Math.abs(app.right - viewport.width) > 1
       || Math.abs(app.bottom - viewport.height) > 1 || toolbar.y !== 0
-      || toolbar.height !== 32 || toolbar.right > rail.right + 1
+      || toolbar.height !== 32 || Math.abs(toolbar.right - viewport.width) > 1
+      || layout.dragHitTargets.some((hit) => !hit) || !layout.headerActionsClickable
       || rail.width < 88 || Math.abs(rail.width - layout.macRailWidth) > 1
       || panes.some((pane) => Math.abs(pane.y) > 1 || pane.bottom > viewport.height + 1)
       || layout.railBrand.y < toolbar.bottom

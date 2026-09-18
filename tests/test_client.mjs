@@ -30,7 +30,8 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.app-shell \{[^}]*--mac-rail-width: 88px;[^}]*grid-template-columns: var\(--mac-rail-width\)/);
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.nav-rail \{ padding-top: 41px; \}/);
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] :is\(\.list-panel, \.chat-panel\) \{ padding-top: 0; \}/);
-  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.mac-window-toolbar \{[^}]*width: var\(--mac-rail-width\);/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.mac-window-toolbar \{[^}]*width: 100%;/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] :is\(\.list-header-actions, \.chat-profile-trigger, \.chat-actions\) \{[^}]*z-index: 3;/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.composer \{ background: rgba\(15, 12, 29, \.96\); \}/);
   assert.match(css, /\.cosmos-credit \{ position: absolute;[^}]*bottom: 8px; z-index: 0;/);
 });
