@@ -13,7 +13,7 @@ const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.ur
 const androidPushService = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt', import.meta.url), 'utf8');
 const androidPushBridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/NativePushBridge.kt', import.meta.url), 'utf8');
 
-test('macOS titlebar shares the app surface without shifting other platforms', () => {
+test('macOS titlebar leaves distinct panes under traffic lights without a duplicate title', () => {
   const macConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.macos.conf.json', import.meta.url), 'utf8'));
   const nativeCapabilities = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json', import.meta.url), 'utf8'));
   const boot = readFileSync(new URL('../static/js/boot.js', import.meta.url), 'utf8');
@@ -22,10 +22,14 @@ test('macOS titlebar shares the app surface without shifting other platforms', (
   assert.match(boot, /root\.dataset\.appShell === 'native'/);
   assert.match(boot, /root\.dataset\.nativePlatform = .*'macos'/s);
   assert.match(html, /class="mac-window-toolbar" data-tauri-drag-region/);
-  assert.match(html, /class="mac-window-title" data-tauri-drag-region/);
+  assert.doesNotMatch(html, /class="mac-window-title"/);
   assert.match(css, /\.mac-window-toolbar \{ display: none;/);
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.messenger-app \{ padding: 0; \}/);
-  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.app-shell \{[^}]*padding-top: 32px;/);
+  assert.doesNotMatch(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.app-shell \{[^}]*padding-top:/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.nav-rail \{ padding-top: 41px; \}/);
+  assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] :is\(\.list-panel, \.chat-panel\) \{ padding-top: 32px; \}/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.composer \{ background: rgba\(15, 12, 29, \.96\); \}/);
+  assert.match(css, /\.cosmos-credit \{[^}]*z-index: 0;/);
 });
 
 test('conversation reserves extra bottom space only while typing is visible', () => {
