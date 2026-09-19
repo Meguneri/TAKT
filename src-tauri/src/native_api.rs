@@ -34,7 +34,16 @@ const MAX_DISK_RESOURCE_CACHE_ENTRIES: usize = 512;
 const MAX_DISK_RESOURCE_CACHE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn request_timeout(method: &Method, path: &str) -> Option<Duration> {
-    (method == Method::GET && path == "/api/events").then(|| Duration::from_secs(32))
+    if method != Method::GET { return None; }
+    if path == "/api/events" { return Some(Duration::from_secs(32)); }
+    let history = path.strip_prefix("/api/chats/").and_then(|value| value.strip_suffix("/messages"))
+        .is_some_and(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()));
+    (history || matches!(path, "/api/state" | "/api/session" | "/api/version"))
+        .then(|| Duration::from_secs(20))
+}
+
+pub(crate) fn cancellable_sync_read(method: &str, path: &str) -> bool {
+    method == "GET" && request_timeout(&Method::GET, path.split('?').next().unwrap_or(path)).is_some()
 }
 const RESOURCE_CACHE_MAGIC: &[u8; 8] = b"TKMEDIA1";
 const RESOURCE_CACHE_NONCE_BYTES: usize = 12;
@@ -56,6 +65,10 @@ const FORWARDED_RESPONSE_HEADERS: &[&str] = &[
     "cache-control",
     "etag",
     "last-modified",
+];
+const FORWARDED_REQUEST_HEADERS: &[&str] = &[
+    "accept", "accept-language", "content-type", "range", "if-none-match", "if-modified-since",
+    "x-csrf-token", "x-takt-device-id", "x-takt-device-label", "x-takt-device-key",
 ];
 
 #[derive(Clone)]
@@ -93,6 +106,7 @@ pub struct NativeCacheStats {
 pub struct NativeApi {
     token: String,
     client: Client,
+    sync_client: reqwest::Client,
     cookie_jar: Arc<CookieStoreMutex>,
     cookie_path: Mutex<Option<PathBuf>>,
     persistence_lock: Mutex<()>,
@@ -156,9 +170,18 @@ impl NativeApi {
             .user_agent("Takt-Native/0.8")
             .build()
             .map_err(|error| format!("build native API client: {error}"))?;
+        let sync_client = reqwest::Client::builder()
+            .cookie_provider(cookie_jar.clone())
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(20))
+            .user_agent("Takt-Native/0.8")
+            .build()
+            .map_err(|error| format!("build native sync client: {error}"))?;
         Ok(Arc::new(Self {
             token: URL_SAFE_NO_PAD.encode(token),
             client,
+            sync_client,
             cookie_jar,
             cookie_path: Mutex::new(None),
             persistence_lock: Mutex::new(()),
@@ -794,6 +817,101 @@ impl NativeApi {
         }
     }
 
+    fn authenticated_target(&self, request: &Request<Vec<u8>>) -> Result<Url, Response<Vec<u8>>> {
+        let local_origin = self.cors_origin(request);
+        if Self::supplied_token(request).as_deref() != Some(self.token.as_str()) {
+            return Err(Self::response(StatusCode::UNAUTHORIZED, "Unauthorized", local_origin));
+        }
+        if local_origin.is_none() && !Self::local_referrer(request)
+            && request.headers().get(TOKEN_HEADER).and_then(|value| value.to_str().ok()).is_some()
+            && Self::supplied_query_token(request).as_deref() != Some(self.token.as_str()) {
+            return Err(Self::response(StatusCode::FORBIDDEN, "Forbidden", None));
+        }
+        if request.body().len() > MAX_REQUEST_BYTES {
+            return Err(Self::response(StatusCode::PAYLOAD_TOO_LARGE, "Request is too large", local_origin));
+        }
+        let incoming = Url::parse(&request.uri().to_string())
+            .map_err(|_| Self::response(StatusCode::BAD_REQUEST, "Invalid URL", local_origin))?;
+        Self::upstream_url(&incoming).map_err(|error| {
+            let status = if error == "Not found" { StatusCode::NOT_FOUND } else { StatusCode::INTERNAL_SERVER_ERROR };
+            Self::response(status, error, local_origin)
+        })
+    }
+
+    fn transport_failure(error: &reqwest::Error, local_origin: Option<&str>) -> Response<Vec<u8>> {
+        let kind = if error.is_timeout() { "timeout" } else if error.is_connect() { "connect" } else { "network" };
+        let mut response = Self::response(StatusCode::BAD_GATEWAY, "Upstream unavailable", local_origin);
+        response.headers_mut().insert("x-takt-transport-error", tauri::http::HeaderValue::from_static(kind));
+        response
+    }
+
+    fn upstream_response(status: StatusCode, headers: &reqwest::header::HeaderMap, body: Vec<u8>, local_origin: Option<&str>) -> Response<Vec<u8>> {
+        let mut response = Response::builder().status(status);
+        for name in FORWARDED_RESPONSE_HEADERS {
+            if let Some(value) = headers.get(*name) {
+                if let Ok(value) = tauri::http::HeaderValue::from_bytes(value.as_bytes()) { response = response.header(*name, value); }
+            }
+        }
+        if let Some(origin) = local_origin {
+            response = response.header("access-control-allow-origin", origin)
+                .header("access-control-allow-credentials", "true").header("vary", "origin");
+        }
+        response.header("x-content-type-options", "nosniff").body(body)
+            .unwrap_or_else(|_| Self::response(StatusCode::INTERNAL_SERVER_ERROR, "Invalid upstream response", local_origin))
+    }
+
+    pub(crate) async fn handle_sync_read(self: &Arc<Self>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let target = match self.authenticated_target(&request) { Ok(target) => target, Err(response) => return response };
+        self.send_sync_read(request, target).await
+    }
+
+    async fn send_sync_read(self: &Arc<Self>, request: Request<Vec<u8>>, target: Url) -> Response<Vec<u8>> {
+        let local_origin = self.cors_origin(&request);
+        let Some(timeout) = request_timeout(request.method(), target.path()) else {
+            return Self::response(StatusCode::BAD_REQUEST, "Not a synchronization request", local_origin);
+        };
+        let mut upstream = self.sync_client.get(target).timeout(timeout);
+        for name in FORWARDED_REQUEST_HEADERS {
+            if let Some(value) = request.headers().get(*name) { upstream = upstream.header(*name, value); }
+        }
+        // This future owns the network request. Aborting its task drops both
+        // the headers/body future and connection; no blocking worker survives.
+        let mut upstream = match upstream.send().await {
+            Ok(response) => response, Err(error) => return Self::transport_failure(&error, local_origin),
+        };
+        if upstream.content_length().is_some_and(|size| size > MAX_RESPONSE_BYTES as u64) {
+            return Self::response(StatusCode::PAYLOAD_TOO_LARGE, "Response is too large", local_origin);
+        }
+        let status = upstream.status();
+        let headers = upstream.headers().clone();
+        if headers.contains_key(reqwest::header::SET_COOKIE) {
+            let api = self.clone();
+            if !matches!(tauri::async_runtime::spawn_blocking(move || api.persist_cookies()).await, Ok(Ok(()))) {
+                return Self::response(StatusCode::INSUFFICIENT_STORAGE, "Could not persist native session", local_origin);
+            }
+        }
+        let mut body = Vec::new();
+        loop {
+            match upstream.chunk().await {
+                Ok(Some(chunk)) if body.len() + chunk.len() <= MAX_RESPONSE_BYTES => body.extend_from_slice(&chunk),
+                Ok(Some(_)) => return Self::response(StatusCode::PAYLOAD_TOO_LARGE, "Response is too large", local_origin),
+                Ok(None) => break,
+                Err(error) => return Self::transport_failure(&error, local_origin),
+            }
+        }
+        Self::upstream_response(status, &headers, body, local_origin)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn handle_test_sync_read(self: &Arc<Self>, request: Request<Vec<u8>>, origin: &str) -> Response<Vec<u8>> {
+        let mut target = match self.authenticated_target(&request) { Ok(target) => target, Err(response) => return response };
+        let origin = Url::parse(origin).unwrap();
+        target.set_scheme(origin.scheme()).unwrap();
+        target.set_host(origin.host_str()).unwrap();
+        target.set_port(origin.port()).unwrap();
+        self.send_sync_read(request, target).await
+    }
+
     pub(crate) fn handle_stream(self: &Arc<Self>, request: Request<Vec<u8>>, body: Option<reqwest::blocking::Body>) -> Response<Vec<u8>> {
         let cache_generation = self.cache_generation.load(Ordering::Acquire);
         let local_origin = self.cors_origin(&request);
@@ -819,27 +937,7 @@ impl NativeApi {
                 .expect("static native API preflight response");
         }
 
-        if Self::supplied_token(&request).as_deref() != Some(self.token.as_str()) {
-            return Self::response(StatusCode::UNAUTHORIZED, "Unauthorized", local_origin);
-        }
-        if local_origin.is_none()
-            && !Self::local_referrer(&request)
-            && request
-                .headers()
-                .get(TOKEN_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .is_some()
-            && Self::supplied_query_token(&request).as_deref() != Some(self.token.as_str())
-        {
-            return Self::response(StatusCode::FORBIDDEN, "Forbidden", None);
-        }
-        if request.body().len() > MAX_REQUEST_BYTES {
-            return Self::response(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "Request is too large",
-                local_origin,
-            );
-        }
+        let target = match self.authenticated_target(&request) { Ok(target) => target, Err(response) => return response };
 
         let raw_uri = request.uri().to_string();
         let Ok(incoming_url) = Url::parse(&raw_uri) else {
@@ -848,15 +946,6 @@ impl NativeApi {
         let complete_media = incoming_url
             .query_pairs()
             .any(|(key, value)| key == COMPLETE_MEDIA_QUERY && value == "1");
-        let target = match Self::upstream_url(&incoming_url) {
-            Ok(target) => target,
-            Err(error) if error == "Not found" => {
-                return Self::response(StatusCode::NOT_FOUND, error, local_origin);
-            }
-            Err(error) => {
-                return Self::response(StatusCode::INTERNAL_SERVER_ERROR, error, local_origin);
-            }
-        };
 
         let Ok(method) = Method::from_bytes(request.method().as_str().as_bytes()) else {
             return Self::response(
@@ -914,20 +1003,9 @@ impl NativeApi {
             // links cannot occupy all native request slots for five minutes.
             upstream = upstream.timeout(timeout);
         }
-        for name in [
-            "accept",
-            "accept-language",
-            "content-type",
-            "range",
-            "if-none-match",
-            "if-modified-since",
-            "x-csrf-token",
-            "x-takt-device-id",
-            "x-takt-device-label",
-            "x-takt-device-key",
-        ] {
-            if name == "range" && bounded_range.is_some() { continue; }
-            if let Some(value) = request.headers().get(name) {
+        for name in FORWARDED_REQUEST_HEADERS {
+            if *name == "range" && bounded_range.is_some() { continue; }
+            if let Some(value) = request.headers().get(*name) {
                 if let (Ok(name), Ok(value)) = (
                     HeaderName::from_bytes(name.as_bytes()),
                     HeaderValue::from_bytes(value.as_bytes()),
@@ -944,17 +1022,7 @@ impl NativeApi {
         }
         let mut upstream = match upstream.send() {
             Ok(response) => response,
-            Err(error) => {
-                // Return a bounded category, never URLs, cookies or raw errors.
-                let kind = if error.is_timeout() { "timeout" } else if error.is_connect() { "connect" } else { "network" };
-                let mut response = Self::response(
-                    StatusCode::BAD_GATEWAY,
-                    "Upstream unavailable",
-                    local_origin,
-                );
-                response.headers_mut().insert("x-takt-transport-error", tauri::http::HeaderValue::from_static(kind));
-                return response;
-            }
+            Err(error) => return Self::transport_failure(&error, local_origin),
         };
         if upstream
             .content_length()
@@ -1027,30 +1095,7 @@ impl NativeApi {
         if clears_resource_cache && status.is_success() {
             self.clear_resource_cache();
         }
-        let mut response = Response::builder().status(status);
-        for name in FORWARDED_RESPONSE_HEADERS {
-            if let Some(value) = upstream_headers.get(*name) {
-                if let Ok(value) = tauri::http::HeaderValue::from_bytes(value.as_bytes()) {
-                    response = response.header(*name, value);
-                }
-            }
-        }
-        if let Some(origin) = local_origin {
-            response = response
-                .header("access-control-allow-origin", origin)
-                .header("access-control-allow-credentials", "true")
-                .header("vary", "origin");
-        }
-        response
-            .header("x-content-type-options", "nosniff")
-            .body(body)
-            .unwrap_or_else(|_| {
-                Self::response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Invalid upstream response",
-                    local_origin,
-                )
-            })
+        Self::upstream_response(status, &upstream_headers, body, local_origin)
     }
 
     pub(crate) fn token(&self) -> String {
@@ -1075,8 +1120,76 @@ mod tests {
     #[test]
     fn realtime_transport_is_bounded_without_shortening_other_requests() {
         assert_eq!(request_timeout(&Method::GET, "/api/events"), Some(Duration::from_secs(32)));
-        assert_eq!(request_timeout(&Method::GET, "/api/state"), None);
+        for path in ["/api/state", "/api/session", "/api/version", "/api/chats/42/messages"] {
+            assert_eq!(request_timeout(&Method::GET, path), Some(Duration::from_secs(20)), "{path} must not retain a suspended request for five minutes");
+            assert_eq!(request_timeout(&Method::POST, path), None);
+        }
+        for path in ["/api/attachments/42", "/api/users/7/avatar", "/api/chats/42/attachments", "/api/chats/42/messages/download"] {
+            assert_eq!(request_timeout(&Method::GET, path), None, "media and unrelated APIs preserve their existing deadline");
+        }
         assert_eq!(request_timeout(&Method::POST, "/api/events"), None);
+        assert!(cancellable_sync_read("GET", "/api/chats/42/messages?after=7"));
+        assert!(!cancellable_sync_read("POST", "/api/chats/42/messages"));
+        assert!(!cancellable_sync_read("GET", "/api/attachments/42?__takt_native_complete=1"));
+    }
+
+    #[test]
+    fn cancellable_reads_reuse_token_and_origin_validation_without_media_or_mutation_access() {
+        let api = NativeApi::new().unwrap();
+        for (method, path, origin, token, expected) in [
+            ("GET", "/api/state", "https://tauri.localhost", "invalid".to_owned(), StatusCode::UNAUTHORIZED),
+            ("GET", "/api/state", "https://untrusted.example", api.token(), StatusCode::FORBIDDEN),
+            ("GET", "/private", "https://tauri.localhost", api.token(), StatusCode::NOT_FOUND),
+            ("GET", "/api/attachments/42", "https://tauri.localhost", api.token(), StatusCode::BAD_REQUEST),
+            ("POST", "/api/state", "https://tauri.localhost", api.token(), StatusCode::BAD_REQUEST),
+        ] {
+            let request = Request::builder().method(method).uri(format!("https://takt-api.localhost{path}"))
+                .header("origin", origin).header(TOKEN_HEADER, token).body(Vec::new()).unwrap();
+            let response = tauri::async_runtime::block_on(api.handle_sync_read(request));
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn synchronization_and_upload_clients_share_and_persist_the_same_session() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let target = Url::parse(&origin).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut captured = Vec::new();
+            for index in 0..2 {
+                let (mut connection, _) = listener.accept().unwrap();
+                connection.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut headers = Vec::new(); let mut byte = [0];
+                while !headers.ends_with(b"\r\n\r\n") {
+                    assert_eq!(connection.read(&mut byte).unwrap(), 1); headers.push(byte[0]);
+                }
+                captured.push(String::from_utf8(headers).unwrap().to_ascii_lowercase());
+                let cookie = if index == 0 { "Set-Cookie: session=renewed; Path=/; HttpOnly\r\n" } else { "" };
+                connection.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: application/json\r\nConnection: close\r\n{cookie}\r\n{{}}").as_bytes()).unwrap();
+            }
+            captured
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(directory.path()).unwrap();
+        api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse("session=original; Path=/; HttpOnly").unwrap().into_owned()].into_iter(), &target,
+        );
+        let request = Request::builder().uri("https://takt-api.localhost/api/state")
+            .header("origin", "https://tauri.localhost").header(TOKEN_HEADER, api.token())
+            .header("x-takt-device-id", "test-device").body(Vec::new()).unwrap();
+        assert_eq!(tauri::async_runtime::block_on(api.handle_test_sync_read(request, &origin)).status(), StatusCode::OK);
+        assert_eq!(api.client.get(&origin).send().unwrap().status(), StatusCode::OK);
+        let captured = server.join().unwrap();
+        assert!(captured[0].contains("cookie: session=original"));
+        assert!(captured[1].contains("cookie: session=renewed"));
+        assert!(captured[0].contains("x-takt-device-id: test-device"));
+        assert!(!captured[0].contains(TOKEN_HEADER), "the per-launch token never leaves the native process");
+        let restored = NativeApi::new().unwrap();
+        restored.configure_storage(directory.path()).unwrap();
+        assert_eq!(ReqwestCookieStore::cookies(restored.cookie_jar.as_ref(), &target).unwrap().to_str().unwrap(), "session=renewed");
     }
 
     #[test]

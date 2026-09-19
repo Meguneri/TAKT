@@ -46,7 +46,7 @@ test('a suspended refresh cannot block the next wake or clear its replacement ta
   const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => states.push(resolve)), openChat: async id => chats.push(id),
-    checkConnection() {}, app: { classList: { contains: () => true } } });
+    checkConnection() {}, cancelStartupJson() {}, app: { classList: { contains: () => true } } });
   vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") +
     'globalThis.resume=resumeForegroundSync;globalThis.suspend=suspendForegroundSync;', context);
   const abandoned = context.resume(); context.suspend();
@@ -101,4 +101,29 @@ test('real event handler commits the complete backlog once and retains authorita
   assert.equal(persisted[0].messages.length, 100);
   assert.equal(h.context.conversationDirty.has(7), true);
   assert.deepEqual(refreshes, [[true, true]]);
+});
+
+test('suspending the app cancels history/state I/O, never retries it, and a late response cannot commit', async () => {
+  const pending = [], retries = [];
+  const context = vm.createContext({ AbortController, DOMException, navigator: { onLine: true }, serverState: { current_user: { id: 1 } },
+    waitForClientOperation: promise => promise, wait: async () => retries.push('retry'),
+    requestJson: (url, options) => new Promise(resolve => pending.push({ url, signal: options.signal, resolve })),
+  });
+  vm.runInContext(section('  const startupJsonRequests =', '  const prepareDeviceKey =')
+    + section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
+    + 'globalThis.read = requestStartupJson; globalThis.suspend = suspendForegroundSync;', context);
+  const state = context.read('/api/state'), history = context.read('/api/chats/7/messages?limit=80');
+  const finished = Promise.allSettled([state, history]);
+  assert.equal(pending.length, 2);
+  context.suspend();
+  assert.ok(pending.every(request => request.signal.aborted), 'Sleep must cancel the native HTTP operation immediately');
+  // Some WebViews may still resolve a response that had already reached JS.
+  pending.forEach(request => request.resolve({ stale: true }));
+  const results = await finished;
+  assert.ok(results.every(result => result.status === 'rejected' && result.reason.name === 'AbortError'));
+  assert.deepEqual(retries, []);
+  const resumed = context.read('/api/state');
+  assert.equal(pending.length, 3); assert.equal(pending[2].signal.aborted, false);
+  pending[2].resolve({ fresh: true });
+  assert.deepEqual(await resumed, { fresh: true });
 });

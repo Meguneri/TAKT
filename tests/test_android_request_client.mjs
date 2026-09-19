@@ -13,12 +13,12 @@ test('bundled mutation transport is authorized on Android, macOS and Windows onl
 });
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
 function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false} = {}) {
-  const calls = [], pending = new Map();
+  const calls = [], pending = new Map(), webviewReads = [];
   class XHR extends EventTarget {
     constructor() { super(); this.upload = new EventTarget(); }
     open() {} setRequestHeader() {} send() { throw Error('body sent through broken WebView path'); } abort() {}
   }
-  const fallback = async () => { if (stalledReads) return new Promise(() => {}); if (brokenReads) throw new TypeError('Failed to fetch'); return new Response('fallback'); };
+  const fallback = async (input) => { webviewReads.push(String(input)); if (stalledReads) return new Promise(() => {}); if (brokenReads) throw new TypeError('Failed to fetch'); return new Response('fallback'); };
   const invoke = async (command, args) => {
     calls.push({command, args});
     if (command === 'native_request_start') {
@@ -49,7 +49,7 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
   vm.runInNewContext(source, {window, navigator:{userAgent:platform}, location:{href:'https://tauri.localhost/',origin:'https://tauri.localhost'}, XMLHttpRequest:XHR,
     URL, Request, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array,
     setTimeout:(callback, delay)=>setTimeout(callback, stalledReads && delay===3500 ? 10 : delay), clearTimeout});
-  return {window, calls, pending, XHR, fallback};
+  return {window, calls, pending, XHR, fallback, webviewReads};
 }
 test('an early HTTP rejection wins over a late native upload chunk error', async () => {
   const h = harness({earlyResponse:true}), xhr = new h.XHR();
@@ -102,8 +102,8 @@ test('aborted XHR emits abort/loadend and cancels native work', async () => {
   xhr.send('fixture');await done;
   assert.equal(aborted,true);assert.equal(xhr.status,0);assert.ok(h.calls.some(call=>call.command==='native_request_cancel'));
 });
-test('Android and Windows GET and external requests retain their existing transport', async () => {
-  const h=harness(); assert.equal(await (await h.window.fetch('/api/session')).text(),'fallback');
+test('Windows GET and all external requests retain their existing transport', async () => {
+  const h=harness();
   assert.equal(await (await h.window.fetch('https://outside.test/api/send',{method:'POST',body:'x'})).text(),'fallback');
   assert.equal(h.calls.length,0);
   for (const platform of ['Windows']) {
@@ -113,9 +113,17 @@ test('Android and Windows GET and external requests retain their existing transp
     assert.equal(desktop.calls.length,0);
   }
 });
-test('Android realtime uses cancellable native IPC while state and media retain WebView caching', async () => {
+test('Android synchronization avoids suspended WebView reads from the first request', async () => {
+  const h=harness({platform:'Android',stalledReads:true});
+  for (const path of ['/api/state', '/api/session', '/api/version', '/api/chats/7/messages?peek=1&limit=80']) {
+    assert.deepEqual(await (await h.window.fetch(path)).json(), {ok:true});
+  }
+  assert.equal(h.webviewReads.length,0,'resuming must not spend 3.5 seconds on a suspended WebView before every native fallback');
+  assert.equal(h.calls.filter(call=>call.command==='native_request_start').length,4);
+});
+
+test('Android realtime uses cancellable native IPC while media retain WebView caching', async () => {
   const h=harness({platform:'Android',hold:true}), controller=new AbortController();
-  assert.equal(await (await h.window.fetch('/api/state')).text(),'fallback');
   assert.equal(await (await h.window.fetch('/api/attachments/7?preview=thumb')).text(),'fallback');
   const realtime=h.window.fetch('/api/events?after=4&wait=20000',{signal:controller.signal});
   await new Promise(resolve=>setImmediate(resolve));

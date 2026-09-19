@@ -2,8 +2,8 @@
   const {invoke, Channel} = window.__TAURI__.core;
   const originalFetch = window.fetch.bind(window);
   const mutation = (method) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(method).toUpperCase());
-  const androidRealtimeRead = (path) => /Android/i.test(navigator.userAgent)
-    && /^\/api\/events(?:\?|$)/.test(path || '');
+  const androidSyncRead = (path) => /Android/i.test(navigator.userAgent)
+    && /^\/api\/(?:events|state|session|version|chats\/\d+\/messages)(?:\?|$)/.test(path || '');
   const apiPath = (input) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const local = url.origin === location.origin || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost') || (url.protocol === 'takt-api:' && url.hostname === 'localhost');
@@ -51,9 +51,9 @@
         try {
           const transportError = event.headers?.['x-takt-transport-error'];
           if (['timeout', 'connect', 'network'].includes(transportError)) {
-            window.taktNativeConnectionInfo = {readTransport:nativeReads || androidRealtimeRead(effectivePath) ? 'ipc' : 'webview', error:transportError};
+            window.taktNativeConnectionInfo = {readTransport:nativeReads || androidSyncRead(effectivePath) ? 'ipc' : 'webview', error:transportError};
           } else if (event.status >= 200 && event.status < 300) {
-            window.taktNativeConnectionInfo = {readTransport:nativeReads || androidRealtimeRead(effectivePath) ? 'ipc' : 'webview'};
+            window.taktNativeConnectionInfo = {readTransport:nativeReads || androidSyncRead(effectivePath) ? 'ipc' : 'webview'};
           }
           const response = new Response([204, 205, 304].includes(event.status) ? null : decode(event.body), {status:event.status, headers:event.headers});
           settled = true; resolveResult(response);
@@ -89,10 +89,10 @@
     const path = apiPath(input);
     const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (path && mutation(method)) return send(input, init);
-    // Android WebView may suspend a long poll across sleep and ignore its
-    // cancellation. The native request has a bounded timeout and is replaced
-    // immediately when the activity resumes; cached media stays in WebView.
-    if (method === 'GET' && androidRealtimeRead(path)) {
+    // Android may suspend both history/state and long polls across sleep.
+    // Sync reads use genuinely cancellable native requests immediately;
+    // images/video keep their existing cached resource path.
+    if (method === 'GET' && androidSyncRead(path)) {
       const signal = init.signal || (input instanceof Request ? input.signal : null);
       try {
         const response = await send(input, init);

@@ -2241,21 +2241,33 @@
     request.addEventListener('error', () => finish(request.error));
     request.addEventListener('blocked', () => finish(new Error('Local storage is busy. Please retry.')));
   });
+  const startupJsonRequests = new Set();
+  let startupJsonGeneration = 0;
+  const cancelStartupJson = () => {
+    ++startupJsonGeneration;
+    startupJsonRequests.forEach((controller) => controller.abort());
+    startupJsonRequests.clear();
+  };
   const requestStartupJson = async (url) => {
+    const generation = startupJsonGeneration;
     let lastError = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (generation !== startupJsonGeneration) throw new DOMException('Synchronization superseded', 'AbortError');
       const controller = new AbortController();
+      startupJsonRequests.add(controller);
       try {
         // The native transport allows up to 15 seconds just to establish a
         // connection. Keep enough room for TLS and the JSON body on weak links.
-        return await waitForClientOperation(requestJson(url, { signal: controller.signal, cache: 'no-store' }), 20000, () => controller.abort());
+        const result = await waitForClientOperation(requestJson(url, { signal: controller.signal, cache: 'no-store' }), 20000, () => controller.abort());
+        if (controller.signal.aborted || generation !== startupJsonGeneration) throw new DOMException('Synchronization superseded', 'AbortError');
+        return result;
       } catch (error) {
         lastError = error;
-        const retryable = error?.code !== 'CLIENT_TIMEOUT'
+        const retryable = error?.name !== 'AbortError' && error?.code !== 'CLIENT_TIMEOUT' && generation === startupJsonGeneration
           && (!error?.status || [408, 425, 429].includes(error.status) || error.status >= 500);
         if (attempt || !retryable || navigator.onLine === false) throw error;
         await wait(250 + Math.round(Math.random() * 200));
-      }
+      } finally { startupJsonRequests.delete(controller); }
     }
     throw lastError;
   };
@@ -6631,6 +6643,22 @@
       `${tr('Закреплённое сообщение', 'Pinned message')}: ${pinnedMessageCopy.textContent}`);
   };
 
+  const combineConversationMessages = (confirmed, optimistic, failed) => {
+    const localByClientId = new Map([...optimistic, ...failed].filter((message) => message.client_id)
+      .map((message) => [message.client_id, message]));
+    const visibleConfirmed = confirmed.filter((message) => {
+      const local = message.mine && localByClientId.get(message.client_id);
+      // An event can beat its POST response; an album is announced after its
+      // first file. Keep the complete local bubble/progress until it settles.
+      return !local || (!message.provisional && !((local.pending || local.failed) && local.attachments?.length));
+    });
+    const settledClientIds = new Set(visibleConfirmed.filter((message) => message.mine)
+      .map((message) => message.client_id).filter(Boolean));
+    const unsettled = (message) => !settledClientIds.has(message.client_id);
+    return [...visibleConfirmed, ...optimistic.filter(unsettled), ...failed.filter(unsettled)]
+      .sort(compareMessagesChronologically);
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     const renderStarted = Date.now();
     messageArea.removeAttribute('aria-busy');
@@ -6644,11 +6672,8 @@
     const sameConversation = !force && renderedChatId === Number(payload.chat.id);
     const chatId = Number(payload.chat.id);
     if (sameConversation) measureConversationWindow(chatId);
-    const settledClientIds = new Set(payload.messages.map((message) => message.client_id).filter(Boolean));
-    const optimisticMessages = [...(optimisticMessagesByChat.get(chatId)?.values() || [])]
-      .filter((message) => !settledClientIds.has(message.client_id));
-    const combinedMessages = [...payload.messages, ...optimisticMessages, ...(failedSendsByChat.get(chatId) || [])]
-      .sort(compareMessagesChronologically);
+    const combinedMessages = combineConversationMessages(payload.messages,
+      [...(optimisticMessagesByChat.get(chatId)?.values() || [])], failedSendsByChat.get(chatId) || []);
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
     let windowStart = conversationRenderStart.get(chatId);
     if (!sameConversation || !Number.isInteger(windowStart)) {
@@ -6856,6 +6881,7 @@
       ? chat.last_attachments : attachment ? [attachment] : [];
     const message = {
       id: messageId, chat_id: Number(chat.id), body: String(chat.last_message || ''),
+      client_id: chat.last_client_id || null,
       kind: chat.last_kind || 'text', created_at: chat.updated_at, mine,
       sender_id: chat.last_sender_id, sender: mine ? currentUser?.display_name : chat.last_sender,
       avatar: mine ? currentUser?.avatar : chat.kind === 'direct' ? chat.avatar : (chat.last_avatar || ''),
@@ -6890,6 +6916,9 @@
   );
 
   const applyRealtimeMessagePreview = (event, { defer = false } = {}) => {
+    // Oversized albums/quotes carry an invalidation instead of a partial media
+    // snapshot. The event handler still refreshes history and sends notifications.
+    if (event?.payload?.requires_history) return false;
     const chatId = Number(event?.chat_id);
     const messageId = Number(event?.payload?.message_id);
     if (!chatId || !messageId) return false;
@@ -6901,6 +6930,7 @@
     const previewChat = {
       ...(stateChat || { id: chatId, kind: 'direct' }),
       last_message_id: messageId,
+      last_client_id: event.payload.client_id || null,
       last_message: String(event.payload.body || ''),
       last_kind: String(event.payload.kind || 'text'),
       last_sender_id: Number(event.payload.sender_id) || null,
@@ -6942,7 +6972,8 @@
       const page = await requestStartupJson(`/api/chats/${chatId}/messages?peek=1&before=${initial.next_before}&limit=80`);
       if (Number(activeChatId) !== chatId || epoch !== historyNavigationEpoch) return;
       const current = conversationCache.get(chatId);
-      if (!current || current.focus_message_id !== initial.focus_message_id) return;
+      if (!current || current.focus_message_id !== initial.focus_message_id
+          || current.next_before !== initial.next_before) return;
       const oldStart = conversationRenderStart.get(chatId) || 0;
       const startId = current.messages[oldStart]?.id;
       const merged = mergeHistoryPage(current, { ...page, focus_message_id: current.focus_message_id });
@@ -6955,7 +6986,7 @@
       try { renderMessages(merged, true); restoreReadingAnchor(anchor, top); }
       finally { loadingEarlierMessages = false; }
     } catch (error) {
-      if (Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
+      if (error?.name !== 'AbortError' && Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
         historyLoadErrors.add(chatId); showToast(tr('Не удалось загрузить историю. Нажмите «Повторить».', 'Could not load history. Press Retry.'));
       }
     } finally {
@@ -7315,9 +7346,9 @@
     realtimeRefreshStatePending ||= Boolean(refreshState);
     // Each resource stays ordered and coalesces bursts independently. A slow
     // conversation must never hold up unread counts or other chat updates.
-    if (realtimeRefreshConversationPending && !realtimeRefreshConversationTask) {
+    if (realtimeRefreshConversationPending && !realtimeRefreshConversationTask && !chatNavigationToken) {
       realtimeRefreshConversationTask = (async () => {
-        while (realtimeRefreshConversationPending) {
+        while (realtimeRefreshConversationPending && !chatNavigationToken) {
           realtimeRefreshConversationPending = false;
           const chatId = Number(activeChatId);
           if (chatId && !document.hidden) {
@@ -7327,7 +7358,7 @@
         }
       })().finally(() => {
         realtimeRefreshConversationTask = null;
-        if (realtimeRefreshConversationPending) scheduleRealtimeRefresh(false, false);
+        if (realtimeRefreshConversationPending && !chatNavigationToken) scheduleRealtimeRefresh(false, false);
       });
     }
     if (realtimeRefreshStatePending && !realtimeRefreshStateTask) {
@@ -8065,6 +8096,7 @@
       return payload;
     } catch (error) {
       if (requestToken !== chatRequestToken) return;
+      if (error?.name === 'AbortError') return null;
       if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
       // A background/realtime refresh may briefly fail while a desktop WebView
       // is waking. Keep the usable cached conversation visible and let the
@@ -8075,7 +8107,12 @@
     } finally {
       foregroundHistoryRequests = Math.max(0, foregroundHistoryRequests - 1);
       if (!foregroundHistoryRequests && serverState?.chats?.length) scheduleConversationWarm(serverState.chats);
-      if (chatNavigationToken === requestToken) chatNavigationToken = 0;
+      if (chatNavigationToken === requestToken) {
+        chatNavigationToken = 0;
+        // A realtime change received during navigation may be newer than this
+        // response. Keep its invalidation queued until navigation can finish.
+        scheduleRealtimeRefresh(false, false);
+      }
       if (requestToken === chatRequestToken) {
         messageArea.removeAttribute('aria-busy');
       }
@@ -11840,7 +11877,10 @@
     messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   let foregroundSyncTask = null;
-  const suspendForegroundSync = () => { foregroundSyncTask = null; };
+  const suspendForegroundSync = () => {
+    foregroundSyncTask = null;
+    if (serverState?.current_user) cancelStartupJson();
+  };
   const resumeForegroundSync = () => {
     if (!serverState?.current_user || !presenceSurfaceActive()) return foregroundSyncTask;
     retryVisibleImages();
@@ -11856,7 +11896,7 @@
       // a large chat list or a slow state response must not hold it hostage.
       const conversation = chatId ? openChat(chatId, true, app.classList.contains('chat-open')) : Promise.resolve();
       const results = await Promise.allSettled([loadState(true), conversation]);
-      if (results.some((result) => result.status === 'rejected')) void checkConnection();
+      if (presenceSurfaceActive() && results.some((result) => result.status === 'rejected' && result.reason?.name !== 'AbortError')) void checkConnection();
     })().catch(() => { void checkConnection(); }).finally(() => {
       if (foregroundSyncTask === task) foregroundSyncTask = null;
     });

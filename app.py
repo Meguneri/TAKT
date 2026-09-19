@@ -1792,12 +1792,30 @@ def message_select(where: str) -> str:
     """
 
 
+def event_payload_json(payload: dict[str, Any]) -> str:
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) <= 12000:
+        return serialized
+    # A large album/reply is a history refresh hint, never a truncated JSON
+    # document that would pin every device to the same failing event cursor.
+    compact = {"requires_history": True}
+    text_fields = ("sender", "body", "kind", "avatar_url", "action", "call_id", "status", "mode", "client_id")
+    for key in ("message_id", "sender_id", "user_id", "reply_to_id", *text_fields,
+                "attachments_updated", "initiator_id", "signal_id"):
+        value = payload.get(key)
+        if isinstance(value, str) and key in text_fields:
+            compact[key] = value[:80 if key == "client_id" else 200]
+        elif isinstance(value, (int, bool)) or (value is None and key in payload):
+            compact[key] = value
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+
+
 def emit_chat_event(
     connection: sqlite3.Connection, chat_id: int, kind: str, payload: dict[str, Any], excluded_user_id: int | None = None
 ) -> None:
     members = connection.execute("SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id,)).fetchall()
     created_at = utc_now()
-    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))[:12000]
+    serialized = event_payload_json(payload)
     connection.executemany(
         "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
         [
@@ -1896,11 +1914,9 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     media = provider_media_from_body(raw_body)
     body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240])
     serialized_message = serialize_message(message, sender_id) if message else None
-    saved = connection.execute(
-        "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, sender_id),
-    ).fetchone()
     event_payload: dict[str, Any] = {
         "message_id": message_id, "sender_id": sender_id,
+        "client_id": serialized_message["client_id"] if serialized_message else None,
         "sender": sender["display_name"] if sender else "", "body": body,
         "avatar_url": notification_avatar_url(str(current_app.config["SECRET_KEY"]), sender_id),
         "kind": serialized_message["kind"] if serialized_message else "text",
@@ -1920,7 +1936,9 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
             "attachment": quoted.get("attachment"), "attachments": quoted.get("attachments") or [],
             "media": quoted.get("media"),
         }
-    emit_chat_event(connection, chat_id, "message", event_payload, None if saved else sender_id)
+    # Events synchronize every session, including the author's other devices.
+    # Inbox entries and push delivery still target recipients only.
+    emit_chat_event(connection, chat_id, "message", event_payload)
 
 
 def valid_push_key(value: str, max_length: int = 256) -> bool:
@@ -3719,7 +3737,19 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                     break
                 wakeup.wait(min(2, remaining))
                 wakeup.clear()
-        events = [dict(row) | {"payload": json.loads(row["payload"] or "{}")} for row in rows]
+        events = []
+        for row in rows:
+            event = dict(row)
+            try:
+                payload = json.loads(row["payload"] or "{}")
+                if not isinstance(payload, dict):
+                    raise ValueError("Event payload must be an object")
+                event["payload"] = payload
+            except (ValueError, TypeError):
+                # Recover events written by older releases that cut JSON at
+                # 12 KB. Keep the cursor and chat so clients can reconcile it.
+                event.update(kind="chat", payload={"action": "resync", "requires_history": True})
+            events.append(event)
         delivered_at = utc_now()
         # Batch the delivery bookkeeping: a nightly backlog used to cost three
         # round-trips per message (update + select + insert) inside one long-poll.
@@ -4491,7 +4521,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if message_created and respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
         elif not message_created and attachment_cursor.rowcount:
-            emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True}, user_id)
+            emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True})
         connection.commit()
         warm_attachment_previews(target, content_type)
         warm_video_playback(target, content_type)
@@ -4652,7 +4682,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not 1 <= len(body) <= 4000:
             return jsonify({"error": "Текст должен содержать от 1 до 4000 символов"}), 400
         connection.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, utc_now(), message_id))
-        emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-edited", "message_id": message_id}, user_id)
+        emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-edited", "message_id": message_id})
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)})
@@ -4713,7 +4743,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.execute("DELETE FROM chat_pinned_messages WHERE message_id = ?", (message_id,))
             connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
             connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?", (message_id,))
-            emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-deleted", "message_id": message_id}, user_id)
+            emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-deleted", "message_id": message_id})
             connection.commit()
         return jsonify({"ok": True, "id": message_id})
 
@@ -4783,7 +4813,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.execute("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user_id, emoji))
         elif not existing and desired:
             connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, utc_now()))
-        emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id}, user_id)
+        emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id})
         connection.commit()
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)})

@@ -1,6 +1,6 @@
 //! Native WebViews do not preserve mutation bodies consistently. Send them
 //! through bounded IPC chunks and stream them to the authenticated transport.
-use crate::native_api::NativeApi;
+use crate::native_api::{NativeApi, cancellable_sync_read};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{collections::HashMap, io::{self, Read}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{sync_channel, Receiver, SyncSender}}, time::Duration};
@@ -14,8 +14,64 @@ struct Upload {
     sent: u64,
     total: u64,
 }
+struct SyncRead {
+    task: tauri::async_runtime::JoinHandle<()>,
+    identity: Arc<()>,
+}
 #[derive(Clone, Default)]
-pub struct NativeRequests(Arc<Mutex<HashMap<String, (Arc<Mutex<Upload>>, Arc<AtomicBool>)>>>);
+pub struct NativeRequests(
+    Arc<Mutex<HashMap<String, (Arc<Mutex<Upload>>, Arc<AtomicBool>)>>>,
+    Arc<Mutex<HashMap<String, SyncRead>>>,
+);
+
+impl NativeRequests {
+    fn start_sync_read<F, D>(&self, id: String, operation: F, deliver: D) -> Result<(), String>
+    where F: std::future::Future<Output = tauri::http::Response<Vec<u8>>> + Send + 'static,
+          D: FnOnce(tauri::http::Response<Vec<u8>>) + Send + 'static {
+        // Reads have independent bounded capacity: a stalled upload must not
+        // prevent messages or the foreground state from synchronizing.
+        let uploads = self.0.lock().map_err(|_| "Request lock unavailable")?;
+        let mut active = self.1.lock().map_err(|_| "Request lock unavailable")?;
+        if active.len() >= 8 || active.contains_key(&id) || uploads.contains_key(&id) {
+            return Err("Too many native synchronization requests".into());
+        }
+        let requests = self.clone();
+        let task_id = id.clone();
+        let identity = Arc::new(());
+        let task_identity = identity.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            let response = operation.await;
+            if requests.finish_sync_read(&task_id, &task_identity) { deliver(response); }
+        });
+        active.insert(id, SyncRead {task, identity});
+        Ok(())
+    }
+
+    fn finish_sync_read(&self, id: &str, identity: &Arc<()>) -> bool {
+        self.1.lock().map(|mut active| {
+            if !active.get(id).is_some_and(|entry| Arc::ptr_eq(&entry.identity, identity)) { return false; }
+            active.remove(id).is_some()
+        }).unwrap_or(false)
+    }
+
+    fn cancel(&self, id: &str) {
+        if let Ok(mut active) = self.1.lock() {
+            // Abort drops the actual async HTTP future, including a stalled
+            // response body. A replacement can start immediately after wake.
+            if let Some(request) = active.remove(id) { request.task.abort(); }
+        }
+        if let Ok(active) = self.0.lock() {
+            // Keep mutation accounting until the upload worker really exits;
+            // an ambiguous POST must never be automatically sent a second time.
+            if let Some((_, cancelled)) = active.get(id) { cancelled.store(true, Ordering::Release); }
+        }
+    }
+}
+
+fn deliver_response(events: &tauri::ipc::Channel<Value>, response: tauri::http::Response<Vec<u8>>) {
+    let headers: HashMap<_, _> = response.headers().iter().filter_map(|(key, value)| value.to_str().ok().map(|value| (key.to_string(), value.to_owned()))).collect();
+    let _ = events.send(json!({"type":"response", "status":response.status().as_u16(), "headers":headers, "body":STANDARD.encode(response.body())}));
+}
 
 struct UploadReader {
     receiver: Receiver<Vec<u8>>,
@@ -80,10 +136,16 @@ pub fn native_request_start(
         }
     }
     let request = builder.body(Vec::new()).map_err(|_| "Invalid request headers")?;
+    if cancellable_sync_read(&method, &path) {
+        let api = api.inner().clone();
+        return requests.start_sync_read(id, async move { api.handle_sync_read(request).await },
+            move |response| deliver_response(&events, response));
+    }
     let (sender, receiver) = sync_channel(2);
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut active = requests.0.lock().map_err(|_| "Request lock unavailable")?;
-    if active.len() >= 8 || active.contains_key(&id) { return Err("Too many native requests".into()); }
+    if active.len() >= 8 || active.contains_key(&id)
+        || requests.1.lock().map_err(|_| "Request lock unavailable")?.contains_key(&id) { return Err("Too many native requests".into()); }
     active.insert(id.clone(), (Arc::new(Mutex::new(Upload { sender, cancelled: cancelled.clone(), sent: 0, total })), cancelled.clone()));
     drop(active);
     let progress = events.clone();
@@ -96,8 +158,7 @@ pub fn native_request_start(
         let response = api.handle_stream(request, body);
         if let Ok(mut active) = requests.0.lock() { active.remove(&id); }
         if !cancelled.load(Ordering::Acquire) {
-            let headers: HashMap<_, _> = response.headers().iter().filter_map(|(key, value)| value.to_str().ok().map(|value| (key.to_string(), value.to_owned()))).collect();
-            let _ = events.send(json!({"type":"response", "status":response.status().as_u16(), "headers":headers, "body":STANDARD.encode(response.body())}));
+            deliver_response(&events, response);
         }
     });
     Ok(())
@@ -121,17 +182,124 @@ pub async fn native_request_chunk(requests: tauri::State<'_, NativeRequests>, id
 
 #[tauri::command]
 pub fn native_request_cancel(requests: tauri::State<'_, NativeRequests>, id: String) {
-    if let Ok(active) = requests.0.lock() {
-        // Cancellation must never wait for a chunk blocked on backpressure.
-        if let Some((_, cancelled)) = active.get(&id) {
-            cancelled.store(true, Ordering::Release);
-        }
-    }
+    requests.cancel(&id);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_sync_reads_release_connections_and_capacity_before_timeouts() {
+        use std::{io::Write, net::TcpListener, time::Instant};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (accepted, arrivals) = std::sync::mpsc::channel();
+        let (closed, closures) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            for _ in 0..9 {
+                let (mut connection, _) = listener.accept().unwrap();
+                let accepted = accepted.clone();
+                let closed = closed.clone();
+                workers.push(std::thread::spawn(move || {
+                    connection.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                    let mut headers = Vec::new();
+                    let mut byte = [0];
+                    while !headers.ends_with(b"\r\n\r\n") {
+                        if connection.read(&mut byte).unwrap_or(0) == 0 { return; }
+                        headers.push(byte[0]);
+                    }
+                    let headers = String::from_utf8(headers).unwrap();
+                    if headers.contains("hold=") {
+                        if headers.contains("hold=body") {
+                            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/json\r\n\r\n{").unwrap();
+                        }
+                        accepted.send(()).unwrap();
+                        // A cancelled request must close its socket even when
+                        // the server has not sent headers or finished a body.
+                        let disconnected = matches!(connection.read(&mut byte), Ok(0));
+                        let _ = closed.send(disconnected);
+                    } else {
+                        connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{\"ok\":true}").unwrap();
+                    }
+                }));
+            }
+            for worker in workers { worker.join().unwrap(); }
+        });
+        let api = NativeApi::new().unwrap();
+        let requests = NativeRequests::default();
+        let (delivered, responses) = std::sync::mpsc::channel();
+        // Existing uploads retain their capacity and cancellation semantics.
+        for index in 0..8 {
+            let (sender, _receiver) = sync_channel(2);
+            let cancelled = Arc::new(AtomicBool::new(false));
+            requests.0.lock().unwrap().insert(format!("upload-{index}"),
+                (Arc::new(Mutex::new(Upload {sender, cancelled:cancelled.clone(), sent:0, total:100})), cancelled));
+        }
+        for index in 0..8 {
+            let api = api.clone();
+            let origin = origin.clone();
+            let delivered = delivered.clone();
+            let request = tauri::http::Request::builder()
+                .uri(format!("https://takt-api.localhost/api/chats/42/messages?hold={}", if index % 2 == 0 { "headers" } else { "body" }))
+                .header("origin", "https://tauri.localhost").header("x-takt-native-token", api.token()).body(Vec::new()).unwrap();
+            requests.start_sync_read(format!("read-{index}"), async move { api.handle_test_sync_read(request, &origin).await },
+                move |response| { let _ = delivered.send(response); }).unwrap();
+        }
+        for _ in 0..8 { arrivals.recv_timeout(Duration::from_secs(3)).unwrap(); }
+        assert!(requests.start_sync_read("overflow".into(), std::future::pending(), |_| {}).is_err(), "the independent read pool remains bounded");
+        let resumed = Instant::now();
+        for index in 0..8 { requests.cancel(&format!("read-{index}")); }
+        let fresh_api = api.clone();
+        let request = tauri::http::Request::builder().uri("https://takt-api.localhost/api/state")
+            .header("origin", "https://tauri.localhost").header("x-takt-native-token", api.token()).body(Vec::new()).unwrap();
+        requests.start_sync_read("foreground".into(), async move { fresh_api.handle_test_sync_read(request, &origin).await },
+            move |response| { delivered.send(response).unwrap(); }).unwrap();
+        let response = responses.recv_timeout(Duration::from_secs(1)).expect("foreground synchronization cannot wait for abandoned request deadlines");
+        assert!(resumed.elapsed() < Duration::from_secs(1));
+        assert_eq!(response.body(), br#"{"ok":true}"#);
+        assert_eq!(response.headers()["access-control-allow-origin"], "https://tauri.localhost");
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        for _ in 0..8 { assert!(closures.recv_timeout(Duration::from_secs(1)).unwrap(), "abort must release the actual network request"); }
+        assert_eq!(requests.0.lock().unwrap().len(), 8);
+        requests.cancel("upload-0");
+        assert!(requests.0.lock().unwrap()["upload-0"].1.load(Ordering::Acquire));
+        assert_eq!(requests.0.lock().unwrap().len(), 8, "cancelling an ambiguous mutation never frees its worker prematurely");
+        assert!(responses.try_recv().is_err(), "abandoned reads never deliver late responses");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn immediate_sync_completion_or_cancellation_never_leaves_a_registered_task() {
+        let requests = NativeRequests::default();
+        let (delivered, responses) = std::sync::mpsc::channel();
+        for index in 0..100 {
+            let id = format!("read-{index}");
+            requests.start_sync_read(id.clone(), std::future::pending(), |_| {}).unwrap();
+            requests.cancel(&id);
+            assert!(requests.1.lock().unwrap().is_empty());
+            let delivered = delivered.clone();
+            requests.start_sync_read(id, async { tauri::http::Response::new(Vec::new()) },
+                move |response| { let _ = delivered.send(response); }).unwrap();
+            responses.recv_timeout(Duration::from_secs(1)).unwrap();
+            assert!(requests.1.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_old_completion_cannot_remove_a_replacement_with_the_same_request_id() {
+        let requests = NativeRequests::default();
+        requests.start_sync_read("reused".into(), std::future::pending(), |_| {}).unwrap();
+        let old_identity = requests.1.lock().unwrap()["reused"].identity.clone();
+        requests.cancel("reused");
+        requests.start_sync_read("reused".into(), std::future::pending(), |_| {}).unwrap();
+        assert!(!requests.finish_sync_read("reused", &old_identity));
+        assert_eq!(requests.1.lock().unwrap().len(), 1);
+        requests.cancel("reused");
+        assert!(requests.1.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn mutation_paths_cannot_escape_the_api() {
         for (path, method) in [("//evil.test/api/login", "POST"), ("/api/../../secret", "POST"), ("/api/auth/login", "CONNECT"), ("/api/\\evil", "POST")] {

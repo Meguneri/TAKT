@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import io
+import json
 import sqlite3
 import threading
 import time
@@ -1574,14 +1575,21 @@ def test_bad_network_delay_replay_and_cursor_recovery(tmp_path):
     assert caught_up["events"] == []
 
 
-def test_message_wakes_another_session_of_same_account_before_poll_timeout(tmp_path):
+@pytest.mark.parametrize('kind', ['saved', 'direct', 'group'])
+def test_message_wakes_another_session_of_same_account_before_poll_timeout(tmp_path, kind):
     app = make_test_app(tmp_path)
     desktop = app.test_client()
     desktop_token = demo_login(desktop)
     phone = app.test_client()
     demo_login(phone)
     phone_state = phone.get('/api/state').get_json()
-    chat_id = next(chat['id'] for chat in phone_state['chats'] if chat['saved'])
+    if kind == 'saved':
+        chat_id = next(chat['id'] for chat in phone_state['chats'] if chat['saved'])
+    else:
+        created = desktop.post('/api/chats', headers=auth_headers(desktop_token),
+                               json={'kind': kind, 'title': 'Cross-device test', 'usernames': ['anton']})
+        assert created.status_code in {200, 201}
+        chat_id = created.get_json()['chat']['id']
     cursor = phone_state['event_cursor']
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -1598,6 +1606,138 @@ def test_message_wakes_another_session_of_same_account_before_poll_timeout(tmp_p
     assert latency < 1.8, f'other session woke only after {latency:.2f} seconds'
     assert any(event['kind'] == 'message' and event['payload']['message_id'] == sent.get_json()['message']['id']
                for event in received.get_json()['events'])
+    own_event = next(event for event in received.get_json()['events'] if event['kind'] == 'message')
+    assert own_event['payload']['client_id'] == 'cross-device-instant-1'
+    # A silent sync to another sender session is not a recipient delivery/read.
+    message = next(message for message in phone.get(f'/api/chats/{chat_id}/messages?peek=1').get_json()['messages']
+                   if message['id'] == sent.get_json()['message']['id'])
+    assert message['mine'] is True
+    assert message['delivered_at'] is None and message['read_at'] is None
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM inbox_items WHERE user_id = ? AND message_id = ?',
+                                  (phone_state['current_user']['id'], message['id'])).fetchone()[0] == 0
+
+
+def test_message_changes_reach_other_sessions_of_the_author(tmp_path):
+    application = make_test_app(tmp_path)
+    desktop, phone = application.test_client(), application.test_client()
+    token = demo_login(desktop)
+    demo_login(phone)
+    cursor = phone.get('/api/state').get_json()['event_cursor']
+    message_ids = []
+    for position in range(2):
+        response = desktop.post('/api/chats/1/attachments', headers=auth_headers(token), data={
+            'file': (io.BytesIO(b'attachment'), f'file-{position}.txt'),
+            'client_id': f'cross-device-file-{position}', 'message_client_id': 'cross-device-album',
+            'position': str(position), 'total': '2', 'body': 'Album',
+        }, content_type='multipart/form-data')
+        assert response.status_code == 201
+        message_ids.append(response.get_json()['message']['id'])
+    assert message_ids[0] == message_ids[1]
+    message_id = message_ids[0]
+    assert desktop.patch(f'/api/messages/{message_id}', headers=auth_headers(token), json={'body': 'Updated'}).status_code == 200
+    assert desktop.put(f'/api/messages/{message_id}/reactions', headers=auth_headers(token), json={'emoji': '👍'}).status_code == 200
+    assert desktop.delete(f'/api/messages/{message_id}', headers=auth_headers(token)).status_code == 200
+    events = phone.get(f'/api/events?after={cursor}&wait=0').get_json()['events']
+    changes = [event['payload'] for event in events if event['payload'].get('message_id') == message_id]
+    assert len(changes) == 5
+    assert any(payload.get('attachments_updated') for payload in changes)
+    assert {payload['action'] for payload in changes if 'action' in payload} == {'message-edited', 'reaction', 'message-deleted'}
+
+
+def test_cross_device_author_events_do_not_send_self_push(tmp_path, monkeypatch):
+    application = make_test_app(tmp_path)
+    sender = application.test_client()
+    token = demo_login(sender)
+    monkeypatch.setattr(app_module, 'schedule_push_for_message', lambda *_args: None)
+    monkeypatch.setattr(app_module, 'fcm_configured', lambda _config: True)
+    pushes = []
+    monkeypatch.setattr(app_module, 'send_web_push', lambda _config, _subscription, payload: pushes.append(('web', payload['user_id'])))
+    monkeypatch.setattr(app_module, 'send_fcm_push', lambda _config, _token, payload: pushes.append(('android', payload['user_id'])))
+    with application.app_context():
+        connection = app_module.get_db()
+        for user_id in (1, 2):
+            connection.execute(
+                'INSERT INTO push_subscriptions (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (user_id, f'web-{user_id}', f'https://push.example/{user_id}', 'A' * 87, 'C' * 22, app_module.utc_now(), app_module.utc_now()),
+            )
+            connection.execute(
+                'INSERT INTO native_push_subscriptions (user_id, device_id, platform, token, refresh_secret_hash, created_at, last_used_at) '
+                "VALUES (?, ?, 'android', ?, 'test-hash', ?, ?)",
+                (user_id, f'android-{user_id}', f'test-token-{user_id}', app_module.utc_now(), app_module.utc_now()),
+            )
+        connection.commit()
+    sent = sender.post('/api/chats/1/messages', headers=auth_headers(token), json={'body': 'Silent sync on my phone'})
+    assert sent.status_code == 201
+    app_module.deliver_push_for_message(application.config, 1, sent.get_json()['message']['id'], 1)
+    assert sorted(pushes) == [('android', 2), ('web', 2)]
+
+
+def test_large_album_event_stays_valid_and_does_not_block_later_messages(tmp_path):
+    application = make_test_app(tmp_path)
+    reader = application.test_client()
+    reader.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'})
+    cursor = reader.get('/api/state').get_json()['event_cursor']
+    with application.app_context():
+        connection = app_module.get_db()
+        original_id = None
+        for album in range(2):
+            message_id = connection.execute(
+                "INSERT INTO messages (chat_id, sender_id, body, reply_to_id, created_at, client_id) VALUES (1, 1, ?, ?, ?, ?)",
+                ('"' * 240, original_id, app_module.utc_now(), f'album-{album}-' + 'a' * 72),
+            ).lastrowid
+            for position in range(8):
+                attachment_id = connection.execute(
+                    "INSERT INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, kind, created_at) "
+                    "VALUES (1, 1, ?, ?, 'application/octet-stream', 1, 'file', ?)",
+                    (f'album-{album}-{position}', '"' * 236 + '.txt', app_module.utc_now()),
+                ).lastrowid
+                connection.execute('INSERT INTO message_attachments VALUES (?, ?, ?)', (message_id, attachment_id, position))
+            original_id = original_id or message_id
+        app_module.notify_chat_members(connection, 1, message_id, 1, app_module.utc_now())
+        connection.commit()
+        encoded = connection.execute("SELECT payload FROM realtime_events WHERE kind = 'message' AND user_id = 2 ORDER BY id DESC LIMIT 1").fetchone()[0]
+        assert len(encoded) <= 12000
+        event_payload = json.loads(encoded)
+        assert event_payload['message_id'] == message_id
+        assert event_payload['requires_history'] is True
+        assert event_payload['client_id'] == 'album-1-' + 'a' * 72
+    response = reader.get(f'/api/events?after={cursor}&wait=0')
+    assert response.status_code == 200
+    assert any(event['payload'].get('message_id') == message_id for event in response.get_json()['events'])
+    history = reader.get('/api/chats/1/messages?peek=1').get_json()['messages']
+    full = next(message for message in history if message['id'] == message_id)
+    assert len(full['attachments']) == len(full['reply']['attachments']) == 8
+
+
+@pytest.mark.parametrize('broken', ['{"message_id":1,"body":', '[]', 'null'])
+def test_legacy_broken_event_does_not_pin_the_realtime_cursor(tmp_path, broken):
+    application = make_test_app(tmp_path)
+    reader = application.test_client()
+    demo_login(reader)
+    state = reader.get('/api/state').get_json()
+    with application.app_context():
+        connection = app_module.get_db()
+        broken_id = connection.execute(
+            "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, 1, 'message', ?, ?)",
+            (state['current_user']['id'], broken, app_module.utc_now()),
+        ).lastrowid
+        message_id = connection.execute(
+            "INSERT INTO messages (chat_id, sender_id, body, created_at) VALUES (1, 2, 'After broken event', ?)",
+            (app_module.utc_now(),),
+        ).lastrowid
+        app_module.notify_chat_members(connection, 1, message_id, 2, app_module.utc_now())
+        connection.commit()
+    response = reader.get(f"/api/events?after={state['event_cursor']}&wait=0")
+    assert response.status_code == 200
+    payload = response.get_json()
+    recovery = next(event for event in payload['events'] if event['id'] == broken_id)
+    assert recovery['chat_id'] == 1 and recovery['kind'] == 'chat'
+    assert recovery['payload']['requires_history'] is True
+    assert any(event['kind'] == 'message' and event['payload'].get('message_id') == message_id for event in payload['events'])
+    assert payload['cursor'] > broken_id
+    assert reader.get(f"/api/events?after={payload['cursor']}&wait=0").get_json()['events'] == []
 
 
 def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):

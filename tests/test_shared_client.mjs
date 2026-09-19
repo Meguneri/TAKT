@@ -131,7 +131,7 @@ function focusedChatHarness() {
     setChatPanelOpen() {}, releaseConversationEnd() {}, playMotion() {}, showToast() {},
     window: { clearTimeout() {} }, conversationWarmTimer: 0, foregroundHistoryRequests: 0,
     conversationWarmControllers: new Map(), scheduleConversationWarm() {}, latestConfirmedMessageId: (messages = []) => messages.at(-1)?.id || 0,
-    conversationDirty: new Set(),
+    conversationDirty: new Set(), scheduleRealtimeRefresh() {},
   });
   vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')} globalThis.openChat = openChat;`, context);
   return { context, requests, cache, rendered, scrolls };

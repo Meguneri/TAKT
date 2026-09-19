@@ -64,7 +64,7 @@ test('browser push is delivered while badge updating stalls or fails',async()=>{
 
 test('slow history cannot delay state updates, and each refresh lane coalesces bursts',async()=>{
   const histories=[],states=[];
-  const context=vm.createContext({Number,Boolean,Promise,activeChatId:7,document:{hidden:false},app:{classList:{contains:()=>true}},
+  const context=vm.createContext({Number,Boolean,Promise,activeChatId:7,chatNavigationToken:0,document:{hidden:false},app:{classList:{contains:()=>true}},
     openChat:id=>new Promise(resolve=>histories.push({id,resolve})),
     loadState:()=>new Promise(resolve=>states.push(resolve))});
   vm.runInContext(scheduler+'globalThis.schedule=scheduleRealtimeRefresh;',context);

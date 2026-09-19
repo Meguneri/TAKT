@@ -2197,7 +2197,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
   const context = vm.createContext({
     Map, Set, Number, Boolean, Promise,
     serverState: { current_user: { id: 1 } },
-    activeChatId: 7,
+    activeChatId: 7, chatNavigationToken: 0,
     currentView: 'chats',
     latestTabSender: '',
     remoteTypingByChat: new Map(),
@@ -2248,7 +2248,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   const context = vm.createContext({
     Map, Set, Number, Boolean, Promise,
     serverState: { current_user: { id: 1 } },
-    activeChatId: 7,
+    activeChatId: 7, chatNavigationToken: 0,
     currentView: 'chats',
     latestTabSender: '',
     remoteTypingByChat: new Map(),

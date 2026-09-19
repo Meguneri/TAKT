@@ -1026,7 +1026,19 @@ async function isGroupAdmin(db, chatId, userId) {
   `).bind(chatId, userId).first());
 }
 
-const eventPayload = (value) => JSON.stringify(value || {}).slice(0, 12000);
+const eventPayload = (value) => {
+  const serialized = JSON.stringify(value || {});
+  if (serialized.length <= 12000) return serialized;
+  const compact = { requires_history: true };
+  const textFields = new Set(['sender', 'body', 'kind', 'avatar_url', 'action', 'call_id', 'status', 'mode', 'client_id']);
+  for (const key of ['message_id', 'sender_id', 'user_id', 'reply_to_id', ...textFields,
+    'attachments_updated', 'initiator_id', 'signal_id']) {
+    const field = value[key];
+    if (typeof field === 'string' && textFields.has(key)) compact[key] = field.slice(0, key === 'client_id' ? 80 : 200);
+    else if (typeof field === 'number' || typeof field === 'boolean' || field === null) compact[key] = field;
+  }
+  return JSON.stringify(compact);
+};
 
 async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = null) {
   const members = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId).all();
@@ -1068,7 +1080,13 @@ async function realtimeEvents(db, url, user) {
   } while (true);
   const events = rows.results.map((row) => {
     let payload = {};
-    try { payload = JSON.parse(row.payload || '{}'); } catch { payload = {}; }
+    try {
+      payload = JSON.parse(row.payload || '{}');
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid event payload');
+    } catch {
+      return { id: row.id, chat_id: row.chat_id, kind: 'chat',
+        payload: { action: 'resync', requires_history: true }, created_at: row.created_at };
+    }
     return { id: row.id, chat_id: row.chat_id, kind: row.kind, payload, created_at: row.created_at };
   });
   const deliveredAt = new Date().toISOString();
@@ -1155,10 +1173,10 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
   const serialized = message ? messageJson(message, senderId) : null;
   const media = providerMediaFromBody(message?.body || '');
   const messageLabel = systemEventLabel(message?.body || '');
-  const saved = await db.prepare('SELECT 1 AS ok FROM chats WHERE id = ? AND saved_owner_id = ?').bind(chatId, senderId).first();
   await emitChatEvent(db, chatId, 'message', {
     message_id: messageId,
     sender_id: senderId,
+    client_id: serialized?.client_id || null,
     sender: sender?.display_name || '',
     body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240)),
     kind: serialized?.kind || 'text',
@@ -1172,7 +1190,7 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
       attachment: serialized.reply.attachment, attachments: serialized.reply.attachments || [],
       media: serialized.reply.media,
     } } : {}),
-  }, saved ? null : senderId);
+  });
 }
 
 async function ensureSavedChat(db, userId) {
@@ -2231,7 +2249,7 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
     await notifyMembers(env.DB, chatId, storedMessage.id, user.id, now);
   } else if (!messageCreated && attachment.meta.changes) {
-    await emitChatEvent(env.DB, chatId, 'chat', { message_id: storedMessage.id, attachments_updated: true }, user.id);
+    await emitChatEvent(env.DB, chatId, 'chat', { message_id: storedMessage.id, attachments_updated: true });
   }
   const row = await env.DB.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
   if (context && messageCreated) context.waitUntil(sendPushForMessage(env, chatId, storedMessage.id, user.id));
@@ -2348,7 +2366,7 @@ async function updateMessage(request, db, messageId, user) {
   if (!body || body.length > 4000) return json({ error: 'Текст должен содержать от 1 до 4000 символов' }, 400);
   const editedAt = new Date().toISOString();
   await db.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ? AND sender_id = ?').bind(body, editedAt, messageId, user.id).run();
-  await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-edited', message_id: messageId }, user.id);
+  await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-edited', message_id: messageId });
   const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
   return json({ message: messageJson(row, user.id) });
 }
@@ -2394,7 +2412,7 @@ async function deleteMessage(db, messageId, user) {
       db.prepare('DELETE FROM chat_pinned_messages WHERE message_id = ?').bind(messageId),
       db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?").bind(messageId),
     ]);
-    await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-deleted', message_id: messageId }, user.id);
+    await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-deleted', message_id: messageId });
   }
   return json({ ok: true, id: messageId });
 }
@@ -2439,7 +2457,7 @@ async function toggleReaction(request, db, messageId, user) {
   const desired = typeof payload.active === 'boolean' ? payload.active : !existing;
   if (!desired && existing) await db.prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).run();
   if (desired && !existing) await db.prepare('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
-  await emitChatEvent(db, message.chat_id, 'chat', { action: 'reaction', message_id: messageId }, user.id);
+  await emitChatEvent(db, message.chat_id, 'chat', { action: 'reaction', message_id: messageId });
   const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
   return json({ message: messageJson(row, user.id) });
 }

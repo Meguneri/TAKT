@@ -16,7 +16,7 @@ const databaseSchema = readFileSync(new URL('../db/schema.ts', import.meta.url),
 test('Worker realtime message includes its own photo and reply on first paint', async () => {
   const events = [];
   const photo = { id: 42, url: '/api/attachments/42', content_type: 'image/jpeg' };
-  const serialized = { kind: 'text', avatar: '/avatar', attachment: photo, attachments: [photo], media: null,
+  const serialized = { kind: 'text', client_id: 'outbox-photo', avatar: '/avatar', attachment: photo, attachments: [photo], media: null,
     reply: { id: 8, body: 'Earlier photo', attachment: photo, attachments: [photo] }, reply_to_id: 8 };
   const db = { prepare(sql) { return { bind() { return this; }, async run() {}, async first() {
     if (sql.includes('SELECT display_name FROM users')) return { display_name: 'Peer' };
@@ -35,6 +35,35 @@ test('Worker realtime message includes its own photo and reply on first paint', 
   assert.equal(events.length, 1);
   assert.equal(events[0][3].attachment.id, 42);
   assert.equal(events[0][3].reply.id, 8);
+  assert.equal(events[0][3].client_id, 'outbox-photo');
+  assert.equal(events[0][4] ?? null, null, 'the sender must receive a silent sync on their other devices');
+});
+
+test('Worker oversized and legacy malformed events preserve delivery of subsequent changes', async () => {
+  const context = vm.createContext({ Date, URL, json: data => data });
+  const start = workerSource.indexOf('const eventPayload = ');
+  const end = workerSource.indexOf('async function updatePresence(', start);
+  vm.runInContext(`${workerSource.slice(start, end)}; globalThis.api = { eventPayload, realtimeEvents };`, context);
+  const original = { message_id: 12, sender_id: 3, client_id: 'a'.repeat(80), sender: 'Sender', body: 'Photo album',
+    avatar_url: '/api/users/3/avatar', attachments: Array.from({length: 8}, (_, id) => ({id, name: '"'.repeat(240), url: '/photo'})) };
+  original.reply = {attachments: original.attachments, body: '"'.repeat(4000)};
+  const compact = context.api.eventPayload(original);
+  assert.ok(compact.length <= 12000);
+  assert.deepEqual(JSON.parse(compact), {requires_history: true, message_id: 12, sender_id: 3,
+    sender: 'Sender', body: 'Photo album', avatar_url: '/api/users/3/avatar', client_id: 'a'.repeat(80)});
+  for (const broken of ['{"message_id":12,"body":', '[]', 'null']) {
+    const rows = [{id: 10, chat_id: 1, kind: 'message', payload: broken},
+      {id: 11, chat_id: 1, kind: 'chat', payload: '{"action":"message-edited","message_id":12}'}];
+    const db = { prepare() { return { bind(_userId, after) { this.after = after; return this; },
+      async all() { return { results: rows.filter(row => row.id > this.after) }; } }; } };
+    const result = await context.api.realtimeEvents(db, new URL('https://takt.test/api/events?after=9&wait=0'), {id: 3});
+    assert.equal(result.events[0].kind, 'chat');
+    assert.equal(result.events[0].payload.requires_history, true);
+    assert.equal(result.events[1].payload.action, 'message-edited');
+    assert.equal(result.cursor, 11);
+    const next = await context.api.realtimeEvents(db, new URL('https://takt.test/api/events?after=11&wait=0'), {id: 3});
+    assert.equal(next.events.length, 0);
+  }
 });
 
 test('Worker read receipt does not acknowledge messages newer than the visible one', async () => {
