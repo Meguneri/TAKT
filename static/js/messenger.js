@@ -149,7 +149,7 @@
     ['Настройка действует на всех ваших устройствах.', 'This setting applies to all your devices.'],
     ['Все сообщения', 'All messages'], ['Только упоминания', 'Mentions only'], ['Не уведомлять', 'Mute'],
     ['Сохранить настройки', 'Save settings'],
-    ['Экспортировать данные', 'Export data'], ['Сменить аккаунт', 'Switch account'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
+    ['Экспортировать данные', 'Export data'], ['Сменить аккаунт', 'Switch account'], ['Остаться в текущем аккаунте', 'Stay in current account'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Закрепить', 'Pin'], ['Открепить', 'Unpin'], ['Закреплённое сообщение', 'Pinned message'], ['Открепить сообщение', 'Unpin message'],
@@ -453,6 +453,7 @@
   let csrfToken = '';
   let hostedAuth = false;
   let authMode = 'login';
+  let accountSwitchPending = false;
   let toastTimer = 0;
   let searchTimer = 0;
   let peopleTimer = 0;
@@ -10628,8 +10629,27 @@
       void requireNotificationTestDelivery(operation).then(() => showToast(tr('Тестовое уведомление и звук проверены', 'Test notification and sound checked'), { tone: 'success' }))
         .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
     }
-    if (['logout', 'switch-account'].includes(action)) {
-      const switchingAccount = action === 'switch-account';
+    if (action === 'switch-account') {
+      if (accountSwitchPending || outboxSessionPaused) return;
+      void waitForClientOperation(persistDraft()).then(() => {
+        accountSwitchPending = true;
+        profilePopover.hidden = true;
+        if (settingsDialog.open) settingsDialog.close();
+        setAuthMode('login'); authForm.reset();
+        app.querySelector('[data-renew-session]').hidden = true;
+        app.querySelector('[data-auth-submit]').hidden = false;
+        app.querySelector('[data-cancel-account-switch]').hidden = false;
+        showAuth();
+        window.setTimeout(() => authForm.elements.username.focus(), 30);
+      }).catch((error) => showToast(error.message));
+    }
+    if (action === 'cancel-account-switch' && accountSwitchPending) {
+      accountSwitchPending = false;
+      app.querySelector('[data-cancel-account-switch]').hidden = true;
+      authForm.reset(); hideAuth();
+      outboxSessionPaused = false; scheduleOutboxFlush();
+    }
+    if (action === 'logout') {
       if (outboxSessionPaused) return;
       clearReadyMediaPreviews(); revealedSpoilers.clear();
       outboxSessionPaused = true;
@@ -10660,10 +10680,11 @@
         localComposerDrafts.clear(); composerHydratedUserId = null; ++composerRestoreToken;
         profilePopover.hidden = true;
         setAuthMode('login'); authForm.reset();
+        accountSwitchPending = false;
+        app.querySelector('[data-cancel-account-switch]').hidden = true;
         app.querySelector('[data-renew-session]').hidden = true;
         app.querySelector('[data-auth-submit]').hidden = false;
         showAuth();
-        if (switchingAccount) window.setTimeout(() => authForm.elements.username.focus(), 30);
       }).catch((error) => { outboxSessionPaused = false; scheduleOutboxFlush(); showToast(error.message); });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { resetStateSynchronization(); app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
@@ -11165,6 +11186,7 @@
     if (authMode === 'register') payload.display_name = authForm.elements.display_name.value;
     try {
       const data = await requestJson(`/api/auth/${authMode}`, { method: 'POST', body: JSON.stringify(payload) });
+      accountSwitchPending = false; app.querySelector('[data-cancel-account-switch]').hidden = true;
       resetStateSynchronization(); csrfToken = data.csrf_token || ''; authForm.reset(); hideAuth(); await bootAuthenticated();
     } catch (error) { authError.textContent = error.message; authError.hidden = false; }
     finally { submit.disabled = false; }

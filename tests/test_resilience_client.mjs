@@ -116,10 +116,14 @@ test('switching accounts invalidates old state responses and resets the per-user
 });
 
 test('every authentication boundary resets state synchronization before loading an account',()=>{
- const accountActions=section("    if (['logout', 'switch-account'].includes(action)) {","    if (action === 'reply') {");
+ const switchAction=section("    if (action === 'switch-account') {","    if (action === 'cancel-account-switch'");
+ assert.match(switchAction,/persistDraft\(\)[\s\S]*?showAuth\(\)[\s\S]*?authForm\.elements\.username\.focus\(\)/);
+ assert.doesNotMatch(switchAction,/api\/auth\/logout|serverState = null|clearConversationViewCache/);
+ const accountActions=section("    if (action === 'logout') {","    if (action === 'reply') {");
  assert.equal((accountActions.match(/resetStateSynchronization\(\)/g)||[]).length,3);
  assert.match(accountActions,/app\.querySelectorAll\('dialog\[open\]'\)[\s\S]*?setAuthMode\('login'\); authForm\.reset\(\);[\s\S]*?showAuth\(\)/);
- assert.match(accountActions,/switchingAccount[\s\S]*?authForm\.elements\.username\.focus\(\)/);
+ assert.match(source,/if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\);[\s\S]*?outboxSessionPaused = false; scheduleOutboxFlush\(\)/);
  const authSubmit=section("  authForm.addEventListener('submit'","  profileAvatarInput.addEventListener('change'");
+ assert.match(authSubmit,/accountSwitchPending = false;[\s\S]*?resetStateSynchronization\(\);[\s\S]*?bootAuthenticated\(\)/);
  assert.match(authSubmit,/resetStateSynchronization\(\);[\s\S]*?bootAuthenticated\(\)/);
 });
