@@ -709,10 +709,22 @@ def test_native_fcm_registration_rotation_test_and_removal(tmp_path, monkeypatch
 
     saved_again = client.put("/api/push/native", headers=headers, json={"token": first_token, "platform": "android"})
     assert saved_again.status_code == 200
+    with application.app_context():
+        app_module.get_db().execute(
+            """INSERT INTO push_subscriptions
+               (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at)
+               VALUES (1, ?, ?, ?, ?, ?, ?)""",
+            (device_id, "https://push.example/logout", "A" * 44, "B" * 24,
+             app_module.utc_now(), app_module.utc_now()),
+        )
+        app_module.get_db().commit()
     assert client.post("/api/auth/logout", headers=headers, json={}).status_code == 200
     with application.app_context():
         assert app_module.get_db().execute(
             "SELECT 1 FROM native_push_subscriptions WHERE device_id = ?", (device_id,),
+        ).fetchone() is None
+        assert app_module.get_db().execute(
+            "SELECT 1 FROM push_subscriptions WHERE device_id = ?", (device_id,),
         ).fetchone() is None
 
 

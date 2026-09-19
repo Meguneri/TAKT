@@ -3583,9 +3583,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_logout() -> Response:
         connection = get_db()
+        device_id = request_device_id()
+        if device_id:
+            connection.execute(
+                "DELETE FROM push_subscriptions WHERE user_id = ? AND device_id = ?",
+                (int(current_user_id()), device_id),
+            )
         connection.execute(
             "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
-            (int(current_user_id()), request_device_id()),
+            (int(current_user_id()), device_id),
         )
         connection.commit()
         session.clear()

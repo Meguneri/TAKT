@@ -149,7 +149,7 @@
     ['Настройка действует на всех ваших устройствах.', 'This setting applies to all your devices.'],
     ['Все сообщения', 'All messages'], ['Только упоминания', 'Mentions only'], ['Не уведомлять', 'Mute'],
     ['Сохранить настройки', 'Save settings'],
-    ['Экспортировать данные', 'Export data'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
+    ['Экспортировать данные', 'Export data'], ['Сменить аккаунт', 'Switch account'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Закрепить', 'Pin'], ['Открепить', 'Unpin'], ['Закреплённое сообщение', 'Pinned message'], ['Открепить сообщение', 'Unpin message'],
@@ -10628,7 +10628,8 @@
       void requireNotificationTestDelivery(operation).then(() => showToast(tr('Тестовое уведомление и звук проверены', 'Test notification and sound checked'), { tone: 'success' }))
         .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
     }
-    if (action === 'logout') {
+    if (['logout', 'switch-account'].includes(action)) {
+      const switchingAccount = action === 'switch-account';
       if (outboxSessionPaused) return;
       clearReadyMediaPreviews(); revealedSpoilers.clear();
       outboxSessionPaused = true;
@@ -10643,7 +10644,10 @@
         }
         ++searchRequestToken; searchController?.abort(); searchController = null; window.clearTimeout(searchTimer); searchTimer = 0;
         ++sharedRequestToken; sharedController?.abort(); sharedController = null;
-        searchDialog.close(); sharedDialog.close(); mediaViewer.close(); suspendYoutubePlayback();
+        for (const dialog of app.querySelectorAll('dialog[open]')) {
+          if (dialog !== authDialog) dialog.close();
+        }
+        suspendYoutubePlayback();
         retainedSearch = retainedShared = null; searchResults.replaceChildren(); sharedResults.replaceChildren();
         realtimeRunning = false; realtimeAbort?.abort(); resetStateSynchronization();
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
@@ -10654,7 +10658,12 @@
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
         localComposerDrafts.clear(); composerHydratedUserId = null; ++composerRestoreToken;
-        profilePopover.hidden = true; showAuth();
+        profilePopover.hidden = true;
+        setAuthMode('login'); authForm.reset();
+        app.querySelector('[data-renew-session]').hidden = true;
+        app.querySelector('[data-auth-submit]').hidden = false;
+        showAuth();
+        if (switchingAccount) window.setTimeout(() => authForm.elements.username.focus(), 30);
       }).catch((error) => { outboxSessionPaused = false; scheduleOutboxFlush(); showToast(error.message); });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { resetStateSynchronization(); app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });

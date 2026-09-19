@@ -2898,6 +2898,8 @@ test('phone chats use a compact header and right-aligned own messages', () => {
 test('phone navigation opens the dedicated settings dialog with an inline theme picker', () => {
   assert.match(html, /class="rail-button mobile-settings-button"[^>]*data-action="settings"[^>]*aria-label="Настройки"/);
   assert.match(html, /class="header-menu"[\s\S]*data-action="settings">Настройки<\/button>/);
+  assert.match(html, /data-settings-dialog[\s\S]*data-action="switch-account"[\s\S]*Сменить аккаунт[\s\S]*data-action="logout"[\s\S]*Выйти/);
+  assert.match(html, /data-profile-popover[\s\S]*data-action="switch-account"[\s\S]*data-action="logout"/);
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
   for (const theme of ['dark', 'graphite', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
