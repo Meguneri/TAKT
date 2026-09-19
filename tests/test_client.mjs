@@ -1888,7 +1888,7 @@ test('stalled startup network is aborted and blocked databases close late connec
   const timers = new Map(); let nextTimer = 0, signal;
   const requests = [];
   const context = vm.createContext({
-    AbortController, tr: (_ru, en) => en,
+    AbortController, DOMException, tr: (_ru, en) => en,
     window: { setTimeout: (fn) => { timers.set(++nextTimer, fn); return nextTimer; }, clearTimeout: (id) => timers.delete(id) },
     requestJson: (_url, options) => { signal = options.signal; return new Promise(() => {}); },
     indexedDB: { open: () => {

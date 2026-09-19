@@ -2255,10 +2255,16 @@
       if (generation !== startupJsonGeneration) throw new DOMException('Synchronization superseded', 'AbortError');
       const controller = new AbortController();
       startupJsonRequests.add(controller);
+      let rejectCancelled;
+      const cancelled = new Promise((resolve, reject) => { rejectCancelled = reject; });
+      const onAbort = () => rejectCancelled(new DOMException('Synchronization superseded', 'AbortError'));
+      controller.signal.addEventListener('abort', onAbort, { once: true });
       try {
         // The native transport allows up to 15 seconds just to establish a
         // connection. Keep enough room for TLS and the JSON body on weak links.
-        const result = await waitForClientOperation(requestJson(url, { signal: controller.signal, cache: 'no-store' }), 20000, () => controller.abort());
+        const result = await waitForClientOperation(Promise.race([
+          requestJson(url, { signal: controller.signal, cache: 'no-store' }), cancelled,
+        ]), 20000, () => controller.abort());
         if (controller.signal.aborted || generation !== startupJsonGeneration) throw new DOMException('Synchronization superseded', 'AbortError');
         return result;
       } catch (error) {
@@ -2266,8 +2272,11 @@
         const retryable = error?.name !== 'AbortError' && error?.code !== 'CLIENT_TIMEOUT' && generation === startupJsonGeneration
           && (!error?.status || [408, 425, 429].includes(error.status) || error.status >= 500);
         if (attempt || !retryable || navigator.onLine === false) throw error;
-        await wait(250 + Math.round(Math.random() * 200));
-      } finally { startupJsonRequests.delete(controller); }
+        await Promise.race([wait(250 + Math.round(Math.random() * 200)), cancelled]);
+      } finally {
+        controller.signal.removeEventListener('abort', onAbort);
+        startupJsonRequests.delete(controller);
+      }
     }
     throw lastError;
   };
@@ -11894,6 +11903,9 @@
       const chatId = Number(activeChatId);
       // The selected conversation is known locally. Fetch it immediately;
       // a large chat list or a slow state response must not hold it hostage.
+      // A just-cancelled navigation may still be unwinding its microtasks.
+      // Retain this refresh until its finally block releases the navigation.
+      if (chatId && chatNavigationToken) scheduleRealtimeRefresh(true, false);
       const conversation = chatId ? openChat(chatId, true, app.classList.contains('chat-open')) : Promise.resolve();
       const results = await Promise.allSettled([loadState(true), conversation]);
       if (presenceSurfaceActive() && results.some((result) => result.status === 'rejected' && result.reason?.name !== 'AbortError')) void checkConnection();

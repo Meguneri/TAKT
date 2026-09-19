@@ -29,7 +29,7 @@ test('cold startup subscribes to messages after cache hydration without waiting 
 
 test('overnight resume starts the selected conversation before slow state resolves and coalesces wake events', async () => {
   let finishState; const calls = [];
-  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
+  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => { finishState = () => resolve({ chats: [{ id: 7 }] }); }),
     openChat: async id => calls.push(id), checkConnection() {}, app: { classList: { contains: () => true } } });
@@ -43,7 +43,7 @@ test('overnight resume starts the selected conversation before slow state resolv
 
 test('a suspended refresh cannot block the next wake or clear its replacement task', async () => {
   const states = [], chats = [];
-  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7,
+  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => states.push(resolve)), openChat: async id => chats.push(id),
     checkConnection() {}, cancelStartupJson() {}, app: { classList: { contains: () => true } } });
@@ -117,6 +117,8 @@ test('suspending the app cancels history/state I/O, never retries it, and a late
   assert.equal(pending.length, 2);
   context.suspend();
   assert.ok(pending.every(request => request.signal.aborted), 'Sleep must cancel the native HTTP operation immediately');
+  const immediate = await Promise.race([finished, new Promise(resolve => setImmediate(() => resolve(null)))]);
+  assert.ok(immediate, 'A WebView that ignores abort must not hold the UI until its timeout');
   // Some WebViews may still resolve a response that had already reached JS.
   pending.forEach(request => request.resolve({ stale: true }));
   const results = await finished;

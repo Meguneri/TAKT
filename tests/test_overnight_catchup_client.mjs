@@ -221,6 +221,50 @@ test('an edit event during user navigation is authoritatively refreshed after it
   assert.equal(h.context.chatNavigationToken, 0);
 });
 
+test('resume replaces a navigation still waiting in its cancelled retry backoff', async () => {
+  const h = catchupHarness(100), requests = [];
+  let releaseRetry;
+  Object.assign(h.context, {
+    AbortController, DOMException, navigator: { onLine: true },
+    waitForClientOperation: promise => promise,
+    wait: () => new Promise(resolve => { releaseRetry = resolve; }),
+    requestJson: async url => {
+      requests.push(url);
+      if (url === '/api/state') return h.context.serverState;
+      if (requests.filter(request => request.includes('/messages')).length === 1) throw new TypeError('Connection changed');
+      return h.server.read(url);
+    },
+    presenceSurfaceActive: () => true, retryVisibleImages: noop,
+    restartRealtime: noop, schedulePoll: noop, scheduleOutboxFlush: noop,
+    document: { hidden: false },
+    app: { classList: { contains: () => true } },
+    loadState: () => h.context.read('/api/state'),
+  });
+  vm.runInContext(section('  const startupJsonRequests =', '  const prepareDeviceKey =')
+    + section('  let realtimeRefreshConversationPending =', '  let realtimeGeneration =')
+    + section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
+    + 'globalThis.read = requestStartupJson; globalThis.suspend = suspendForegroundSync; globalThis.resume = resumeForegroundSync;', h.context);
+  const navigating = h.context.api.openChat(7, false, true, true);
+  await tick();
+  assert.equal(typeof releaseRetry, 'function', 'The interrupted navigation must already be between retry attempts');
+  assert.ok(h.context.chatNavigationToken);
+  try {
+    h.context.suspend();
+    await h.context.resume();
+    await tick();
+    assert.equal(requests.filter(url => url.includes('/messages')).length, 2,
+      'Foreground history must restart before the old backoff or suspended request settles');
+    assert.equal(h.cache.get(7).messages.at(-1).id, h.server.messages.at(-1).id);
+  } finally {
+    releaseRetry();
+    await navigating;
+  }
+  assert.equal(h.context.chatNavigationToken, 0);
+  assert.equal(requests.filter(url => url.includes('/messages')).length, 2,
+    'The abandoned generation must not start a third history request');
+  assert.deepEqual(h.failures, []);
+});
+
 test('one thousand own-account event messages do not wait for history or state to finish before consuming the next event page', async () => {
   const h = catchupHarness(100), requests = [], refreshes = [];
   const events = Array.from({ length: 1000 }, (_, index) => ({
