@@ -26,6 +26,7 @@ run('Shared stability checks', 'check-stability.mjs');
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs');
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs');
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs');
+run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs');
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs');
 run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs');
 run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs');

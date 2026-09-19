@@ -39,7 +39,7 @@ test('typing is visible inside the chat and disappears when the signal expires',
  let followCalls=0;
  const context=vm.createContext({activeChatId:1,renderedChatId:1,serverState:{chats:[chat]},remoteTypingByChat,headerStatus,
   typingIndicator,typingIndicatorLabel,headerAvatar:{querySelector:()=>null},syncHeaderPresence(){},
-  formatPresence:()=> 'в сети',tr:ru=>ru,Date,conversationFollowsEnd:true,scrollConversationToEnd(){followCalls++;}});
+  formatPresence:()=> 'в сети',tr:ru=>ru,Date,playMotion:()=>null,conversationFollowsEnd:true,scrollConversationToEnd(){followCalls++;}});
  vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;',context);
  context.refresh();
  assert.equal(typingIndicator.hidden,false);
@@ -84,6 +84,50 @@ test('composing at the visible end confirms reading once, but scrolling above do
  canRead=false;
  await context.confirmRead(1);
  assert.equal(requests.length,2);
+});
+
+test('future bubble keeps group identities and only the author of a new reply stops typing',()=>{
+ const entries=new Map([[2,{user_id:2,name:'Аня',typing:true,after_message_id:10,expires_at:new Date(Date.now()+4000).toISOString()}],
+  [3,{user_id:3,name:'Борис',typing:true,after_message_id:10,expires_at:new Date(Date.now()+4000).toISOString()}]]);
+ const remoteTypingByChat=new Map([[1,entries]]), author={hidden:true,textContent:''};
+ const typingIndicator={hidden:true,querySelector:()=>author}, typingIndicatorLabel={textContent:''};
+ let scrolled=0;
+ const context=vm.createContext({remoteTypingByChat,activeChatId:1,renderedChatId:1,
+  serverState:{chats:[{id:1,kind:'group',title:'Группа'}]},typingIndicator,typingIndicatorLabel,
+  headerStatus:{classList:{toggle(){}},textContent:''},syncHeaderPresence(){},formatPresence:()=>'',tr:ru=>ru,
+  conversationFollowsEnd:false,scrollConversationToEnd(){scrolled++;},currentView:'chats',syncChatCardStatus(){},playMotion:()=>null,Date});
+ vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;globalThis.settle=settleRemoteTyping;',context);
+ context.refresh();
+ assert.equal(author.textContent,'Аня, Борис');
+ assert.equal(author.hidden,false);
+ context.settle(1,[{id:11,sender_id:1,mine:true},{id:9,sender_id:2}],10);
+ assert.equal(entries.size,2,'own sends and old history leave remote typing intact');
+ context.settle(1,[{id:11,sender_id:2,provisional:true}],10);
+ assert.equal(entries.size,1,'a rendered realtime preview is already a visible reply');
+ assert.equal(author.textContent,'Борис');
+ assert.equal(typingIndicator.hidden,false);
+ entries.get(3).after_message_id=12;
+ context.settle(1,[{id:12,sender_id:3}],10);
+ assert.equal(entries.size,1,'older delayed history cannot stop a newer typing turn');
+ context.settle(1,[{id:13,sender_id:3}],12);
+ assert.equal(typingIndicator.hidden,true);
+ assert.equal(scrolled,0,'reading older messages remains anchored');
+});
+
+test('a late fade completion cannot hide a restarted typing bubble',async()=>{
+ let finish;
+ const animation={finished:new Promise(resolve=>{finish=resolve;}),cancel(){}};
+ const context=vm.createContext({typingIndicator:{hidden:false},activeChatId:1,playMotion:()=>animation});
+ vm.runInContext(section('  let typingExitAnimation =','  const refreshHeaderStatus =')+'globalThis.show=setTypingBubbleVisible;',context);
+ context.show(false);
+ assert.equal(context.typingIndicator.hidden,false,'keep layout during the short fade');
+ context.show(true);
+ finish();
+ await Promise.resolve();
+ assert.equal(context.typingIndicator.hidden,false);
+ context.show(false);
+ await Promise.resolve();
+ assert.equal(context.typingIndicator.hidden,true);
 });
 test('newer inbox and Android notifications survive a bounded read',()=>{
  const inbox=[{chat_id:1,message_id:10,status:'active'},{chat_id:1,message_id:11,status:'active'}];

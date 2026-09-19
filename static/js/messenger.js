@@ -4010,6 +4010,29 @@
     return [...entries.values()];
   };
 
+  let typingExitAnimation = null;
+  const setTypingBubbleVisible = (visible) => {
+    if (visible) {
+      typingExitAnimation?.cancel();
+      typingExitAnimation = null;
+      typingIndicator.hidden = false;
+      return;
+    }
+    if (typingIndicator.hidden || typingExitAnimation) return;
+    const chatId = activeChatId;
+    const animation = playMotion(typingIndicator, [
+      { opacity: 1, transform: 'translateY(0) scale(1)' },
+      { opacity: 0, transform: 'translateY(2px) scale(.94)' },
+    ], { duration: 140 });
+    if (!animation) { typingIndicator.hidden = true; return; }
+    typingExitAnimation = animation;
+    animation.finished.then(() => {
+      if (typingExitAnimation !== animation) return;
+      typingExitAnimation = null;
+      if (Number(activeChatId) === Number(chatId)) typingIndicator.hidden = true;
+    }).catch(() => {});
+  };
+
   const refreshHeaderStatus = () => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
     if (!chat) { typingIndicator.hidden = true; return; }
@@ -4020,18 +4043,38 @@
       : chat.title;
     const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
     typingIndicatorLabel.textContent = typers.length ? `${typingNames} ${typingVerb}` : '';
+    const author = typingIndicator.querySelector?.('[data-chat-typing-author]');
+    if (author && typers.length) {
+      author.hidden = chat.kind !== 'group' || !typers.length;
+      author.textContent = chat.kind === 'group' ? typingNames : '';
+    }
     const typingStarted = typingIndicator.hidden && typers.length > 0;
-    typingIndicator.hidden = !typers.length;
+    setTypingBubbleVisible(typers.length > 0);
     // The bottom inset grows only while typing is visible. Follow that small
     // layout change if the reader was already at the end, or the indicator
     // would cover the last bubble in a long conversation.
-    if (typingStarted && conversationFollowsEnd && Number(renderedChatId) === Number(activeChatId)) scrollConversationToEnd();
+    if (typingStarted && conversationFollowsEnd && Number(renderedChatId) === Number(activeChatId)) scrollConversationToEnd(true);
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     headerStatus.textContent = typers.length
       ? (chat.kind === 'group'
         ? `${typingNames} ${typingVerb}`
         : tr('печатает', 'typing'))
       : formatPresence(chat);
+  };
+
+  const settleRemoteTyping = (chatId, messages, previousLastId) => {
+    const entries = remoteTypingByChat.get(Number(chatId));
+    if (!entries) return;
+    let changed = false;
+    for (const message of messages) {
+      // History pagination, edits and our own sends do not finish a peer's turn.
+      const typer = entries.get(Number(message.sender_id));
+      if (message.mine || Number(message.id) <= Math.max(previousLastId, Number(typer?.after_message_id || 0))) continue;
+      changed = entries.delete(Number(message.sender_id)) || changed;
+    }
+    if (!entries.size) remoteTypingByChat.delete(Number(chatId));
+    if (changed && Number(chatId) === Number(activeChatId)) refreshHeaderStatus();
+    if (changed && currentView === 'chats') syncChatCardStatus(Number(chatId));
   };
 
   const formatSize = (bytes) => {
@@ -6679,6 +6722,7 @@
     const oldTop = messageArea.scrollTop;
     const anchor = preserveScroll && !nearBottom ? captureReadingAnchor() : null;
     const sameConversation = !force && renderedChatId === Number(payload.chat.id);
+    const previousLastId = lastMessageId;
     const chatId = Number(payload.chat.id);
     if (sameConversation) measureConversationWindow(chatId);
     const combinedMessages = combineConversationMessages(payload.messages,
@@ -6828,6 +6872,7 @@
       messageArea.append(empty);
     }
     renderedChatId = Number(payload.chat.id);
+    if (sameConversation) settleRemoteTyping(payload.chat.id, payload.messages, previousLastId);
     lastMessageId = latestConfirmedMessageId(payload.messages);
     const restoredStoredViewport = restoreStoredConversationViewport(chatId);
     if (restoredStoredViewport) { /* reload has already positioned the chat at its end */ }
@@ -7261,7 +7306,8 @@
         const chatId = Number(event.chat_id);
         const userId = Number(event.payload?.user_id);
         const entries = remoteTypingByChat.get(chatId) || new Map();
-        if (event.payload?.typing) entries.set(userId, event.payload);
+        if (event.payload?.typing) entries.set(userId, { ...event.payload,
+          after_message_id: Number(serverState.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) });
         else entries.delete(userId);
         if (entries.size) remoteTypingByChat.set(chatId, entries);
         else remoteTypingByChat.delete(chatId);

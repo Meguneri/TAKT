@@ -482,7 +482,7 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
   }
 }
 for (const [name, indicator] of Object.entries(report.typing)) {
-  if (indicator.width < 100 || indicator.height < 25 || indicator.left < indicator.stageLeft - 1
+  if (indicator.width < 48 || indicator.width > 64 || indicator.height < 25 || indicator.left < indicator.stageLeft - 1
       || indicator.right > Math.min(indicator.stageRight, indicator.viewportWidth) + 1
       || indicator.top < indicator.stageTop - 1 || indicator.bottom > indicator.stageBottom + 1
       || indicator.idleBottomPadding < 8 || indicator.idleBottomPadding > 30
