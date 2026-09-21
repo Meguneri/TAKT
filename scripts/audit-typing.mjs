@@ -126,7 +126,18 @@ try {
   assert.deepEqual(report.errors,[]);
 } finally {
   writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
-  await browser?.close();
-  server.kill();
+  if (browser) {
+    await Promise.race([
+      browser.close(),
+      new Promise(done => setTimeout(done, 5000)),
+    ]);
+  }
+  await new Promise(done => {
+    if (server.exitCode !== null || server.signalCode !== null) { done(); return; }
+    const timer = setTimeout(() => { server.kill('SIGKILL'); done(); }, 5000);
+    server.once('exit', () => { clearTimeout(timer); done(); });
+    server.stdin.end();
+    server.kill();
+  });
 }
 console.log(resolve(output,'report.json'));
