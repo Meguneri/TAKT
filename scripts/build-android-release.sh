@@ -13,6 +13,7 @@ for name in ANDROID_HOME JAVA_HOME; do
   [ -n "$value" ] && [ -d "$value" ] || { echo "$name is not configured." >&2; exit 1; }
 done
 command -v cargo >/dev/null 2>&1 || { echo 'Cargo is not installed.' >&2; exit 1; }
+[ -x "$repo_root/node_modules/.bin/tauri" ] || { echo 'Tauri CLI is missing. Run npm ci before building.' >&2; exit 1; }
 [ -f "$TAKT_ANDROID_KEYSTORE_PATH" ] || { echo 'Android release keystore is missing.' >&2; exit 1; }
 [ -f "$TAKT_FIREBASE_CONFIG_PATH" ] || { echo 'Firebase Android config is missing.' >&2; exit 1; }
 
@@ -31,7 +32,7 @@ export TAKT_ANDROID_CERT_SHA256 TAKT_FIREBASE_CONFIG_PATH
 cd "$repo_root"
 node scripts/check-release.mjs
 cargo test --manifest-path src-tauri/Cargo.toml --locked -q
-cargo tauri android build --apk --aab --target aarch64 armv7 i686 x86_64 --ci
+"$repo_root/node_modules/.bin/tauri" android build --apk --aab --target aarch64 armv7 i686 x86_64 --ci
 
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")
 apk="$android_root/app/build/outputs/apk/universal/release/app-universal-release.apk"

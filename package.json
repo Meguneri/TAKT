@@ -36,6 +36,7 @@
     "build:mls": "sh scripts/build-mls-wasm.sh"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.11.4",
     "playwright-core": "1.55.0"
   }
 }

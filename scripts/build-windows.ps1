@@ -119,7 +119,17 @@ New-Item -ItemType Directory -Path $buildTempDirectory -Force | Out-Null
     }
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $updaterConfigPath -Encoding UTF8
 
-$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q && `"$cargoPath`" tauri build --bundles nsis --config `"$updaterConfigPath`""
+$localTauriCli = Join-Path $repoRoot 'node_modules\.bin\tauri.cmd'
+if (Test-Path -LiteralPath $localTauriCli -PathType Leaf) {
+    $tauriCommand = "`"$localTauriCli`""
+}
+elseif (Get-Command cargo-tauri -ErrorAction SilentlyContinue) {
+    $tauriCommand = "`"$cargoPath`" tauri"
+}
+else {
+    throw 'Tauri CLI is missing. Run npm ci before building.'
+}
+$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q && $tauriCommand build --bundles nsis --config `"$updaterConfigPath`""
 Push-Location $repoRoot
 try {
     & $env:ComSpec /d /c $command
