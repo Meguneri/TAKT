@@ -155,10 +155,4 @@ finally {
 Write-Host "Installer: $output"
 Write-Host "Updater signature: $signatureOutput"
 Write-Host "SHA256: $hash"
-if ($ReleaseGateReceipt) {
-    & (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1') -PreserveReleaseGateReceipt $receiptPath
-}
-else {
-    & (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1')
-}
-if ($LASTEXITCODE -ne 0) { throw 'Native cache cleanup failed after Windows packaging.' }
+Write-Host 'Preserved native compilation caches for the next Windows build.'

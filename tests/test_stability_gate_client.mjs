@@ -125,36 +125,37 @@ test('every supported release wrapper runs the shared gate and native tests', ()
   }
 });
 
-test('successful native builders clean generated caches after copying app artifacts', () => {
+test('successful native builders preserve compilation caches after copying app artifacts', () => {
   for (const path of [
     '../scripts/build-windows.ps1',
     '../scripts/build-android-arm64.ps1',
     '../scripts/build-android-release.ps1',
   ]) {
     const script = read(path);
-    assert.match(script, /artifacts[\\/]apps[\s\S]*clean-native-build-caches\.ps1/, `${path} must clean after publishing its artifact`);
+    assert.match(script, /artifacts[\\/]apps[\s\S]*Preserved[\s\S]*compilation cache/i, `${path} must preserve compilation caches`);
+    assert.doesNotMatch(script, /clean-native-build-caches\.ps1/);
   }
   const macos = read('../scripts/build-macos.sh');
-  assert.match(macos, /artifacts\/apps[\s\S]*clean-native-build-caches\.sh/);
+  assert.match(macos, /artifacts\/apps[\s\S]*Preserved Cargo and native compilation caches/);
+  assert.doesNotMatch(macos, /clean-native-build-caches\.sh/);
 });
 
-test('Windows packaging preserves a shared release receipt for the following Android build', () => {
+test('manual cleanup can preserve a shared release receipt without being run by Windows packaging', () => {
   const cleanup = read('../scripts/clean-native-build-caches.ps1');
   const windows = read('../scripts/build-windows.ps1');
   assert.match(cleanup, /PreserveReleaseGateReceipt/);
   assert.match(cleanup, /Skipping shared release receipt directory/);
-  assert.match(windows, /clean-native-build-caches\.ps1['"]?\)[\s\S]*?-PreserveReleaseGateReceipt\s+\$receiptPath/);
+  assert.doesNotMatch(windows, /clean-native-build-caches\.ps1/);
 });
 
-test('Android production builds reuse only a bounded dependency cache outside the repository', () => {
+test('Android production builds reuse a persistent dependency cache outside the repository', () => {
   const android = read('../scripts/build-android-release.ps1');
   assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);
-  assert.match(android, /androidCargoCacheMaxBytes = 16GB/);
-  assert.match(android, /androidCargoCacheMaxAge = \[TimeSpan\]::FromDays\(14\)/);
   assert.match(android, /ReparsePoint/);
   assert.match(android, /CARGO_TARGET_DIR = \$androidCargoCache/);
-  assert.match(android, /Get-DirectorySize \$androidCargoCache[\s\S]*-gt \$androidCargoCacheMaxBytes[\s\S]*Remove-Item -LiteralPath \$androidCargoCache/);
-  assert.match(android, /clean-native-build-caches\.ps1/);
+  assert.match(android, /Preserved[\s\S]*Android compilation cache/);
+  assert.doesNotMatch(android, /Remove-Item -LiteralPath \$androidCargoCache/);
+  assert.doesNotMatch(android, /clean-native-build-caches\.ps1/);
 });
 
 test('the release gate cannot package an app without the P0 browser audit', () => {

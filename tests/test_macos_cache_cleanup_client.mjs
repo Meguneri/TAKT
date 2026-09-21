@@ -16,7 +16,8 @@ test('macOS release keeps its warmed Cargo target outside the repository', () =>
   assert.match(builder, /\*"_\$\{version\}_\$\{rust_arch\}\.dmg"/);
   assert.match(builder, /"\$candidate" -nt "\$updater_config"/);
   assert.match(builder, /Multiple fresh macOS DMGs match/);
-  assert.match(builder, /clean-native-build-caches\.sh/);
+  assert.match(builder, /Preserved Cargo and native compilation caches/);
+  assert.doesNotMatch(builder, /clean-native-build-caches\.sh/);
 });
 
 test('macOS release selects only a fresh DMG for the current version and architecture', {

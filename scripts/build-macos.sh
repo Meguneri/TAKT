@@ -120,4 +120,4 @@ codesign --verify --deep --strict "$app_path"
 hdiutil verify "$dmg_output" >/dev/null
 shasum -a 256 "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
 printf 'Application: %s\nDisk image: %s\nArchive: %s\nUpdater: %s\nUpdater signature: %s\n' "$app_path" "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
-"$repo_root/scripts/clean-native-build-caches.sh"
+printf 'Preserved Cargo and native compilation caches for the next macOS build.\n'

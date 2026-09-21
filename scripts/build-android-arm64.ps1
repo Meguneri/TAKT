@@ -166,5 +166,4 @@ finally {
 }
 Write-Host "APK: $output"
 Write-Host "SHA256: $hash"
-& (Join-Path $repoRoot 'scripts\clean-native-build-caches.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Native cache cleanup failed after Android packaging.' }
+Write-Host 'Preserved native, Gradle and JNI compilation caches for the next Android build.'
