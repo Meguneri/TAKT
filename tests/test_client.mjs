@@ -43,12 +43,15 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(script, /if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\)/);
 });
 
-test('conversation reserves extra bottom space only while typing is visible', () => {
+test('typing indicator uses a compact permanently reserved lane without moving messages', () => {
   assert.match(css, /\.message-area \{[^}]*padding: 12px max\(16px, 3%\);/);
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
-  assert.match(css, /\.message-stage:has\(\.chat-typing-indicator:not\(\[hidden\]\)\) \.message-area \{ padding-bottom: 42px; \}/);
-  assert.doesNotMatch(css, /(?:^|\n)\.message-area \{ padding-bottom: 42px; \}/);
+  assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 34px; \}/);
+  assert.doesNotMatch(css, /\.message-stage:has\(\.chat-typing-indicator/);
+  assert.match(css, /\.chat-typing-indicator > \.chat-typing-bubble \{[^}]*width: 42px;[^}]*min-height: 25px;/);
+  assert.match(css, /\.chat-typing-indicator > \.chat-typing-bubble \{[^}]*color: color-mix\(in srgb, var\(--primary\) 82%/);
+  assert.match(css, /\.chat-typing-signal i \{ width: 4px; height: 4px;/);
 });
 
 test('saved chat stays first but uses a compact unmarked card without descriptions', () => {
@@ -3231,7 +3234,7 @@ test('conversation date dividers share the width of the longest visible label', 
 test('responsive audit fixes keep tablet chrome clear and mobile controls usable', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.messenger-app\.chat-open \.nav-rail \{ visibility: hidden; opacity: 0; pointer-events: none; \}/);
   assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.auth-language-toggle \{ min-height: 44px; \}[\s\S]*?\.view-card-menu-button \{ width: 40px; height: 40px; right: 2px; \}[\s\S]*?\.message-quick-actions \{ display: none; \}/);
-  assert.match(css, /\.mobile-back \{ flex: 0 0 44px; margin-right: 6px; \}[\s\S]*?\.chat-profile-trigger \{ min-height: 44px; \}[\s\S]*?\.message-author-avatar, \.message-author-spacer \{ width: 40px; height: 40px; \}[\s\S]*?button\.message-author \{ min-height: 40px;/);
+  assert.match(css, /\.mobile-back \{ flex: 0 0 44px; margin-right: 6px; \}[\s\S]*?\.chat-profile-trigger \{ min-height: 44px; \}[\s\S]*?\.message-author-avatar, \.message-author-spacer \{ width: 42px; height: 42px; \}[\s\S]*?button\.message-author \{ min-height: 40px;/);
   assert.match(css, /\.search-field \{ min-height: 52px; padding-block: 4px; \}[\s\S]*?\.search-hints button \{ min-height: 40px; \}[\s\S]*?\.quiet-hours input, \.chat-notification-settings select \{ height: 44px; \}/);
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?\.auth-shell \{[\s\S]*?padding: 14px 20px;[\s\S]*?align-content: start;[\s\S]*?\.auth-shell \.form-field \{ gap: 4px; margin-top: 8px; \}[\s\S]*?\.auth-language-toggle \{ top: 14px; right: auto; left: 20px; \}[\s\S]*?\.auth-hint \{ display: none; \}/);
   assert.match(css, /\.settings-shell \.message-color-options button \{ flex: 0 0 44px; width: 44px; height: 44px; aspect-ratio: auto; \}/);

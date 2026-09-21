@@ -487,6 +487,7 @@
   let avatarCropState = null;
   let avatarCropDrag = null;
   let pendingProfileAvatarFile = null;
+  let pendingProfileAvatarCrop = null;
   let chatRequestToken = 0;
   let chatNavigationToken = 0;
   let swipeCloseInteractionDeadline = 0;
@@ -8377,8 +8378,10 @@
     applyButton.disabled = true;
     try {
       const sourceSize = geometry.size / geometry.scale;
-      const sourceX = avatarCropState.naturalWidth / 2 - sourceSize / 2 - avatarCropState.offsetX / geometry.scale;
-      const sourceY = avatarCropState.naturalHeight / 2 - sourceSize / 2 - avatarCropState.offsetY / geometry.scale;
+      const sourceX = Math.max(0, Math.min(avatarCropState.naturalWidth - sourceSize,
+        avatarCropState.naturalWidth / 2 - sourceSize / 2 - avatarCropState.offsetX / geometry.scale));
+      const sourceY = Math.max(0, Math.min(avatarCropState.naturalHeight - sourceSize,
+        avatarCropState.naturalHeight / 2 - sourceSize / 2 - avatarCropState.offsetY / geometry.scale));
       const canvas = document.createElement('canvas');
       canvas.width = 720;
       canvas.height = 720;
@@ -8388,8 +8391,17 @@
       let blob = await canvasBlob(canvas, 'image/webp', .9);
       if (!blob) blob = await canvasBlob(canvas, 'image/png');
       if (!blob) throw new Error(tr('Не удалось подготовить фотографию', 'Could not prepare the photo'));
-      const extension = blob.type === 'image/png' ? 'png' : 'webp';
-      pendingProfileAvatarFile = new File([blob], `avatar.${extension}`, { type: blob.type, lastModified: Date.now() });
+      if (avatarCropState.file.type === 'image/gif') {
+        // Upload the original animation together with its crop rectangle. Canvas is
+        // used only for this immediate preview; encoding it would discard all but
+        // the currently visible GIF frame.
+        pendingProfileAvatarFile = avatarCropState.file;
+        pendingProfileAvatarCrop = { x: sourceX, y: sourceY, size: sourceSize };
+      } else {
+        const extension = blob.type === 'image/png' ? 'png' : 'webp';
+        pendingProfileAvatarFile = new File([blob], `avatar.${extension}`, { type: blob.type, lastModified: Date.now() });
+        pendingProfileAvatarCrop = null;
+      }
       clearProfilePreviewUrl();
       profilePreviewUrl = URL.createObjectURL(blob);
       setAvatar(profileAvatarPreview, profilePreviewUrl, profileForm.elements.display_name.value);
@@ -8407,6 +8419,7 @@
     profilePopover.hidden = true;
     clearProfilePreviewUrl();
     pendingProfileAvatarFile = null;
+    pendingProfileAvatarCrop = null;
     profileAvatarInput.value = '';
     profileForm.elements.display_name.value = user.display_name || '';
     profileForm.elements.username.value = `@${user.username || ''}`;
@@ -8523,11 +8536,17 @@
       const avatarFile = pendingProfileAvatarFile;
       if (avatarFile) {
         const form = new FormData(); form.append('file', avatarFile);
+        if (avatarFile.type === 'image/gif' && pendingProfileAvatarCrop) {
+          form.append('crop_x', pendingProfileAvatarCrop.x.toFixed(4));
+          form.append('crop_y', pendingProfileAvatarCrop.y.toFixed(4));
+          form.append('crop_size', pendingProfileAvatarCrop.size.toFixed(4));
+        }
         payload = await requestJson('/api/profile/avatar', { method: 'PUT', body: form });
       }
       serverState.current_user = payload.user;
       syncCurrentUserUI(payload.user);
       pendingProfileAvatarFile = null;
+      pendingProfileAvatarCrop = null;
       clearProfilePreviewUrl();
       profileDialog.close();
       showToast(tr('Настройки сохранены', 'Settings saved'));
@@ -8546,6 +8565,7 @@
       serverState.current_user = payload.user;
       syncCurrentUserUI(payload.user);
       pendingProfileAvatarFile = null;
+      pendingProfileAvatarCrop = null;
       clearProfilePreviewUrl();
       profileAvatarInput.value = '';
       setAvatar(profileAvatarPreview, payload.user.avatar, payload.user.display_name, payload.user.id);
@@ -11209,15 +11229,6 @@
       profileError.hidden = false;
       return;
     }
-    if (file.type === 'image/gif') {
-      // Canvas exports a single frame. Keep the original GIF bytes and preview the animation.
-      clearProfilePreviewUrl();
-      pendingProfileAvatarFile = file;
-      profilePreviewUrl = URL.createObjectURL(file);
-      setAvatar(profileAvatarPreview, profilePreviewUrl, profileForm.elements.display_name.value);
-      profileAvatarInput.value = '';
-      return;
-    }
     openAvatarCrop(file);
   });
 
@@ -11281,6 +11292,7 @@
   profileDialog.addEventListener('close', () => {
     if (avatarCropDialog.open) avatarCropDialog.close();
     pendingProfileAvatarFile = null;
+    pendingProfileAvatarCrop = null;
     clearProfilePreviewUrl();
   });
 

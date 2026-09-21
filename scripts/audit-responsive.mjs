@@ -482,13 +482,15 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
   }
 }
 for (const [name, indicator] of Object.entries(report.typing)) {
-  if (indicator.width < 48 || indicator.width > 64 || indicator.height < 25 || indicator.left < indicator.stageLeft - 1
+  const fixedLane = Math.abs(indicator.idleBottomPadding - indicator.typingBottomPadding) <= 0.5
+    && Math.abs(indicator.idleLastMessageGap - indicator.typingLastMessageGap) <= 0.5;
+  if (indicator.width < 38 || indicator.width > 48 || indicator.height < 22 || indicator.height > 30
+      || indicator.left < indicator.stageLeft - 1
       || indicator.right > Math.min(indicator.stageRight, indicator.viewportWidth) + 1
       || indicator.top < indicator.stageTop - 1 || indicator.bottom > indicator.stageBottom + 1
-      || indicator.idleBottomPadding < 8 || indicator.idleBottomPadding > 30
-      || indicator.typingBottomPadding < 40 || indicator.typingBottomPadding > 50
-      || indicator.idleLastMessageGap < 0 || indicator.idleLastMessageGap > 34
-      || indicator.typingLastMessageGap < 38 || indicator.typingLastMessageGap > 54) {
+      || indicator.idleBottomPadding < 30 || indicator.idleBottomPadding > 38
+      || indicator.idleLastMessageGap < 30 || indicator.idleLastMessageGap > 46
+      || !fixedLane) {
     report.findings.push({ section: 'typing', name, kind: 'typingIndicatorGeometry', items: [indicator] });
   }
 }

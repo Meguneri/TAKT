@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -121,6 +122,7 @@ PROFILE_AVATAR_MAX_DIMENSION = 8192
 PROFILE_AVATAR_MAX_PIXELS = 16 * 1024 * 1024
 PROFILE_AVATAR_MAX_GIF_FRAMES = 512
 PROFILE_AVATAR_MAX_GIF_PIXELS = 64 * 1024 * 1024
+PROFILE_AVATAR_CROP_MAX_PIXELS = 16 * 1024 * 1024
 PROFILE_AVATAR_FORMATS = {
     "JPEG": "image/jpeg",
     "PNG": "image/png",
@@ -944,6 +946,65 @@ def validate_profile_avatar(data: bytes, claimed_type: str) -> tuple[int, int] |
         return width, height
     except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError):
         return None
+
+
+def parse_profile_avatar_crop(form: Any, dimensions: tuple[int, int]) -> tuple[float, float, float] | None:
+    """Validate a square crop expressed in decoded source-image pixels."""
+    raw = [form.get("crop_x"), form.get("crop_y"), form.get("crop_size")]
+    if all(value in (None, "") for value in raw):
+        return None
+    if any(value in (None, "") for value in raw):
+        raise ValueError("Неполные параметры кадрирования")
+    try:
+        x, y, size = (float(value) for value in raw)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Некорректные параметры кадрирования") from error
+    width, height = dimensions
+    if (not all(math.isfinite(value) for value in (x, y, size)) or size < 1
+            or x < 0 or y < 0 or x + size > width + 0.05 or y + size > height + 0.05):
+        raise ValueError("Область кадрирования выходит за границы изображения")
+    return x, y, min(size, width - x, height - y)
+
+
+def crop_animated_profile_avatar(data: bytes, crop: tuple[float, float, float]) -> bytes | None:
+    """Crop every composited GIF frame while retaining timing and loop metadata."""
+    x, y, crop_size = crop
+    try:
+        with Image.open(BytesIO(data)) as image:
+            width, height = image.size
+            side = max(1, min(int(round(crop_size)), width, height))
+            left = max(0, min(width - side, int(round(x))))
+            top = max(0, min(height - side, int(round(y))))
+            frame_count = max(1, int(getattr(image, "n_frames", 1)))
+            # Bound output work independently of source dimensions. 384px is
+            # ample for every avatar surface while even a 512-frame GIF stays
+            # below the decoded-pixel guard used by validation.
+            output_side = min(384, max(64, int(math.sqrt(PROFILE_AVATAR_CROP_MAX_PIXELS / frame_count))))
+            loop = int(image.info.get("loop", 0) or 0)
+            frames: list[Image.Image] = []
+            durations: list[int] = []
+            for frame_index in range(frame_count):
+                image.seek(frame_index)
+                durations.append(max(0, int(image.info.get("duration", 100) or 0)))
+                frame = image.convert("RGBA").crop((left, top, left + side, top + side))
+                frames.append(frame.resize((output_side, output_side), Image.Resampling.LANCZOS))
+
+            while frames:
+                output = BytesIO()
+                frames[0].save(
+                    output, format="GIF", save_all=True, append_images=frames[1:],
+                    duration=durations, loop=loop, disposal=2, optimize=True,
+                )
+                encoded = output.getvalue()
+                if len(encoded) <= PROFILE_AVATAR_MAX_BYTES:
+                    return encoded
+                if frames[0].width <= 96:
+                    return None
+                smaller = max(96, int(frames[0].width * 0.75))
+                frames = [frame.resize((smaller, smaller), Image.Resampling.LANCZOS) for frame in frames]
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError):
+        return None
+    return None
 
 
 def notification_avatar_token(secret: str, user_id: int) -> str:
@@ -3031,8 +3092,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         data = uploaded.read(PROFILE_AVATAR_MAX_BYTES + 1)
         if len(data) > PROFILE_AVATAR_MAX_BYTES:
             return jsonify({"error": "Изображение больше 4 МБ"}), 413
-        if validate_profile_avatar(data, content_type) is None:
+        dimensions = validate_profile_avatar(data, content_type)
+        if dimensions is None:
             return jsonify({"error": "Файл повреждён или не соответствует выбранному формату"}), 415
+        try:
+            crop = parse_profile_avatar_crop(request.form, dimensions)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        if crop is not None:
+            if content_type != "image/gif":
+                return jsonify({"error": "Параметры кадрирования допустимы только для GIF"}), 400
+            cropped = crop_animated_profile_avatar(data, crop)
+            if cropped is None or validate_profile_avatar(cropped, content_type) is None:
+                return jsonify({"error": "Не удалось сохранить кадрированную GIF-анимацию"}), 422
+            data = cropped
         avatar_dir = Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars"
         avatar_dir.mkdir(parents=True, exist_ok=True)
         storage_key = f"{user_id}-{uuid.uuid4().hex}{file_rule[0]}"

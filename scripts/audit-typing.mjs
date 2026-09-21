@@ -81,7 +81,7 @@ try {
           accessible:label.textContent.includes('печатает'),labelClipped:getComputedStyle(label).clipPath==='inset(50%)',
           overflow:document.documentElement.scrollWidth>innerWidth};
       });
-      assert.ok(geometry.width>=48 && geometry.width<=64,JSON.stringify(geometry));
+      assert.ok(geometry.width>=38 && geometry.width<=48,JSON.stringify(geometry));
       assert.ok(geometry.aligned,JSON.stringify({platform,geometry}));
       assert.ok(geometry.lastBottom<=geometry.top && geometry.bottom<=geometry.composerTop,JSON.stringify(geometry));
       assert.ok(geometry.accessible && geometry.labelClipped && !geometry.overflow);
@@ -102,9 +102,8 @@ try {
       };
       requestAnimationFrame(sample);
     }));
-    const first=exitPositions[0],last=exitPositions.at(-1);
-    assert.ok(last-first>8,'temporary typing space is released');
-    assert.ok(exitPositions.some(value=>value>first+1 && value<last-1),'space must collapse gradually, not jump');
+    assert.ok(Math.max(...exitPositions)-Math.min(...exitPositions)<=1,
+      'the dedicated typing lane must not move settled messages when it disappears');
     await page.locator('[data-message-input]').fill('Черновик остаётся');
     await page.evaluate(()=>{window.__typingAudit.release();document.querySelector('.message-area').scrollTop-=220;});
     const oldTop=await page.locator('.message-area').evaluate(area=>area.scrollTop);

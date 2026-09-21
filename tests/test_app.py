@@ -49,6 +49,17 @@ def image_bytes(image_format: str = "PNG", size: tuple[int, int] = (4, 3)) -> by
     return output.getvalue()
 
 
+def animated_crop_test_bytes() -> bytes:
+    first = app_module.Image.new("RGB", (8, 4), (220, 30, 40))
+    first.paste((20, 70, 220), (4, 0, 8, 4))
+    second = app_module.Image.new("RGB", (8, 4), (230, 190, 20))
+    second.paste((30, 190, 80), (4, 0, 8, 4))
+    output = io.BytesIO()
+    first.save(output, format="GIF", save_all=True, append_images=[second],
+               duration=[120, 240], loop=3, disposal=2, optimize=False)
+    return output.getvalue()
+
+
 def test_reading_large_backlog_aggregates_delivery_metrics_once(tmp_path, monkeypatch):
     application = make_test_app(tmp_path)
     sender = application.test_client()
@@ -1044,6 +1055,53 @@ def test_animated_profile_avatar_preserves_frames_and_rejects_truncated_replacem
         assert client.get("/api/state").get_json()["current_user"]["avatar"] == avatar_url
     assert client.delete("/api/profile/avatar", headers=headers).status_code == 200
     assert client.get(avatar_url).status_code == 404
+
+
+def test_animated_profile_avatar_crop_applies_to_every_frame_and_preserves_timing(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    headers = auth_headers(demo_login(client))
+    original = animated_crop_test_bytes()
+    response = client.put(
+        "/api/profile/avatar", headers=headers,
+        data={
+            "file": (io.BytesIO(original), "avatar.gif", "image/gif"),
+            "crop_x": "4", "crop_y": "0", "crop_size": "4",
+        }, content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    stored = client.get(response.get_json()["user"]["avatar"])
+    assert stored.mimetype == "image/gif"
+    assert stored.data != original
+    with app_module.Image.open(io.BytesIO(stored.data)) as image:
+        assert image.size == (384, 384)
+        assert image.n_frames == 2
+        assert image.info["loop"] == 3
+        assert image.info["duration"] == 120
+        first_pixel = image.convert("RGB").getpixel((192, 192))
+        image.seek(1)
+        assert image.info["duration"] == 240
+        second_pixel = image.convert("RGB").getpixel((192, 192))
+    assert first_pixel[2] > first_pixel[0]
+    assert second_pixel[1] > second_pixel[0]
+
+
+def test_invalid_gif_crop_does_not_replace_existing_avatar(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    headers = auth_headers(demo_login(client))
+    original = (ROOT / "tests/fixtures/avatar-animated.gif").read_bytes()
+    uploaded = client.put("/api/profile/avatar", headers=headers,
+        data={"file": (io.BytesIO(original), "avatar.gif", "image/gif")})
+    avatar_url = uploaded.get_json()["user"]["avatar"]
+    rejected = client.put(
+        "/api/profile/avatar", headers=headers,
+        data={
+            "file": (io.BytesIO(animated_crop_test_bytes()), "replacement.gif", "image/gif"),
+            "crop_x": "7", "crop_y": "0", "crop_size": "4",
+        }, content_type="multipart/form-data",
+    )
+    assert rejected.status_code == 400
+    assert client.get("/api/state").get_json()["current_user"]["avatar"] == avatar_url
+    assert client.get(avatar_url).data == original
 
 
 def test_animated_profile_avatar_limits_total_decoded_work(monkeypatch):
@@ -2781,7 +2839,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "width: min(100%, 760px)" in css
     assert "margin-inline: 0 auto" in css
     assert ".message-author-avatar" in css
-    assert "grid-template-columns: 32px minmax(0, 1fr)" in css
+    assert "grid-template-columns: 36px minmax(0, 1fr)" in css
     assert "isMessageGroupStart" in script
     assert "messageAuthorKey" in script
     assert "divider.append(make('span', '', tr('Переписка'" not in script
