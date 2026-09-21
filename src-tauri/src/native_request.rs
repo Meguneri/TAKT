@@ -218,7 +218,14 @@ mod tests {
                         accepted.send(()).unwrap();
                         // A cancelled request must close its socket even when
                         // the server has not sent headers or finished a body.
-                        let disconnected = matches!(connection.read(&mut byte), Ok(0));
+                        let disconnected = match connection.read(&mut byte) {
+                            Ok(0) => true,
+                            Err(error) => !matches!(
+                                error.kind(),
+                                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                            ),
+                            Ok(_) => false,
+                        };
                         let _ = closed.send(disconnected);
                     } else {
                         connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{\"ok\":true}").unwrap();
