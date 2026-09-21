@@ -980,6 +980,7 @@ def test_profile_settings_and_avatar_are_persistent(tmp_path):
     ("PNG", "avatar.png", "image/png"),
     ("JPEG", "avatar.jpg", "image/jpeg"),
     ("WEBP", "avatar.webp", "image/webp"),
+    ("GIF", "avatar.gif", "image/gif"),
 ])
 def test_profile_avatar_accepts_real_supported_images_without_reencoding(tmp_path, image_format, filename, content_type):
     app = make_test_app(tmp_path)
@@ -1016,6 +1017,42 @@ def test_profile_avatar_rejects_corrupt_and_mime_disguised_images_without_changi
         assert response.status_code == 415
         assert response.get_json()["code"] == "UNSUPPORTED_MEDIA_TYPE"
         assert client.get("/api/state").get_json()["current_user"]["avatar"] == fallback
+
+
+def test_animated_profile_avatar_preserves_frames_and_rejects_truncated_replacement(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    headers = auth_headers(demo_login(client))
+    original = (ROOT / "tests/fixtures/avatar-animated.gif").read_bytes()
+    response = client.put("/api/profile/avatar", headers=headers,
+        data={"file": (io.BytesIO(original), "avatar.gif", "image/gif")})
+    assert response.status_code == 200
+    avatar_url = response.get_json()["user"]["avatar"]
+    stored = client.get(avatar_url)
+    assert stored.mimetype == "image/gif"
+    assert stored.data == original
+    with app_module.Image.open(io.BytesIO(stored.data)) as image:
+        assert image.n_frames == 2
+        assert image.info["loop"] == 0
+        assert image.info["duration"] == 120
+        image.seek(1)
+        assert image.info["duration"] == 240
+    stored.close()
+    for invalid in (original[:-8], original[:6], image_bytes("PNG")):
+        rejected = client.put("/api/profile/avatar", headers=headers,
+            data={"file": (io.BytesIO(invalid), "broken.gif", "image/gif")})
+        assert rejected.status_code == 415
+        assert client.get("/api/state").get_json()["current_user"]["avatar"] == avatar_url
+    assert client.delete("/api/profile/avatar", headers=headers).status_code == 200
+    assert client.get(avatar_url).status_code == 404
+
+
+def test_animated_profile_avatar_limits_total_decoded_work(monkeypatch):
+    original = (ROOT / "tests/fixtures/avatar-animated.gif").read_bytes()
+    monkeypatch.setattr(app_module, "PROFILE_AVATAR_MAX_GIF_FRAMES", 1)
+    assert app_module.validate_profile_avatar(original, "image/gif") is None
+    monkeypatch.setattr(app_module, "PROFILE_AVATAR_MAX_GIF_FRAMES", 512)
+    monkeypatch.setattr(app_module, "PROFILE_AVATAR_MAX_GIF_PIXELS", 1000)
+    assert app_module.validate_profile_avatar(original, "image/gif") is None
 
 
 def test_p0_peer_avatar_and_message_delivery_cross_two_sessions(tmp_path):

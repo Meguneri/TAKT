@@ -133,7 +133,8 @@
     ['Иконка изменена', 'App icon changed'], ['Не удалось изменить иконку', 'Could not change the app icon'],
     ['Иконка на главном экране может обновиться через несколько секунд.', 'The home screen icon may take a few seconds to update.'],
     ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
-    ['Выбрать аватар', 'Choose avatar'], ['Открыть фотографию профиля', 'Open profile photo'], ['JPG, PNG или WebP · до 4 МБ', 'JPG, PNG, or WebP · up to 4 MB'],
+    ['Выбрать аватар', 'Choose avatar'], ['Открыть фотографию профиля', 'Open profile photo'], ['JPG, PNG, WebP или GIF · до 4 МБ', 'JPG, PNG, WebP, or GIF · up to 4 MB'],
+    ['GIF сохраняется с анимацией, без кадрирования', 'GIF keeps its animation, without cropping'],
     ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
     ['Пара слов о себе', 'A few words about you'], ['Настройки сохранены', 'Settings saved'], ['Аватар удалён', 'Avatar removed'],
     ['Кадрирование', 'Crop photo'], ['Область кадрирования. Перетаскивайте фотографию или используйте стрелки', 'Crop area. Drag the photo or use the arrow keys'],
@@ -11196,9 +11197,9 @@
     const file = profileAvatarInput.files?.[0];
     if (!file) return;
     profileError.hidden = true;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
       profileAvatarInput.value = '';
-      profileError.textContent = tr('Подойдут JPG, PNG или WebP', 'Use JPG, PNG, or WebP');
+      profileError.textContent = tr('Подойдут JPG, PNG, WebP или GIF', 'Use JPG, PNG, WebP, or GIF');
       profileError.hidden = false;
       return;
     }
@@ -11206,6 +11207,15 @@
       profileAvatarInput.value = '';
       profileError.textContent = tr('Изображение больше 4 МБ', 'The image is larger than 4 MB');
       profileError.hidden = false;
+      return;
+    }
+    if (file.type === 'image/gif') {
+      // Canvas exports a single frame. Keep the original GIF bytes and preview the animation.
+      clearProfilePreviewUrl();
+      pendingProfileAvatarFile = file;
+      profilePreviewUrl = URL.createObjectURL(file);
+      setAvatar(profileAvatarPreview, profilePreviewUrl, profileForm.elements.display_name.value);
+      profileAvatarInput.value = '';
       return;
     }
     openAvatarCrop(file);

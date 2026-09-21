@@ -537,6 +537,8 @@ async function updateProfile(request, db, user) {
 
 const AVATAR_MAX_DIMENSION = 8192;
 const AVATAR_MAX_PIXELS = 16 * 1024 * 1024;
+const AVATAR_MAX_GIF_FRAMES = 512;
+const AVATAR_MAX_GIF_PIXELS = 64 * 1024 * 1024;
 const avatarSizeIsSafe = (width, height) => width > 0 && height > 0
   && width <= AVATAR_MAX_DIMENSION && height <= AVATAR_MAX_DIMENSION
   && width * height <= AVATAR_MAX_PIXELS;
@@ -545,6 +547,45 @@ const avatarImageDimensions = (bytes, type) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (offset, length) => offset + length <= bytes.length
     ? String.fromCharCode(...bytes.subarray(offset, offset + length)) : '';
+  if (type === 'image/gif') {
+    if (bytes.length < 14 || !['GIF87a', 'GIF89a'].includes(tag(0, 6))) return null;
+    const width = view.getUint16(6, true), height = view.getUint16(8, true);
+    if (!avatarSizeIsSafe(width, height)) return null;
+    let offset = 13 + ((bytes[10] & 0x80) ? 3 * (1 << ((bytes[10] & 7) + 1)) : 0);
+    let frames = 0;
+    // Walk every frame, colour table and length-prefixed data block, not just the header.
+    const skipBlocks = () => {
+      let total = 0;
+      while (offset < bytes.length) {
+        const length = bytes[offset++];
+        if (!length) return total;
+        if (offset + length > bytes.length) return -1;
+        offset += length; total += length;
+      }
+      return -1;
+    };
+    while (offset < bytes.length) {
+      const kind = bytes[offset++];
+      if (kind === 0x3b) return frames > 0 && offset === bytes.length ? { width, height } : null;
+      if (kind === 0x21) {
+        if (offset >= bytes.length) return null;
+        offset += 1; // Extension label; payload follows as sub-blocks.
+        if (skipBlocks() < 0) return null;
+      } else if (kind === 0x2c) {
+        if (offset + 9 > bytes.length) return null;
+        const left = view.getUint16(offset, true), top = view.getUint16(offset + 2, true);
+        const frameWidth = view.getUint16(offset + 4, true), frameHeight = view.getUint16(offset + 6, true);
+        const packed = bytes[offset + 8];
+        if (!frameWidth || !frameHeight || left + frameWidth > width || top + frameHeight > height) return null;
+        if (++frames > AVATAR_MAX_GIF_FRAMES || frames * width * height > AVATAR_MAX_GIF_PIXELS) return null;
+        offset += 9 + ((packed & 0x80) ? 3 * (1 << ((packed & 7) + 1)) : 0);
+        if (offset >= bytes.length || bytes[offset] < 2 || bytes[offset] > 8) return null;
+        offset += 1; // LZW minimum code size.
+        if (skipBlocks() <= 0) return null;
+      } else return null;
+    }
+    return null;
+  }
   if (type === 'image/png') {
     if (bytes.length < 57 || tag(0, 8) !== '\x89PNG\r\n\x1a\n' || view.getUint32(8) !== 13 || tag(12, 4) !== 'IHDR') return null;
     const width = view.getUint32(16), height = view.getUint32(20);
@@ -626,8 +667,8 @@ async function saveProfileAvatar(request, env, user) {
   const form = await request.formData();
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите изображение' }, 400);
-  const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-  if (!extensions[file.type]) return json({ error: 'Подойдут JPG, PNG или WebP' }, 415);
+  const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+  if (!extensions[file.type]) return json({ error: 'Подойдут JPG, PNG, WebP или GIF' }, 415);
   if (file.size > 4 * 1024 * 1024) return json({ error: 'Изображение больше 4 МБ' }, 413);
   if (!await validateAvatarImage(file)) return json({ error: 'Файл повреждён или не соответствует выбранному формату' }, 415);
   const key = `profile-avatars/${user.id}/${crypto.randomUUID()}.${extensions[file.type]}`;

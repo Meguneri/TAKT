@@ -115,13 +115,17 @@ PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
     "image/webp": (".webp", b"RIFF"),
+    "image/gif": (".gif", b"GIF"),
 }
 PROFILE_AVATAR_MAX_DIMENSION = 8192
 PROFILE_AVATAR_MAX_PIXELS = 16 * 1024 * 1024
+PROFILE_AVATAR_MAX_GIF_FRAMES = 512
+PROFILE_AVATAR_MAX_GIF_PIXELS = 64 * 1024 * 1024
 PROFILE_AVATAR_FORMATS = {
     "JPEG": "image/jpeg",
     "PNG": "image/png",
     "WEBP": "image/webp",
+    "GIF": "image/gif",
 }
 PRIVATE_DOWNLOAD_PATTERN = re.compile(
     r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe|macos-(?:x64|arm64)\.dmg)$"
@@ -921,6 +925,22 @@ def validate_profile_avatar(data: bytes, claimed_type: str) -> tuple[int, int] |
                 if width * height > PROFILE_AVATAR_MAX_PIXELS:
                     return None
                 image.load()
+                if actual_type == "image/gif":
+                    if not data.endswith(b";"):
+                        return None
+                    frame_count, decoded_pixels = 1, width * height
+                    while True:
+                        try:
+                            image.seek(frame_count)
+                        except EOFError:
+                            break
+                        frame_count += 1
+                        decoded_pixels += image.width * image.height
+                        if (frame_count > PROFILE_AVATAR_MAX_GIF_FRAMES
+                                or decoded_pixels > PROFILE_AVATAR_MAX_GIF_PIXELS
+                                or image.size != (width, height)):
+                            return None
+                        image.load()
         return width, height
     except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError):
         return None
@@ -3007,7 +3027,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         content_type = str(uploaded.mimetype or "").lower()
         file_rule = PROFILE_AVATAR_TYPES.get(content_type)
         if not file_rule:
-            return jsonify({"error": "Подойдут JPG, PNG или WebP"}), 415
+            return jsonify({"error": "Подойдут JPG, PNG, WebP или GIF"}), 415
         data = uploaded.read(PROFILE_AVATAR_MAX_BYTES + 1)
         if len(data) > PROFILE_AVATAR_MAX_BYTES:
             return jsonify({"error": "Изображение больше 4 МБ"}), 413

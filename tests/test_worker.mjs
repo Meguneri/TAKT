@@ -154,6 +154,24 @@ test('Worker rejects truncated or MIME-disguised avatars and accepts a complete 
   assert.equal(await validateAvatarImage(new File([png], 'disguised.jpg', { type: 'image/jpeg' })), false);
 });
 
+test('Worker accepts animated GIF avatars and rejects incomplete, disguised and oversized GIFs', async () => {
+  const gif = readFileSync(new URL('./fixtures/avatar-animated.gif', import.meta.url));
+  const validate = bytes => validateAvatarImage(new File([bytes], 'avatar.gif', {type:'image/gif'}));
+  assert.equal(await validate(gif), true);
+  assert.equal(await validate(gif.subarray(0, -8)), false);
+  assert.equal(await validate(gif.subarray(0, 6)), false);
+  assert.equal(await validate(Buffer.from('GIF89anot-an-image')), false);
+  assert.equal(await validateAvatarImage(new File([gif], 'avatar.png', {type:'image/png'})), false);
+  const oversized = Buffer.from(gif); oversized.writeUInt16LE(9000, 6);
+  assert.equal(await validate(oversized), false);
+  const header = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([1,0,1,0,0x80,0,0,0,0,0,255,255,255])]);
+  const frame = Buffer.from([0x2c,0,0,0,0,1,0,1,0,0,2,2,0x44,1,0]);
+  assert.equal(await validate(Buffer.concat([header, frame, Buffer.from([0x3b])])), true);
+  assert.equal(await validate(Buffer.concat([header, ...Array(513).fill(frame), Buffer.from([0x3b])])), false);
+  const pixelHeavy = Buffer.from(gif); pixelHeavy.writeUInt16LE(8192, 6); pixelHeavy.writeUInt16LE(8192, 8);
+  assert.equal(await validate(pixelHeavy), false);
+});
+
 test('Worker keeps terminal calls closed and rejects late signaling', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {

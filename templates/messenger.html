@@ -463,9 +463,9 @@
         </header>
         <div class="profile-avatar-editor">
           <button class="profile-avatar-preview" type="button" data-action="view-profile-avatar" aria-label="Открыть фотографию профиля" data-profile-avatar-preview>АС</button>
-          <div><strong>Фото профиля</strong><small>JPG, PNG или WebP · до 4 МБ</small><div class="profile-avatar-actions"><button type="button" data-action="choose-profile-avatar">Выбрать фото</button><button class="danger-action" type="button" data-action="remove-profile-avatar" data-remove-profile-avatar>Удалить</button></div></div>
+          <div><strong>Фото профиля</strong><small>JPG, PNG, WebP или GIF · до 4 МБ</small><small>GIF сохраняется с анимацией, без кадрирования</small><div class="profile-avatar-actions"><button type="button" data-action="choose-profile-avatar">Выбрать фото</button><button class="danger-action" type="button" data-action="remove-profile-avatar" data-remove-profile-avatar>Удалить</button></div></div>
         </div>
-        <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp" hidden data-profile-avatar-input>
+        <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" hidden data-profile-avatar-input>
         <label class="form-field"><span>Имя</span><input name="display_name" minlength="2" maxlength="60" autocomplete="name" required></label>
         <label class="form-field"><span>Логин</span><input name="username" readonly data-profile-username></label>
         <label class="form-field"><span>О себе <small>до 160 символов</small></span><textarea name="bio" rows="3" maxlength="160" placeholder="Пара слов о себе"></textarea></label>
