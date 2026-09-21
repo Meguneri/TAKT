@@ -1,0 +1,79 @@
+name: Build Windows release
+run-name: Windows release from ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Exact pushed Takt commit to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\registry
+            ~\.cargo\git
+            ~\AppData\Local\Takt\build-cache\windows-cargo-target
+          key: takt-windows-cargo-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            takt-windows-cargo-${{ runner.arch }}-
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          npm ci
+          python -m pip install -r requirements.txt
+          if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
+            cargo install tauri-cli --version '^2' --locked
+          }
+      - name: Configure restricted signing access and build
+        shell: pwsh
+        env:
+          TAKT_RELEASE_VPS_SSH_KEY: ${{ secrets.TAKT_RELEASE_VPS_SSH_KEY }}
+        run: |
+          if (-not $env:TAKT_RELEASE_VPS_SSH_KEY) { throw 'TAKT_RELEASE_VPS_SSH_KEY is not configured.' }
+          $sshDirectory = Join-Path $HOME '.ssh'
+          New-Item -ItemType Directory -Path $sshDirectory -Force | Out-Null
+          $keyPath = Join-Path $sshDirectory 'takt-release-vps'
+          [IO.File]::WriteAllText($keyPath, $env:TAKT_RELEASE_VPS_SSH_KEY.Replace("`r", '').Trim() + "`n", [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $sshDirectory 'known_hosts'), '151.243.181.177 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINKlKgCxpFXcH0iY1yk26pxETlzNNrkOP4VevcBo83CZ' + "`n", [Text.UTF8Encoding]::new($false))
+          icacls $keyPath /inheritance:r /grant:r "${env:USERNAME}:R" | Out-Null
+          $raw = & ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i $keyPath root@151.243.181.177 ignored
+          if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve the updater signing bundle.' }
+          $signing = $raw | ConvertFrom-Json
+          if ($signing.schema -ne 1 -or -not $signing.privateKey -or -not $signing.password -or -not $signing.publicKey) { throw 'Invalid updater signing bundle.' }
+          $expectedPublicKey = (Get-Content -LiteralPath 'scripts/takt-updater.pub' -Raw).Trim()
+          if ($signing.publicKey.Trim() -ne $expectedPublicKey) { throw 'Updater signing identity mismatch.' }
+          $env:TAURI_SIGNING_PRIVATE_KEY = $signing.privateKey
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $signing.password
+          $env:TAKT_UPDATER_PUBLIC_KEY = $signing.publicKey
+          $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'Takt\build-cache\windows-cargo-target'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: takt-windows-${{ inputs.ref }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            artifacts/apps/Takt-*-windows-x64-setup.exe
+            artifacts/apps/Takt-*-windows-x64-setup.exe.sig
