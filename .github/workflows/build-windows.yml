@@ -43,9 +43,6 @@ jobs:
         run: |
           npm ci
           python -m pip install -r requirements.txt
-          if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
-            cargo install tauri-cli --version '^2' --locked
-          }
       - name: Configure restricted signing access and build
         shell: pwsh
         env:
