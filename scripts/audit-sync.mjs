@@ -44,6 +44,14 @@ const delay = ms => new Promise(done => setTimeout(done, ms));
 let browser;
 let lastPage;
 
+async function waitForObservedEvent(events, predicate, started, label) {
+  // DOM updates and the asynchronous response.json() observer finish independently.
+  // Both must complete within the original delivery budget, regardless of ordering.
+  while (!events.some(predicate) && Date.now() - started < 1500) await delay(10);
+  assert.ok(events.some(predicate), label);
+  assert.ok(Date.now() - started < 1500, `${label}: realtime observation exceeded 1500 ms`);
+}
+
 async function holdRequests(page, pattern) {
   let release;
   const held = new Promise(done => { release = done; });
@@ -109,7 +117,7 @@ async function liveOwnSession(layout) {
       { id: message.id, body }, { timeout: 1500 });
     result.messageMs = Date.now() - started;
     assert.ok(result.messageMs < 1500, `${result.name}: own-message delivery took ${result.messageMs} ms`);
-    assert.ok(h.events.some(event => event.kind === 'message' && event.payload.message_id === message.id && event.payload.sender_id === 1),
+    await waitForObservedEvent(h.events, event => event.kind === 'message' && event.payload.message_id === message.id && event.payload.sender_id === 1, started,
       'Own-message delivery must have a real realtime event while state/poll is held');
     const editedBody = body + ' — edited from the other device';
     const editedAt = Date.now();
@@ -121,7 +129,8 @@ async function liveOwnSession(layout) {
       { id: message.id, body: editedBody }, { timeout: 1500 });
     result.editMs = Date.now() - editedAt;
     assert.ok(result.editMs < 1500, `${result.name}: same-ID edit synchronization took ${result.editMs} ms`);
-    assert.ok(h.events.some(event => event.kind === 'chat' && event.payload.action === 'message-edited' && event.payload.message_id === message.id));
+    await waitForObservedEvent(h.events, event => event.kind === 'chat' && event.payload.action === 'message-edited' && event.payload.message_id === message.id, editedAt,
+      'Same-ID edit must have a real realtime event while state/poll is held');
     result.messageId = message.id;
     result.stateHeld = true;
     await h.page.screenshot({ path: resolve(output, `${result.name}.png`) });
