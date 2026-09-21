@@ -958,8 +958,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
   assert.match(css, /\.message-area\.has-message-content::before/);
   assert.match(css, /var\(--media-preview-width, 340px\)/);
-  assert.match(css, /--desktop-media-preview-width: 260px/);
-  assert.match(css, /calc\(var\(--desktop-media-preview-width\) \+ 14px\)/);
+  assert.match(css, /--media-preview-max-width: 260px/);
+  assert.equal((css.match(/calc\(var\(--media-preview-max-width\) \+ 14px\)/g) || []).length, 4);
+  assert.doesNotMatch(css, /inline-size: min\(calc\(var\(--media-preview-width, 340px\) \+ 14px\), (?:100%|calc\(100% - 40px\)|88%)\)/);
   assert.match(css, /\.message-row\.has-media \.message-bubble-line \{ width: 100%/);
   assert.match(css, /\.earlier-messages/);
   assert.match(css, /inline-size: 100%/);

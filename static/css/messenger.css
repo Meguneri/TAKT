@@ -2280,11 +2280,11 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 .message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
 .message-row.has-media .message-bubble-stack {
-  --desktop-media-preview-width: 260px;
+  --media-preview-max-width: 260px;
   flex: 0 0 auto;
   inline-size: min(
     calc(var(--media-preview-width, 340px) + 14px),
-    calc(var(--desktop-media-preview-width) + 14px),
+    calc(var(--media-preview-max-width) + 14px),
     calc(100% - 48px)
   );
   max-inline-size: none;
@@ -2392,7 +2392,11 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
   .message-row.has-media .message-bubble-line > .message-bubble-stack {
-    inline-size: min(calc(var(--media-preview-width, 340px) + 14px), 100%);
+    inline-size: min(
+      calc(var(--media-preview-width, 340px) + 14px),
+      calc(var(--media-preview-max-width) + 14px),
+      100%
+    );
     max-width: none;
   }
   .message-media-album { gap: 2px; border-radius: 9px; }
@@ -2400,7 +2404,11 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 @media (max-width: 520px) and (hover: hover) {
   .message-row.has-media .message-bubble-line > .message-bubble-stack {
-    inline-size: min(calc(var(--media-preview-width, 340px) + 14px), calc(100% - 40px));
+    inline-size: min(
+      calc(var(--media-preview-width, 340px) + 14px),
+      calc(var(--media-preview-max-width) + 14px),
+      calc(100% - 40px)
+    );
   }
 }
 
@@ -2785,7 +2793,11 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   .message-row.outgoing .message-bubble-line { justify-content: flex-end; }
   .message-row.outgoing .message-bubble-line > .message-bubble-stack { max-width: 82%; }
   .message-row.outgoing.has-media .message-bubble-line > .message-bubble-stack {
-    inline-size: min(calc(var(--media-preview-width, 340px) + 14px), 88%);
+    inline-size: min(
+      calc(var(--media-preview-width, 340px) + 14px),
+      calc(var(--media-preview-max-width) + 14px),
+      88%
+    );
   }
 
   .composer { padding: 6px 8px max(8px, env(safe-area-inset-bottom, 0px)); }
