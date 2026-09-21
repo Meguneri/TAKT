@@ -169,3 +169,18 @@ finally {
 ```
 
 Сборщики сами проверяют подписи, кладут готовые файлы в `artifacts/apps/` и сохраняют прогретые Cargo/Gradle/JNI-кэши для следующих релизов. Автоматическая очистка после сборки запрещена; ручной очиститель запускается только по отдельному явному запросу пользователя. Перед публикацией должны существовать EXE, его `.sig`, APK и AAB; сертификат APK должен совпасть с постоянной подписью Такта. macOS-пакет собирается на macOS-хосте. Оставшаяся приёмка — установить APK поверх предыдущей версии на физический телефон без очистки данных и проверить сохранение входа, касание и редактирование сообщения/подписи к фото, отправку без дубля, realtime/reconnect и Android-уведомление с аватаром.
+
+### Android и Windows с MacBook
+
+На Mac Android собирается локально, а Windows — на настоящем Windows GitHub runner, который можно запустить той же командной строкой с Mac. Это сохраняет корректные NSIS/WebView2-артефакты вместо неподдерживаемой кросс-компиляции Windows внутри macOS.
+
+```sh
+npm ci
+ssh -T root@151.243.181.177 true
+gh auth login
+
+npm run app:android:build:release:macos
+npm run app:windows:build:from-macos
+```
+
+Android-wrapper при первом запуске получает с VPS постоянный PKCS#12, пароль и Firebase-конфигурацию, проверяет package id и сертификат, затем сохраняет их с правами 600 в `~/Library/Application Support/Takt/`. Windows-wrapper требует чистый коммит, точно опубликованный как `origin/development`, запускает `.github/workflows/build-windows.yml`, ждёт завершения и скачивает EXE с подписью в `artifacts/apps/`. GitHub runner имеет только отдельный SSH-ключ с принудительной read-only командой получения desktop-updater bundle; shell, SCP и проброс портов этим ключом запрещены. Cargo/Gradle/JNI-кэши не очищаются: Mac хранит их в `~/Library/Caches/Takt/build-cache`, Windows runner — в Actions Cache.

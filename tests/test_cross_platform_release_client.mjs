@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { validateAndroidSigning } from '../scripts/with-android-signing.mjs';
+
+const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
+const firebase = Buffer.from(JSON.stringify({
+  client: [{ client_info: { android_client_info: { package_name: 'chat.meguneri.takt' } } }],
+})).toString('base64');
+const validBundle = {
+  schema: 1,
+  alias: 'takt',
+  password: 'release-password',
+  certificateSha256: '3b1ed0c434afc0f7cdb00c2832fa3d3ef5d5408f4337e98417215aacdca158a7',
+  keyStoreBase64: Buffer.from('test-pkcs12').toString('base64'),
+  firebaseConfigBase64: firebase,
+};
+
+test('Mac Android bootstrap accepts only the permanent Takt package identity', () => {
+  const parsed = validateAndroidSigning(JSON.stringify(validBundle));
+  assert.equal(parsed.alias, 'takt');
+  assert.equal(parsed.certificateSha256, validBundle.certificateSha256.toUpperCase());
+  assert.equal(parsed.keyStore.toString(), 'test-pkcs12');
+  assert.throws(() => validateAndroidSigning(JSON.stringify({ ...validBundle,
+    firebaseConfigBase64: Buffer.from(JSON.stringify({ client: [] })).toString('base64'),
+  })), /другому Android-приложению/);
+  assert.throws(() => validateAndroidSigning(JSON.stringify({ ...validBundle,
+    certificateSha256: 'wrong',
+  })), /метаданных/);
+});
+
+test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {
+  const builder = read('../scripts/build-android-release.sh');
+  const gradle = read('../src-tauri/gen/android/app/build.gradle.kts');
+  assert.match(builder, /with-android-signing\.mjs/);
+  assert.match(builder, /--target aarch64 armv7 i686 x86_64 --ci/);
+  assert.match(builder, /apksigner verify --verbose --print-certs/);
+  assert.match(builder, /TAKT_ANDROID_CERT_SHA256/);
+  assert.match(builder, /Preserved Cargo, Gradle and JNI compilation caches/);
+  assert.doesNotMatch(builder, /clean-native-build-caches/);
+  assert.match(gradle, /TAKT_ANDROID_KEYSTORE_PATH/);
+  assert.match(gradle, /signingConfig = signingConfigs\.getByName\("taktRelease"\)/);
+});
+
+test('Mac can dispatch an exact commit to a cached Windows runner with restricted signing access', () => {
+  const launcher = read('../scripts/build-windows-from-macos.sh');
+  const workflow = read('../.github/workflows/build-windows.yml');
+  const windows = read('../scripts/build-windows.ps1');
+  assert.match(launcher, /git rev-parse origin\/development/);
+  assert.match(launcher, /gh workflow run build-windows\.yml/);
+  assert.match(launcher, /gh run watch/);
+  assert.match(launcher, /gh run download/);
+  assert.match(workflow, /runs-on: windows-2025/);
+  assert.match(workflow, /TAKT_RELEASE_VPS_SSH_KEY/);
+  assert.match(workflow, /151\.243\.181\.177 ssh-ed25519/);
+  assert.match(workflow, /actions\/cache@v4/);
+  assert.match(workflow, /scripts\\build-windows\.ps1/);
+  assert.match(windows, /providedSigning\.Count -eq 3/);
+  assert.match(windows, /Provide all three desktop updater signing variables or none/);
+});

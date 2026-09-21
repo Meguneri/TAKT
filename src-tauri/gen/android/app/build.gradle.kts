@@ -18,6 +18,15 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val releaseKeyStorePath = System.getenv("TAKT_ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = System.getenv("TAKT_ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = System.getenv("TAKT_ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseSigningValues = listOf(releaseKeyStorePath, releaseKeyAlias, releaseKeyPassword)
+val hasReleaseSigning = releaseSigningValues.all { it != null }
+if (releaseSigningValues.any { it != null } && !hasReleaseSigning) {
+    throw GradleException("Android release signing requires keystore path, alias and password together")
+}
+
 android {
     compileSdk = 36
     namespace = "chat.meguneri.takt"
@@ -29,6 +38,16 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "TAKT_FCM_CONFIGURED", hasFirebaseConfig.toString())
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("taktRelease") {
+                storeFile = file(releaseKeyStorePath!!)
+                storePassword = releaseKeyPassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -44,6 +63,9 @@ android {
         }
         getByName("release") {
             isMinifyEnabled = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("taktRelease")
+            }
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }
                     .plus(getDefaultProguardFile("proguard-android-optimize.txt"))

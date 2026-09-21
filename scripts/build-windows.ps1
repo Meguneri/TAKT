@@ -73,14 +73,29 @@ $signingDirectory = Join-Path $env:LOCALAPPDATA 'Takt\signing'
 $privateKeyPath = Join-Path $signingDirectory 'takt-updater.key'
 $publicKeyPath = "$privateKeyPath.pub"
 $credentialPath = Join-Path $signingDirectory 'takt-updater-signing.xml'
-foreach ($required in @($privateKeyPath, $publicKeyPath, $credentialPath)) {
-    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
-        throw "Missing desktop updater signing material: $required. Run npm run app:updater:signing:init once."
-    }
+$providedPrivateKey = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY', 'Process')
+$providedPassword = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'Process')
+$providedPublicKey = [Environment]::GetEnvironmentVariable('TAKT_UPDATER_PUBLIC_KEY', 'Process')
+$providedSigning = @($providedPrivateKey, $providedPassword, $providedPublicKey) | Where-Object { $_ }
+if ($providedSigning.Count -gt 0 -and $providedSigning.Count -ne 3) {
+    throw 'Provide all three desktop updater signing variables or none of them.'
 }
-$credential = Import-Clixml -LiteralPath $credentialPath
-$signingPassword = $credential.GetNetworkCredential().Password
-$publicKey = (Get-Content -LiteralPath $publicKeyPath -Raw -Encoding UTF8).Trim()
+if ($providedSigning.Count -eq 3) {
+    $privateKey = $providedPrivateKey
+    $signingPassword = $providedPassword
+    $publicKey = $providedPublicKey.Trim()
+}
+else {
+    foreach ($required in @($privateKeyPath, $publicKeyPath, $credentialPath)) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+            throw "Missing desktop updater signing material: $required. Run npm run app:updater:signing:init once."
+        }
+    }
+    $credential = Import-Clixml -LiteralPath $credentialPath
+    $signingPassword = $credential.GetNetworkCredential().Password
+    $privateKey = $privateKeyPath
+    $publicKey = (Get-Content -LiteralPath $publicKeyPath -Raw -Encoding UTF8).Trim()
+}
 try {
     $decodedPublicKey = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($publicKey))
 }
@@ -90,7 +105,7 @@ catch {
 if ($decodedPublicKey -notmatch '^untrusted comment: minisign public key:') {
     throw 'The updater public key has an unexpected Minisign payload.'
 }
-$env:TAURI_SIGNING_PRIVATE_KEY = $privateKeyPath
+$env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $signingPassword
 $env:TAKT_UPDATER_PUBLIC_KEY = $publicKey
 $buildTempDirectory = Join-Path $repoRoot '.build-temp'

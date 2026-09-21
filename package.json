@@ -22,6 +22,8 @@
     "app:android:signing:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-android-signing.ps1",
     "app:firebase:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-firebase.ps1",
     "app:android:build:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-release.ps1",
+    "app:android:build:release:macos": "sh scripts/build-android-release.sh",
+    "app:windows:build:from-macos": "sh scripts/build-windows-from-macos.sh",
     "app:downloads:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-private-downloads.ps1",
     "app:updates:publish": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-app-updates.ps1",
     "push:keys:init": "node scripts/generate-vapid-env.mjs",
