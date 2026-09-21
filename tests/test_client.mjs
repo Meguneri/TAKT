@@ -37,6 +37,10 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(css, /html\[data-app-shell="native"\]\[data-native-platform="macos"\] \.rail-button small \{[^}]*font-size: 10\.5px;/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.composer \{ background: rgba\(15, 12, 29, \.96\); \}/);
   assert.match(css, /\.cosmos-credit \{ position: absolute;[^}]*bottom: 8px; z-index: 0;/);
+  assert.match(html, /data-settings-dialog[\s\S]*data-action="switch-account"[\s\S]*data-action="logout"/);
+  assert.match(html, /data-profile-popover[\s\S]*data-action="switch-account"[\s\S]*data-action="logout"/);
+  assert.match(script, /if \(action === 'switch-account'\)[\s\S]*?persistDraft\(\)[\s\S]*?showAuth\(\)/);
+  assert.match(script, /if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\)/);
 });
 
 test('conversation reserves extra bottom space only while typing is visible', () => {
