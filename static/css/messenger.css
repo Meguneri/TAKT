@@ -2280,8 +2280,13 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 .message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
 .message-row.has-media .message-bubble-stack {
+  --desktop-media-preview-width: 260px;
   flex: 0 0 auto;
-  inline-size: min(calc(var(--media-preview-width, 340px) + 14px), calc(100% - 48px));
+  inline-size: min(
+    calc(var(--media-preview-width, 340px) + 14px),
+    calc(var(--desktop-media-preview-width) + 14px),
+    calc(100% - 48px)
+  );
   max-inline-size: none;
 }
 .message-row.has-media .message-bubble-stack > .message-bubble { inline-size: 100%; max-inline-size: none; }
