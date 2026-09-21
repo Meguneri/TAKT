@@ -227,17 +227,17 @@ function mediaHarness() {
   return { ...context.api, figure, learned, reports };
 }
 
-test('known image/video previews are readable, proportional and never upscaled', () => {
+test('known image/video previews stay compact, proportional and never upscale', () => {
   const h = mediaHarness();
   for (const [id, width, height, previewWidth] of [
-    [1, 1600, 1600, 420], [2, 1920, 1080, 420], [3, 900, 1600, 292.5], [4, 96, 80, 96],
+    [1, 1600, 1600, 340], [2, 1920, 1080, 340], [3, 900, 1600, 236.25], [4, 96, 80, 96],
   ]) {
     const message = { attachment: { id, width, height } };
     const figure = h.figure(id === 3 ? 'video' : 'image');
     h.prepareAdaptiveMedia(figure, message);
     assert.equal(Number(figure.dataset.mediaPreviewWidth), previewWidth);
     assert.equal(Number(figure.dataset.mediaAspectRatio), width / height);
-    assert.ok(previewWidth / Number(figure.dataset.mediaAspectRatio) <= 520);
+    assert.ok(previewWidth / Number(figure.dataset.mediaAspectRatio) <= 420);
     const before = { ...figure.properties };
     h.discoverAdaptiveMedia(figure, message, width * 2, height * 2);
     assert.deepEqual(figure.properties, before);
@@ -255,8 +255,8 @@ test('extreme panoramas, tall strips and invalid metadata cannot escape compact 
     h.prepareAdaptiveMedia(figure, { attachment: { id, width, height } });
     const boxWidth = Number(figure.dataset.mediaPreviewWidth);
     const boxHeight = boxWidth / Number(figure.dataset.mediaAspectRatio);
-    assert.ok(boxWidth >= 1 && boxWidth <= 420);
-    assert.ok(boxHeight >= 1 && boxHeight <= 520);
+    assert.ok(boxWidth >= 1 && boxWidth <= 340);
+    assert.ok(boxHeight >= 1 && boxHeight <= 420);
   }
 });
 

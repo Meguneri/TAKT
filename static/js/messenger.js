@@ -4767,8 +4767,8 @@
     const width = Number(rawWidth);
     const height = Number(rawHeight);
     const hasNaturalSize = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
-    const maxPreviewWidth = sticker ? 240 : 420;
-    const maxPreviewHeight = sticker ? 280 : 520;
+    const maxPreviewWidth = sticker ? 240 : 340;
+    const maxPreviewHeight = sticker ? 280 : 420;
     const previewScale = hasNaturalSize
       ? Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)
       : 1;

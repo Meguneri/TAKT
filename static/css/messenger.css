@@ -1754,7 +1754,7 @@ body { font-size: var(--font-ui); }
 .file-card div { min-width: 0; display: grid; gap: 3px; }
 .file-card strong { max-width: 260px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .file-card small { color: var(--muted); font-size: 11px; }
-.message-media { position: relative; width: min(var(--media-preview-width, 420px), 100%); max-width: 100%; margin: 0; overflow: hidden; border-radius: 12px; background: var(--soft); }
+.message-media { position: relative; width: min(var(--media-preview-width, 340px), 100%); max-width: 100%; margin: 0; overflow: hidden; border-radius: 12px; background: var(--soft); }
 .message-gif-favorite { z-index: 4; display: none; }
 @media (hover: hover) and (pointer: fine) {
   .message-gif-favorite { display: grid; }
@@ -2281,7 +2281,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .message-row.has-media .message-bubble-line { width: 100%; max-width: 100%; }
 .message-row.has-media .message-bubble-stack {
   flex: 0 0 auto;
-  inline-size: min(calc(var(--media-preview-width, 420px) + 14px), calc(100% - 48px));
+  inline-size: min(calc(var(--media-preview-width, 340px) + 14px), calc(100% - 48px));
   max-inline-size: none;
 }
 .message-row.has-media .message-bubble-stack > .message-bubble { inline-size: 100%; max-inline-size: none; }
@@ -2387,7 +2387,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
   .message-row.has-media .message-bubble-line > .message-bubble-stack {
-    inline-size: min(calc(var(--media-preview-width, 420px) + 14px), 100%);
+    inline-size: min(calc(var(--media-preview-width, 340px) + 14px), 100%);
     max-width: none;
   }
   .message-media-album { gap: 2px; border-radius: 9px; }
@@ -2395,7 +2395,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 @media (max-width: 520px) and (hover: hover) {
   .message-row.has-media .message-bubble-line > .message-bubble-stack {
-    inline-size: min(calc(var(--media-preview-width, 420px) + 14px), calc(100% - 40px));
+    inline-size: min(calc(var(--media-preview-width, 340px) + 14px), calc(100% - 40px));
   }
 }
 
@@ -2780,7 +2780,7 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   .message-row.outgoing .message-bubble-line { justify-content: flex-end; }
   .message-row.outgoing .message-bubble-line > .message-bubble-stack { max-width: 82%; }
   .message-row.outgoing.has-media .message-bubble-line > .message-bubble-stack {
-    inline-size: min(calc(var(--media-preview-width, 420px) + 14px), 88%);
+    inline-size: min(calc(var(--media-preview-width, 340px) + 14px), 88%);
   }
 
   .composer { padding: 6px 8px max(8px, env(safe-area-inset-bottom, 0px)); }
