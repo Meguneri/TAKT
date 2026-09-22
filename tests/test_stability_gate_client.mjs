@@ -197,6 +197,10 @@ test('Android production builds reuse a persistent dependency cache outside the 
   assert.match(android, /\$env:TAKT_ANDROID_KEY_ALIAS = \$alias/);
   assert.match(android, /Remove-Item Env:TAKT_ANDROID_KEYSTORE_PATH/);
   assert.match(android, /Remove-Item Env:TAKT_ANDROID_KEY_ALIAS/);
+  assert.match(android, /app-universal-release\.apk/);
+  assert.doesNotMatch(android, /app-universal-release-unsigned\.apk/);
+  assert.match(android, /zipalign\.exe'\) -c -p 4 \$signedApk/);
+  assert.doesNotMatch(android, /apksigner\.bat'\) sign/);
   assert.ok(android.indexOf('& $cargo test') < android.lastIndexOf('Initialize-AndroidCargoCache'),
     'unreceipted host loopback tests must run before switching to the hardened LocalAppData Android target');
   assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);

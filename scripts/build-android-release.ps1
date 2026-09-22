@@ -192,9 +192,9 @@ try {
         Pop-Location
     }
 
-    $unsignedApk = Join-Path $androidRoot 'app\build\outputs\apk\universal\release\app-universal-release-unsigned.apk'
-    $unsignedAab = Join-Path $androidRoot 'app\build\outputs\bundle\universalRelease\app-universal-release.aab'
-    foreach ($package in @($unsignedApk, $unsignedAab)) {
+    $gradleApk = Join-Path $androidRoot 'app\build\outputs\apk\universal\release\app-universal-release.apk'
+    $gradleAab = Join-Path $androidRoot 'app\build\outputs\bundle\universalRelease\app-universal-release.aab'
+    foreach ($package in @($gradleApk, $gradleAab)) {
         if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Gradle did not produce $package." }
     }
 
@@ -206,20 +206,13 @@ try {
 
     New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
     $version = $configuredVersion
-    $alignedApk = Join-Path $androidRoot 'app\build\outputs\apk\universal\release\app-universal-release-aligned.apk'
     $signedApk = Join-Path $appsDirectory "Takt-$version-android-universal-release.apk"
     $signedAab = Join-Path $appsDirectory "Takt-$version-android-universal-release.aab"
 
-    & (Join-Path $buildTools.FullName 'zipalign.exe') -p -f 4 $unsignedApk $alignedApk
-    if ($LASTEXITCODE -ne 0) { throw "zipalign failed with exit code $LASTEXITCODE." }
-    & (Join-Path $buildTools.FullName 'apksigner.bat') sign `
-        --ks $keyStorePath `
-        --ks-key-alias $alias `
-        --ks-pass env:TAKT_ANDROID_KEY_PASSWORD `
-        --key-pass env:TAKT_ANDROID_KEY_PASSWORD `
-        --out $signedApk `
-        $alignedApk
-    if ($LASTEXITCODE -ne 0) { throw "apksigner failed with exit code $LASTEXITCODE." }
+    Copy-Item -LiteralPath $gradleApk -Destination $signedApk -Force
+    Copy-Item -LiteralPath $gradleAab -Destination $signedAab -Force
+    & (Join-Path $buildTools.FullName 'zipalign.exe') -c -p 4 $signedApk
+    if ($LASTEXITCODE -ne 0) { throw "Gradle APK alignment verification failed with exit code $LASTEXITCODE." }
 
     $apkVerification = & (Join-Path $buildTools.FullName 'apksigner.bat') verify --verbose --print-certs $signedApk 2>&1
     if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed with exit code $LASTEXITCODE." }
@@ -229,16 +222,6 @@ try {
         throw 'The signed APK certificate does not match the permanent Takt signing identity.'
     }
 
-    & (Join-Path $javaHome 'bin\jarsigner.exe') `
-        -keystore $keyStorePath `
-        -storepass:env TAKT_ANDROID_KEY_PASSWORD `
-        -keypass:env TAKT_ANDROID_KEY_PASSWORD `
-        -sigalg SHA256withRSA `
-        -digestalg SHA-256 `
-        -signedjar $signedAab `
-        $unsignedAab `
-        $alias
-    if ($LASTEXITCODE -ne 0) { throw "AAB signing failed with exit code $LASTEXITCODE." }
     & (Join-Path $javaHome 'bin\jarsigner.exe') -verify $signedAab
     if ($LASTEXITCODE -ne 0) { throw "AAB signature verification failed with exit code $LASTEXITCODE." }
 
