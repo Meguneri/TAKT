@@ -254,7 +254,7 @@ test('desktop release wrappers pass the updater public key to the Tauri bundler'
     ['build-macos.sh', macos],
   ]) {
     assert.match(script, /plugins[\s\S]*updater[\s\S]*pubkey/, `${path} must create a bundler config overlay`);
-    assert.match(script, /(?:tauri|\$tauriCommand) build[\s\S]*--config/, `${path} must pass that overlay to Tauri`);
+    assert.match(script, /(?:tauri|\$tauriCommand|\$tauri_cli) build[\s\S]*--config/, `${path} must pass that overlay to Tauri`);
   }
 });
 

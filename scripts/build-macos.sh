@@ -49,6 +49,15 @@ fi
 cargo_directory=$(dirname -- "$cargo_bin")
 export PATH="$cargo_directory:$HOME/.cargo/bin:$PATH"
 
+if [ -x "$repo_root/node_modules/.bin/tauri" ]; then
+  tauri_cli="$repo_root/node_modules/.bin/tauri"
+elif command -v cargo-tauri >/dev/null 2>&1; then
+  tauri_cli="$cargo_bin tauri"
+else
+  echo "Tauri CLI is missing. Run npm ci before building." >&2
+  exit 1
+fi
+
 # Keep the reusable Cargo target outside the repository: repository cleanup
 # removes generated intermediates but must not turn the next release into a
 # cold compile. Never accept a target inside this checkout.
@@ -76,7 +85,11 @@ sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
 cd "$repo_root"
 node scripts/check-release.mjs
 "$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q
-"$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
+if [ "$tauri_cli" = "$cargo_bin tauri" ]; then
+  "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
+else
+  "$tauri_cli" build --bundles app,dmg --config "$updater_config"
+fi
 
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")
 app_path="$CARGO_TARGET_DIR/release/bundle/macos/Такт.app"

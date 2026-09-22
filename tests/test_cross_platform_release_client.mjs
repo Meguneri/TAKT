@@ -109,3 +109,18 @@ test('Mac can dispatch an exact commit to a cached Windows runner with restricte
   assert.match(windows, /providedSigning\.Count -eq 3/);
   assert.match(windows, /Provide all three desktop updater signing variables or none/);
 });
+
+test('GitHub can build a signed macOS arm64 update without exposing VPS shell access', () => {
+  const workflow = read('../.github/workflows/build-macos.yml');
+  const builder = read('../scripts/build-macos.sh');
+  assert.match(workflow, /runs-on: macos-15/);
+  assert.match(workflow, /TAKT_RELEASE_VPS_SSH_KEY/);
+  assert.match(workflow, /BatchMode=yes -o IdentitiesOnly=yes/);
+  assert.match(workflow, /151\.243\.181\.177 ssh-ed25519/);
+  assert.match(workflow, /python -m pip install -r requirements-dev\.txt/);
+  assert.match(workflow, /Takt-\*-macos-arm64\.app\.tar\.gz\.sig/);
+  assert.doesNotMatch(workflow, /cargo install tauri-cli/);
+  assert.match(builder, /node_modules\/\.bin\/tauri/);
+  assert.match(builder, /Preserved Cargo and native compilation caches/);
+  assert.doesNotMatch(builder, /clean-native-build-caches/);
+});
