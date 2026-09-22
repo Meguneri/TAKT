@@ -1809,7 +1809,7 @@ body { font-size: var(--font-ui); }
 .auth-brand img, .auth-brand .takt-brand { display: block; width: 50px; height: 50px; }
 .auth-shell h2 { margin: 5px 0 8px; font-size: clamp(27px, 5vw, 34px); letter-spacing: -.045em; }
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 22px 0 6px; padding: 5px; border-radius: 14px; background: var(--soft); }
-.auth-tabs button { min-height: 40px; border: 0; border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; font-size: 14px; font-weight: 700; }
+.auth-tabs button { min-height: 44px; border: 0; border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; font-size: 14px; font-weight: 700; }
 .auth-tabs button.is-active { color: var(--text); background: var(--surface-solid); box-shadow: 0 3px 12px rgba(30,49,82,.08); }
 .auth-shell .form-field { text-align: left; }
 .auth-hint { margin: 14px 0 0; color: var(--faint); font-size: 11px; }

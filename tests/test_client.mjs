@@ -3238,6 +3238,7 @@ test('conversation date dividers share the width of the longest visible label', 
 test('responsive audit fixes keep tablet chrome clear and mobile controls usable', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.messenger-app\.chat-open \.nav-rail \{ visibility: hidden; opacity: 0; pointer-events: none; \}/);
   assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.auth-language-toggle \{ min-height: 44px; \}[\s\S]*?\.view-card-menu-button \{ width: 40px; height: 40px; right: 2px; \}[\s\S]*?\.message-quick-actions \{ display: none; \}/);
+  assert.match(css, /\.auth-tabs button \{ min-height: 44px;/);
   assert.match(css, /\.mobile-back \{ flex: 0 0 44px; margin-right: 6px; \}[\s\S]*?\.chat-profile-trigger \{ min-height: 44px; \}[\s\S]*?\.message-author-avatar, \.message-author-spacer \{ width: 42px; height: 42px; \}[\s\S]*?button\.message-author \{ min-height: 40px;/);
   assert.match(css, /\.search-field \{ min-height: 52px; padding-block: 4px; \}[\s\S]*?\.search-hints button \{ min-height: 40px; \}[\s\S]*?\.quiet-hours input, \.chat-notification-settings select \{ height: 44px; \}/);
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?\.auth-shell \{[\s\S]*?padding: 14px 20px;[\s\S]*?align-content: start;[\s\S]*?\.auth-shell \.form-field \{ gap: 4px; margin-top: 8px; \}[\s\S]*?\.auth-language-toggle \{ top: 14px; right: auto; left: 20px; \}[\s\S]*?\.auth-hint \{ display: none; \}/);
