@@ -167,11 +167,17 @@ try {
       await page.waitForSelector('.message-row');
     }
     const senderContext=await browser.newContext({serviceWorkers:'block'});
-    const senderLogin=await senderContext.request.post(base+'api/auth/login',{data:{username:'anton',password:'demo12345'}});
-    assert.equal(senderLogin.status(),200,`${name}: realtime sender login failed`);
-    const senderSession=await senderLogin.json();
     const senderPage=await senderContext.newPage();
     await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
+    const senderLogin=await senderPage.evaluate(async credentials=>{
+      const response=await fetch('/api/auth/login',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(credentials),
+      });
+      return {status:response.status,payload:await response.json()};
+    },{username:'anton',password:'demo12345'});
+    assert.equal(senderLogin.status,200,`${name}: realtime sender login failed`);
+    const senderSession=senderLogin.payload;
+    await senderPage.reload({waitUntil:'domcontentloaded',timeout:60000});
     await senderPage.waitForFunction(()=>{
       const app=document.querySelector('.messenger-app');
       return app&&!app.classList.contains('is-booting');
