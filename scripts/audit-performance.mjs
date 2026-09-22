@@ -306,8 +306,8 @@ try {
     if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
     await page.locator('.view-card[data-chat-id="3"]').click();await delay(300);
     const senderPage=await senderContext.newPage();
-    await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
-    await senderPage.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
+    await senderPage.goto(base,{waitUntil:'commit',timeout:60000});
+    await senderPage.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'),null,{timeout:60000});
     await senderPage.locator('.view-card[data-chat-id="3"]').click();
     await senderPage.waitForSelector('.message-row');
     const crossClientBody=`UI delivery ${name} ${Date.now()}`;
