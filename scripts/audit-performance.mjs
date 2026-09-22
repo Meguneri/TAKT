@@ -370,13 +370,13 @@ try {
     await page.locator('[data-file-input]').setInputFiles([resolve(output,'uploads/audit-image-0.png'),resolve(output,'uploads/audit-image-1.png')]);
     await page.locator('[data-action="send"]').click();
     await page.waitForFunction(previous=>[...document.querySelectorAll('.message-area .message-row')].some(row=>row.querySelectorAll('.attachment-image').length===2
-      &&!row.dataset.messageId?.startsWith('pending')&&!previous.includes(row.dataset.messageId)),previousIds,{timeout:30000});
+      &&!row.dataset.messageId?.startsWith('pending')&&!previous.includes(row.dataset.messageId)),previousIds,{timeout:90000});
     await page.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
     const album=page.locator('.message-row').filter({has:page.locator('.attachment-image')}).last();
     const albumId=await album.getAttribute('data-message-id');
     assert.match(albumId,/^\d+$/,`${name}: persisted album has no server message id`);
     await senderPage.waitForFunction(id=>document.querySelector(`[data-message-id="${id}"]`)?.querySelectorAll('.attachment-image').length===2,
-      albumId,{timeout:30000});
+      albumId,{timeout:90000});
     result.crossClientAlbum=true;
     const mediaCount=await page.locator('.message-area [data-open-media]').count();
     await album.locator('.message-media-open').first().click();

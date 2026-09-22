@@ -89,6 +89,8 @@ test('P0 avatar gates bind every rendered image to its direct-chat peer', () => 
   assert.match(audit, /senderPage\.waitForFunction/);
   assert.match(audit, /result\.crossClientText=true/);
   assert.match(audit, /result\.crossClientAlbum=true/);
+  assert.match(audit, /previousIds,\{timeout:90000\}/);
+  assert.match(audit, /albumId,\{timeout:90000\}/);
 });
 
 test('native cache cleanup removes test and release scratch space but preserves app artifacts', () => {
