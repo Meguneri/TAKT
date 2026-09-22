@@ -60,8 +60,9 @@ test('performance release audit does not wait for unrelated media before checkin
   assert.match(source, /Object\.defineProperty\(document,'hidden',\{configurable:true,get:\(\)=>window\.auditHidden\}\)/);
   assert.match(source, /--disable-renderer-backgrounding/);
   assert.match(source, /Object\.defineProperty\(document,'hasFocus',\{configurable:true,value:\(\)=>true\}\)/);
-  assert.match(source, /const senderCdp=await senderContext\.newCDPSession\(senderPage\)/);
-  assert.match(source, /senderCdp\.send\('Emulation\.setCPUThrottlingRate',\{rate:1\}\)/);
+  assert.match(source, /peerBrowser=await playwright\.chromium\.launch/);
+  assert.match(source, /const senderContext=await peerBrowser\.newContext/);
+  assert.match(source, /await peerBrowser\?\.close\(\)/);
   assert.match(source, /realtime sender did not finish booting/);
   assert.match(source, /startupErrors:\(window\.auditStartupErrors\|\|\[\]\)\.slice\(-5\)/);
   assert.ok((source.match(/await senderPage\.bringToFront\(\)/g) || []).length >= 2);

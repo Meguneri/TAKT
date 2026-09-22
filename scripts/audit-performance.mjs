@@ -33,7 +33,7 @@ const server=spawn(python,[resolve(root,'scripts/run-audit-server.py')],{env,cwd
 closeSync(log);
 const base=`http://127.0.0.1:${port}/`;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let browser;
+let browser,peerBrowser;
 const report={at:new Date().toISOString(),scenarios:[]};
 const anchor=page=>page.evaluate(()=>{const area=document.querySelector('.message-area'),rect=area.getBoundingClientRect();
   const row=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].find(row=>row.getBoundingClientRect().bottom>rect.top+1 && row.getBoundingClientRect().top<rect.bottom);
@@ -83,6 +83,12 @@ try {
     // The audit deliberately keeps two complete clients alive. Windows Edge
     // otherwise freezes IndexedDB/timers in the background renderer while the
     // foreground client is CPU-throttled, which can strand the peer on boot.
+    args:['--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding'],
+  });
+  // A distinct process models another device and cannot inherit the primary
+  // page's deliberate mobile CPU throttling on Windows Edge.
+  peerBrowser=await playwright.chromium.launch({
+    executablePath:executable,headless:true,
     args:['--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding'],
   });
   report.browser=browser.version();
@@ -173,7 +179,7 @@ try {
       await page.locator('.view-card[data-chat-id="1"]').click();
       await page.waitForSelector('.message-row');
     }
-    const senderContext=await browser.newContext({serviceWorkers:'block'});
+    const senderContext=await peerBrowser.newContext({serviceWorkers:'block'});
     await senderContext.addInitScript(()=>{
       window.auditHidden=false;
       window.auditStartupErrors=[];
@@ -187,11 +193,6 @@ try {
       };
     });
     const senderPage=await senderContext.newPage();
-    const senderCdp=await senderContext.newCDPSession(senderPage);
-    // Edge on Windows may share the localhost renderer across contexts. Keep
-    // the peer at native speed while the primary mobile client remains under
-    // the deliberate 4x CPU constraint.
-    await senderCdp.send('Emulation.setCPUThrottlingRate',{rate:1});
     await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     const senderLogin=await senderPage.evaluate(async credentials=>{
       const response=await fetch('/api/auth/login',{
@@ -718,6 +719,7 @@ try {
   assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');
 } catch(error) {report.error=error.stack;process.exitCode=1;}
 finally {
+  await peerBrowser?.close();
   await browser?.close();
   server.stdin.end();
   await new Promise(resolveExit=>server.exitCode!==null?resolveExit():server.once('exit',resolveExit));
