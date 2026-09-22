@@ -520,4 +520,8 @@ writeFileSync(resolve(outputDir, 'report.json'), JSON.stringify(report, null, 2)
 socket?.close();
 await ownedBrowser?.close();
 console.log(resolve(outputDir, 'report.json'));
-if (report.findings.length) throw new Error(`Responsive audit found ${report.findings.length} layout violations`);
+if (report.findings.length) {
+  console.error('Responsive audit findings:');
+  console.error(JSON.stringify(report.findings, null, 2));
+  throw new Error(`Responsive audit found ${report.findings.length} layout violations`);
+}

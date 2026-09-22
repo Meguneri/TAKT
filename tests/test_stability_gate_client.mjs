@@ -268,6 +268,12 @@ test('the release responsive audit owns and always stops its isolated server', (
   assert.match(runner, /finally[\s\S]*server\.stdin\.end/);
 });
 
+test('responsive audit prints actionable findings before failing', () => {
+  const audit = read('../scripts/audit-responsive.mjs');
+  assert.match(audit, /Responsive audit findings:/);
+  assert.match(audit, /JSON\.stringify\(report\.findings, null, 2\)/);
+});
+
 test('the physical Android matrix collector is evidence-based and restores display settings', () => {
   const matrix = read('../scripts/check-android-device-matrix.ps1');
   assert.match(matrix, /adb(?:\.exe)?['"]?\s+devices\s+-l/i);
