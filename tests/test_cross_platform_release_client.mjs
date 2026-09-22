@@ -54,12 +54,14 @@ test('performance release audit does not wait for unrelated media before checkin
   const source = read('../scripts/audit-performance.mjs');
   assert.doesNotMatch(source, /goto\(base,\{waitUntil:'load'/);
   assert.ok((source.match(/goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\)/g) || []).length >= 2);
-  assert.match(source, /const senderPage=await senderContext\.newPage\(\);\r?\n\s+await senderPage\.goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\);/);
+  assert.match(source, /const senderPage=await senderContext\.newPage\(\);[\s\S]*?await senderPage\.goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\);/);
   assert.match(source, /senderPage\.evaluate\(async credentials=>/);
   assert.match(source, /await senderPage\.reload\(\{waitUntil:'domcontentloaded',timeout:60000\}\)/);
   assert.match(source, /Object\.defineProperty\(document,'hidden',\{configurable:true,get:\(\)=>window\.auditHidden\}\)/);
   assert.match(source, /--disable-renderer-backgrounding/);
   assert.match(source, /Object\.defineProperty\(document,'hasFocus',\{configurable:true,value:\(\)=>true\}\)/);
+  assert.match(source, /const senderCdp=await senderContext\.newCDPSession\(senderPage\)/);
+  assert.match(source, /senderCdp\.send\('Emulation\.setCPUThrottlingRate',\{rate:1\}\)/);
   assert.match(source, /realtime sender did not finish booting/);
   assert.match(source, /startupErrors:\(window\.auditStartupErrors\|\|\[\]\)\.slice\(-5\)/);
   assert.ok((source.match(/await senderPage\.bringToFront\(\)/g) || []).length >= 2);

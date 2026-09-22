@@ -187,6 +187,11 @@ try {
       };
     });
     const senderPage=await senderContext.newPage();
+    const senderCdp=await senderContext.newCDPSession(senderPage);
+    // Edge on Windows may share the localhost renderer across contexts. Keep
+    // the peer at native speed while the primary mobile client remains under
+    // the deliberate 4x CPU constraint.
+    await senderCdp.send('Emulation.setCPUThrottlingRate',{rate:1});
     await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     const senderLogin=await senderPage.evaluate(async credentials=>{
       const response=await fetch('/api/auth/login',{
