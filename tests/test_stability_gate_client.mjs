@@ -177,6 +177,8 @@ test('manual cleanup can preserve a shared release receipt without being run by 
 
 test('Android production builds reuse a persistent dependency cache outside the repository', () => {
   const android = read('../scripts/build-android-release.ps1');
+  assert.ok(android.indexOf('& $cargo test') < android.lastIndexOf('Initialize-AndroidCargoCache'),
+    'host loopback tests must run before switching to the hardened LocalAppData Android target');
   assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);
   assert.match(android, /ReparsePoint/);
   assert.match(android, /CARGO_TARGET_DIR = \$androidCargoCache/);

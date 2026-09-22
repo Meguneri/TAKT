@@ -143,10 +143,13 @@ try {
     }
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
-    Initialize-AndroidCargoCache
     $env:RUST_TEST_THREADS = '1'
     & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q -- --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
+    # Run host loopback tests from the normal host target. On hardened Windows
+    # systems executables launched from LocalAppData can be denied loopback,
+    # while the persistent Android cache remains valid for cross-compilation.
+    Initialize-AndroidCargoCache
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."
         $savedErrorActionPreference = $ErrorActionPreference
