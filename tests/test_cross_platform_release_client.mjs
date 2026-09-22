@@ -41,6 +41,15 @@ test('synchronization audit falls back to system Python on clean build runners',
   }
 });
 
+test('typing release audit selects an installed browser for the host platform', () => {
+  const runtime = read('../scripts/audit-python.mjs');
+  const typing = read('../scripts/audit-typing.mjs');
+  assert.match(runtime, /process\.platform === 'darwin'/);
+  assert.match(runtime, /\/Applications\/Microsoft Edge\.app/);
+  assert.match(typing, /resolveAuditBrowser\(\)/);
+  assert.doesNotMatch(typing, /process\.env\.TAKT_BROWSER \|\| 'C:\/Program Files/);
+});
+
 test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {
   const builder = read('../scripts/build-android-release.sh');
   const gradle = read('../src-tauri/gen/android/app/build.gradle.kts');

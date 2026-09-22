@@ -5,7 +5,7 @@ import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from 'nod
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
-import { resolveAuditPython } from './audit-python.mjs';
+import { resolveAuditBrowser, resolveAuditPython } from './audit-python.mjs';
 
 const root = process.cwd();
 const output = resolve(root, 'output/ui-audit', `typing-${Date.now()}`);
@@ -16,6 +16,8 @@ const port = socket.address().port;
 await new Promise(done => socket.close(done));
 const base = `http://127.0.0.1:${port}/`;
 const python = resolveAuditPython(root);
+const executablePath = resolveAuditBrowser();
+assert.ok(executablePath, 'Set TAKT_BROWSER to an available Chromium browser.');
 const env = { ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output, 'audit.sqlite3'),
   TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'), TAKT_BACKUP_FOLDER: resolve(output, 'backups'),
   PORT: String(port), TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0' };
@@ -54,7 +56,7 @@ try {
     assert.equal(server.exitCode, null);
     await new Promise(done => setTimeout(done, 100));
   }
-  browser = await chromium.launch({ executablePath: process.env.TAKT_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+  browser = await chromium.launch({ executablePath, headless: true });
   for (const [platform,width,height] of [['android',390,844],['browser',320,720],['windows',1280,800],['macos',1920,1080]]) {
     const context = await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     await context.request.post(base+'api/auth/demo');
