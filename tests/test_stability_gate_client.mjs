@@ -293,6 +293,15 @@ test('Android receipt timestamps survive both Windows PowerShell and PowerShell 
   assert.match(build, /DateTimeStyles\]::RoundtripKind/);
 });
 
+test('macOS packages survive exhausted Actions artifact storage', () => {
+  const workflow = read('../.github/workflows/build-macos.yml');
+  assert.match(workflow, /permissions:\s*\n\s*contents: write/);
+  assert.match(workflow, /continue-on-error: true[\s\S]*actions\/upload-artifact@v4/);
+  assert.match(workflow, /if: steps\.upload-artifact\.outcome == 'failure'/);
+  assert.match(workflow, /Takt-\*-macos-arm64\.app\.tar\.gz\.sig/);
+  assert.match(workflow, /gh release create "\$RELEASE_TAG" --draft/);
+});
+
 test('the physical Android matrix collector is evidence-based and restores display settings', () => {
   const matrix = read('../scripts/check-android-device-matrix.ps1');
   assert.match(matrix, /adb(?:\.exe)?['"]?\s+devices\s+-l/i);

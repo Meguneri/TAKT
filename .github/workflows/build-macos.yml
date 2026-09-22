@@ -10,7 +10,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   macos:
@@ -71,7 +71,9 @@ jobs:
           export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAKT_UPDATER_PUBLIC_KEY
           export CARGO_TARGET_DIR="$HOME/Library/Caches/Takt/build-cache/macos-cargo-target-aarch64"
           sh scripts/build-macos.sh
-      - uses: actions/upload-artifact@v4
+      - id: upload-artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: takt-macos-${{ inputs.ref }}
           if-no-files-found: error
@@ -81,3 +83,22 @@ jobs:
             artifacts/apps/Takt-*-macos-arm64.app.zip
             artifacts/apps/Takt-*-macos-arm64.app.tar.gz
             artifacts/apps/Takt-*-macos-arm64.app.tar.gz.sig
+      - name: Preserve packages in a private draft release when Actions storage is full
+        if: steps.upload-artifact.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: takt-macos-ci-${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          files=(
+            artifacts/apps/Takt-*-macos-arm64.dmg
+            artifacts/apps/Takt-*-macos-arm64.app.zip
+            artifacts/apps/Takt-*-macos-arm64.app.tar.gz
+            artifacts/apps/Takt-*-macos-arm64.app.tar.gz.sig
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" --draft --target "${{ inputs.ref }}" \
+              --title "Takt macOS CI ${{ inputs.ref }}" "${files[@]}"
+          fi
