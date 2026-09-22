@@ -32,6 +32,13 @@ test('Mac Android bootstrap accepts only the permanent Takt package identity', (
   assert.match(signingBootstrap, /IdentitiesOnly=yes/);
 });
 
+test('synchronization audit falls back to system Python on clean build runners', () => {
+  const source = read('../scripts/audit-sync.mjs');
+  assert.match(source, /existsSync\(virtualPython\)/);
+  assert.match(source, /process\.platform === 'win32' \? 'python' : 'python3'/);
+  assert.match(source, /result\.error\?\.message/);
+});
+
 test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {
   const builder = read('../scripts/build-android-release.sh');
   const gradle = read('../src-tauri/gen/android/app/build.gradle.kts');

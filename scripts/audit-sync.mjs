@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root, 'output/ui-audit', `sync-${new Date().toISOString().replaceAll(':', '-')}`));
 mkdirSync(output, { recursive: true });
-const python = process.env.TAKT_PYTHON || resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+const virtualPython = resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+const python = process.env.TAKT_PYTHON || (existsSync(virtualPython) ? virtualPython : (process.platform === 'win32' ? 'python' : 'python3'));
 const playwright = process.env.TAKT_PLAYWRIGHT_PATH
   ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
   : await import('playwright').catch(() => import('playwright-core'));
@@ -32,7 +33,7 @@ assert.equal(existsSync(env.TAKT_DATABASE), false, 'Use a fresh fixture director
 const seed = (count, prefix) => {
   const result = spawnSync(python, [resolve(root, 'scripts/seed-sync-backlog.py'), '--count', String(count), '--prefix', prefix],
     { cwd: root, env, encoding: 'utf8', windowsHide: true });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(result.status, 0, result.error?.message || result.stderr || result.stdout);
   return JSON.parse(result.stdout.trim());
 };
 seed(100, 'Before sleeping');
