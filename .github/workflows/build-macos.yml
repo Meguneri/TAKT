@@ -1,0 +1,83 @@
+name: Build macOS release
+run-name: macOS release from ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Exact pushed Takt commit to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/Takt/build-cache/macos-cargo-target-aarch64
+          key: takt-macos-arm64-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            takt-macos-arm64-cargo-
+      - name: Install build dependencies
+        run: |
+          npm ci
+          python -m pip install -r requirements-dev.txt
+      - name: Configure restricted signing access and build
+        env:
+          TAKT_RELEASE_VPS_SSH_KEY: ${{ secrets.TAKT_RELEASE_VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$TAKT_RELEASE_VPS_SSH_KEY" ] || { echo 'TAKT_RELEASE_VPS_SSH_KEY is not configured.' >&2; exit 1; }
+          install -d -m 700 "$HOME/.ssh"
+          key_path="$HOME/.ssh/takt-release-vps"
+          signing_file="$(mktemp "${TMPDIR:-/tmp}/takt-desktop-signing.XXXXXX")"
+          cleanup() { rm -f -- "$key_path" "$signing_file"; }
+          trap cleanup EXIT
+          printf '%s\n' "$TAKT_RELEASE_VPS_SSH_KEY" | tr -d '\r' > "$key_path"
+          chmod 600 "$key_path"
+          printf '%s\n' '151.243.181.177 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINKlKgCxpFXcH0iY1yk26pxETlzNNrkOP4VevcBo83CZ' > "$HOME/.ssh/known_hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i "$key_path" root@151.243.181.177 ignored > "$signing_file"
+          export TAKT_DESKTOP_SIGNING_FILE="$signing_file"
+          export TAKT_EXPECTED_UPDATER_PUBLIC_KEY_FILE="$PWD/scripts/takt-updater.pub"
+          node -e '
+            const fs = require("fs");
+            const value = JSON.parse(fs.readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE, "utf8"));
+            const expected = fs.readFileSync(process.env.TAKT_EXPECTED_UPDATER_PUBLIC_KEY_FILE, "utf8").trim();
+            if (value.schema !== 1 || !value.privateKey || !value.password || value.publicKey?.trim() !== expected) process.exit(1);
+          '
+          TAURI_SIGNING_PRIVATE_KEY="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE,"utf8")).privateKey')"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE,"utf8")).password')"
+          TAKT_UPDATER_PUBLIC_KEY="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE,"utf8")).publicKey')"
+          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAKT_UPDATER_PUBLIC_KEY
+          export CARGO_TARGET_DIR="$HOME/Library/Caches/Takt/build-cache/macos-cargo-target-aarch64"
+          sh scripts/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: takt-macos-${{ inputs.ref }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            artifacts/apps/Takt-*-macos-arm64.dmg
+            artifacts/apps/Takt-*-macos-arm64.app.zip
+            artifacts/apps/Takt-*-macos-arm64.app.tar.gz
+            artifacts/apps/Takt-*-macos-arm64.app.tar.gz.sig
