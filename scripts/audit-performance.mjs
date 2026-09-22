@@ -167,6 +167,10 @@ try {
       await page.waitForSelector('.message-row');
     }
     const senderContext=await browser.newContext({serviceWorkers:'block'});
+    await senderContext.addInitScript(()=>{
+      window.auditHidden=false;
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>window.auditHidden});
+    });
     const senderPage=await senderContext.newPage();
     await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     const senderLogin=await senderPage.evaluate(async credentials=>{
