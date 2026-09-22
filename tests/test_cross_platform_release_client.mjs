@@ -54,7 +54,7 @@ test('performance release audit does not wait for unrelated media before checkin
   const source = read('../scripts/audit-performance.mjs');
   assert.doesNotMatch(source, /goto\(base,\{waitUntil:'load'/);
   assert.ok((source.match(/goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\)/g) || []).length >= 2);
-  assert.match(source, /const senderPage=await senderContext\.newPage\(\);\n\s+await senderPage\.goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\);/);
+  assert.match(source, /const senderPage=await senderContext\.newPage\(\);\r?\n\s+await senderPage\.goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\);/);
   assert.ok(source.indexOf('const senderPage=await senderContext.newPage()') < source.indexOf('// A voice message must keep playing'));
   assert.match(source, /const app=document\.querySelector\('\.messenger-app'\)/);
   assert.match(source, /return app&&!app\.classList\.contains\('is-booting'\)/);
