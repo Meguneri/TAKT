@@ -127,6 +127,12 @@ test('every supported release wrapper runs the shared gate and native tests', ()
   }
 });
 
+test('the production gevent runtime probe runs only on its Linux deployment platform', () => {
+  const realtime = read('../tests/test_realtime.py');
+  assert.match(realtime, /sys\.platform != 'linux'/);
+  assert.match(realtime, /find_spec\('gevent'\)/);
+});
+
 test('successful native builders preserve compilation caches after copying app artifacts', () => {
   for (const path of [
     '../scripts/build-windows.ps1',

@@ -27,7 +27,7 @@ def test_event_waiters_wake_only_recipients_after_commit_and_release_connections
 
 
 def test_gevent_long_polls_do_not_starve_interactive_requests_or_previews(tmp_path):
-    if importlib.util.find_spec('gevent') is None:
+    if sys.platform != 'linux' or importlib.util.find_spec('gevent') is None:
         pytest.skip('gevent is required by the Linux server image')
     result = subprocess.run([sys.executable, str(Path(__file__).with_name('runtime_gevent_probe.py')), str(tmp_path)],
                             capture_output=True, text=True, timeout=25)
