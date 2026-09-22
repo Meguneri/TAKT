@@ -124,6 +124,25 @@ test('every supported release wrapper runs the shared gate and native tests', ()
     assert.match(script, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
     assert.match(script, /cargo(?:Path|Command|_bin|)\b[\s\S]*?test[\s\S]*?Cargo\.toml[\s\S]*?(?:--locked|-q)/, `${path} must run native tests`);
     assert.match(script, /--test-threads=1/, `${path} must serialize loopback native tests`);
+    assert.match(script, /RUST_TEST_THREADS/, `${path} must enforce serialized native tests through the harness environment`);
+  }
+});
+
+test('browser release audits retry once from a fresh fixture without weakening deterministic checks', () => {
+  const gate = read('../scripts/check-release.mjs');
+  assert.match(gate, /for \(let attempt = 1; attempt <= attempts; attempt \+= 1\)/);
+  assert.match(gate, /retrying from a fresh fixture/);
+  assert.match(gate, /run\('Shared stability checks', 'check-stability\.mjs'\);/);
+  for (const script of [
+    'audit-sync.mjs',
+    'audit-performance.mjs',
+    'audit-responsive-release.mjs',
+    'audit-typing.mjs',
+    'audit-motion.mjs',
+    'audit-swipe-reopen.mjs',
+    'audit-toasts.mjs',
+  ]) {
+    assert.match(gate, new RegExp(`${script.replace('.', '\\.')}[^\\n]+attempts: 2`));
   }
 });
 

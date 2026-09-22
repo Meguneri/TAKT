@@ -72,6 +72,7 @@ case "$CARGO_TARGET_DIR/" in
   "$repo_root"/*) echo "CARGO_TARGET_DIR must be outside the repository." >&2; exit 1 ;;
 esac
 export CARGO_TARGET_DIR
+export RUST_TEST_THREADS=1
 
 if ! command -v sips >/dev/null 2>&1; then
   echo "macOS icon tools are unavailable. Install the Xcode Command Line Tools." >&2

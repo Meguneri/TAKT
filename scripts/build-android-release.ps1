@@ -144,6 +144,7 @@ try {
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
     Initialize-AndroidCargoCache
+    $env:RUST_TEST_THREADS = '1'
     & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q -- --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
     foreach ($target in $targets) {
