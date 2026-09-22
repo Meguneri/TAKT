@@ -4013,29 +4013,6 @@
     return [...entries.values()];
   };
 
-  let typingExitAnimation = null;
-  const setTypingBubbleVisible = (visible) => {
-    if (visible) {
-      typingExitAnimation?.cancel();
-      typingExitAnimation = null;
-      typingIndicator.hidden = false;
-      return;
-    }
-    if (typingIndicator.hidden || typingExitAnimation) return;
-    const chatId = activeChatId;
-    const animation = playMotion(typingIndicator, [
-      { opacity: 1, transform: 'translateY(0) scale(1)' },
-      { opacity: 0, transform: 'translateY(2px) scale(.94)' },
-    ], { duration: 140 });
-    if (!animation) { typingIndicator.hidden = true; return; }
-    typingExitAnimation = animation;
-    animation.finished.then(() => {
-      if (typingExitAnimation !== animation) return;
-      typingExitAnimation = null;
-      if (Number(activeChatId) === Number(chatId)) typingIndicator.hidden = true;
-    }).catch(() => {});
-  };
-
   const refreshHeaderStatus = () => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
     if (!chat) { typingIndicator.hidden = true; return; }
@@ -4046,17 +4023,7 @@
       : chat.title;
     const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
     typingIndicatorLabel.textContent = typers.length ? `${typingNames} ${typingVerb}` : '';
-    const author = typingIndicator.querySelector?.('[data-chat-typing-author]');
-    if (author && typers.length) {
-      author.hidden = chat.kind !== 'group' || !typers.length;
-      author.textContent = chat.kind === 'group' ? typingNames : '';
-    }
-    const typingStarted = typingIndicator.hidden && typers.length > 0;
-    setTypingBubbleVisible(typers.length > 0);
-    // The bottom inset grows only while typing is visible. Follow that small
-    // layout change if the reader was already at the end, or the indicator
-    // would cover the last bubble in a long conversation.
-    if (typingStarted && conversationFollowsEnd && Number(renderedChatId) === Number(activeChatId)) scrollConversationToEnd(true);
+    typingIndicator.hidden = true;
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     headerStatus.textContent = typers.length
       ? (chat.kind === 'group'

@@ -33,9 +33,9 @@ const injected = source.replace('  const startRealtime =', `
       const chat = serverState.chats.find(item => Number(item.id) === Number(activeChatId));
       chat.kind = group ? 'group' : 'direct';
       remoteTypingByChat.set(Number(activeChatId), new Map([[2, {user_id:2,name:'Аня',typing:true,expires_at:new Date(Date.now()+60000).toISOString()}]]));
-      refreshHeaderStatus();
+      refreshHeaderStatus(); syncChatCardStatus(activeChatId);
     },
-    stop() { remoteTypingByChat.delete(Number(activeChatId)); refreshHeaderStatus(); },
+    stop() { remoteTypingByChat.delete(Number(activeChatId)); refreshHeaderStatus(); syncChatCardStatus(activeChatId); },
     receive() {
       const current = conversationCache.get(Number(activeChatId));
       const id = Math.max(...current.messages.map(message => Number(message.id))) + 1;
@@ -71,58 +71,53 @@ try {
     await page.evaluate(platform => { document.documentElement.dataset.appShell=platform==='browser'?'web':'native'; document.documentElement.dataset.nativePlatform=platform; },platform);
     for (const [theme,variant] of [['light',''],['dark',''],['dark','cosmos'],['dark','graphite']]) {
       await page.evaluate(({theme,variant}) => {document.documentElement.dataset.theme=theme;document.documentElement.dataset.themeVariant=variant;window.__typingAudit.type();},{theme,variant});
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(100);
       const geometry = await page.evaluate(() => {
-        const bubble=document.querySelector('.chat-typing-bubble').getBoundingClientRect();
-        const label=document.querySelector('[data-chat-typing-label]');
         const area=document.querySelector('.message-area');
         const last=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1).getBoundingClientRect();
-        const incoming=area.querySelector('.message-row:not(.outgoing) .message-bubble').getBoundingClientRect();
-        return {width:bubble.width,left:bubble.left,top:bubble.top,bottom:bubble.bottom,
-          composerTop:document.querySelector('.composer').getBoundingClientRect().top,
-          lastBottom:last.bottom,aligned:Math.abs(incoming.left-bubble.left)<2,
-          accessible:label.textContent.includes('печатает'),labelClipped:getComputedStyle(label).clipPath==='inset(50%)',
+        const status=document.querySelector('.chat-person span');
+        const card=document.querySelector('.view-card[data-chat-id="1"] [data-chat-status]');
+        const indicator=document.querySelector('[data-chat-typing]');
+        return {lastBottom:last.bottom,paddingBottom:Number.parseFloat(getComputedStyle(area).paddingBottom),
+          status:status.textContent,cardStatus:card.textContent,indicatorHidden:indicator.hidden,
+          statusAnimation:getComputedStyle(status).animationName,
+          statusAfterAnimation:getComputedStyle(status,'::after').animationName,
+          statusAfterContent:getComputedStyle(status,'::after').content,
           overflow:document.documentElement.scrollWidth>innerWidth};
       });
-      assert.ok(geometry.width>=38 && geometry.width<=48,JSON.stringify(geometry));
-      assert.ok(geometry.aligned,JSON.stringify({platform,geometry}));
-      assert.ok(geometry.lastBottom<=geometry.top && geometry.bottom<=geometry.composerTop,JSON.stringify(geometry));
-      assert.ok(geometry.accessible && geometry.labelClipped && !geometry.overflow);
+      assert.equal(geometry.status,'печатает',JSON.stringify({platform,geometry}));
+      assert.equal(geometry.cardStatus,'печатает',JSON.stringify({platform,geometry}));
+      assert.equal(geometry.indicatorHidden,true,JSON.stringify({platform,geometry}));
+      assert.equal(geometry.statusAnimation,'none');
+      assert.equal(geometry.statusAfterAnimation,'none');
+      assert.ok(['none','normal'].includes(geometry.statusAfterContent));
+      assert.ok(geometry.paddingBottom<30 && !geometry.overflow,JSON.stringify(geometry));
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
       report.scenarios.push({platform,theme,variant,geometry});
       await page.evaluate(()=>window.__typingAudit.stop());
     }
-    await page.evaluate(()=>window.__typingAudit.type());
-    await page.waitForTimeout(400);
-    const exitPositions=await page.evaluate(()=>new Promise(resolve=>{
+    const positions=await page.evaluate(()=>{
       const area=document.querySelector('.message-area');
       const last=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
-      const positions=[last.getBoundingClientRect().bottom], started=performance.now();
+      const positions=[last.getBoundingClientRect().bottom];
+      window.__typingAudit.type();
+      positions.push(last.getBoundingClientRect().bottom);
       window.__typingAudit.stop();
-      const sample=()=>{
-        positions.push(last.getBoundingClientRect().bottom);
-        if(performance.now()-started<450)requestAnimationFrame(sample);else resolve(positions);
-      };
-      requestAnimationFrame(sample);
-    }));
-    assert.ok(Math.max(...exitPositions)-Math.min(...exitPositions)<=1,
-      'the dedicated typing lane must not move settled messages when it disappears');
+      positions.push(last.getBoundingClientRect().bottom);
+      return positions;
+    });
+    assert.ok(Math.max(...positions)-Math.min(...positions)<=1,'static typing text must not move settled messages');
     await page.locator('[data-message-input]').fill('Черновик остаётся');
     await page.evaluate(()=>{window.__typingAudit.release();document.querySelector('.message-area').scrollTop-=220;});
     const oldTop=await page.locator('.message-area').evaluate(area=>area.scrollTop);
     await page.evaluate(()=>window.__typingAudit.type(true));
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(100);
     assert.equal(await page.locator('.message-area').evaluate(area=>area.scrollTop),oldTop);
-    assert.equal(await page.locator('[data-chat-typing-author]').textContent(),'Аня');
+    assert.equal(await page.locator('.chat-person span').textContent(),'Аня печатает');
     await page.evaluate(()=>window.__typingAudit.receive());
-    await page.locator('[data-chat-typing]').waitFor({state:'hidden'});
+    assert.equal(await page.locator('[data-chat-typing]').isHidden(),true);
     assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик остаётся');
     assert.equal(await page.locator('.message-area').evaluate(area=>area.scrollTop),oldTop);
-    await page.emulateMedia({reducedMotion:'reduce'});
-    await page.evaluate(()=>window.__typingAudit.type());
-    assert.equal(await page.locator('.chat-typing-signal i').first().evaluate(dot=>getComputedStyle(dot).animationName),'none');
-    await page.evaluate(()=>window.__typingAudit.stop());
-    await page.locator('[data-chat-typing]').waitFor({state:'hidden'});
     await context.close();
   }
   assert.deepEqual(report.errors,[]);

@@ -29,25 +29,23 @@ test('a delayed history response cannot close an envelope already marked read',(
  context.remember({chat:{id:1},messages:[{...readMessage,read_at:null,delivered_at:null}]},{persist:false});
  assert.equal(cache.get(1).messages[0].read_at,readMessage.read_at);
 });
-test('typing is visible inside the chat and disappears when the signal expires',()=>{
+test('typing is shown only as static text in the user header and disappears when expired',()=>{
  const chat={id:1,kind:'direct',title:'Мегунери'};
  const classes=new Set();
  const headerStatus={classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},textContent:''};
  const typingIndicator={hidden:true};
  const typingIndicatorLabel={textContent:''};
  const remoteTypingByChat=new Map([[1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]])]]);
- let followCalls=0;
  const context=vm.createContext({activeChatId:1,renderedChatId:1,serverState:{chats:[chat]},remoteTypingByChat,headerStatus,
   typingIndicator,typingIndicatorLabel,headerAvatar:{querySelector:()=>null},syncHeaderPresence(){},
-  formatPresence:()=> 'в сети',tr:ru=>ru,Date,playMotion:()=>null,conversationFollowsEnd:true,scrollConversationToEnd(){followCalls++;}});
+  formatPresence:()=> 'в сети',tr:ru=>ru,Date});
  vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;',context);
  context.refresh();
- assert.equal(typingIndicator.hidden,false);
+ assert.equal(typingIndicator.hidden,true);
  assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает');
- assert.equal(followCalls,1,'showing typing follows the new bottom inset');
+ assert.equal(headerStatus.textContent,'печатает');
  assert.ok(classes.has('is-typing'));
  context.refresh();
- assert.equal(followCalls,1,'repeated typing updates do not keep scrolling');
  remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
  context.refresh();
  assert.equal(typingIndicator.hidden,true);
@@ -55,15 +53,14 @@ test('typing is visible inside the chat and disappears when the signal expires',
  context.conversationFollowsEnd=false;
  remoteTypingByChat.set(1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]]));
  context.refresh();
- assert.equal(typingIndicator.hidden,false);
- assert.equal(followCalls,1,'reading earlier messages must not jump to the bottom');
+ assert.equal(typingIndicator.hidden,true);
  remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
  context.refresh();
  context.conversationFollowsEnd=true;
  context.renderedChatId=2;
  remoteTypingByChat.set(1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]]));
  context.refresh();
- assert.equal(followCalls,1,'a chat that has not rendered must not be scrolled');
+ assert.equal(typingIndicator.hidden,true);
 });
 test('composing at the visible end confirms reading once, but scrolling above does not',async()=>{
  let canRead=true;
@@ -86,48 +83,30 @@ test('composing at the visible end confirms reading once, but scrolling above do
  assert.equal(requests.length,2);
 });
 
-test('future bubble keeps group identities and only the author of a new reply stops typing',()=>{
+test('static group header keeps typing identities and only a new author reply stops typing',()=>{
  const entries=new Map([[2,{user_id:2,name:'Аня',typing:true,after_message_id:10,expires_at:new Date(Date.now()+4000).toISOString()}],
   [3,{user_id:3,name:'Борис',typing:true,after_message_id:10,expires_at:new Date(Date.now()+4000).toISOString()}]]);
- const remoteTypingByChat=new Map([[1,entries]]), author={hidden:true,textContent:''};
- const typingIndicator={hidden:true,querySelector:()=>author}, typingIndicatorLabel={textContent:''};
- let scrolled=0;
+ const remoteTypingByChat=new Map([[1,entries]]);
+ const typingIndicator={hidden:true}, typingIndicatorLabel={textContent:''};
+ const headerStatus={classList:{toggle(){}},textContent:''};
  const context=vm.createContext({remoteTypingByChat,activeChatId:1,renderedChatId:1,
   serverState:{chats:[{id:1,kind:'group',title:'Группа'}]},typingIndicator,typingIndicatorLabel,
-  headerStatus:{classList:{toggle(){}},textContent:''},syncHeaderPresence(){},formatPresence:()=>'',tr:ru=>ru,
-  conversationFollowsEnd:false,scrollConversationToEnd(){scrolled++;},currentView:'chats',syncChatCardStatus(){},playMotion:()=>null,Date});
+  headerStatus,syncHeaderPresence(){},formatPresence:()=>'',tr:ru=>ru,
+  currentView:'chats',syncChatCardStatus(){},Date});
  vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;globalThis.settle=settleRemoteTyping;',context);
  context.refresh();
- assert.equal(author.textContent,'Аня, Борис');
- assert.equal(author.hidden,false);
+ assert.equal(headerStatus.textContent,'Аня, Борис печатают');
  context.settle(1,[{id:11,sender_id:1,mine:true},{id:9,sender_id:2}],10);
  assert.equal(entries.size,2,'own sends and old history leave remote typing intact');
  context.settle(1,[{id:11,sender_id:2,provisional:true}],10);
  assert.equal(entries.size,1,'a rendered realtime preview is already a visible reply');
- assert.equal(author.textContent,'Борис');
- assert.equal(typingIndicator.hidden,false);
+ assert.equal(headerStatus.textContent,'Борис печатает');
+ assert.equal(typingIndicator.hidden,true);
  entries.get(3).after_message_id=12;
  context.settle(1,[{id:12,sender_id:3}],10);
  assert.equal(entries.size,1,'older delayed history cannot stop a newer typing turn');
  context.settle(1,[{id:13,sender_id:3}],12);
  assert.equal(typingIndicator.hidden,true);
- assert.equal(scrolled,0,'reading older messages remains anchored');
-});
-
-test('a late fade completion cannot hide a restarted typing bubble',async()=>{
- let finish;
- const animation={finished:new Promise(resolve=>{finish=resolve;}),cancel(){}};
- const context=vm.createContext({typingIndicator:{hidden:false},activeChatId:1,playMotion:()=>animation});
- vm.runInContext(section('  let typingExitAnimation =','  const refreshHeaderStatus =')+'globalThis.show=setTypingBubbleVisible;',context);
- context.show(false);
- assert.equal(context.typingIndicator.hidden,false,'keep layout during the short fade');
- context.show(true);
- finish();
- await Promise.resolve();
- assert.equal(context.typingIndicator.hidden,false);
- context.show(false);
- await Promise.resolve();
- assert.equal(context.typingIndicator.hidden,true);
 });
 test('newer inbox and Android notifications survive a bounded read',()=>{
  const inbox=[{chat_id:1,message_id:10,status:'active'},{chat_id:1,message_id:11,status:'active'}];
@@ -142,11 +121,11 @@ test('newer inbox and Android notifications survive a bounded read',()=>{
  assert.equal(inbox[1].status,'active');
  assert.deepEqual(calls,[['7','1','10',-1]]);
 });
-test('typing visual is in the conversation surface with a reduced-motion fallback',()=>{
+test('typing stays out of the conversation surface and remains static in user chrome',()=>{
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
- assert.match(page, /class="chat-typing-indicator" data-chat-typing/);
- assert.match(css, /\.chat-typing-indicator \{ position: absolute/);
- assert.match(css, /prefers-reduced-motion: reduce\) \{ \.chat-typing-signal i \{ animation: none/);
+ assert.match(page, /<span data-chat-typing hidden aria-hidden="true">/);
+ assert.doesNotMatch(css, /chat-typing-(?:indicator|bubble|signal)/);
+ assert.doesNotMatch(css, /typing-(?:presence|glow)/);
  assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
 });

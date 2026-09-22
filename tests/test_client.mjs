@@ -43,15 +43,15 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(script, /if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\)/);
 });
 
-test('typing indicator uses a compact permanently reserved lane without moving messages', () => {
+test('typing uses static user chrome without reserving a conversation lane', () => {
   assert.match(css, /\.message-area \{[^}]*padding: 12px max\(16px, 3%\);/);
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
-  assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 34px; \}/);
+  assert.doesNotMatch(css, /\.message-stage > \.message-area \{ padding-bottom:/);
   assert.doesNotMatch(css, /\.message-stage:has\(\.chat-typing-indicator/);
-  assert.match(css, /\.chat-typing-indicator > \.chat-typing-bubble \{[^}]*width: 42px;[^}]*min-height: 25px;/);
-  assert.match(css, /\.chat-typing-indicator > \.chat-typing-bubble \{[^}]*color: color-mix\(in srgb, var\(--primary\) 82%/);
-  assert.match(css, /\.chat-typing-signal i \{ width: 4px; height: 4px;/);
+  assert.doesNotMatch(css, /chat-typing-(?:indicator|bubble|signal)/);
+  assert.doesNotMatch(css, /typing-(?:presence|glow)/);
+  assert.match(css, /\.view-card-copy > \.chat-card-status\.is-typing, \.chat-person span\.is-typing \{ color: var\(--primary\); font-weight: 750; \}/);
 });
 
 test('saved chat stays first but uses a compact unmarked card without descriptions', () => {

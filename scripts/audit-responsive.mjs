@@ -193,27 +193,15 @@ const auditChatCardMenu = async () => {
 };
 const showTypingIndicatorForAudit = () => evaluate(`(() => {
   const indicator = document.querySelector('[data-chat-typing]');
-  const label = document.querySelector('[data-chat-typing-label]');
   const stage = document.querySelector('.message-stage');
   const area = stage?.querySelector('.message-area');
-  if (!indicator || !label || !stage || !area) throw new Error('Chat typing indicator is missing.');
-  indicator.hidden = true;
+  if (!indicator || !stage || !area) throw new Error('Static typing marker is missing.');
   area.scrollTop = area.scrollHeight;
   const lastMessage = [...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
   if (!lastMessage) throw new Error('Responsive audit has no conversation message.');
   const idleBottomPadding = Number.parseFloat(getComputedStyle(area).paddingBottom);
   const idleLastMessageGap = area.getBoundingClientRect().bottom - lastMessage.getBoundingClientRect().bottom;
-  label.textContent = 'Мегунери печатает';
-  indicator.hidden = false;
-  area.scrollTop = area.scrollHeight;
-  const typingBottomPadding = Number.parseFloat(getComputedStyle(area).paddingBottom);
-  const typingLastMessageGap = area.getBoundingClientRect().bottom - lastMessage.getBoundingClientRect().bottom;
-  const rect = indicator.getBoundingClientRect();
-  const bounds = stage.getBoundingClientRect();
-  return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
-    width: rect.width, height: rect.height, stageLeft: bounds.left, stageRight: bounds.right,
-    stageTop: bounds.top, stageBottom: bounds.bottom, viewportWidth: innerWidth,
-    idleBottomPadding, typingBottomPadding, idleLastMessageGap, typingLastMessageGap };
+  return { indicatorHidden: indicator.hidden, idleBottomPadding, idleLastMessageGap };
 })()`);
 const auditShortDialogOpening = (selector) => evaluate(`(async () => {
   const dialog = document.querySelector(${JSON.stringify(selector)});
@@ -482,15 +470,7 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
   }
 }
 for (const [name, indicator] of Object.entries(report.typing)) {
-  const fixedLane = Math.abs(indicator.idleBottomPadding - indicator.typingBottomPadding) <= 0.5
-    && Math.abs(indicator.idleLastMessageGap - indicator.typingLastMessageGap) <= 0.5;
-  if (indicator.width < 38 || indicator.width > 48 || indicator.height < 22 || indicator.height > 30
-      || indicator.left < indicator.stageLeft - 1
-      || indicator.right > Math.min(indicator.stageRight, indicator.viewportWidth) + 1
-      || indicator.top < indicator.stageTop - 1 || indicator.bottom > indicator.stageBottom + 1
-      || indicator.idleBottomPadding < 30 || indicator.idleBottomPadding > 38
-      || indicator.idleLastMessageGap < 30 || indicator.idleLastMessageGap > 46
-      || !fixedLane) {
+  if (!indicator.indicatorHidden || indicator.idleBottomPadding >= 30 || indicator.idleLastMessageGap >= 30) {
     report.findings.push({ section: 'typing', name, kind: 'typingIndicatorGeometry', items: [indicator] });
   }
 }
