@@ -55,7 +55,8 @@ test('performance release audit does not wait for unrelated media before checkin
   assert.doesNotMatch(source, /goto\(base,\{waitUntil:'load'/);
   assert.ok((source.match(/goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\)/g) || []).length >= 2);
   assert.match(source, /senderPage\.goto\(base,\{waitUntil:'commit',timeout:60000\}\)/);
-  assert.match(source, /senderPage\.waitForFunction\([^\n]+\{timeout:60000\}\)/);
+  assert.match(source, /const app=document\.querySelector\('\.messenger-app'\)/);
+  assert.match(source, /return app&&!app\.classList\.contains\('is-booting'\)/);
 });
 
 test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {

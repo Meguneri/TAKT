@@ -307,7 +307,10 @@ try {
     await page.locator('.view-card[data-chat-id="3"]').click();await delay(300);
     const senderPage=await senderContext.newPage();
     await senderPage.goto(base,{waitUntil:'commit',timeout:60000});
-    await senderPage.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'),null,{timeout:60000});
+    await senderPage.waitForFunction(()=>{
+      const app=document.querySelector('.messenger-app');
+      return app&&!app.classList.contains('is-booting');
+    },null,{timeout:60000});
     await senderPage.locator('.view-card[data-chat-id="3"]').click();
     await senderPage.waitForSelector('.message-row');
     const crossClientBody=`UI delivery ${name} ${Date.now()}`;
