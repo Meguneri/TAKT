@@ -176,8 +176,15 @@ try {
     const senderContext=await browser.newContext({serviceWorkers:'block'});
     await senderContext.addInitScript(()=>{
       window.auditHidden=false;
+      window.auditStartupErrors=[];
       Object.defineProperty(document,'hidden',{configurable:true,get:()=>window.auditHidden});
       Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>true});
+      const originalError=console.error.bind(console);
+      console.error=(...values)=>{
+        window.auditStartupErrors.push(values.map(value=>value instanceof Error
+          ? `${value.name}: ${value.message}${value.stack ? `\n${value.stack}` : ''}` : String(value)).join(' '));
+        originalError(...values);
+      };
     });
     const senderPage=await senderContext.newPage();
     await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
@@ -202,6 +209,7 @@ try {
         appClass:document.querySelector('.messenger-app')?.className||'',
         bootText:document.querySelector('[data-boot-screen]')?.textContent?.trim().slice(0,500)||'',
         authOpen:Boolean(document.querySelector('[data-auth-dialog][open]')),
+        startupErrors:(window.auditStartupErrors||[]).slice(-5),
       })).catch(diagnosticError=>({diagnosticError:String(diagnosticError)}));
       throw new Error(`${name}: realtime sender did not finish booting: ${JSON.stringify(diagnostic)}`,{cause:error});
     }

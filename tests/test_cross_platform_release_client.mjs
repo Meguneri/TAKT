@@ -61,6 +61,7 @@ test('performance release audit does not wait for unrelated media before checkin
   assert.match(source, /--disable-renderer-backgrounding/);
   assert.match(source, /Object\.defineProperty\(document,'hasFocus',\{configurable:true,value:\(\)=>true\}\)/);
   assert.match(source, /realtime sender did not finish booting/);
+  assert.match(source, /startupErrors:\(window\.auditStartupErrors\|\|\[\]\)\.slice\(-5\)/);
   assert.ok((source.match(/await senderPage\.bringToFront\(\)/g) || []).length >= 2);
   assert.match(source, /await page\.bringToFront\(\)/);
   assert.ok(source.indexOf('const senderPage=await senderContext.newPage()') < source.indexOf('// A voice message must keep playing'));
