@@ -465,6 +465,7 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.match(response.headers.get('permissions-policy'), /camera=\(self\)/);
   assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');
+  assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
   assert.match(html, /<title>Такт<\/title>/);
   assert.doesNotMatch(html, /\{\{\s*url_for/);
   assert.match(html, /data-later-minutes="30"/);
@@ -524,6 +525,7 @@ test('built Sites worker serves the constrained native YouTube embed document', 
   assert.match(response.headers.get('content-security-policy'), /frame-src https:\/\/www\.youtube\.com/);
   assert.match(response.headers.get('content-security-policy'), /frame-ancestors http:\/\/tauri\.localhost https:\/\/tauri\.localhost tauri:/);
   assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(html, /referrerpolicy="strict-origin-when-cross-origin"/);
   assert.match(html, /https:\/\/www\.youtube\.com\/embed\/M7lc1UVf-VE\?/);
   assert.match(html, /start=90/);
   assert.match(html, /origin=https%3A%2F%2Ftakt\.test/);

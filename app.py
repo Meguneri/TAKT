@@ -2702,7 +2702,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # YouTube requires the embedding page's origin as its client identity.
+        # This policy sends the origin, never the chat path or query string.
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         return response
 
     @app.get("/downloads")
@@ -2976,6 +2978,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "<style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#000;overflow:hidden}"
             "iframe{display:block}</style></head><body>"
             f"<iframe title=\"YouTube video player\" src=\"{player_url}\" "
+            "referrerpolicy=\"strict-origin-when-cross-origin\" "
             "allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" allowfullscreen></iframe>"
             "</body></html>"
         )

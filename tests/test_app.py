@@ -110,6 +110,7 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert 'data-new-chat-dialog' in html
         assert 'data-youtube-dialog' in html
         assert "frame-src https://www.youtube.com;" in response.headers['Content-Security-Policy']
+        assert response.headers['Referrer-Policy'] == 'strict-origin-when-cross-origin'
     version = client.get('/api/version')
     assert version.status_code == 200
     release = version.get_json()['release']
@@ -206,6 +207,7 @@ def test_native_youtube_embed_document_identifies_takt_without_exposing_app_acce
     assert response.headers["Cache-Control"] == "public, max-age=3600"
     assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
     assert "frame-src https://www.youtube.com" in response.headers["Content-Security-Policy"]
+    assert 'referrerpolicy="strict-origin-when-cross-origin"' in html
     assert "frame-ancestors http://tauri.localhost https://tauri.localhost tauri:" in response.headers["Content-Security-Policy"]
     assert "https://www.youtube.com/embed/M7lc1UVf-VE?" in html
     assert "start=90" in html

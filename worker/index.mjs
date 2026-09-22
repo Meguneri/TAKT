@@ -74,7 +74,7 @@ const youtubeEmbedDocument = (url, videoId) => {
     + '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
     + '<meta name="referrer" content="strict-origin-when-cross-origin">'
     + '<style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#000;overflow:hidden}iframe{display:block}</style>'
-    + `</head><body><iframe title="YouTube video player" src="${player.href}" `
+    + `</head><body><iframe title="YouTube video player" src="${player.href}" referrerpolicy="strict-origin-when-cross-origin" `
     + 'allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe></body></html>';
   return new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8',

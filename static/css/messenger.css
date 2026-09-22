@@ -352,7 +352,9 @@ h1, h2, h3, p { margin-top: 0; }
 .message-link { color: color-mix(in srgb, currentColor 72%, var(--primary)); font-weight: 650; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .message-link:hover, .message-link:focus-visible { color: var(--primary); }
 .message-link-preview { display: grid; min-width: min(300px, 58vw); max-width: 100%; overflow: hidden; margin-top: 8px; border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--line)); border-radius: 11px; color: inherit; background: color-mix(in srgb, var(--surface-solid) 72%, transparent); text-decoration: none; }
-.message-link-preview.youtube-preview { width: min(300px, 58vw); min-width: 0; }
+.message-bubble-line > .message-bubble-stack:has(.youtube-preview):not(:has(.has-youtube-player)) { width: min(400px, calc(100% - 8px)); max-width: calc(100% - 8px); }
+.message-bubble-stack:has(.youtube-preview) > .message-bubble { width: 100%; }
+.message-link-preview.youtube-preview { width: 100%; min-width: 0; }
 .youtube-preview-media { position: relative; display: grid; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; isolation: isolate; contain: layout paint; background: linear-gradient(135deg, color-mix(in srgb, var(--soft-blue) 74%, var(--surface-solid)), color-mix(in srgb, var(--surface-solid) 88%, var(--soft))); }
 .youtube-preview-media > img { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--motion-ui) ease; }
 .youtube-preview-media.is-ready > img { opacity: 1; }
@@ -363,9 +365,12 @@ h1, h2, h3, p { margin-top: 0; }
 .message-link-preview.without-image { grid-template-columns: 34px minmax(0, 1fr); align-items: center; min-width: min(250px, 56vw); padding: 8px; }
 .message-link-preview-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); font-size: 18px; font-weight: 800; }
 .message-link-preview-copy { min-width: 0; display: grid; gap: 2px; padding: 8px 10px 9px; }
+.youtube-preview > .message-link-preview-copy { position: relative; padding: 10px 36px 9px 12px; }
+.youtube-preview > .message-link-preview-copy::after { content: "↗"; position: absolute; top: 10px; right: 13px; color: var(--muted); font-size: 14px; }
 .message-link-preview.without-image .message-link-preview-copy { padding: 0 0 0 1px; }
 .message-link-preview-copy strong, .message-link-preview-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-link-preview-copy strong { font-size: 12px; }
+.youtube-preview .youtube-preview-title { font-size: 13px; line-height: 1.35; }
 .message-link-preview-copy .youtube-preview-title { color: color-mix(in srgb, currentColor 78%, var(--primary)); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .message-link-preview-copy small { color: var(--muted); font-size: 10px; }
 .message-link-preview:hover, .message-link-preview:focus-visible { border-color: color-mix(in srgb, var(--primary) 48%, var(--line)); background: color-mix(in srgb, var(--soft-blue) 76%, transparent); }
@@ -2822,6 +2827,8 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
 .message-bubble-line > .message-bubble-stack:has(.has-youtube-player) { width: 680px; max-width: calc(100% - 8px); }
 .message-bubble-line > .message-bubble-stack:has(.has-native-video-player) { width: min(var(--inline-player-width, 420px), calc(100% - 8px)); }
 .message-youtube-player { margin-top: 8px; overflow: hidden; border-radius: 12px; background: #080808; }
+.message-youtube-title { position: relative; z-index: 2; display: block; overflow: hidden; padding: 11px 48px 10px 13px; color: #f3f5ff; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; background: #141622; }
+.message-youtube-title:hover, .message-youtube-title:focus-visible { color: #fff; }
 .message-youtube-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 .message-youtube-player.is-short iframe { aspect-ratio: 9 / 16; height: min(660px, 74dvh); width: 100%; }
 .message-video-menu { position: absolute; top: 10px; right: 10px; z-index: 8; }
@@ -2978,6 +2985,16 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   background: #000 !important;
   opacity: 1 !important;
   transform: none !important;
+}
+.message-youtube-player.is-app-fullscreen > .message-youtube-title {
+  position: absolute;
+  top: max(12px, var(--takt-native-safe-top, env(safe-area-inset-top, 0px)));
+  left: max(12px, var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
+  max-width: calc(100% - 88px);
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(10,14,24,.72);
+  backdrop-filter: blur(12px);
 }
 .message-youtube-player.is-app-fullscreen > :is(video, iframe) {
   width: 100% !important;

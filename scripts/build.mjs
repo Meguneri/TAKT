@@ -97,7 +97,7 @@ const headers = {
   'content-type': 'text/html; charset=utf-8',
   'content-security-policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src https://www.youtube.com; img-src 'self' data: blob: https://giphy.com https://*.giphy.com; media-src 'self' blob: https:; connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com",
   'permissions-policy': 'geolocation=(), camera=(self), microphone=(self), payment=(), usb=()',
-  'referrer-policy': 'no-referrer',
+  'referrer-policy': 'strict-origin-when-cross-origin',
   'strict-transport-security': 'max-age=31536000',
   'x-content-type-options': 'nosniff'
 };

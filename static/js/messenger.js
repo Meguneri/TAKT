@@ -5681,7 +5681,7 @@
     const frame = make(nativeVideo ? 'video' : 'iframe');
     const requiresMacVideoBlob = nativeVideo && packagedMac && isNativeApiResource(url.href);
     frame.title = nativeVideo ? tr('Видеоплеер', 'Video player') : tr('Видеоплеер YouTube', 'YouTube video player');
-    frame.referrerPolicy = 'strict-origin';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
     frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     frame.allowFullscreen = true;
     if (!requiresMacVideoBlob) frame.src = nativeVideo ? url.href : youtubeEmbedUrl(url);
@@ -5791,6 +5791,15 @@
     status.setAttribute('role', 'status');
     const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
     retry.type = 'button'; retry.hidden = true;
+    if (!nativeVideo) {
+      const titleLink = make('a', 'message-link message-youtube-title', card.querySelector?.('.youtube-preview-title')?.textContent || 'YouTube');
+      titleLink.href = url.href;
+      titleLink.target = '_blank';
+      titleLink.rel = 'noopener noreferrer';
+      titleLink.setAttribute('data-youtube-external', '');
+      player.append(titleLink);
+      void youtubePreviewTitle(youtubeVideoId(url)).then((title) => { if (title && !disposed) titleLink.textContent = title; });
+    }
     player.append(ambient, frame, actionMenu, status, retry);
     let retryCount = 0;
     let attemptedOriginal = false;
@@ -6103,7 +6112,10 @@
       title,
       make('small', '', `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`),
     );
-    card.append(copy);
+    // Keep the video title at the top of the card. It remains a direct link
+    // to YouTube while the thumbnail opens the in-chat player.
+    if (videoId) card.prepend(copy);
+    else card.append(copy);
     if (videoId) {
       void youtubePreviewTitle(videoId).then((resolvedTitle) => {
         if (!resolvedTitle) return;

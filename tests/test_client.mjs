@@ -2359,7 +2359,9 @@ test('message links are safe and YouTube links receive an in-chat preview', () =
   assert.match(script, /image\.width = 480;[\s\S]*?image\.height = 270;/);
   assert.match(script, /image\.addEventListener\('load', \(\) => media\.classList\.add\('is-ready'\)/);
   assert.match(script, /image\.addEventListener\('error', \(\) => \{ image\.remove\(\); media\.classList\.add\('is-unavailable'\); \}/);
-  assert.match(css, /\.message-link-preview\.youtube-preview \{[^}]*width: min\(300px, 58vw\);[^}]*min-width: 0;/);
+  assert.match(css, /\.message-bubble-line > \.message-bubble-stack:has\(\.youtube-preview\):not\(:has\(\.has-youtube-player\)\) \{[^}]*width: min\(400px, calc\(100% - 8px\)\)/);
+  assert.match(css, /\.message-link-preview\.youtube-preview \{ width: 100%; min-width: 0; \}/);
+  assert.match(script, /if \(videoId\) card\.prepend\(copy\);\s*else card\.append\(copy\);/);
   assert.match(css, /\.youtube-preview-media \{[^}]*width: 100%;[^}]*aspect-ratio: 16 \/ 9;[^}]*contain: layout paint;/);
   assert.match(css, /\.youtube-preview-media > img \{[^}]*position: absolute;[^}]*width: 100%;[^}]*height: 100%;[^}]*opacity: 0;/);
   assert.match(css, /\.youtube-preview-media\.is-ready > img \{ opacity: 1; \}/);
