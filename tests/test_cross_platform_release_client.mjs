@@ -50,6 +50,12 @@ test('typing release audit selects an installed browser for the host platform', 
   assert.doesNotMatch(typing, /process\.env\.TAKT_BROWSER \|\| 'C:\/Program Files/);
 });
 
+test('performance release audit does not wait for unrelated media before checking the UI', () => {
+  const source = read('../scripts/audit-performance.mjs');
+  assert.doesNotMatch(source, /goto\(base,\{waitUntil:'load'/);
+  assert.ok((source.match(/goto\(base,\{waitUntil:'domcontentloaded',timeout:60000\}\)/g) || []).length >= 3);
+});
+
 test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {
   const builder = read('../scripts/build-android-release.sh');
   const gradle = read('../src-tauri/gen/android/app/build.gradle.kts');

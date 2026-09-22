@@ -101,7 +101,7 @@ try {
     const page=await context.newPage(),cdp=await context.newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
     const result={name,viewport:[width,height],cpu};report.scenarios.push(result);
-    await page.goto(base,{waitUntil:'load'});
+    await page.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     result.peerAvatars=[];
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.view-card[data-chat-id="1"] > .avatar'),2,`${name}:chat-list`));
     const historyResponse=page.waitForResponse(response=>{
@@ -306,7 +306,7 @@ try {
     if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
     await page.locator('.view-card[data-chat-id="3"]').click();await delay(300);
     const senderPage=await senderContext.newPage();
-    await senderPage.goto(base,{waitUntil:'load'});
+    await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     await senderPage.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
     await senderPage.locator('.view-card[data-chat-id="3"]').click();
     await senderPage.waitForSelector('.message-row');
@@ -566,7 +566,7 @@ try {
     });
     await recoveryPage.route(/\/api\/users\/\d+\/avatar(?:\?|$)/,route=>mode==='all-failed'
       ? route.fulfill({status:503,body:'Unavailable',headers:{'cache-control':'no-store'}}) : route.continue());
-    await recoveryPage.goto(base,{waitUntil:'load'});
+    await recoveryPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
     await recoveryPage.waitForFunction(()=>{
       const images=[...document.querySelectorAll('.message-area .attachment-image img')];
