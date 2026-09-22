@@ -84,7 +84,7 @@ sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
 
 cd "$repo_root"
 node scripts/check-release.mjs
-"$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q
+"$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q -- --test-threads=1
 if [ "$tauri_cli" = "$cargo_bin tauri" ]; then
   "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 else

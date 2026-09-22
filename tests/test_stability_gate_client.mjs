@@ -117,11 +117,13 @@ test('every supported release wrapper runs the shared gate and native tests', ()
     '../scripts/build-windows.ps1',
     '../scripts/build-android-arm64.ps1',
     '../scripts/build-android-release.ps1',
+    '../scripts/build-android-release.sh',
     '../scripts/build-macos.sh',
   ]) {
     const script = read(path);
     assert.match(script, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
     assert.match(script, /cargo(?:Path|Command|_bin|)\b[\s\S]*?test[\s\S]*?Cargo\.toml[\s\S]*?(?:--locked|-q)/, `${path} must run native tests`);
+    assert.match(script, /--test-threads=1/, `${path} must serialize loopback native tests`);
   }
 });
 

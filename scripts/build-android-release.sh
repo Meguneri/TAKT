@@ -48,7 +48,7 @@ export TAKT_ANDROID_CERT_SHA256 TAKT_FIREBASE_CONFIG_PATH
 
 cd "$repo_root"
 node scripts/check-release.mjs
-cargo test --manifest-path src-tauri/Cargo.toml --locked -q
+cargo test --manifest-path src-tauri/Cargo.toml --locked -q -- --test-threads=1
 "$repo_root/node_modules/.bin/tauri" android build --apk --aab --target aarch64 armv7 i686 x86_64 --ci
 
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")

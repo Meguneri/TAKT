@@ -129,7 +129,7 @@ elseif (Get-Command cargo-tauri -ErrorAction SilentlyContinue) {
 else {
     throw 'Tauri CLI is missing. Run npm ci before building.'
 }
-$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q && $tauriCommand build --bundles nsis --config `"$updaterConfigPath`""
+$command = "call `"$vcvars`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q -- --test-threads=1 && $tauriCommand build --bundles nsis --config `"$updaterConfigPath`""
 Push-Location $repoRoot
 try {
     & $env:ComSpec /d /c $command

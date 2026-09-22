@@ -53,7 +53,7 @@ $env:Path = "$(Split-Path -Parent $cargoPath);$(Join-Path $javaHome 'bin');$env:
 if ($LASTEXITCODE -ne 0) {
     throw "Release checks failed; Android packaging stopped."
 }
-& $cargoPath test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q
+& $cargoPath test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q -- --test-threads=1
 if ($LASTEXITCODE -ne 0) {
     throw "Native regression checks failed; Android packaging stopped."
 }
