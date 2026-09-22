@@ -170,6 +170,12 @@ try {
     const senderLogin=await senderContext.request.post(base+'api/auth/login',{data:{username:'anton',password:'demo12345'}});
     assert.equal(senderLogin.status(),200,`${name}: realtime sender login failed`);
     const senderSession=await senderLogin.json();
+    const senderPage=await senderContext.newPage();
+    await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
+    await senderPage.waitForFunction(()=>{
+      const app=document.querySelector('.messenger-app');
+      return app&&!app.classList.contains('is-booting');
+    },null,{timeout:60000});
     const realtimeBody=`Realtime ${name} ${Date.now()}`;
     const realtimeStarted=Date.now();
     const sent=await senderContext.request.post(base+'api/chats/1/messages',{
@@ -305,12 +311,6 @@ try {
     // Send an album through the actual composer, preserving its original bytes.
     if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
     await page.locator('.view-card[data-chat-id="3"]').click();await delay(300);
-    const senderPage=await senderContext.newPage();
-    await senderPage.goto(base,{waitUntil:'commit',timeout:60000});
-    await senderPage.waitForFunction(()=>{
-      const app=document.querySelector('.messenger-app');
-      return app&&!app.classList.contains('is-booting');
-    },null,{timeout:60000});
     await senderPage.locator('.view-card[data-chat-id="3"]').click();
     await senderPage.waitForSelector('.message-row');
     const crossClientBody=`UI delivery ${name} ${Date.now()}`;
