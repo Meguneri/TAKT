@@ -280,6 +280,12 @@ test('motion audit ignores subpixel renderer noise without accepting visible lay
   assert.doesNotMatch(audit, /deepEqual\(await geometry\(\), baseline/);
 });
 
+test('swipe audit cancels queued end restoration before testing jump-to-bottom', () => {
+  const audit = read('../scripts/audit-swipe-reopen.mjs');
+  assert.match(audit, /new WheelEvent\('wheel', \{ deltaY: -120, bubbles: true \}\)/);
+  assert.match(audit, /jumpBottom\.waitFor\(\{state:'visible'\}\)[\s\S]*?jumpBottom\.tap\(\)/);
+});
+
 test('Android receipt timestamps survive both Windows PowerShell and PowerShell 7 JSON types', () => {
   const build = read('../scripts/build-android-release.ps1');
   assert.match(build, /\$passedAtValue -is \[DateTimeOffset\]/);

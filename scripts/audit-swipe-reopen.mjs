@@ -78,7 +78,13 @@ try {
     await page.locator('.message-row').first().waitFor();
     await page.waitForTimeout(450);
     await cdp.send('Emulation.setCPUThrottlingRate', {rate: 4});
-    await page.locator('.message-area').evaluate(area => { area.scrollTop = 0; });
+    await page.locator('.message-area').evaluate(area => {
+      // Cancel any queued end restoration exactly as an upward user scroll
+      // does before placing the audit away from the end.
+      area.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      area.scrollTop = 0;
+      area.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
     const jumpBottom = page.locator('[data-conversation-jump-bottom]');
     await jumpBottom.waitFor({state:'visible'});
     const jumpStart = await page.locator('.message-area').evaluate(area => ({
