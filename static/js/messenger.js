@@ -608,6 +608,7 @@
   const nativeUpdateBridge = () => window.TaktAppUpdates;
   const nativeShellDetected = document.documentElement.dataset.appShell === 'native'
     || Boolean(window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke);
+  const packagedAndroid = nativeShellDetected && /Android/i.test(navigator.userAgent || '');
   const packagedDesktop = nativeShellDetected && !/Android/i.test(navigator.userAgent);
   const packagedMac = packagedDesktop && /Macintosh|Mac OS X/i.test(navigator.userAgent);
   const packagedVersion = packagedDesktop ? String(document.documentElement.dataset.shellVersion || '') : '';
@@ -5561,6 +5562,18 @@
     return /^[A-Za-z0-9_-]{6,15}$/.test(candidate) ? candidate : '';
   };
 
+  const youtubePreviewTitleRequests = new Map();
+  const youtubePreviewTitle = (videoId) => {
+    if (!videoId) return Promise.resolve('');
+    if (!youtubePreviewTitleRequests.has(videoId)) {
+      const request = requestJson(`/api/link-preview/youtube/${videoId}/metadata`)
+        .then((payload) => String(payload?.title || '').replace(/\s+/g, ' ').trim().slice(0, 300))
+        .catch(() => '');
+      youtubePreviewTitleRequests.set(videoId, request);
+    }
+    return youtubePreviewTitleRequests.get(videoId);
+  };
+
   const youtubeDialog = app.querySelector('[data-youtube-dialog]');
   const youtubePlayer = app.querySelector('[data-youtube-player]');
   const youtubePlay = app.querySelector('[data-youtube-play]');
@@ -5900,6 +5913,17 @@
       return;
     }
     if (!youtubeVideoId(url)) return;
+    const titleOpensExternally = Boolean(event.target.closest?.('.youtube-preview-title'));
+    if (packagedAndroid || titleOpensExternally) {
+      const invoke = window.__TAURI__?.core?.invoke;
+      if (typeof invoke !== 'function') return; // Browser keeps native link navigation.
+      event.preventDefault();
+      clearYoutubePlayer();
+      stopInlineYoutube?.();
+      void waitForClientOperation(invoke('open_external_url', { url: url.href }), 8000)
+        .catch(() => showToast(tr('Не удалось открыть YouTube. Проверьте приложение и повторите попытку.', 'Could not open YouTube. Check the app and retry.')));
+      return;
+    }
     if (readYoutubeChoice() === 'external') return;
     event.preventDefault();
     clearYoutubePlayer();
@@ -6074,11 +6098,20 @@
     }
     const copy = make('span', 'message-link-preview-copy');
     const isShort = videoId && url.pathname.startsWith('/shorts/');
+    const title = make('strong', videoId ? 'youtube-preview-title' : '', videoId ? (isShort ? 'YouTube Shorts' : 'YouTube') : directVideo ? tr('Видео', 'Video') : url.hostname.replace(/^www\./, ''));
     copy.append(
-      make('strong', '', videoId ? (isShort ? 'YouTube Shorts' : 'YouTube') : directVideo ? tr('Видео', 'Video') : url.hostname.replace(/^www\./, '')),
+      title,
       make('small', '', `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`),
     );
     card.append(copy);
+    if (videoId) {
+      void youtubePreviewTitle(videoId).then((resolvedTitle) => {
+        if (!resolvedTitle) return;
+        title.textContent = resolvedTitle;
+        title.title = resolvedTitle;
+        card.setAttribute('aria-label', `${tr('Открыть видео на YouTube', 'Open video on YouTube')}: ${resolvedTitle}`);
+      });
+    }
     return card;
   };
 

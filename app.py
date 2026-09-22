@@ -143,6 +143,7 @@ PRODUCTION_APP_ORIGIN = "https://151.243.181.177"
 NATIVE_YOUTUBE_ORIGIN = PRODUCTION_APP_ORIGIN
 NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
+LINK_PREVIEW_METADATA_MAX_BYTES = 64 * 1024
 APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "light"}
 MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite"}
 
@@ -3009,6 +3010,34 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return make_response("", 502)
         response = make_response(content)
         response.headers["Content-Type"] = content_type
+        response.headers["Cache-Control"] = "private, max-age=86400"
+        return response
+
+    @app.get("/api/link-preview/youtube/<video_id>/metadata")
+    @login_required
+    def api_youtube_link_preview_metadata(video_id: str) -> Response | tuple[Response, int]:
+        if not YOUTUBE_VIDEO_ID_PATTERN.fullmatch(video_id):
+            return jsonify({"error": "Видео не найдено"}), 404
+        video_url = f"https://www.youtube.com/watch?v={video_id}"
+        upstream_request = UrlRequest(
+            f"https://www.youtube.com/oembed?{urlencode({'url': video_url, 'format': 'json'})}",
+            headers={"User-Agent": "Takt-Link-Preview/1.0", "Accept": "application/json"},
+        )
+        try:
+            with urlopen(upstream_request, timeout=4) as upstream:
+                content = upstream.read(LINK_PREVIEW_METADATA_MAX_BYTES + 1)
+        except (HTTPError, URLError, OSError, TimeoutError):
+            return jsonify({"error": "Не удалось получить название видео"}), 502
+        if len(content) > LINK_PREVIEW_METADATA_MAX_BYTES:
+            return jsonify({"error": "Ответ YouTube слишком большой"}), 502
+        try:
+            payload = json.loads(content.decode("utf-8"))
+            title = " ".join(str(payload.get("title", "")).split())[:300]
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            title = ""
+        if not title:
+            return jsonify({"error": "Название видео недоступно"}), 502
+        response = jsonify({"title": title})
         response.headers["Cache-Control"] = "private, max-age=86400"
         return response
 

@@ -2350,6 +2350,9 @@ test('message links are safe and YouTube links receive an in-chat preview', () =
   assert.match(script, /link\.rel = 'noopener noreferrer'/);
   assert.match(script, /\['http:', 'https:'\]\.includes\(parsed\.protocol\)/);
   assert.match(script, /\/api\/link-preview\/youtube\/\$\{videoId\}/);
+  assert.match(script, /\/api\/link-preview\/youtube\/\$\{videoId\}\/metadata/);
+  assert.match(script, /youtube-preview-title/);
+  assert.match(script, /if \(packagedAndroid \|\| titleOpensExternally\) \{[\s\S]*?open_external_url[\s\S]*?return;/);
   assert.match(script, /YouTube Shorts/);
   assert.match(css, /\.message-link-preview \{/);
   assert.match(script, /const media = make\('span', 'youtube-preview-media'\)/);
@@ -2361,6 +2364,7 @@ test('message links are safe and YouTube links receive an in-chat preview', () =
   assert.match(css, /\.youtube-preview-media > img \{[^}]*position: absolute;[^}]*width: 100%;[^}]*height: 100%;[^}]*opacity: 0;/);
   assert.match(css, /\.youtube-preview-media\.is-ready > img \{ opacity: 1; \}/);
   assert.match(css, /\.youtube-preview > \.youtube-preview-play \{ grid-area: 1 \/ 1; \}/);
+  assert.match(css, /\.youtube-preview-title \{[^}]*text-decoration: underline/);
 });
 
 test('native message links use the system opener and preserve browser navigation', async () => {

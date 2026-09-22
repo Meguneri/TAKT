@@ -1804,6 +1804,27 @@ async function youtubeLinkPreview(videoId) {
   } });
 }
 
+async function youtubeLinkPreviewMetadata(videoId) {
+  if (!/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) return json({ error: 'Видео не найдено' }, 404);
+  const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  let upstream;
+  try {
+    upstream = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(videoUrl)}&format=json`, {
+      headers: { accept: 'application/json', 'user-agent': 'Takt-Link-Preview/1.0' },
+      cf: { cacheEverything: true, cacheTtl: 86400 },
+    });
+  } catch { return json({ error: 'Не удалось получить название видео' }, 502); }
+  if (!upstream.ok) return json({ error: 'Не удалось получить название видео' }, 502);
+  const content = await upstream.text();
+  if (new TextEncoder().encode(content).byteLength > 64 * 1024) return json({ error: 'Ответ YouTube слишком большой' }, 502);
+  let title = '';
+  try { title = String(JSON.parse(content)?.title || '').replace(/\s+/g, ' ').trim().slice(0, 300); }
+  catch { /* Invalid upstream JSON is handled below. */ }
+  return title
+    ? json({ title }, 200, { 'cache-control': 'private, max-age=86400' })
+    : json({ error: 'Название видео недоступно' }, 502);
+}
+
 async function unreadCountForUser(db, userId) {
   const row = await db.prepare(`
     SELECT COUNT(*) AS total
@@ -3110,6 +3131,8 @@ async function handleRequest(request, env, context) {
       if (rateLimited) return rateLimited;
       const youtubePreviewMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)$/);
       if (youtubePreviewMatch && request.method === 'GET') return youtubeLinkPreview(youtubePreviewMatch[1]);
+      const youtubeMetadataMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)\/metadata$/);
+      if (youtubeMetadataMatch && request.method === 'GET') return youtubeLinkPreviewMetadata(youtubeMetadataMatch[1]);
       if (request.method === 'POST' && url.pathname === '/api/cache/clear') return new Response(JSON.stringify({ok:true}), {headers:{'content-type':'application/json','cache-control':'no-store','clear-site-data':'\"cache\"'}});
       if (request.method === 'POST' && url.pathname === '/api/metrics') return collectOperationalMetrics(request, env.DB);
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);

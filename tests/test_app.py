@@ -160,6 +160,41 @@ def test_authenticated_youtube_preview_uses_bounded_trusted_proxy(tmp_path, monk
     assert client.get("/api/link-preview/youtube/abcde").status_code == 404
 
 
+def test_authenticated_youtube_metadata_returns_a_bounded_normalized_title(tmp_path, monkeypatch):
+    requested = {}
+
+    class FakeUpstream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, size):
+            requested["read_size"] = size
+            return json.dumps({"title": "  Настоящее   название ролика  "}).encode()
+
+    def fake_urlopen(request, timeout):
+        requested["url"] = request.full_url
+        requested["timeout"] = timeout
+        return FakeUpstream()
+
+    monkeypatch.setattr(app_module, "urlopen", fake_urlopen)
+    client = make_test_app(tmp_path).test_client()
+    demo_login(client)
+
+    response = client.get("/api/link-preview/youtube/pf7N4R87lvM/metadata")
+
+    assert response.status_code == 200
+    assert response.get_json() == {"title": "Настоящее название ролика"}
+    assert response.headers["Cache-Control"] == "private, max-age=86400"
+    assert requested["timeout"] == 4
+    assert requested["read_size"] == app_module.LINK_PREVIEW_METADATA_MAX_BYTES + 1
+    assert requested["url"].startswith("https://www.youtube.com/oembed?")
+    assert "pf7N4R87lvM" in requested["url"]
+    assert client.get("/api/link-preview/youtube/abcde/metadata").status_code == 404
+
+
 def test_native_youtube_embed_document_identifies_takt_without_exposing_app_access(tmp_path):
     client = make_test_app(tmp_path).test_client()
 

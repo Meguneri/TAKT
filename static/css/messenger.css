@@ -366,6 +366,7 @@ h1, h2, h3, p { margin-top: 0; }
 .message-link-preview.without-image .message-link-preview-copy { padding: 0 0 0 1px; }
 .message-link-preview-copy strong, .message-link-preview-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-link-preview-copy strong { font-size: 12px; }
+.message-link-preview-copy .youtube-preview-title { color: color-mix(in srgb, currentColor 78%, var(--primary)); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .message-link-preview-copy small { color: var(--muted); font-size: 10px; }
 .message-link-preview:hover, .message-link-preview:focus-visible { border-color: color-mix(in srgb, var(--primary) 48%, var(--line)); background: color-mix(in srgb, var(--soft-blue) 76%, transparent); }
 .inline-message-editor { width: min(380px, 100%); min-width: 0; display: grid; gap: 6px; }

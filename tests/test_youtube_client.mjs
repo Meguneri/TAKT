@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
-function harness(saved = null, storageFails = false, mobile = false, native = false) {
+function harness(saved = null, storageFails = false, mobile = false, native = false, android = false) {
   const storage = new Map(saved ? [['takt-youtube-opening', saved]] : []);
   const opened = [];
   const elements = new Map();
@@ -20,15 +20,16 @@ function harness(saved = null, storageFails = false, mobile = false, native = fa
     return elements.get(key);
   };
   const body = element('body');
-  const context = vm.createContext({ URL, app: { querySelector: element }, document: { body, documentElement: { dataset: native ? { appShell: 'native' } : {} }, fullscreenElement: null, addEventListener() {} }, mobileLayoutPreference: { matches: mobile }, nativeShellDetected: native, window: { location: { origin: native ? 'http://tauri.localhost' : 'https://takt.example' }, setTimeout, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
+  const context = vm.createContext({ URL, app: { querySelector: element }, document: { body, documentElement: { dataset: native ? { appShell: 'native' } : {} }, fullscreenElement: null, addEventListener() {} }, mobileLayoutPreference: { matches: mobile }, nativeShellDetected: native, packagedAndroid: native && android, showToast() {}, window: { location: { origin: native ? 'http://tauri.localhost' : 'https://takt.example' }, setTimeout, __TAURI__: { core: { invoke: async (command, args) => opened.push({command, args}) } } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => { if (storageFails) throw Error('quota'); storage.set(key, value); } },
     waitForClientOperation: promise => promise,
     make: (tag) => ({ tag }), tr: (ru) => ru, openAppDialog: (dialog) => { dialog.open = true; } });
   vm.runInContext(`${section('  const safeMessageUrl =', '  const extractMessageLinks =')}
     ${section('  const youtubeVideoId =', '  const messageBodyElement =')}
     globalThis.api = { handleYoutubeMessageLink, youtubeEmbedUrl };`, context);
-  const click = (href, options = {}, attributes = []) => {
-    const event = { button: 0, defaultPrevented: false, target: { closest: () => ({ href, hasAttribute: (name) => attributes.includes(name) }) },
+  const click = (href, options = {}, attributes = [], title = false) => {
+    const link = { href, hasAttribute: (name) => attributes.includes(name) };
+    const event = { button: 0, defaultPrevented: false, target: { closest: (selector) => selector === '.youtube-preview-title' ? (title ? {} : null) : link },
       preventDefault() { this.defaultPrevented = true; }, ...options };
     context.api.handleYoutubeMessageLink(event);
     return event;
@@ -64,6 +65,28 @@ test('phone YouTube playback uses the application fullscreen surface and its but
   await h.element('fullscreen').listeners.click();
   assert.equal(h.element('dialog').classList.contains('is-app-fullscreen'), false);
   assert.equal(h.body.classList.contains('youtube-app-fullscreen-open'), false);
+});
+
+test('native Android opens YouTube externally without creating an in-chat player', async () => {
+  const h = harness('inline', false, true, true, true);
+  const event = h.click('https://youtube.com/watch?v=M7lc1UVf-VE');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(h.element('dialog').open, false);
+  assert.equal(h.element('player').childElementCount, 0);
+  assert.equal(h.opened.length, 1);
+  assert.equal(h.opened[0].command, 'open_external_url');
+  assert.equal(h.opened[0].args.url, 'https://youtube.com/watch?v=M7lc1UVf-VE');
+});
+
+test('native preview title opens externally while its desktop thumbnail keeps inline playback', async () => {
+  const h = harness(null, false, false, true);
+  h.click('https://youtube.com/watch?v=M7lc1UVf-VE', {}, [], true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.opened.length, 1);
+  assert.equal(h.element('dialog').open, false);
+  h.click('https://youtube.com/watch?v=M7lc1UVf-VE');
+  assert.equal(h.element('dialog').open, true);
 });
 
 test('ordinary links, browser choice, downloads and modified clicks retain their behavior', () => {

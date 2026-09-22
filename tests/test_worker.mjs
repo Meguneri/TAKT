@@ -550,6 +550,9 @@ test('Sites worker keeps delivery distinct from read and proxies bounded YouTube
   assert.match(workerSource, /https:\/\/i\.ytimg\.com\/vi\/\$\{videoId\}\/hqdefault\.jpg/);
   assert.match(workerSource, /content\.byteLength > 2 \* 1024 \* 1024/);
   assert.match(workerSource, /youtubePreviewMatch/);
+  assert.match(workerSource, /async function youtubeLinkPreviewMetadata/);
+  assert.match(workerSource, /www\.youtube\.com\/oembed/);
+  assert.match(workerSource, /youtubeMetadataMatch/);
 });
 
 test('Sites worker persists account appearance and wakes other sessions', () => {
