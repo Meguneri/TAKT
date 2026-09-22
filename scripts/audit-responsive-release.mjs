@@ -3,14 +3,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveAuditPython } from './audit-python.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(process.env.TAKT_AUDIT_OUTPUT
   || resolve(root, 'output/ui-audit', `responsive-${new Date().toISOString().replaceAll(':', '-')}`));
 mkdirSync(output, { recursive: true });
-const python = process.env.TAKT_PYTHON
-  || resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
-if (!existsSync(python)) throw new Error(`Python environment is unavailable: ${python}`);
+const python = resolveAuditPython(root);
 
 const port = await new Promise((resolvePort) => {
   const socket = createServer();

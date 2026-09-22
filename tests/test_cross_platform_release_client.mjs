@@ -33,10 +33,12 @@ test('Mac Android bootstrap accepts only the permanent Takt package identity', (
 });
 
 test('synchronization audit falls back to system Python on clean build runners', () => {
-  const source = read('../scripts/audit-sync.mjs');
+  const source = read('../scripts/audit-python.mjs');
   assert.match(source, /existsSync\(virtualPython\)/);
   assert.match(source, /process\.platform === 'win32' \? 'python' : 'python3'/);
-  assert.match(source, /result\.error\?\.message/);
+  for (const audit of ['sync', 'performance', 'responsive-release', 'typing', 'motion', 'swipe-reopen', 'toasts']) {
+    assert.match(read(`../scripts/audit-${audit}.mjs`), /resolveAuditPython\(root\)/);
+  }
 });
 
 test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {

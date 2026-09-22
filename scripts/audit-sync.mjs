@@ -6,12 +6,12 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveAuditPython } from './audit-python.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root, 'output/ui-audit', `sync-${new Date().toISOString().replaceAll(':', '-')}`));
 mkdirSync(output, { recursive: true });
-const virtualPython = resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
-const python = process.env.TAKT_PYTHON || (existsSync(virtualPython) ? virtualPython : (process.platform === 'win32' ? 'python' : 'python3'));
+const python = resolveAuditPython(root);
 const playwright = process.env.TAKT_PLAYWRIGHT_PATH
   ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
   : await import('playwright').catch(() => import('playwright-core'));

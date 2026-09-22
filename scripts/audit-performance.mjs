@@ -5,11 +5,12 @@ import {existsSync, mkdirSync, writeFileSync, readFileSync, openSync, closeSync}
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:net';
+import {resolveAuditPython} from './audit-python.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',new Date().toISOString().replaceAll(':','-')));
 mkdirSync(output,{recursive:true});
-const python=process.env.TAKT_PYTHON || resolve(root,process.platform==='win32'?'.venv/Scripts/python.exe':'.venv/bin/python');
+const python=resolveAuditPython(root);
 const playwright=process.env.TAKT_PLAYWRIGHT_PATH
   ? createRequire(resolve(process.env.TAKT_PLAYWRIGHT_PATH))('playwright')
   : await import('playwright').catch(()=>import('playwright-core'));
@@ -26,7 +27,7 @@ const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output
   TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0'};
 if(existsSync(env.TAKT_DATABASE)) throw new Error('Use a fresh output directory; existing fixtures are never overwritten.');
 const seed=spawnSync(python,[resolve(root,'scripts/seed-performance.py')],{env,cwd:root,encoding:'utf8',windowsHide:true});
-if(seed.status!==0) throw new Error(seed.stderr || seed.stdout);
+if(seed.status!==0) throw new Error(seed.error?.message || seed.stderr || seed.stdout);
 const log=openSync(resolve(output,'server.log'),'w');
 const server=spawn(python,[resolve(root,'scripts/run-audit-server.py')],{env,cwd:root,stdio:['pipe',log,log],windowsHide:true});
 closeSync(log);

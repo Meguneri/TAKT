@@ -5,6 +5,7 @@ import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from 'nod
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
+import { resolveAuditPython } from './audit-python.mjs';
 
 const root = process.cwd();
 const output = resolve(root, 'output/ui-audit', `typing-${Date.now()}`);
@@ -14,7 +15,7 @@ await new Promise(done => socket.listen(0, '127.0.0.1', done));
 const port = socket.address().port;
 await new Promise(done => socket.close(done));
 const base = `http://127.0.0.1:${port}/`;
-const python = process.env.TAKT_PYTHON || resolve(root, '.venv/Scripts/python.exe');
+const python = resolveAuditPython(root);
 const env = { ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output, 'audit.sqlite3'),
   TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'), TAKT_BACKUP_FOLDER: resolve(output, 'backups'),
   PORT: String(port), TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0' };
