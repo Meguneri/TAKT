@@ -110,10 +110,18 @@ try {
     await page.locator('[data-message-input]').fill('Черновик остаётся');
     await page.evaluate(()=>{window.__typingAudit.release();document.querySelector('.message-area').scrollTop-=220;});
     const oldTop=await page.locator('.message-area').evaluate(area=>area.scrollTop);
-    await page.evaluate(()=>window.__typingAudit.type(true));
-    await page.waitForTimeout(100);
-    assert.equal(await page.locator('.message-area').evaluate(area=>area.scrollTop),oldTop);
-    assert.equal(await page.locator('.chat-person span').textContent(),'Аня печатает');
+    // Inspect the UI in the same browser task that installs the synthetic
+    // group typing state. A periodic state refresh is allowed to replace the
+    // fixture immediately afterwards and must not make this audit flaky.
+    const groupTyping=await page.evaluate(()=>{
+      window.__typingAudit.type(true);
+      return {
+        scrollTop:document.querySelector('.message-area').scrollTop,
+        status:document.querySelector('.chat-person span').textContent,
+      };
+    });
+    assert.equal(groupTyping.scrollTop,oldTop);
+    assert.equal(groupTyping.status,'Аня печатает');
     await page.evaluate(()=>window.__typingAudit.receive());
     assert.equal(await page.locator('[data-chat-typing]').isHidden(),true);
     assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик остаётся');

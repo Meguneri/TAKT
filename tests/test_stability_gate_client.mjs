@@ -302,6 +302,12 @@ test('macOS packages survive exhausted Actions artifact storage', () => {
   assert.match(workflow, /gh release create "\$RELEASE_TAG" --draft/);
 });
 
+test('typing audit observes synthetic group state before background refresh can replace it', () => {
+  const audit = read('../scripts/audit-typing.mjs');
+  assert.match(audit, /const groupTyping=await page\.evaluate\(\(\)=>\{\s*window\.__typingAudit\.type\(true\);[\s\S]*status:document\.querySelector\('\.chat-person span'\)\.textContent/);
+  assert.doesNotMatch(audit, /window\.__typingAudit\.type\(true\)\);\s*await page\.waitForTimeout/);
+});
+
 test('the physical Android matrix collector is evidence-based and restores display settings', () => {
   const matrix = read('../scripts/check-android-device-matrix.ps1');
   assert.match(matrix, /adb(?:\.exe)?['"]?\s+devices\s+-l/i);
