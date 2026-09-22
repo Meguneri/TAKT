@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           npm ci
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-dev.txt
       - name: Configure restricted signing access and build
         shell: pwsh
         env:

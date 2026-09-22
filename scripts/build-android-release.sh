@@ -8,11 +8,28 @@ if [ -z "${TAKT_ANDROID_KEYSTORE_PATH:-}" ] || [ -z "${TAKT_ANDROID_KEY_ALIAS:-}
   exec node "$repo_root/scripts/with-android-signing.mjs" sh "$0" "$@"
 fi
 
+if [ -z "${ANDROID_HOME:-}" ]; then
+  for candidate in "$HOME/Library/Android/sdk" /opt/homebrew/share/android-commandlinetools; do
+    if [ -d "$candidate/platforms" ] && [ -d "$candidate/build-tools" ]; then
+      ANDROID_HOME=$candidate
+      break
+    fi
+  done
+fi
+if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
+  JAVA_HOME=$(/usr/libexec/java_home -v 17 2>/dev/null || true)
+fi
 for name in ANDROID_HOME JAVA_HOME; do
   eval value=\${$name:-}
   [ -n "$value" ] && [ -d "$value" ] || { echo "$name is not configured." >&2; exit 1; }
 done
-command -v cargo >/dev/null 2>&1 || { echo 'Cargo is not installed.' >&2; exit 1; }
+export ANDROID_HOME JAVA_HOME
+if ! command -v cargo >/dev/null 2>&1; then
+  cargo_path=$(rustup which cargo 2>/dev/null || true)
+  [ -x "$cargo_path" ] || { echo 'Cargo is not installed.' >&2; exit 1; }
+  PATH=$(dirname -- "$cargo_path"):$PATH
+  export PATH
+fi
 [ -x "$repo_root/node_modules/.bin/tauri" ] || { echo 'Tauri CLI is missing. Run npm ci before building.' >&2; exit 1; }
 [ -f "$TAKT_ANDROID_KEYSTORE_PATH" ] || { echo 'Android release keystore is missing.' >&2; exit 1; }
 [ -f "$TAKT_FIREBASE_CONFIG_PATH" ] || { echo 'Firebase Android config is missing.' >&2; exit 1; }

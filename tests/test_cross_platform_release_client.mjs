@@ -17,6 +17,7 @@ const validBundle = {
 };
 
 test('Mac Android bootstrap accepts only the permanent Takt package identity', () => {
+  const signingBootstrap = read('../scripts/with-android-signing.mjs');
   const parsed = validateAndroidSigning(JSON.stringify(validBundle));
   assert.equal(parsed.alias, 'takt');
   assert.equal(parsed.certificateSha256, validBundle.certificateSha256.toUpperCase());
@@ -27,12 +28,17 @@ test('Mac Android bootstrap accepts only the permanent Takt package identity', (
   assert.throws(() => validateAndroidSigning(JSON.stringify({ ...validBundle,
     certificateSha256: 'wrong',
   })), /метаданных/);
+  assert.match(signingBootstrap, /takt_vps_codex_ed25519/);
+  assert.match(signingBootstrap, /IdentitiesOnly=yes/);
 });
 
 test('Mac Android release builds and verifies four signed ABIs without cache cleanup', () => {
   const builder = read('../scripts/build-android-release.sh');
   const gradle = read('../src-tauri/gen/android/app/build.gradle.kts');
   assert.match(builder, /with-android-signing\.mjs/);
+  assert.match(builder, /\/opt\/homebrew\/share\/android-commandlinetools/);
+  assert.match(builder, /\/usr\/libexec\/java_home -v 17/);
+  assert.match(builder, /rustup which cargo/);
   assert.match(builder, /node_modules\/\.bin\/tauri/);
   assert.match(builder, /--target aarch64 armv7 i686 x86_64 --ci/);
   assert.match(builder, /apksigner verify --verbose --print-certs/);
@@ -55,6 +61,8 @@ test('Mac can dispatch an exact commit to a cached Windows runner with restricte
   assert.match(workflow, /TAKT_RELEASE_VPS_SSH_KEY/);
   assert.match(workflow, /151\.243\.181\.177 ssh-ed25519/);
   assert.match(workflow, /actions\/cache@v4/);
+  assert.match(workflow, /python -m pip install -r requirements-dev\.txt/);
+  assert.doesNotMatch(workflow, /python -m pip install -r requirements\.txt/);
   assert.doesNotMatch(workflow, /cargo install tauri-cli/);
   assert.match(workflow, /scripts\\build-windows\.ps1/);
   assert.match(windows, /node_modules\\\.bin\\tauri\.cmd/);

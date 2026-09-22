@@ -83,9 +83,19 @@ function main() {
   const value = loadAndroidSigning({ directory, firebaseDirectory, fetchRemote() {
     const target = process.env.TAKT_SIGNING_SSH_TARGET || 'root@151.243.181.177';
     if (!/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$/.test(target)) throw new Error('Некорректный SSH-адрес хранилища подписи.');
+    const identity = process.env.TAKT_SIGNING_SSH_KEY
+      || path.join(os.homedir(), '.ssh', 'takt_vps_codex_ed25519');
+    const sshArgs = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15'];
+    if (fs.existsSync(identity)) {
+      const stat = fs.lstatSync(identity);
+      if (!stat.isFile() || stat.isSymbolicLink() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077)))) {
+        throw new Error('SSH-ключ Android signing должен принадлежать текущему пользователю и иметь права 600.');
+      }
+      sshArgs.push('-o', 'IdentitiesOnly=yes', '-i', identity);
+    }
+    sshArgs.push(target, 'cat /root/.config/takt/release-signing/android-release.json');
     console.error('Получаю постоянный Android signing bundle с VPS по SSH.');
-    const result = spawnSync('ssh', ['-T', '-o', 'ConnectTimeout=15', target,
-      'cat /root/.config/takt/release-signing/android-release.json'],
+    const result = spawnSync('ssh', sshArgs,
     { stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 6 * 1024 * 1024 });
     if (result.error || result.status !== 0) throw new Error('Не удалось получить Android signing bundle с VPS.');
     return result.stdout;
