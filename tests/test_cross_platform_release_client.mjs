@@ -58,6 +58,9 @@ test('performance release audit does not wait for unrelated media before checkin
   assert.match(source, /senderPage\.evaluate\(async credentials=>/);
   assert.match(source, /await senderPage\.reload\(\{waitUntil:'domcontentloaded',timeout:60000\}\)/);
   assert.match(source, /Object\.defineProperty\(document,'hidden',\{configurable:true,get:\(\)=>window\.auditHidden\}\)/);
+  assert.match(source, /--disable-renderer-backgrounding/);
+  assert.match(source, /Object\.defineProperty\(document,'hasFocus',\{configurable:true,value:\(\)=>true\}\)/);
+  assert.match(source, /realtime sender did not finish booting/);
   assert.ok((source.match(/await senderPage\.bringToFront\(\)/g) || []).length >= 2);
   assert.match(source, /await page\.bringToFront\(\)/);
   assert.ok(source.indexOf('const senderPage=await senderContext.newPage()') < source.indexOf('// A voice message must keep playing'));

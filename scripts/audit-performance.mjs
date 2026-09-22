@@ -77,7 +77,14 @@ const inspectPeerAvatar=async(page,locator,expectedUserId,label)=>{
 };
 try {
   for(let attempt=0;attempt<100;attempt++){try{if((await fetch(base+'api/version')).ok)break;}catch{}if(server.exitCode!==null)throw new Error('Audit server exited');await delay(100);}
-  browser=await playwright.chromium.launch({executablePath:executable,headless:true});
+  browser=await playwright.chromium.launch({
+    executablePath:executable,
+    headless:true,
+    // The audit deliberately keeps two complete clients alive. Windows Edge
+    // otherwise freezes IndexedDB/timers in the background renderer while the
+    // foreground client is CPU-throttled, which can strand the peer on boot.
+    args:['--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding'],
+  });
   report.browser=browser.version();
   if(process.env.TAKT_AUDIT_CONTROLS_ONLY !== '1') {
   for(const [name,width,height,cpu] of [['desktop',1440,900,1],['mobile',390,844,4]]) {
@@ -170,6 +177,7 @@ try {
     await senderContext.addInitScript(()=>{
       window.auditHidden=false;
       Object.defineProperty(document,'hidden',{configurable:true,get:()=>window.auditHidden});
+      Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>true});
     });
     const senderPage=await senderContext.newPage();
     await senderPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
@@ -183,10 +191,20 @@ try {
     const senderSession=senderLogin.payload;
     await senderPage.reload({waitUntil:'domcontentloaded',timeout:60000});
     await senderPage.bringToFront();
-    await senderPage.waitForFunction(()=>{
-      const app=document.querySelector('.messenger-app');
-      return app&&!app.classList.contains('is-booting');
-    },null,{timeout:60000});
+    try {
+      await senderPage.waitForFunction(()=>{
+        const app=document.querySelector('.messenger-app');
+        return app&&!app.classList.contains('is-booting');
+      },null,{timeout:60000});
+    } catch(error) {
+      const diagnostic=await senderPage.evaluate(()=>({
+        url:location.href,readyState:document.readyState,hidden:document.hidden,focused:document.hasFocus(),
+        appClass:document.querySelector('.messenger-app')?.className||'',
+        bootText:document.querySelector('[data-boot-screen]')?.textContent?.trim().slice(0,500)||'',
+        authOpen:Boolean(document.querySelector('[data-auth-dialog][open]')),
+      })).catch(diagnosticError=>({diagnosticError:String(diagnosticError)}));
+      throw new Error(`${name}: realtime sender did not finish booting: ${JSON.stringify(diagnostic)}`,{cause:error});
+    }
     await page.bringToFront();
     const realtimeBody=`Realtime ${name} ${Date.now()}`;
     const realtimeStarted=Date.now();
