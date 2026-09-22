@@ -42,6 +42,8 @@ const geometry = () => page.evaluate(() => Object.fromEntries(['.chat-header', '
   const rect = document.querySelector(selector).getBoundingClientRect();
   return [selector, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }];
 })));
+const geometryDelta = (before, after) => Math.max(...Object.keys(before).flatMap(selector =>
+  ['x', 'y', 'width', 'height'].map(key => Math.abs(before[selector][key] - after[selector][key]))));
 const checkNotice = () => page.locator('[data-connection-notice]:visible').evaluate(notice => {
   const rect = notice.getBoundingClientRect();
   const copy = notice.querySelector('[data-connection-copy]');
@@ -80,7 +82,7 @@ try {
     assert.equal(expanded.fits && expanded.readable, true, JSON.stringify(expanded));
     assert.equal(expanded.overlapsComposer, false);
     assert.ok(expanded.retry.width >= 44 && expanded.retry.height >= 44);
-    assert.deepEqual(await geometry(), baseline, 'Connection notice moved conversation geometry.');
+    assert.ok(geometryDelta(baseline, await geometry()) <= 0.5, 'Connection notice moved conversation geometry.');
     await page.screenshot({ path: resolve(output, `${name}-offline.png`) });
     await page.waitForTimeout(5400);
     const compact = await checkNotice();

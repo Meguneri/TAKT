@@ -274,6 +274,19 @@ test('responsive audit prints actionable findings before failing', () => {
   assert.match(audit, /JSON\.stringify\(report\.findings, null, 2\)/);
 });
 
+test('motion audit ignores subpixel renderer noise without accepting visible layout shifts', () => {
+  const audit = read('../scripts/audit-motion.mjs');
+  assert.match(audit, /geometryDelta\(baseline, await geometry\(\)\) <= 0\.5/);
+  assert.doesNotMatch(audit, /deepEqual\(await geometry\(\), baseline/);
+});
+
+test('Android receipt timestamps survive both Windows PowerShell and PowerShell 7 JSON types', () => {
+  const build = read('../scripts/build-android-release.ps1');
+  assert.match(build, /\$passedAtValue -is \[DateTimeOffset\]/);
+  assert.match(build, /\$passedAtValue -is \[DateTime\]/);
+  assert.match(build, /DateTimeStyles\]::RoundtripKind/);
+});
+
 test('the physical Android matrix collector is evidence-based and restores display settings', () => {
   const matrix = read('../scripts/check-android-device-matrix.ps1');
   assert.match(matrix, /adb(?:\.exe)?['"]?\s+devices\s+-l/i);
