@@ -150,6 +150,7 @@ test('the release receipt certifies serialized native regressions before protect
   const gate = read('../scripts/check-release.mjs');
   const android = read('../scripts/build-android-release.ps1');
   const windows = read('../scripts/build-windows.ps1');
+  assert.match(gate, /run\('Native frontend preparation', 'build-native-client\.mjs'\);[\s\S]*?Native Rust regressions/);
   assert.match(gate, /Native Rust regressions/);
   assert.match(gate, /spawnSync\('cargo',[\s\S]*?--test-threads=1/);
   assert.match(gate, /nativeTests: true/);
@@ -192,6 +193,10 @@ test('manual cleanup can preserve a shared release receipt without being run by 
 
 test('Android production builds reuse a persistent dependency cache outside the repository', () => {
   const android = read('../scripts/build-android-release.ps1');
+  assert.match(android, /\$env:TAKT_ANDROID_KEYSTORE_PATH = \$keyStorePath/);
+  assert.match(android, /\$env:TAKT_ANDROID_KEY_ALIAS = \$alias/);
+  assert.match(android, /Remove-Item Env:TAKT_ANDROID_KEYSTORE_PATH/);
+  assert.match(android, /Remove-Item Env:TAKT_ANDROID_KEY_ALIAS/);
   assert.ok(android.indexOf('& $cargo test') < android.lastIndexOf('Initialize-AndroidCargoCache'),
     'unreceipted host loopback tests must run before switching to the hardened LocalAppData Android target');
   assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);

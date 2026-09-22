@@ -74,6 +74,8 @@ if (-not $password) {
     $password = $credential.GetNetworkCredential().Password
 }
 if (-not $alias -or -not $password) { throw 'Could not unlock the local Android signing credential.' }
+$env:TAKT_ANDROID_KEYSTORE_PATH = $keyStorePath
+$env:TAKT_ANDROID_KEY_ALIAS = $alias
 $env:TAKT_ANDROID_KEY_PASSWORD = $password
 
 $targets = @(
@@ -276,6 +278,8 @@ finally {
     if ($stagedFirebaseConfig -and (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
         Remove-Item -LiteralPath $firebaseConfigTarget -Force
     }
+    Remove-Item Env:TAKT_ANDROID_KEYSTORE_PATH -ErrorAction SilentlyContinue
+    Remove-Item Env:TAKT_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue
     Remove-Item Env:TAKT_ANDROID_KEY_PASSWORD -ErrorAction SilentlyContinue
     if ($null -eq $previousCargoTargetDirectory) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue }
     else { $env:CARGO_TARGET_DIR = $previousCargoTargetDirectory }

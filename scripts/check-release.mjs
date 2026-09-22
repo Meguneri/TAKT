@@ -27,6 +27,7 @@ const run = (label, script, { attempts = 1 } = {}) => {
 };
 
 run('Shared stability checks', 'check-stability.mjs');
+run('Native frontend preparation', 'build-native-client.mjs');
 console.log('\n== Native Rust regressions ==');
 const native = spawnSync('cargo', [
   'test', '--manifest-path', resolve(root, 'src-tauri', 'Cargo.toml'), '--locked', '-q', '--', '--test-threads=1',
