@@ -37,6 +37,7 @@ $sdkRoot = Use-UserEnvironmentVariable 'ANDROID_HOME'
 $javaHome = Use-UserEnvironmentVariable 'JAVA_HOME'
 $ndkHome = Use-UserEnvironmentVariable 'NDK_HOME'
 $configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
+$validatedReleaseReceipt = $false
 
 if (-not $sdkRoot -or -not (Test-Path -LiteralPath $sdkRoot -PathType Container)) {
     throw 'ANDROID_HOME does not point to an installed Android SDK.'
@@ -132,9 +133,11 @@ try {
         catch { throw 'Release gate receipt has an invalid timestamp.' }
         $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
         if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or
+            $receipt.nativeTests -ne $true -or
             $receiptAge.TotalMinutes -gt 60 -or $receiptAge.TotalMinutes -lt -5) {
             throw 'Release gate receipt is stale or does not match this clean commit and version.'
         }
+        $validatedReleaseReceipt = $true
         Write-Host "Verified release gate receipt for $currentCommit."
     }
     else {
@@ -143,12 +146,14 @@ try {
     }
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
-    $env:RUST_TEST_THREADS = '1'
-    & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q -- --test-threads=1
-    if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
-    # Run host loopback tests from the normal host target. On hardened Windows
-    # systems executables launched from LocalAppData can be denied loopback,
-    # while the persistent Android cache remains valid for cross-compilation.
+    if (-not $validatedReleaseReceipt) {
+        $env:RUST_TEST_THREADS = '1'
+        & $cargo test --manifest-path (Join-Path $tauriRoot 'Cargo.toml') --locked -q -- --test-threads=1
+        if ($LASTEXITCODE -ne 0) { throw 'Native regression checks failed; Android packaging stopped.' }
+    }
+    # A verified receipt already covers host loopback tests outside this
+    # protected signing process. Keep the persistent Android cache exclusively
+    # for cross-compilation so hardened Windows loopback policy cannot taint it.
     Initialize-AndroidCargoCache
     foreach ($target in $targets) {
         Write-Host "Building native library for $($target.Abi)..."

@@ -7,6 +7,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
 $configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
+$validatedReleaseReceipt = $false
 if ($ReleaseGateReceipt) {
     $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
     $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
@@ -23,9 +24,11 @@ if ($ReleaseGateReceipt) {
     catch { throw 'Release gate receipt has an invalid timestamp.' }
     $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
     if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or
+        $receipt.nativeTests -ne $true -or
         $receiptAge.TotalMinutes -gt 60 -or $receiptAge.TotalMinutes -lt -5) {
         throw 'Release gate receipt is stale or does not match this clean commit and version.'
     }
+    $validatedReleaseReceipt = $true
     Write-Host "Verified release gate receipt for $currentCommit."
 }
 else {
@@ -129,7 +132,8 @@ elseif (Get-Command cargo-tauri -ErrorAction SilentlyContinue) {
 else {
     throw 'Tauri CLI is missing. Run npm ci before building.'
 }
-$command = "call `"$vcvars`" && set `"RUST_TEST_THREADS=1`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q -- --test-threads=1 && $tauriCommand build --bundles nsis --config `"$updaterConfigPath`""
+$nativeCheck = if ($validatedReleaseReceipt) { '' } else { "set `"RUST_TEST_THREADS=1`" && `"$cargoPath`" test --manifest-path src-tauri/Cargo.toml --locked -q -- --test-threads=1 && " }
+$command = "call `"$vcvars`" && $nativeCheck$tauriCommand build --bundles nsis --config `"$updaterConfigPath`""
 Push-Location $repoRoot
 try {
     & $env:ComSpec /d /c $command

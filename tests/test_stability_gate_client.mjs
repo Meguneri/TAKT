@@ -146,6 +146,21 @@ test('browser release audits retry once from a fresh fixture without weakening d
   }
 });
 
+test('the release receipt certifies serialized native regressions before protected signing', () => {
+  const gate = read('../scripts/check-release.mjs');
+  const android = read('../scripts/build-android-release.ps1');
+  const windows = read('../scripts/build-windows.ps1');
+  assert.match(gate, /Native Rust regressions/);
+  assert.match(gate, /spawnSync\('cargo',[\s\S]*?--test-threads=1/);
+  assert.match(gate, /nativeTests: true/);
+  for (const wrapper of [android, windows]) {
+    assert.match(wrapper, /receipt\.nativeTests -ne \$true/);
+    assert.match(wrapper, /validatedReleaseReceipt/);
+  }
+  assert.match(android, /if \(-not \$validatedReleaseReceipt\)[\s\S]*?\$cargo test/);
+  assert.match(windows, /if \(\$validatedReleaseReceipt\) \{ '' \} else/);
+});
+
 test('the production gevent runtime probe runs only on its Linux deployment platform', () => {
   const realtime = read('../tests/test_realtime.py');
   assert.match(realtime, /sys\.platform != 'linux'/);
@@ -178,7 +193,7 @@ test('manual cleanup can preserve a shared release receipt without being run by 
 test('Android production builds reuse a persistent dependency cache outside the repository', () => {
   const android = read('../scripts/build-android-release.ps1');
   assert.ok(android.indexOf('& $cargo test') < android.lastIndexOf('Initialize-AndroidCargoCache'),
-    'host loopback tests must run before switching to the hardened LocalAppData Android target');
+    'unreceipted host loopback tests must run before switching to the hardened LocalAppData Android target');
   assert.match(android, /LOCALAPPDATA[\s\S]*Takt\\build-cache[\s\S]*android-cargo-target/);
   assert.match(android, /ReparsePoint/);
   assert.match(android, /CARGO_TARGET_DIR = \$androidCargoCache/);

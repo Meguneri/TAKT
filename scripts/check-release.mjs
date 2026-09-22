@@ -27,6 +27,18 @@ const run = (label, script, { attempts = 1 } = {}) => {
 };
 
 run('Shared stability checks', 'check-stability.mjs');
+console.log('\n== Native Rust regressions ==');
+const native = spawnSync('cargo', [
+  'test', '--manifest-path', resolve(root, 'src-tauri', 'Cargo.toml'), '--locked', '-q', '--', '--test-threads=1',
+], {
+  cwd: root,
+  env: { ...process.env, RUST_TEST_THREADS: '1' },
+  stdio: 'inherit',
+});
+if (native.error || native.status !== 0) {
+  const detail = native.error ? `: ${native.error.message}` : '';
+  throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
+}
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
@@ -57,6 +69,7 @@ if (process.env.TAKT_RELEASE_RECEIPT) {
     schema: 1,
     commit: revision.stdout.trim(),
     version,
+    nativeTests: true,
     passedAt: new Date().toISOString(),
   })}\n`, { encoding: 'utf8', mode: 0o600 });
   console.log(`Release receipt: ${receiptPath}`);
