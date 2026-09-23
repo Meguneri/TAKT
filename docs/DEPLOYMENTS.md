@@ -1,5 +1,15 @@
 # Развёртывания VPS
 
+## Android и Windows 0.8.99 — 23 сентября 2026
+
+- Коммит `321a66b705f3620fc7bd4d0cdda31bdbb1d9fbf7` опубликован в `origin/development` и развёрнут в `/opt/takt/releases/321a66b-release-blox8wYE`; контейнер `healthy`. До переключения создана и проверена копия `/data/backups/pre-deploy-321a66b-20260923T191914Z.takt-backup.zip` (схема 30, база 15 618 048 байт, 284 вложения / 135 571 991 байт).
+- Полный release-gate прошёл из чистого коммита: клиент, Worker, сервер, 41 нативный Rust-тест, cross-device и браузерные аудиты. Для локальных loopback-тестов задан `NO_PROXY=127.0.0.1,localhost,::1`, потому что системный прокси иначе перехватывал их запросы.
+- Windows x64 0.8.99: подписанный NSIS EXE SHA-256 `bc3e19e23fc2b0502a1d1688093f5e5a4760d9f6fc79ed0ec866fc5bd4de68af`; подпись updater SHA-256 `696cc178016a99adef2fad4723d2a5008d075a63e2b3e3065cc72ac356d43d15`.
+- Android universal 0.8.99: APK SHA-256 `09c4d7a4ae3df50901b4c9a63983cf59bd329a39fbbde56d0eca35ed86a30397`, `versionCode=8099`, постоянный сертификат SHA-256 `3b1ed0c434afc0f7cdb00c2832fa3d3ef5d5408f4337e98417215aacdca158a7`; AAB SHA-256 `cce3be1e4b3c6ebd48cee916da7681eee15c48c9d8a146fb1dd29ffa0f4651ae`. Все четыре ABI проверены в APK.
+- SHA-256 EXE, подписи и APK совпали на VPS после атомарной публикации. Публичный `/api/version` ответил HTTP 200, `Cache-Control: no-store`, `sha256-e4beb86ae30b75ad60559679c682effcba8a37201d9da1843b4c66d6967f0a8f`. Защищённый endpoint updater без сессии ответил ожидаемым 401.
+- macOS не собиралась и не публиковалась; изменён только общий код. Прогретые Cargo, Gradle, JNI, SDK/NDK и 11,99 ГиБ Android Cargo-кэша сохранены.
+- Осталась приёмка на установленных пользовательских Windows/Android: обновление поверх старой версии, уведомление с переходом в чат, синхронизация прочтения и черновиков между устройствами.
+
 ## 23 сентября 2026: 0d5460e / сервер и macOS 0.8.98
 
 - Коммит `0d5460e89deeca7f53daf4bc0e0077ddc8cc611b` отправлен в `origin/development` и развёрнут в `/opt/takt/releases/0d5460e-release-FF9UWrk4`. Перед переключением создана и проверена копия `/data/backups/pre-deploy-0d5460e-20260923T134619Z.takt-backup.zip`: схема 30, база 15 212 544 байта, 281 вложение / 135 234 915 байт. После переключения контейнер `healthy`, рестартов 0, `PRAGMA quick_check=ok`; публичный `/api/version` — `sha256-d7dab88cca60df43923f6029700d139a3288165aaeffe4bea5ee015357aaf3e9`.
