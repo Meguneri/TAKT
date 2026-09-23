@@ -2167,16 +2167,18 @@
     composerRow.classList.toggle('is-blocked', contactBlocked);
     const preparing = composerSendLocks.has(composerKey(activeChatId));
     const pending = localComposerDrafts.get(`${serverState?.current_user?.id}:${Number(activeChatId)}`)?.pendingItems;
-    messageInput.disabled = contactBlocked || preparing || Boolean(pending);
+    // Keep the focused Android composer mounted during an in-flight send.
+    // Disabling a textarea dismisses the keyboard and makes the mobile chat
+    // briefly appear to close while the visual viewport is being resized.
+    messageInput.disabled = contactBlocked;
     messageInput.placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
-    sendButton.disabled = !hasContent || textTooLong || contactBlocked || preparing;
+    sendButton.disabled = !hasContent || textTooLong || contactBlocked || preparing || Boolean(pending);
     sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
     sendButton.setAttribute('aria-busy', String(preparing));
-    for (const selector of ['.attach-button', '.emoji-button']) {
-      app.querySelector(selector)?.toggleAttribute('disabled', messageInput.disabled);
-    }
+    app.querySelector('.attach-button')?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
+    app.querySelector('.emoji-button')?.toggleAttribute('disabled', messageInput.disabled);
   };
 
   const focusComposer = ({ force = false, immediate = false } = {}) => {
@@ -3598,7 +3600,7 @@
       if (timeout) window.clearTimeout(timeout);
     }
   };
-  const showNativeNotification = async (title, body, avatarUrl = '') => {
+  const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0) => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
     const invoke = nativeNotificationInvoke();
@@ -3615,6 +3617,7 @@
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
       avatar,
       sound: soundsEnabled,
+      chatId: Number(chatId) || null,
     }));
     // Windows can accept a toast into its history while suppressing the popup
     // because our own foreground window is considered busy. Keep the system
@@ -7107,6 +7110,11 @@
     const key = `${userId}:${targetChatId}`;
     if (Number(typingReadConfirmed.get(key) || 0) >= latestId) return Promise.resolve(true);
     if (typingReadPending.has(key)) return typingReadPending.get(key);
+    chat.unread_count = 0;
+    closeReadInboxItems(targetChatId, latestId);
+    syncActiveConversationCard(targetChatId, { markRead: true });
+    void syncAppBadge();
+    syncTabNotification();
     // A typing signal is not proof of reading on its own. Only the visible end
     // of this conversation may confirm it, using the existing read endpoint.
     const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}`, { cache: 'no-store' })
@@ -7308,14 +7316,14 @@
       .catch(() => playSound('incoming'));
   };
 
-  const handleRealtimeEvents = async (events) => {
-    if (!events.length || !serverState) return;
+  const handleRealtimeEvents = async (events, { deferNotification = false, previousNotification = null } = {}) => {
+    if ((!events.length && !previousNotification) || !serverState) return previousNotification;
     const previewChats = new Set();
     let refreshState = false;
     let refreshConversation = false;
     let callSignal = false;
-    let incomingMessage = false;
-    let incomingNotification = null;
+    let incomingMessage = Boolean(previousNotification);
+    let incomingNotification = previousNotification;
     for (const event of events) {
       if (event.kind === 'typing') {
         const chatId = Number(event.chat_id);
@@ -7339,6 +7347,38 @@
           incomingMessage = true;
           incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0) };
         }
+      }
+      if (event.kind === 'read' && Number(event.payload?.user_id) === Number(serverState.current_user?.id)) {
+        const readChatId = Number(event.chat_id);
+        const readThrough = Number(event.payload?.last_read_message_id || 0);
+        const readChat = serverState.chats.find((chat) => Number(chat.id) === readChatId);
+        if (readChat && Number(readChat.last_message_id || 0) <= readThrough) {
+          readChat.unread_count = 0;
+          closeReadInboxItems(readChatId, readThrough);
+          const readCard = list.querySelector(`[data-chat-id="${readChatId}"]`);
+          readCard?.classList.remove('has-unread');
+          readCard?.querySelector('.view-card-count')?.remove();
+          void syncAppBadge();
+          syncTabNotification();
+        }
+      }
+      if (event.kind === 'chat' && event.payload?.action === 'draft-changed') {
+        const draftChatId = Number(event.chat_id);
+        const key = composerKey(draftChatId);
+        const local = localComposerDrafts.get(key);
+        if (!local?.dirty && !local?.pendingItems && !composerSendLocks.has(key)) {
+          const drafts = (serverState.drafts || []).filter((draft) => Number(draft.chat_id) !== draftChatId);
+          const body = String(event.payload.body || '');
+          const replyId = Number(event.payload.reply_to_id || 0);
+          if (body.trim() || replyId) drafts.push({ chat_id: draftChatId, body,
+            reply_to_id: replyId || null, reply: replyId && local?.reply?.id === replyId ? local.reply : null,
+            updated_at: event.payload.updated_at });
+          serverState.drafts = drafts;
+          if (draftChatId === Number(activeChatId)) applyDraft(draftChatId);
+        }
+        // A draft changes only the composer. Do not rebuild the conversation
+        // for every keystroke saved on this or another device.
+        continue;
       }
       if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
         removeConversationMessage(event.chat_id, event.payload.message_id);
@@ -7388,15 +7428,15 @@
       // the incoming conversation is already open, as in Discord and Telegram.
       && (windowsNativeNotification || !presenceSurfaceActive())
     );
-    if (incomingMessage) {
+    if (incomingMessage && !deferNotification) {
       // Windows uses the same native application-audio path in the foreground
       // and behind a toast. This avoids WebAudio autoplay/mixer silence while
       // retaining exactly one sound for each incoming realtime batch.
       if (!useNativeSystemNotification) playIncomingRealtimeSound();
       animateBrandMessage();
     }
-    if (useNativeSystemNotification) {
-      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url)
+    if (useNativeSystemNotification && !deferNotification) {
+      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url, incomingNotification.chat_id)
         .then((shown) => {
           if (!shown && incomingMessage) playIncomingRealtimeSound();
         })
@@ -7405,6 +7445,7 @@
         });
     }
     if (callSignal && currentCall) void pollCallSignals();
+    return incomingNotification;
   };
 
   let realtimeRefreshConversationPending = false;
@@ -7451,6 +7492,7 @@
     if (realtimeRunning) return;
     const generation = ++realtimeGeneration;
     realtimeRunning = true;
+    let catchupNotification = null;
     void (async () => {
       while (generation === realtimeGeneration && realtimeRunning && serverState) {
         const requestController = new AbortController();
@@ -7462,7 +7504,13 @@
           }), 30000, () => requestController.abort());
           if (generation !== realtimeGeneration || !realtimeRunning) break;
           const wasConnected = realtimeConnected;
-          await handleRealtimeEvents(payload.events || []);
+          const pageCursor = Number(payload.cursor || 0);
+          const catchingUp = Number(payload.latest_cursor || 0) > pageCursor;
+          catchupNotification = await handleRealtimeEvents(payload.events || [], {
+            deferNotification: catchingUp,
+            previousNotification: catchupNotification,
+          });
+          if (!catchingUp) catchupNotification = null;
           realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
           if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
           realtimeReconnectPending = false;
@@ -7747,7 +7795,7 @@
   const applyDraft = (chatId) => {
     const local = localComposerDrafts.get(composerKey(chatId));
     const remote = (serverState?.drafts || []).find((item) => item.chat_id === chatId);
-    const draft = local && (local.dirty || (remote && local.updatedAt >= Date.parse(remote.updated_at))) ? local : remote;
+    const draft = local && (local.dirty || local.pendingItems || local.attachments?.length) ? local : remote;
     applyingComposerDraft = true;
     try {
       messageInput.value = draft?.body || '';
@@ -8108,6 +8156,14 @@
       const markRead = !focusMessageId && conversationCanMarkRead(chatId);
       const readStartedThrough = markRead ? Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) : 0;
       if (markRead) manuallyUnreadChats.delete(chatId);
+      if (markRead && readStartedThrough) {
+        const visibleChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
+        if (visibleChat) visibleChat.unread_count = 0;
+        closeReadInboxItems(chatId, readStartedThrough);
+        syncActiveConversationCard(chatId, { markRead: true });
+        void syncAppBadge();
+        syncTabNotification();
+      }
       const requestBase = `/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}`;
       const readQuery = markRead ? `&through=${readStartedThrough}` : '';
       const cachedBeforeRequest = !focusMessageId ? conversationCache.get(chatId) : null;
@@ -8627,6 +8683,12 @@
     }
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
+    if (activeChatId && !composerSendLocks.has(composerKey(activeChatId))) {
+      const localDraft = localComposerDrafts.get(composerKey(activeChatId));
+      const remoteDraft = (nextState.drafts || []).find((draft) => Number(draft.chat_id) === Number(activeChatId));
+      if (!localDraft?.dirty && !localDraft?.pendingItems && !localDraft?.attachments?.length
+          && (remoteDraft?.body || '') !== messageInput.value) applyDraft(Number(activeChatId));
+    }
     syncAppearanceFromState(nextState.appearance);
     syncAttentionIndicator();
     void syncAppBadge();
@@ -8775,6 +8837,7 @@
     let snapshot = localComposerDrafts.get(composerKey(chatId));
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
     if (!snapshot || (!snapshot.body.trim() && !snapshot.attachments.length)) return;
+    const sendingBody = messageInput.value;
     if (Array.from(String(snapshot.body || '')).length > 4000) {
       syncComposerCharacterCount();
       showToast(tr('Сообщение длиннее 4000 символов', 'The message is longer than 4000 characters'));
@@ -8808,7 +8871,9 @@
       await finishComposerTransfer(snapshot);
       if (Number(serverState?.current_user?.id) === userId) clearComposerAttachments(chatId);
       if (Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId) {
-        messageInput.value = ''; messageInput.style.height = 'auto'; clearReply();
+        if (messageInput.value === sendingBody) {
+          messageInput.value = ''; messageInput.style.height = 'auto'; clearReply();
+        }
         app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
         if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
       }
@@ -8819,6 +8884,7 @@
     finally {
       composerPreparationState = null;
       composerSendLocks.delete(snapshot.key); syncComposerState();
+      if (Number(activeChatId) === chatId && messageInput.value !== sendingBody) scheduleDraftSave();
       if (Number(activeChatId) === chatId) { renderComposerAttachments(chatId); focusComposer(); }
     }
   };

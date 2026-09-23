@@ -55,12 +55,14 @@ test('Worker oversized and legacy malformed events preserve delivery of subseque
     const rows = [{id: 10, chat_id: 1, kind: 'message', payload: broken},
       {id: 11, chat_id: 1, kind: 'chat', payload: '{"action":"message-edited","message_id":12}'}];
     const db = { prepare() { return { bind(_userId, after) { this.after = after; return this; },
-      async all() { return { results: rows.filter(row => row.id > this.after) }; } }; } };
+      async all() { return { results: rows.filter(row => row.id > this.after) }; },
+      async first() { return { id: 11 }; } }; } };
     const result = await context.api.realtimeEvents(db, new URL('https://takt.test/api/events?after=9&wait=0'), {id: 3});
     assert.equal(result.events[0].kind, 'chat');
     assert.equal(result.events[0].payload.requires_history, true);
     assert.equal(result.events[1].payload.action, 'message-edited');
     assert.equal(result.cursor, 11);
+    assert.equal(result.latest_cursor, 11);
     const next = await context.api.realtimeEvents(db, new URL('https://takt.test/api/events?after=11&wait=0'), {id: 3});
     assert.equal(next.events.length, 0);
   }
@@ -91,7 +93,7 @@ test('Worker read receipt does not acknowledge messages newer than the visible o
       isMember: async () => true, messageSql: clause => `SELECT m.* FROM messages m WHERE ${clause}`,
       messageJson: row => ({id: row.id, read_at: row.read_at}), chatForUser: async (_db, chat) => chat,
       pinnedMessagesForChat: async () => [], recordDeliveryLatencyBatch: async () => {},
-      emitChatEvent: async (_db, _chatId, kind, payload) => events.push({kind, payload})});
+      emitChatEvent: async (_db, _chatId, kind, payload, excludedUserId) => events.push({kind, payload, excludedUserId})});
     const start = workerSource.indexOf('async function messages('), end = workerSource.indexOf('async function sendMessage(', start);
     vm.runInContext(`${workerSource.slice(start, end)}globalThis.messages = messages;`, context);
     const response = await context.messages(db, 1, {id: 2}, true, 0, 0, 10);
@@ -101,6 +103,8 @@ test('Worker read receipt does not acknowledge messages newer than the visible o
     assert.equal(sqlite.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = 2 AND chat_id = 1').get().last_read_message_id, 10);
     assert.equal(sqlite.prepare('SELECT status FROM inbox_items WHERE message_id = 11').get().status, 'active');
     assert.equal(events.find(event => event.kind === 'read')?.payload.last_read_message_id, 10);
+    assert.equal(events.find(event => event.kind === 'read')?.excludedUserId, undefined,
+      'another session of the reading account receives the same read event');
   } finally { sqlite.close(); }
 });
 

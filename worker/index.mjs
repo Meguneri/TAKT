@@ -1091,6 +1091,12 @@ async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = nu
   ).bind(member.user_id, chatId, kind, eventPayload(payload), now)));
 }
 
+async function emitDraftEvent(db, chatId, userId, body = '', replyToId = null) {
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)")
+    .bind(userId, chatId, eventPayload({ action: 'draft-changed', body, reply_to_id: replyToId, updated_at: now }), now).run();
+}
+
 async function emitPresenceEvent(db, user, online = true) {
   const memberships = await db.prepare(`
     SELECT other.user_id, other.chat_id FROM chat_members mine
@@ -1142,7 +1148,8 @@ async function realtimeEvents(db, url, user) {
         .bind(sender.sender_id, sender.chat_id, eventPayload({ message_id: event.payload.message_id, delivered_at: deliveredAt }), deliveredAt).run();
     }
   }
-  return json({ events, cursor: events.at(-1)?.id || after, connected: true });
+  const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?').bind(user.id).first();
+  return json({ events, cursor: events.at(-1)?.id || after, latest_cursor: Number(latest?.id || 0), connected: true });
 }
 
 async function updatePresence(request, db, user) {
@@ -1547,7 +1554,7 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     if (readThrough > Number(previousRead?.last_read_message_id || 0)) {
       await emitChatEvent(db, chatId, 'read', {
         user_id: user.id, last_read_message_id: readThrough, read_at: readAt,
-      }, user.id);
+      });
     }
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?').bind(chatId).first();
@@ -2553,6 +2560,7 @@ async function saveDraft(request, db, chatId, user) {
   }
   if (!body.trim() && !replyToId) {
     await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
+    await emitDraftEvent(db, chatId, user.id);
     return json({ ok: true, deleted: true });
   }
   const updatedAt = new Date().toISOString();
@@ -2561,11 +2569,13 @@ async function saveDraft(request, db, chatId, user) {
     ON CONFLICT(user_id, chat_id) DO UPDATE SET body = excluded.body,
       reply_to_id = excluded.reply_to_id, updated_at = excluded.updated_at
   `).bind(user.id, chatId, body, replyToId, updatedAt).run();
+  await emitDraftEvent(db, chatId, user.id, body, replyToId);
   return json({ ok: true, chat_id: chatId, updated_at: updatedAt });
 }
 
 async function deleteDraft(db, chatId, user) {
   await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
+  await emitDraftEvent(db, chatId, user.id);
   return json({ ok: true });
 }
 

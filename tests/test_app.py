@@ -1470,6 +1470,7 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     incoming_response = anton.get(f"/api/events?after={anton_cursor}&wait=0")
     assert incoming_response.headers["Cache-Control"] == "private, no-store, max-age=0"
     incoming = incoming_response.get_json()
+    assert incoming["latest_cursor"] >= incoming["cursor"]
     message_event = next(event for event in incoming["events"] if event["kind"] == "message")
     assert message_event["chat_id"] == chat_id
     assert message_event["payload"]["message_id"] == message_id
@@ -1507,7 +1508,7 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
         for event in read_events
     )
     own_events = anton.get(f"/api/events?after={incoming['cursor']}&wait=0").get_json()["events"]
-    assert not any(event["kind"] == "read" and event["payload"].get("user_id") == anton_user_id for event in own_events)
+    assert any(event["kind"] == "read" and event["payload"].get("user_id") == anton_user_id for event in own_events)
 
     presence = anton.post("/api/presence", headers=auth_headers(anton_token), json={"presence_id": "anton-tab-1", "active": True})
     assert presence.status_code == 200
@@ -3074,8 +3075,12 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     removed_reaction = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": False})
     assert removed_reaction.get_json()["message"]["reactions"] == []
 
+    draft_cursor = client.get("/api/state").get_json()["event_cursor"]
     draft = client.put("/api/chats/1/draft", headers=headers, json={"body": "Синхронизируемый черновик", "reply_to_id": 1})
     assert draft.status_code == 200
+    draft_events = client.get(f"/api/events?after={draft_cursor}&wait=0").get_json()["events"]
+    assert any(event["kind"] == "chat" and event["payload"].get("action") == "draft-changed"
+               and event["payload"].get("body") == "Синхронизируемый черновик" for event in draft_events)
     stored = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
     assert stored["body"] == "Синхронизируемый черновик"
     assert stored["reply"]["id"] == 1
@@ -3097,6 +3102,27 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     assert all(item["id"] != message_id for item in thread)
     assert next(item for item in thread if item["id"] == reply_id)["reply"] is None
     assert all(item["id"] != message_id for item in client.get("/api/export").get_json()["messages"])
+
+
+def test_draft_changes_reach_another_session_of_the_same_account(tmp_path):
+    app = make_test_app(tmp_path)
+    desktop, phone = app.test_client(), app.test_client()
+    token = demo_login(desktop)
+    demo_login(phone)
+    cursor = phone.get("/api/state").get_json()["event_cursor"]
+
+    saved = desktop.put("/api/chats/1/draft", headers=auth_headers(token), json={"body": "С ПК на телефон"})
+    assert saved.status_code == 200
+    event_page = phone.get(f"/api/events?after={cursor}&wait=0").get_json()
+    assert any(event["chat_id"] == 1 and event["payload"].get("action") == "draft-changed"
+               and event["payload"].get("body") == "С ПК на телефон" for event in event_page["events"])
+    assert next(item for item in phone.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)["body"] == "С ПК на телефон"
+
+    deleted = desktop.delete("/api/chats/1/draft", headers=auth_headers(token))
+    assert deleted.status_code == 200
+    cleared = phone.get(f"/api/events?after={event_page['cursor']}&wait=0").get_json()["events"]
+    assert any(event["payload"].get("action") == "draft-changed" and event["payload"].get("body") == "" for event in cleared)
+    assert all(item["chat_id"] != 1 for item in phone.get("/api/state").get_json()["drafts"])
 
 
 def test_group_management_sessions_invites_and_export(tmp_path):

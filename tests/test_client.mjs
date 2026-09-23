@@ -43,15 +43,32 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(script, /if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\)/);
 });
 
-test('typing uses static user chrome without reserving a conversation lane', () => {
+test('typing dots animate beside the header status without a conversation lane', () => {
   assert.match(css, /\.message-area \{[^}]*padding: 12px max\(16px, 3%\);/);
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
   assert.doesNotMatch(css, /\.message-stage > \.message-area \{ padding-bottom:/);
-  assert.doesNotMatch(css, /\.message-stage:has\(\.chat-typing-indicator/);
-  assert.doesNotMatch(css, /chat-typing-(?:indicator|bubble|signal)/);
-  assert.doesNotMatch(css, /typing-(?:presence|glow)/);
+  assert.match(css, /\.chat-person span\.is-typing::after \{ content: "•••";[^}]*inline-size: 20px;/);
+  assert.match(css, /@keyframes takt-typing-ellipsis/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.chat-person span\.is-typing::after \{ animation: none; clip-path: none; \} \}/);
+  assert.doesNotMatch(css, /\.chat-typing-indicator \{/);
   assert.match(css, /\.view-card-copy > \.chat-card-status\.is-typing, \.chat-person span\.is-typing \{ color: var\(--primary\); font-weight: 750; \}/);
+});
+test('sending keeps the Android composer enabled and preserves text typed during upload', () => {
+  assert.match(script, /messageInput\.disabled = contactBlocked;/);
+  assert.match(script, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
+  assert.match(script, /const sendingBody = messageInput\.value;/);
+  assert.match(script, /if \(messageInput\.value === sendingBody\) \{\s*messageInput\.value = '';/);
+  assert.match(script, /messageInput\.value !== sendingBody\) scheduleDraftSave\(\)/);
+});
+
+test('Windows catch-up coalesces event pages and toast clicks navigate to the sender chat', () => {
+  const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(script, /const catchingUp = Number\(payload\.latest_cursor \|\| 0\) > pageCursor;/);
+  assert.match(script, /deferNotification: catchingUp,\s*previousNotification: catchupNotification/);
+  assert.match(script, /if \(!catchingUp\) catchupNotification = null;/);
+  assert.match(nativeLib, /notification = notification\.on_activated\(move \|_\|/);
+  assert.match(nativeLib, /window\.dispatchEvent\(new CustomEvent\('takt-open-chat'/);
 });
 
 test('saved chat stays first but uses a compact unmarked card without descriptions', () => {
@@ -1635,7 +1652,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\) \}/);
   assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url, incomingNotification\.chat_id\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);

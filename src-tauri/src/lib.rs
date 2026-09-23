@@ -290,6 +290,7 @@ async fn show_native_notification(
     body: String,
     avatar: Option<String>,
     sound: Option<bool>,
+    chat_id: Option<i64>,
 ) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let title = title.trim().chars().take(120).collect::<String>();
@@ -311,6 +312,21 @@ async fn show_native_notification(
                 } else {
                     body.as_str()
                 });
+            if let Some(chat_id) = chat_id.filter(|id| *id > 0) {
+                let activate_app = app.clone();
+                notification = notification.on_activated(move |_| {
+                    if let Some(window) = activate_app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                        let _ = window.eval(format!(
+                            "window.dispatchEvent(new CustomEvent('takt-open-chat', {{ detail: {{ chatId: {} }} }}))",
+                            chat_id
+                        ));
+                    }
+                    Ok(())
+                });
+            }
             if let Some(path) = avatar
                 .as_deref()
                 .and_then(|value| notification_avatar_file(&app, value))

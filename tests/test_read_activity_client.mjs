@@ -29,7 +29,7 @@ test('a delayed history response cannot close an envelope already marked read',(
  context.remember({chat:{id:1},messages:[{...readMessage,read_at:null,delivered_at:null}]},{persist:false});
  assert.equal(cache.get(1).messages[0].read_at,readMessage.read_at);
 });
-test('typing is shown only as static text in the user header and disappears when expired',()=>{
+test('typing appears only in the header, then disappears when expired',()=>{
  const chat={id:1,kind:'direct',title:'Мегунери'};
  const classes=new Set();
  const headerStatus={classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},textContent:''};
@@ -67,6 +67,7 @@ test('composing at the visible end confirms reading once, but scrolling above do
  const requests=[];
  const context=vm.createContext({activeChatId:1,serverState:{current_user:{id:7},chats:[{id:1,last_message_id:12,last_sender_id:8}]},
   conversationCanMarkRead:()=>canRead,typingReadConfirmed:new Map(),typingReadPending:new Map(),
+  closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},
   requestJson:async url=>{requests.push(url);return {chat:{id:1,last_message_id:13}};},
   messageInput:{value:'reply'},window:{clearTimeout(){},setTimeout(){return 1;}},typingTimer:0,localTypingChatId:null,lastTypingSentAt:0,Date});
  vm.runInContext(section('  const publishTyping =','  const presenceId =')+'globalThis.confirmRead=confirmReadWhileComposing;',context);
@@ -83,7 +84,7 @@ test('composing at the visible end confirms reading once, but scrolling above do
  assert.equal(requests.length,2);
 });
 
-test('static group header keeps typing identities and only a new author reply stops typing',()=>{
+test('group typing status keeps identities and only a new author reply stops typing',()=>{
  const entries=new Map([[2,{user_id:2,name:'Аня',typing:true,after_message_id:10,expires_at:new Date(Date.now()+4000).toISOString()}],
   [3,{user_id:3,name:'Борис',typing:true,after_message_id:10,expires_at:new Date(Date.now()+4000).toISOString()}]]);
  const remoteTypingByChat=new Map([[1,entries]]);
@@ -121,11 +122,13 @@ test('newer inbox and Android notifications survive a bounded read',()=>{
  assert.equal(inbox[1].status,'active');
  assert.deepEqual(calls,[['7','1','10',-1]]);
 });
-test('typing stays out of the conversation surface and remains static in user chrome',()=>{
+test('typing dots stay within the header status without shifting the conversation',()=>{
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
  assert.match(page, /<span data-chat-typing hidden aria-hidden="true">/);
- assert.doesNotMatch(css, /chat-typing-(?:indicator|bubble|signal)/);
+ assert.match(css, /\.chat-person span\.is-typing::after \{ content: "•••";[^}]*inline-size: 20px;/);
+ assert.match(css, /@keyframes takt-typing-ellipsis/);
+ assert.doesNotMatch(css, /\.chat-typing-indicator \{/);
  assert.doesNotMatch(css, /typing-(?:presence|glow)/);
  assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
 });

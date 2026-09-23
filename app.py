@@ -1907,6 +1907,15 @@ def emit_chat_event(
     )
 
 
+def emit_draft_event(connection: sqlite3.Connection, user_id: int, chat_id: int, body: str = "", reply_to_id: int | None = None) -> None:
+    updated_at = utc_now()
+    connection.execute(
+        "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)",
+        (user_id, chat_id, event_payload_json({"action": "draft-changed", "body": body,
+                                                "reply_to_id": reply_to_id, "updated_at": updated_at}), updated_at),
+    )
+
+
 def emit_presence_event(connection: sqlite3.Connection, user_id: int, online: bool = True) -> None:
     user = connection.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
     memberships = connection.execute(
@@ -3913,7 +3922,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 ],
             )
         connection.commit()
-        response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after, "connected": True})
+        latest_row = connection.execute(
+            "SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after,
+                            "latest_cursor": int(latest_row["id"]), "connected": True})
         # Event cursors are user-specific and the same URL is intentionally
         # reused until an event arrives. Cellular proxies must never replay an
         # earlier empty long-poll response.
@@ -4310,7 +4323,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
                 emit_chat_event(connection, chat_id, "read", {
                     "user_id": user_id, "last_read_message_id": read_through, "read_at": read_at,
-                }, user_id)
+                })
             connection.commit()
             if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
                 schedule_notification_read_sync(current_app.config, user_id, chat_id, read_through)
@@ -4999,6 +5012,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return jsonify({"error": "Исходное сообщение не найдено"}), 400
         if not body.strip() and not reply_to_id:
             connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
+            emit_draft_event(connection, user_id, chat_id)
             connection.commit()
             return jsonify({"ok": True, "deleted": True})
         updated_at = utc_now()
@@ -5010,6 +5024,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, chat_id, body, reply_to_id, updated_at),
         )
+        emit_draft_event(connection, user_id, chat_id, body, reply_to_id)
         connection.commit()
         return jsonify({"ok": True, "chat_id": chat_id, "updated_at": updated_at})
 
@@ -5018,7 +5033,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_delete_draft(chat_id: int) -> Response:
         connection = get_db()
-        connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (int(current_user_id()), chat_id))
+        user_id = int(current_user_id())
+        connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
+        emit_draft_event(connection, user_id, chat_id)
         connection.commit()
         return jsonify({"ok": True})
 

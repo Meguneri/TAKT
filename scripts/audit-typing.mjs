@@ -89,8 +89,8 @@ try {
       assert.equal(geometry.cardStatus,'печатает',JSON.stringify({platform,geometry}));
       assert.equal(geometry.indicatorHidden,true,JSON.stringify({platform,geometry}));
       assert.equal(geometry.statusAnimation,'none');
-      assert.equal(geometry.statusAfterAnimation,'none');
-      assert.ok(['none','normal'].includes(geometry.statusAfterContent));
+      assert.equal(geometry.statusAfterAnimation,'takt-typing-ellipsis');
+      assert.ok(geometry.statusAfterContent.includes('•••'));
       assert.ok(geometry.paddingBottom<30 && !geometry.overflow,JSON.stringify(geometry));
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
       report.scenarios.push({platform,theme,variant,geometry});
@@ -106,7 +106,7 @@ try {
       positions.push(last.getBoundingClientRect().bottom);
       return positions;
     });
-    assert.ok(Math.max(...positions)-Math.min(...positions)<=1,'static typing text must not move settled messages');
+    assert.ok(Math.max(...positions)-Math.min(...positions)<=1,'typing overlay must not move settled messages');
     await page.locator('[data-message-input]').fill('Черновик остаётся');
     await page.evaluate(()=>{window.__typingAudit.release();document.querySelector('.message-area').scrollTop-=220;});
     const oldTop=await page.locator('.message-area').evaluate(area=>area.scrollTop);
