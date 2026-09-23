@@ -306,9 +306,14 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-person strong { font-size: 14px; }
 .chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
 .chat-person span.is-typing { color: var(--primary); }
-.chat-person span.is-typing::after { content: "•••"; display: inline-block; inline-size: 20px; margin-inline-start: 3px; overflow: hidden; white-space: nowrap; vertical-align: baseline; letter-spacing: 1px; clip-path: inset(0 100% 0 0); animation: takt-typing-ellipsis 1.2s steps(3, end) infinite; }
-@keyframes takt-typing-ellipsis { to { clip-path: inset(0 0 0 0); } }
-@media (prefers-reduced-motion: reduce) { .chat-person span.is-typing::after { animation: none; clip-path: none; } }
+.chat-person > span.is-typing { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+.chat-person .chat-header-typing-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
+.chat-person .chat-header-typing-dots { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 10px; }
+.chat-header-typing-dots i { display: block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: takt-header-typing-dot 1.2s ease-in-out infinite; }
+.chat-header-typing-dots i:nth-child(2) { animation-delay: .16s; }
+.chat-header-typing-dots i:nth-child(3) { animation-delay: .32s; }
+@keyframes takt-header-typing-dot { 0%, 60%, 100% { opacity: .42; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .chat-header-typing-dots i { animation: none; opacity: 1; } }
 .chat-actions { margin-left: auto; display: flex; gap: 7px; }
 .mobile-back { display: none; }
 .chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }

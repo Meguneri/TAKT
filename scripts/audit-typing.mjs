@@ -81,16 +81,19 @@ try {
         return {lastBottom:last.bottom,paddingBottom:Number.parseFloat(getComputedStyle(area).paddingBottom),
           status:status.textContent,cardStatus:card.textContent,indicatorHidden:indicator.hidden,
           statusAnimation:getComputedStyle(status).animationName,
-          statusAfterAnimation:getComputedStyle(status,'::after').animationName,
-          statusAfterContent:getComputedStyle(status,'::after').content,
+          dots:[...status.querySelectorAll('.chat-header-typing-dots i')].map(dot=>({
+            animation:getComputedStyle(dot).animationName,
+            center:(dot.getBoundingClientRect().top+dot.getBoundingClientRect().bottom)/2,
+          })),
+          labelCenter:(()=>{const bounds=status.querySelector('.chat-header-typing-label')?.getBoundingClientRect();return bounds?(bounds.top+bounds.bottom)/2:null;})(),
           overflow:document.documentElement.scrollWidth>innerWidth};
       });
       assert.equal(geometry.status,'печатает',JSON.stringify({platform,geometry}));
       assert.equal(geometry.cardStatus,'печатает',JSON.stringify({platform,geometry}));
       assert.equal(geometry.indicatorHidden,true,JSON.stringify({platform,geometry}));
       assert.equal(geometry.statusAnimation,'none');
-      assert.equal(geometry.statusAfterAnimation,'takt-typing-ellipsis');
-      assert.ok(geometry.statusAfterContent.includes('•••'));
+      assert.equal(geometry.dots.length,3,JSON.stringify({platform,geometry}));
+      assert.ok(geometry.dots.every(dot=>dot.animation==='takt-header-typing-dot' && Math.abs(dot.center-geometry.labelCenter)<=2),JSON.stringify({platform,geometry}));
       assert.ok(geometry.paddingBottom<30 && !geometry.overflow,JSON.stringify(geometry));
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
       report.scenarios.push({platform,theme,variant,geometry});

@@ -43,14 +43,17 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(script, /if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\)/);
 });
 
-test('typing dots animate beside the header status without a conversation lane', () => {
+test('three separate typing dots animate centered beside the header status without a conversation lane', () => {
   assert.match(css, /\.message-area \{[^}]*padding: 12px max\(16px, 3%\);/);
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
   assert.doesNotMatch(css, /\.message-stage > \.message-area \{ padding-bottom:/);
-  assert.match(css, /\.chat-person span\.is-typing::after \{ content: "•••";[^}]*inline-size: 20px;/);
-  assert.match(css, /@keyframes takt-typing-ellipsis/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.chat-person span\.is-typing::after \{ animation: none; clip-path: none; \} \}/);
+  assert.match(script, /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
+  assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
+  assert.match(css, /\.chat-person \.chat-header-typing-dots \{ flex: none; display: inline-flex; align-items: center;/);
+  assert.match(css, /@keyframes takt-header-typing-dot/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.chat-header-typing-dots i \{ animation: none; opacity: 1; \} \}/);
+  assert.doesNotMatch(css, /takt-typing-ellipsis|clip-path: inset\(0 100% 0 0\)/);
   assert.doesNotMatch(css, /\.chat-typing-indicator \{/);
   assert.match(css, /\.view-card-copy > \.chat-card-status\.is-typing, \.chat-person span\.is-typing \{ color: var\(--primary\); font-weight: 750; \}/);
 });

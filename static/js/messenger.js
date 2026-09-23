@@ -4037,11 +4037,22 @@
     typingIndicatorLabel.textContent = typers.length ? `${typingNames} ${typingVerb}` : '';
     typingIndicator.hidden = true;
     headerStatus.classList.toggle('is-typing', typers.length > 0);
-    headerStatus.textContent = typers.length
+    const statusText = typers.length
       ? (chat.kind === 'group'
         ? `${typingNames} ${typingVerb}`
         : tr('печатает', 'typing'))
       : formatPresence(chat);
+    headerStatus.textContent = statusText;
+    if (typers.length && headerStatus.ownerDocument) {
+      const label = headerStatus.ownerDocument.createElement('span');
+      label.className = 'chat-header-typing-label';
+      label.textContent = statusText;
+      const dots = headerStatus.ownerDocument.createElement('span');
+      dots.className = 'chat-header-typing-dots';
+      dots.setAttribute('aria-hidden', 'true');
+      for (let index = 0; index < 3; index += 1) dots.append(headerStatus.ownerDocument.createElement('i'));
+      headerStatus.replaceChildren(label, dots);
+    }
   };
 
   const settleRemoteTyping = (chatId, messages, previousLastId) => {

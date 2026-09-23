@@ -126,8 +126,9 @@ test('typing dots stay within the header status without shifting the conversatio
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
  assert.match(page, /<span data-chat-typing hidden aria-hidden="true">/);
- assert.match(css, /\.chat-person span\.is-typing::after \{ content: "•••";[^}]*inline-size: 20px;/);
- assert.match(css, /@keyframes takt-typing-ellipsis/);
+ assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
+ assert.match(css, /@keyframes takt-header-typing-dot/);
+ assert.match(section('  const activeRemoteTypers =','  const formatSize ='), /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
  assert.doesNotMatch(css, /\.chat-typing-indicator \{/);
  assert.doesNotMatch(css, /typing-(?:presence|glow)/);
  assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
