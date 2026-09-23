@@ -154,7 +154,10 @@ test('the release receipt certifies serialized native regressions before protect
   const windows = read('../scripts/build-windows.ps1');
   assert.match(gate, /run\('Native frontend preparation', 'build-native-client\.mjs'\);[\s\S]*?Native Rust regressions/);
   assert.match(gate, /Native Rust regressions/);
-  assert.match(gate, /spawnSync\('cargo',[\s\S]*?--test-threads=1/);
+  assert.match(gate, /spawnSync\('cargo', nativeArgs, nativeOptions\)/);
+  assert.match(gate, /native\.error\?\.code === 'ENOENT'[\s\S]*?spawnSync\('rustup', \['which', 'cargo'\]/);
+  assert.match(gate, /spawnSync\(cargoPath, nativeArgs,[\s\S]*?PATH: `\$\{dirname\(cargoPath\)\}\$\{delimiter\}/);
+  assert.match(gate, /'--test-threads=1'/);
   assert.match(gate, /nativeTests: true/);
   for (const wrapper of [android, windows]) {
     assert.match(wrapper, /receipt\.nativeTests -ne \$true/);

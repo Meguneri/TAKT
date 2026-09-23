@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,13 +29,25 @@ const run = (label, script, { attempts = 1 } = {}) => {
 run('Shared stability checks', 'check-stability.mjs');
 run('Native frontend preparation', 'build-native-client.mjs');
 console.log('\n== Native Rust regressions ==');
-const native = spawnSync('cargo', [
+const nativeArgs = [
   'test', '--manifest-path', resolve(root, 'src-tauri', 'Cargo.toml'), '--locked', '-q', '--', '--test-threads=1',
-], {
+];
+const nativeOptions = {
   cwd: root,
   env: { ...process.env, RUST_TEST_THREADS: '1' },
   stdio: 'inherit',
-});
+};
+let native = spawnSync('cargo', nativeArgs, nativeOptions);
+if (native.error?.code === 'ENOENT') {
+  const rustup = spawnSync('rustup', ['which', 'cargo'], { cwd: root, encoding: 'utf8' });
+  const cargoPath = rustup.status === 0 ? rustup.stdout.trim() : '';
+  if (isAbsolute(cargoPath)) {
+    native = spawnSync(cargoPath, nativeArgs, {
+      ...nativeOptions,
+      env: { ...nativeOptions.env, PATH: `${dirname(cargoPath)}${delimiter}${process.env.PATH || ''}` },
+    });
+  }
+}
 if (native.error || native.status !== 0) {
   const detail = native.error ? `: ${native.error.message}` : '';
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
