@@ -124,63 +124,10 @@ npm run test:client
 npm run test:worker
 ```
 
-## Приёмка релиза 0.8.69
+## Актуальные выпуски и сборка
 
-Браузерная версия и macOS 0.8.69 выпущены из `ea14e92`. Подписанные Windows- и Android-пакеты собраны из `bf57073` и опубликованы в штатном updater-канале без повторного развёртывания сервера и без пересборки macOS. Windows EXE: 6 240 847 байт, SHA-256 `7968f0ce999d3c2e3d01e7afa8b307248ea0034d2ba8a17f39b7e7ded205ccd3`; Android APK: 52 293 075 байт, SHA-256 `f9e610ccac14c3539709fe8ca3f6eb36bdb45809e4c1450c244215f011fb97bd`; Android AAB: 32 444 974 байта, SHA-256 `634412c482fa911e40dfb1406b53fc93675d368f90d6410d90237de37342922d`. Постоянный сертификат APK имеет SHA-256 `3b1ed0c434afc0f7cdb00c2832fa3d3ef5d5408f4337e98417215aacdca158a7`.
+Ветка разработки — `development`. Функциональный релиз 0.8.98 основан на коммите `0d5460e`, развёрнутом на VPS. Из него собран и опубликован подписанный macOS-пакет для Apple Silicon: DMG SHA-256 `f64e77dd53492b84964546417c287b7f37a85b3636354a925cff99c186ce7588`, updater-архив SHA-256 `8af46a84863126bfc99f185b37df074cd46e50681e661fb30c50084728207fbf` и подпись SHA-256 `18546f446fc5b9b565183ab99e843d5580eb519f0856b957da73c5143402357f`. Полный release-gate, `codesign` и проверка DMG прошли. Пакет доступен через штатный updater, но установка поверх пользовательской копии и проверка поведения на ней ещё не подтверждены.
 
-Windows 0.8.69 установлена поверх 0.8.52 без очистки данных; холодная диагностика подтвердила восстановление сессии, загрузку диалога и peer-аватаров, API-транспорт и updater. Физическая Android-приёмка остаётся открытой, поскольку ADB не видит подключённого устройства. До неё нельзя считать подтверждёнными реальные касания, отправку/редактирование фото, realtime при слабой сети и системное уведомление Android.
+Распределение сборок: на MacBook выпускается только macOS; Android, Windows и плановые серверные релизы выполняются на Windows-компьютере. Исходники общие, поэтому кодовые исправления Android/Windows можно готовить на Mac, но нативные пакеты для них здесь не собираются. По отдельному запросу серверный коммит может быть развёрнут с Mac после резервной копии и проверок. Историю выпусков и контрольные суммы прежних пакетов см. в [`docs/DEPLOYMENTS.md`](docs/DEPLOYMENTS.md).
 
-Для воспроизводимой повторной сборки получите точное состояние Git и убедитесь, что рабочее дерево чистое:
-
-```powershell
-git fetch origin
-git switch codex/takt-messenger
-git pull --ff-only origin codex/takt-messenger
-git status --short --branch
-git merge-base --is-ancestor ea14e92 HEAD
-npm ci
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-```
-
-Один полный release-gate можно безопасно переиспользовать обеими сборками в течение 60 минут. Если Android-сборка начнётся позже, повторите gate и получите свежую квитанцию.
-
-```powershell
-$env:TAKT_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe)
-if (-not (Test-Path .build-temp)) { New-Item -ItemType Directory .build-temp | Out-Null }
-$receipt = (Join-Path (Resolve-Path .build-temp) 'windows-release-gate.json')
-$env:TAKT_RELEASE_RECEIPT = $receipt
-npm run test:release
-Remove-Item Env:TAKT_RELEASE_RECEIPT
-
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -ReleaseGateReceipt $receipt
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-release.ps1 -ReleaseGateReceipt $receipt
-
-$publishDir = Join-Path $env:TEMP ("takt-publish-0.8.69-" + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory $publishDir | Out-Null
-Copy-Item -LiteralPath artifacts\apps\Takt-0.8.69-windows-x64-setup.exe $publishDir
-Copy-Item -LiteralPath artifacts\apps\Takt-0.8.69-windows-x64-setup.exe.sig $publishDir
-Copy-Item -LiteralPath artifacts\apps\Takt-0.8.69-android-universal-release.apk $publishDir
-try {
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-app-updates.ps1 -AppsDirectory $publishDir
-}
-finally {
-    Remove-Item -LiteralPath $publishDir -Recurse -Force
-}
-```
-
-Сборщики сами проверяют подписи, кладут готовые файлы в `artifacts/apps/` и сохраняют прогретые Cargo/Gradle/JNI-кэши для следующих релизов. Автоматическая очистка после сборки запрещена; ручной очиститель запускается только по отдельному явному запросу пользователя. Перед публикацией должны существовать EXE, его `.sig`, APK и AAB; сертификат APK должен совпасть с постоянной подписью Такта. macOS-пакет собирается на macOS-хосте. Оставшаяся приёмка — установить APK поверх предыдущей версии на физический телефон без очистки данных и проверить сохранение входа, касание и редактирование сообщения/подписи к фото, отправку без дубля, realtime/reconnect и Android-уведомление с аватаром.
-
-### Android и Windows с MacBook
-
-На Mac Android собирается локально, а Windows — на настоящем Windows GitHub runner, который можно запустить той же командной строкой с Mac. Это сохраняет корректные NSIS/WebView2-артефакты вместо неподдерживаемой кросс-компиляции Windows внутри macOS.
-
-```sh
-npm ci
-ssh -T root@151.243.181.177 true
-gh auth login
-
-npm run app:android:build:release:macos
-npm run app:windows:build:from-macos
-```
-
-Android-wrapper при первом запуске получает с VPS постоянный PKCS#12, пароль и Firebase-конфигурацию, проверяет package id и сертификат, затем сохраняет их с правами 600 в `~/Library/Application Support/Takt/`. Windows-wrapper требует чистый коммит, точно опубликованный как `origin/development`, запускает `.github/workflows/build-windows.yml`, ждёт завершения и скачивает EXE с подписью в `artifacts/apps/`. GitHub runner имеет только отдельный SSH-ключ с принудительной read-only командой получения desktop-updater bundle; shell, SCP и проброс портов этим ключом запрещены. Cargo/Gradle/JNI-кэши не очищаются: Mac хранит их в `~/Library/Caches/Takt/build-cache`, Windows runner — в Actions Cache.
+Для нового релиза сначала синхронизируйте `development`, проверьте точный коммит и пройдите release-gate. На Mac штатная подписанная сборка запускается командой `sh scripts/build-macos.sh`; на Windows используйте `scripts/build-windows.ps1` и `scripts/build-android-release.ps1`. Готовые пакеты сохраняются в `artifacts/apps/`, публикация приложений выполняется только после проверки подписи и SHA-256. Прогретые SDK, зависимости и build-cache не очищаются автоматически. Текущее положение дел и оставшаяся приёмка записаны в [`TODO.md`](TODO.md).
