@@ -2205,6 +2205,14 @@
     messageInput.blur();
   };
 
+  // A touch on the send control must not move focus away from the composer.
+  // Otherwise Android closes its IME, resizes the WebView, then reopens the IME
+  // when sendMessage focuses the composer again after the async transfer.
+  sendButton.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'touch' && mobileLayoutPreference.matches
+        && document.activeElement === messageInput) event.preventDefault();
+  });
+
   const syncTabNotification = () => {
     const unread = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
     const base = 'Такт';

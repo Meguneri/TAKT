@@ -2,6 +2,7 @@ package chat.meguneri.takt
 
 import android.os.Bundle
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -32,6 +33,14 @@ class MainActivity : TauriActivity() {
           isEnabled = false
           onBackPressedDispatcher.onBackPressed()
           isEnabled = true
+          return
+        }
+        // Android can deliver the keyboard's Back to the Activity before the
+        // WebView has finished resizing. Consume it as an IME dismissal, not
+        // as a request to leave the selected conversation.
+        if (ViewCompat.getRootWindowInsets(webView)?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+          (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(webView.windowToken, 0)
           return
         }
         if (backRequestPending) return

@@ -2698,6 +2698,9 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(androidIconForeground, /#8BE9E5/);
   assert.match(iconGenerator, /ic_launcher_foreground\.png'\), png\(foregroundSize, \{ artScale: \.72 \}\)/);
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
+  assert.match(androidActivity, /getRootWindowInsets\(webView\)\?\.isVisible\(WindowInsetsCompat\.Type\.ime\(\)\)/);
+  assert.match(androidActivity, /hideSoftInputFromWindow\(webView\.windowToken, 0\)/);
+  assert.match(script, /sendButton\.addEventListener\('pointerdown',[\s\S]*?document\.activeElement === messageInput\) event\.preventDefault\(\)/);
   assert.match(androidActivity, /WindowInsetsCompat\.Type\.systemBars\(\) or WindowInsetsCompat\.Type\.displayCutout\(\)/);
   assert.doesNotMatch(androidActivity, /setPadding\(/);
   assert.match(androidActivity, /nativeInsetsBridge\.update\(safeArea, resources\.displayMetrics\.density\)/);

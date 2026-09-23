@@ -223,7 +223,38 @@ try {
     assert.equal(await page.locator('.chat-panel.is-collapsing').count(),0);
     await page.locator('.view-card[data-chat-id="1"]').tap();
     assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик после возврата');
-    report.scenarios.push({name,replyIndicator:indicatorState,mediaOnlyReply:true,jumpToBottom:true,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true});
+    await page.evaluate(() => {
+      const app=document.querySelector('.messenger-app');
+      window.__sendPanelTransitions=[];
+      new MutationObserver(() => window.__sendPanelTransitions.push({open:app.classList.contains('chat-open'),at:performance.now()}))
+        .observe(app,{attributes:true,attributeFilter:['class']});
+    });
+    const textBody=`Проверка отправки ${name}`;
+    await page.locator('[data-message-input]').fill(textBody);
+    await page.locator('[data-message-input]').focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.matches('[data-message-input]')),true);
+    await page.locator('[data-action="send"]').tap();
+    assert.equal(await page.evaluate(() => document.activeElement?.matches('[data-message-input]')),true,
+      'Tapping send dismissed the Android composer before the transfer settled');
+    await page.waitForTimeout(1500);
+    const sendTransitions=await page.evaluate(() => window.__sendPanelTransitions);
+    assert.equal(sendTransitions.some(change=>!change.open),false,`Send closed the mobile chat: ${JSON.stringify(sendTransitions)}`);
+    assert.equal(await page.locator('.messenger-app').evaluate(el=>el.classList.contains('chat-open')),true);
+    assert.equal(await page.locator('.message-row').filter({hasText:textBody}).count()>0,true,'Text tap did not queue a message');
+    await page.evaluate(() => { window.__sendPanelTransitions=[]; });
+    await page.locator('[data-file-input]').setInputFiles(resolve(root,'static/icons/app-icon-192.png'));
+    await page.locator('.composer-attachment').first().waitFor();
+    const photoCaption=`Фото с подписью ${name}`;
+    await page.locator('[data-message-input]').fill(photoCaption);
+    await page.locator('[data-message-input]').focus();
+    await page.locator('[data-action="send"]').tap();
+    assert.equal(await page.evaluate(() => document.activeElement?.matches('[data-message-input]')),true,
+      'Tapping photo send dismissed the Android caption composer');
+    await page.waitForTimeout(1500);
+    const photoTransitions=await page.evaluate(() => window.__sendPanelTransitions);
+    assert.equal(photoTransitions.some(change=>!change.open),false,`Photo send closed the mobile chat: ${JSON.stringify(photoTransitions)}`);
+    assert.equal(await page.locator('.message-row').filter({hasText:photoCaption}).count()>0,true,'Photo tap did not queue a caption');
+    report.scenarios.push({name,replyIndicator:indicatorState,mediaOnlyReply:true,jumpToBottom:true,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true,textSendStayedOpen:true,photoCaptionSendStayedOpen:true});
     await context.close();
   }
   assert.deepEqual(report.errors, []);
