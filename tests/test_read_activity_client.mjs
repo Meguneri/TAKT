@@ -133,3 +133,22 @@ test('typing dots stay within the header status without shifting the conversatio
  assert.doesNotMatch(css, /typing-(?:presence|glow)/);
  assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
 });
+test('chat list typing status shows three dots and restores presence afterwards',()=>{
+ const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+ const document={createElement(tag){return {tag,children:[],append(child){this.children.push(child);},setAttribute(name,value){this[name]=value;}};}};
+ const classes=new Set();
+ const status={ownerDocument:document,children:[],classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},
+  set textContent(value){this.text=value;this.children=[];},get textContent(){return this.text;},append(child){this.children.push(child);}};
+ const context=vm.createContext({});
+ vm.runInContext(section('  const renderChatCardStatus =','  const syncChatCardStatus =')+'globalThis.render=renderChatCardStatus;',context);
+ context.render(status,{typing:true,text:'печатает'});
+ assert.equal(status.textContent,'печатает');
+ assert.ok(classes.has('is-typing'));
+ assert.equal(status.children[0].children.length,3);
+ assert.equal(status.children[0]['aria-hidden'],'true');
+ context.render(status,{typing:false,text:'был(а) в сети 7 мин назад'});
+ assert.equal(status.textContent,'был(а) в сети 7 мин назад');
+ assert.equal(status.children.length,0);
+ assert.ok(!classes.has('is-typing'));
+ assert.match(css,/\.chat-card-status \.chat-header-typing-dots \{/);
+});

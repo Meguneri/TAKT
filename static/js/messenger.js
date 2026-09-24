@@ -4613,13 +4613,24 @@
     return { typing: false, text: formatPresence(chat) };
   };
 
+  const renderChatCardStatus = (status, state) => {
+    status.classList.toggle('is-typing', state.typing);
+    status.textContent = state.text;
+    if (!state.typing) return;
+    const dots = status.ownerDocument.createElement('span');
+    dots.className = 'chat-header-typing-dots';
+    dots.setAttribute('aria-hidden', 'true');
+    for (let index = 0; index < 3; index += 1) dots.append(status.ownerDocument.createElement('i'));
+    status.append(dots);
+  };
+
   const syncChatCardStatus = (chatId) => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(chatId));
     const card = list.querySelector(`.view-card[data-chat-id="${Number(chatId)}"]`);
     if (!chat || !card) return;
     const state = chatListStatus(chat);
     const status = card.querySelector('[data-chat-status]');
-    if (status) { status.textContent = state.text; status.classList.toggle('is-typing', state.typing); }
+    if (status) renderChatCardStatus(status, state);
     const dot = card.querySelector('.avatar .online-dot');
     if (dot) dot.hidden = chat.kind !== 'direct' || !chat.online;
   };
@@ -4654,7 +4665,8 @@
         heading.append(make('time', '', formatTime(chat.updated_at)));
         const preview = chatCardMediaPreview(chat, tr('Начните разговор', 'Start a conversation'));
         const listStatus = chatListStatus(chat);
-        const presence = make('small', `chat-card-status${listStatus.typing ? ' is-typing' : ''}`, listStatus.text); presence.dataset.chatStatus = '';
+        const presence = make('small', 'chat-card-status'); presence.dataset.chatStatus = '';
+        renderChatCardStatus(presence, listStatus);
         copy.append(heading, preview, presence);
       }
       card.append(avatar, copy);

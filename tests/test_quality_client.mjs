@@ -130,7 +130,7 @@ test('online and last-seen text occupy the same chat-card status track',()=>{
  assert.match(rule,/min-block-size: 1\.2em/);
  assert.match(rule,/max-block-size: 1\.2em/);
  assert.match(rule,/white-space: nowrap/);
- assert.match(source,/if \(status\) \{ status\.textContent = state\.text;/);
+ assert.match(source,/if \(status\) renderChatCardStatus\(status, state\)/);
 });
 test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=vm.createContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 
