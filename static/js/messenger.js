@@ -531,6 +531,8 @@
   let realtimeRetryMs = 500;
   let realtimeEverConnected = false;
   let realtimeReconnectPending = false;
+  let catchupNotification = null;
+  let catchupNotificationTimer = 0;
   const operationalMetricQueue = [];
   let operationalMetricFlushTimer = 0;
   let operationalMetricFlushing = false;
@@ -7521,11 +7523,21 @@
   };
 
   let realtimeGeneration = 0;
+  const staleWindowsMessageBatch = (events, now = Date.now()) => packagedDesktop && !packagedMac
+    && events.some((event) => event.kind === 'message'
+      && Number(event.payload?.sender_id) !== Number(serverState?.current_user?.id)
+      && Number.isFinite(Date.parse(event.created_at || ''))
+      && now - Date.parse(event.created_at) > 15000);
+  const flushCatchupNotification = () => {
+    catchupNotificationTimer = 0;
+    const latest = catchupNotification;
+    catchupNotification = null;
+    if (latest && serverState?.current_user) void handleRealtimeEvents([], { previousNotification: latest });
+  };
   const startRealtime = () => {
     if (realtimeRunning) return;
     const generation = ++realtimeGeneration;
     realtimeRunning = true;
-    let catchupNotification = null;
     void (async () => {
       while (generation === realtimeGeneration && realtimeRunning && serverState) {
         const requestController = new AbortController();
@@ -7539,11 +7551,23 @@
           const wasConnected = realtimeConnected;
           const pageCursor = Number(payload.cursor || 0);
           const catchingUp = Number(payload.latest_cursor || 0) > pageCursor;
+          // Windows can receive old messages in separate responses with no
+          // advertised next page. Coalesce those after sleep until they quiet.
+          const staleWindowsBatch = staleWindowsMessageBatch(payload.events || []);
+          if (catchupNotificationTimer) {
+            window.clearTimeout(catchupNotificationTimer);
+            catchupNotificationTimer = 0;
+          }
+          const deferNotification = catchingUp || (packagedDesktop && !packagedMac
+            && (staleWindowsBatch || Boolean(catchupNotification)));
           catchupNotification = await handleRealtimeEvents(payload.events || [], {
-            deferNotification: catchingUp,
+            deferNotification,
             previousNotification: catchupNotification,
           });
-          if (!catchingUp) catchupNotification = null;
+          if (!deferNotification) catchupNotification = null;
+          if (deferNotification && !catchingUp && catchupNotification) {
+            catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
+          }
           realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
           if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
           realtimeReconnectPending = false;
@@ -8684,6 +8708,9 @@
   const beginStateRequest = () => ++stateRequestSequence;
   const resetStateSynchronization = () => {
     stateCommittedSequence = ++stateRequestSequence;
+    window.clearTimeout(catchupNotificationTimer);
+    catchupNotificationTimer = 0;
+    catchupNotification = null;
     realtimeCursor = 0;
     stateCommittedEventCursor = 0;
     remoteTypingByChat.clear();

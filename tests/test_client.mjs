@@ -68,10 +68,54 @@ test('sending keeps the Android composer enabled and preserves text typed during
 test('Windows catch-up coalesces event pages and toast clicks navigate to the sender chat', () => {
   const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
   assert.match(script, /const catchingUp = Number\(payload\.latest_cursor \|\| 0\) > pageCursor;/);
-  assert.match(script, /deferNotification: catchingUp,\s*previousNotification: catchupNotification/);
-  assert.match(script, /if \(!catchingUp\) catchupNotification = null;/);
+  assert.match(script, /const deferNotification = catchingUp \|\| \(packagedDesktop && !packagedMac[\s\S]*?staleWindowsBatch \|\| Boolean\(catchupNotification\)/);
+  assert.match(script, /window\.setTimeout\(flushCatchupNotification, 2500\)/);
   assert.match(nativeLib, /notification = notification\.on_activated\(move \|_\|/);
   assert.match(nativeLib, /window\.dispatchEvent\(new CustomEvent\('takt-open-chat'/);
+});
+
+test('Windows wake-up sends only the last stale message across separate event responses, then sends fresh messages immediately', async () => {
+  const timers = new Map(), delivered = [], handled = [];
+  let nextTimer = 0, releaseRequest;
+  const old = new Date(Date.now() - 60000).toISOString();
+  const fresh = new Date().toISOString();
+  const response = (id, created_at) => ({ events: [{ id, kind: 'message', created_at,
+    payload: { sender_id: 2, sender: 'Peer', body: `Message ${id}` } }], cursor: id, latest_cursor: id });
+  const responses = [response(1, old), response(2, old), response(3, old)];
+  const context = vm.createContext({
+    Date, Number, Boolean, AbortController, Math, Promise,
+    packagedDesktop: true, packagedMac: false,
+    serverState: { current_user: { id: 1 } }, realtimeRunning: false, realtimeCursor: 0,
+    realtimeConnected: false, realtimeReconnectPending: false, realtimeEverConnected: false,
+    realtimeRetryMs: 500, realtimeAbort: null,
+    window: { setTimeout: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
+      clearTimeout: id => timers.delete(id) },
+    requestJson: () => responses.length ? Promise.resolve(responses.shift())
+      : new Promise(resolve => { releaseRequest = resolve; }),
+    waitForClientOperation: promise => promise,
+    handleRealtimeEvents: async (events, { deferNotification, previousNotification }) => {
+      const latest = events.at(-1)?.payload || previousNotification;
+      handled.push({ body: latest?.body, deferNotification });
+      if (latest && !deferNotification) delivered.push(latest.body);
+      return latest;
+    },
+    schedulePoll() {}, recordOperationalMetric() {}, navigator: { onLine: true },
+    wait: async () => {},
+  });
+  vm.runInContext(`let catchupNotification = null, catchupNotificationTimer = 0;
+    ${section('  let realtimeGeneration =', '  const composerKey =')}
+    globalThis.start = startRealtime;`, context);
+  context.start();
+  for (let attempt = 0; attempt < 10 && handled.length < 3; attempt++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(handled.length, 3);
+  assert.deepEqual(delivered, []);
+  assert.equal(timers.size, 1);
+  [...timers.values()][0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(delivered, ['Message 3']);
+  releaseRequest(response(4, fresh));
+  for (let attempt = 0; attempt < 10 && handled.length < 5; attempt++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(delivered, ['Message 3', 'Message 4']);
 });
 
 test('saved chat stays first but uses a compact unmarked card without descriptions', () => {

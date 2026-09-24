@@ -280,6 +280,7 @@ test('one thousand own-account event messages do not wait for history or state t
     scheduleRealtimeRefresh: (...flags) => { refreshes.push(flags); return new Promise(() => {}); },
     realtimeRunning: false, realtimeCursor: 0, realtimeAbort: null, realtimeConnected: false,
     realtimeReconnectPending: false, realtimeEverConnected: false, realtimeRetryMs: 500,
+    catchupNotification: null, catchupNotificationTimer: 0,
     AbortController, waitForClientOperation: promise => promise, schedulePoll: noop,
     requestJson: async url => {
       const after = Number(new URL(url, 'https://takt.example').searchParams.get('after'));
