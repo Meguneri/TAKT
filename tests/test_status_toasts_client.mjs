@@ -45,6 +45,7 @@ test('native notifications receive the current sound preference without changing
  assert.match(macos,/userNotificationCenter:shouldPresentNotification:/);
  assert.match(macos,/fn should_present_notification[\s\S]+-> bool \{\s+true/);
  assert.match(macos,/\.app_icon\(avatar\)/);
+ assert.match(macos,/\.content_image\(avatar\)/);
  assert.match(native,/notification_avatar_file\(&app, value\)[\s\S]+show_with_sender_avatar/);
  assert.match(source,/context\.arc\(92, 92, 84/);
  assert.match(source,/loadImage\('\/static\/icons\/favicon\.svg'\)/);

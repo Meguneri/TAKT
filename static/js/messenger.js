@@ -4112,6 +4112,7 @@
   };
 
   const renderEmojiCategories = () => {
+    if (emojiGroup === 'recent' && !recentEmoji().length) emojiGroup = 'faces';
     emojiCategories.replaceChildren();
     emojiGroups.forEach((group) => {
       if (group.id === 'recent' && !recentEmoji().length) return;
@@ -4125,30 +4126,31 @@
 
   const renderEmojiResults = () => {
     const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    let source;
-    if (query) source = emojiGroups.filter((group) => group.id !== 'recent').flatMap((group) => group.items.map((emoji) => ({ emoji, group })));
-    else {
-      let group = emojiGroups.find((candidate) => candidate.id === emojiGroup) || emojiGroups[1];
-      let items = group.id === 'recent' ? recentEmoji() : group.items;
-      if (!items.length) { group = emojiGroups[1]; items = group.items; emojiGroup = group.id; }
-      source = items.map((emoji) => ({ emoji, group }));
-    }
-    const matches = source.filter(({ emoji, group }) => {
-      if (!query) return true;
-      const haystack = `${emoji} ${group.ru} ${group.en} ${emojiKeywords.get(emoji) || ''}`.toLocaleLowerCase(currentLocale);
-      return haystack.includes(query);
-    });
+    const groups = emojiGroups.map((group) => {
+      const items = group.id === 'recent' ? (query ? [] : recentEmoji()) : group.items;
+      return { group, items: items.filter((emoji) => !query ||
+        `${emoji} ${group.ru} ${group.en} ${emojiKeywords.get(emoji) || ''}`.toLocaleLowerCase(currentLocale).includes(query)) };
+    }).filter(({ items }) => items.length);
     mediaResults.replaceChildren();
-    mediaResults.className = 'media-results emoji-grid';
-    if (!matches.length) {
+    mediaResults.className = 'media-results emoji-sections';
+    if (!groups.length) {
       mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
       return;
     }
-    matches.forEach(({ emoji }) => {
-      const button = make('button', 'emoji-option', emoji);
-      button.type = 'button'; button.dataset.emojiValue = emoji; button.setAttribute('aria-label', emoji);
-      mediaResults.append(button);
+    groups.forEach(({ group, items }) => {
+      const section = make('section', 'emoji-section');
+      section.dataset.emojiSection = group.id;
+      section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? group.en : group.ru));
+      const grid = make('div', 'emoji-grid');
+      items.forEach((emoji) => {
+        const button = make('button', 'emoji-option', emoji);
+        button.type = 'button'; button.dataset.emojiValue = emoji; button.setAttribute('aria-label', emoji);
+        grid.append(button);
+      });
+      section.append(grid);
+      mediaResults.append(section);
     });
+    if (!query) mediaResults.scrollTop = 0;
   };
 
   const insertEmoji = (emoji) => {
@@ -11178,7 +11180,16 @@
       renderMediaPicker();
     }
     const emojiCategory = event.target.closest('[data-emoji-group]');
-    if (emojiCategory) { emojiGroup = emojiCategory.dataset.emojiGroup; mediaSearch.value = ''; renderEmojiCategories(); renderEmojiResults(); }
+    if (emojiCategory) {
+      emojiGroup = emojiCategory.dataset.emojiGroup;
+      mediaSearch.value = '';
+      renderEmojiCategories();
+      renderEmojiResults();
+      const section = [...mediaResults.querySelectorAll('[data-emoji-section]')]
+        .find((item) => item.dataset.emojiSection === emojiGroup);
+      if (section) mediaResults.scrollTop = section.getBoundingClientRect().top
+        - mediaResults.getBoundingClientRect().top + mediaResults.scrollTop;
+    }
     const emojiOption = event.target.closest('[data-emoji-value]');
     if (emojiOption) insertEmoji(emojiOption.dataset.emojiValue);
     const giphyOption = event.target.closest('[data-giphy-id]');
@@ -11504,6 +11515,17 @@
       else void loadGiphyResults();
     }, mediaTab === 'emoji' || mediaTab === 'favorite' ? 80 : 360);
   });
+  mediaResults.addEventListener('scroll', () => {
+    if (mediaTab !== 'emoji' || mediaSearch.value.trim()) return;
+    const sections = [...mediaResults.querySelectorAll('[data-emoji-section]')];
+    const top = mediaResults.getBoundingClientRect().top + 12;
+    const visible = sections.filter((section) => section.getBoundingClientRect().top <= top).at(-1) || sections[0];
+    if (!visible || emojiGroup === visible.dataset.emojiSection) return;
+    emojiGroup = visible.dataset.emojiSection;
+    emojiCategories.querySelectorAll('[data-emoji-group]').forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.emojiGroup === emojiGroup);
+    });
+  }, { passive: true });
   messageInput.addEventListener('input', () => {
     window.cancelAnimationFrame(textareaFrame);
     textareaFrame = window.requestAnimationFrame(() => {

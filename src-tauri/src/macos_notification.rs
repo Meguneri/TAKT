@@ -87,10 +87,11 @@ pub fn enable_foreground_presentation() -> Result<(), String> {
         .clone()
 }
 
-/// NSUserNotification's public image API renders a large preview on the right.
-/// `app_icon` targets the compact identity image on the left instead, which is
-/// where chat apps show a sender portrait. The supplied PNG already contains
-/// Takt's small badge, so macOS keeps the standard single-line banner layout.
+/// Modern macOS can ignore NSUserNotification's private `_identityImage` and
+/// retain the app icon. Also attach the badged portrait through the supported
+/// content-image API so the sender remains visible even on those versions.
+/// The compact left-hand identity needs Apple's communication-notification
+/// capability; it must not be claimed until that path is signed and verified.
 #[cfg(target_os = "macos")]
 pub fn show_with_sender_avatar(title: &str, body: &str, avatar: &Path) -> Result<(), String> {
     let avatar = avatar
@@ -101,6 +102,7 @@ pub fn show_with_sender_avatar(title: &str, body: &str, avatar: &Path) -> Result
         .title(title)
         .message(body)
         .app_icon(avatar)
+        .content_image(avatar)
         .asynchronous(true);
     notification.send().map_err(|error| error.to_string())?;
     Ok(())
