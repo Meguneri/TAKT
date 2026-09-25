@@ -5107,9 +5107,15 @@
     return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
   };
 
-  const viewerVideoFallbackUrl = (item, currentSource, attemptedOriginal) => {
+  const viewerVideoFallbackUrl = (item, currentSource, attemptedOriginal, attemptedCompatibility = false, preferCompatibility = false) => {
     if (attemptedOriginal || !item?.originalUrl) return '';
     try {
+      const currentUrl = new URL(currentSource, location.href);
+      if (preferCompatibility && !attemptedCompatibility && currentUrl.searchParams.get('playback') === '1') {
+        const compatibleUrl = new URL(item.url, location.href);
+        compatibleUrl.searchParams.set('playback', 'compat');
+        return compatibleUrl.href;
+      }
       const originalUrl = new URL(item.originalUrl, location.href).href;
       return originalUrl !== currentSource ? originalUrl : '';
     } catch { return ''; }
@@ -5242,6 +5248,7 @@
     const viewerMedia = isVideo ? mediaViewerVideo : mediaViewerImage;
     let revealed = false;
     let attemptedOriginal = false;
+    let attemptedCompatibility = false;
     const reveal = () => {
       if (token !== viewerRenderToken) return;
       if (isVideo) {
@@ -5264,10 +5271,12 @@
     const showError = () => {
       if (token !== viewerRenderToken) return;
       const videoFallback = isVideo
-        ? viewerVideoFallbackUrl(item, mediaViewerVideo.currentSrc || mediaViewerVideo.src, attemptedOriginal)
+        ? viewerVideoFallbackUrl(item, mediaViewerVideo.currentSrc || mediaViewerVideo.src,
+          attemptedOriginal, attemptedCompatibility, mobileLayoutPreference.matches)
         : '';
       if (videoFallback) {
-        attemptedOriginal = true;
+        if (new URL(videoFallback, location.href).searchParams.get('playback') === 'compat') attemptedCompatibility = true;
+        else attemptedOriginal = true;
         releaseViewerVideoSource();
         mediaViewerVideo.src = videoFallback;
         mediaViewerVideo.load();
@@ -9773,6 +9782,33 @@
     });
   };
 
+  let pendingMobileMessageTap = null;
+  const cancelPendingMobileMessageTap = () => {
+    if (pendingMobileMessageTap) window.clearTimeout(pendingMobileMessageTap.timer);
+    pendingMobileMessageTap = null;
+  };
+  app.addEventListener('click', (event) => {
+    if (!pendingMobileMessageTap) return;
+    const sameRow = event.target.closest?.('.message-bubble-stack')?.closest('.message-row[data-message-id]') === pendingMobileMessageTap.row;
+    const control = event.target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    if (!sameRow || control) cancelPendingMobileMessageTap();
+  }, true);
+
+  messageArea.addEventListener('dblclick', (event) => {
+    if (mobileLayoutPreference.matches || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const target = event.target;
+    const row = target.closest?.('.message-row[data-message-id]');
+    if (!row || !messageArea.contains(row) || row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing')) return;
+    if (!target.closest('.message-bubble') || target.closest('a, button, input, textarea, select, video, audio, img, figure, [contenteditable="true"], [role="button"], [data-open-media], [data-inline-message-editor]')) return;
+    // Do not prevent the browser's word selection; links and media retain
+    // their own click and double-click behavior.
+    const messageId = Number(row.dataset.messageId);
+    const message = messagesById.get(String(messageId));
+    if (!messageId || !message || message.deleted || message.pending || message.failed || message.kind === 'system') return;
+    if (message.reactions?.some((reaction) => reaction.emoji === '❤️' && reaction.mine)) return;
+    void toggleReaction(messageId, '❤️');
+  });
+
   const resizeInlineMessageEditor = (input) => {
     input.style.height = 'auto';
     input.style.height = `${Math.min(220, Math.max(54, input.scrollHeight))}px`;
@@ -11068,6 +11104,14 @@
       if (item) void toggleMediaFavorite(item);
       return;
     }
+    const swipedPreview = event.target.closest('[data-open-media], a.message-link-preview');
+    const swipedPreviewRow = swipedPreview?.closest('.message-row[data-message-id]');
+    if (mobileLayoutPreference.matches && swipedPreviewRow && messagePointerGesture?.row === swipedPreviewRow
+      && messagePointerGesture.moved) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     const mediaTrigger = event.target.closest('[data-open-media]');
     if (mediaTrigger) {
       const mediaRow = mediaTrigger.closest('.message-row[data-message-id]');
@@ -11109,14 +11153,34 @@
     }
     const tappedMessage = event.target.closest('.message-bubble-stack')?.closest('.message-row[data-message-id]');
     const messageControl = event.target.closest('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    const continuingMobileTap = Boolean(pendingMobileMessageTap && tappedMessage && pendingMobileMessageTap.row === tappedMessage
+      && Date.now() - pendingMobileMessageTap.at < 350
+      && Math.hypot(event.clientX - pendingMobileMessageTap.x, event.clientY - pendingMobileMessageTap.y) < 24);
     if (mobileLayoutPreference.matches && tappedMessage
       && !tappedMessage.matches('.is-system, .is-deleted, .is-pending, .is-failed')
-      && !messageControl && !hasSelectedTextWithin(tappedMessage)
+      && !messageControl && (!hasSelectedTextWithin(tappedMessage) || continuingMobileTap)
       && (!messagePointerGesture || (messagePointerGesture.row === tappedMessage && !messagePointerGesture.moved
         && Date.now() - messagePointerGesture.startedAt < 500))) {
       event.preventDefault();
       event.stopPropagation();
-      openMessageMenu(tappedMessage, { x: event.clientX, y: event.clientY });
+      if (continuingMobileTap) {
+        cancelPendingMobileMessageTap();
+        clearMobileMessageSelection();
+        const messageId = Number(tappedMessage.dataset.messageId);
+        const message = messagesById.get(String(messageId));
+        if (message && !message.reactions?.some((reaction) => reaction.emoji === '❤️' && reaction.mine)) {
+          void toggleReaction(messageId, '❤️');
+        }
+        return;
+      }
+      cancelPendingMobileMessageTap();
+      const tap = { row: tappedMessage, x: event.clientX, y: event.clientY, at: Date.now(), chatId: activeChatId, timer: 0 };
+      tap.timer = window.setTimeout(() => {
+        if (pendingMobileMessageTap !== tap) return;
+        pendingMobileMessageTap = null;
+        if (activeChatId === tap.chatId && messageArea.contains(tap.row)) openMessageMenu(tap.row, { x: tap.x, y: tap.y });
+      }, 350);
+      pendingMobileMessageTap = tap;
       return;
     }
     const reportAction = event.target.closest('[data-report-action]');
@@ -11639,9 +11703,13 @@
   }, { passive: true });
   const blockingConversationSwipeControl = (target) => {
     const control = target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
-    // The preview is intentionally both a button on tap and a swipe surface on
-    // touch. Nested retry/download/player controls remain blocking controls.
-    return control && !control.matches?.('[data-open-media]') ? control : null;
+    const preview = target.closest?.('[data-open-media], a.message-link-preview');
+    // Image/video buttons and YouTube link cards are swipe surfaces. A video
+    // thumbnail nested inside its opener is not an interactive player; actual
+    // playback, retry and download controls remain protected.
+    if (preview?.closest('.message-row[data-message-id]')
+      && (control === preview || (control?.matches?.('video') && preview.matches?.('[data-open-media]')))) return null;
+    return control;
   };
   const classifyConversationSwipe = ({ mode, dx, dy }) => {
     const horizontal = Math.abs(Number(dx) || 0);
@@ -11685,6 +11753,7 @@
   messageArea.addEventListener('pointermove', (event) => {
     if (messagePointerGesture && Math.hypot(event.clientX - messagePointerGesture.x, event.clientY - messagePointerGesture.y) > 8) {
       messagePointerGesture.moved = true;
+      cancelPendingMobileMessageTap();
     }
     const gesture = conversationSwipeGesture;
     if (!gesture || gesture.pointerId !== event.pointerId || gesture.rejected) return;

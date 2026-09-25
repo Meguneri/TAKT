@@ -729,17 +729,21 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
   assert.equal(attributes['aria-pressed'], 'true');
 });
 
-test('video viewer falls back to the untouched upload only once when compatible playback fails', () => {
+test('mobile video viewer tries a low-spec rendition before the untouched original', () => {
   const context = vm.createContext({ location: { href: 'https://talk.test/app' }, URL });
   vm.runInContext(`${section('  const viewerVideoFallbackUrl =', '  const syncViewerVideoControls =')}
     globalThis.fallback = viewerVideoFallbackUrl;`, context);
   const item = { originalUrl: '/api/attachments/9', url: '/api/attachments/9?playback=1' };
   assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', false), 'https://talk.test/api/attachments/9');
+  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', false, false, true), 'https://talk.test/api/attachments/9?playback=compat');
+  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=compat', false, true, true), 'https://talk.test/api/attachments/9');
   assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9', false), '');
   assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', true), '');
   assert.equal(context.fallback({ originalUrl: 'http://[' }, '', false), '');
   assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='),
-    /viewerVideoFallbackUrl\(item, mediaViewerVideo\.currentSrc \|\| mediaViewerVideo\.src, attemptedOriginal\)/);
+    /viewerVideoFallbackUrl\(item, mediaViewerVideo\.currentSrc \|\| mediaViewerVideo\.src,[\s\S]*attemptedOriginal, attemptedCompatibility, mobileLayoutPreference\.matches\)/);
+  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='),
+    /searchParams\.get\('playback'\) === 'compat'\) attemptedCompatibility = true;[\s\S]*else attemptedOriginal = true;/);
 });
 
 test('macOS native video uses a complete authenticated blob while other clients keep streaming', () => {
@@ -2896,7 +2900,7 @@ test('mobile media tools never summon the keyboard without tapping a text field'
 test('tapping a mobile message opens a touch-sized action sheet without stealing media controls', () => {
   const clickHandler = section("  app.addEventListener('click'", "  app.addEventListener('contextmenu'");
   assert.match(clickHandler, /event\.target\.closest\('\.message-bubble-stack'\)\?\.closest\('\.message-row\[data-message-id\]'\)/);
-  assert.match(clickHandler, /mobileLayoutPreference\.matches && tappedMessage[\s\S]*!messageControl[\s\S]*openMessageMenu\(tappedMessage/);
+  assert.match(clickHandler, /mobileLayoutPreference\.matches && tappedMessage[\s\S]*!messageControl[\s\S]*window\.setTimeout\([\s\S]*openMessageMenu\(tap\.row/);
   assert.ok(clickHandler.indexOf("const mediaTrigger = event.target.closest('[data-open-media]')") < clickHandler.indexOf('const tappedMessage ='));
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.message-menu \{\s*top: auto !important;[\s\S]*?max-height: min\(72dvh, 520px\);/);
   assert.match(css, /\.message-menu > button \{ min-height: 48px;/);

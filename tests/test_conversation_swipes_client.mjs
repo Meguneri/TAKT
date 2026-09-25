@@ -31,12 +31,19 @@ test('media preview is a full swipe surface while nested message controls stay p
   const context = vm.createContext({});
   vm.runInContext(`${section('  const blockingConversationSwipeControl =', '  const classifyConversationSwipe =')}
     globalThis.blockingControl = blockingConversationSwipeControl;`, context);
-  const mediaButton = { matches: selector => selector === '[data-open-media]' };
+  const row = {};
+  const mediaButton = { matches: selector => selector === '[data-open-media]', closest: () => row };
+  const youtubeCard = { matches: selector => selector === 'a.message-link-preview', closest: () => row };
+  const previewVideo = { matches: selector => selector === 'video' };
   const retryButton = { matches: () => false };
   assert.equal(context.blockingControl({ closest: () => null }), null);
   assert.equal(context.blockingControl({ closest: () => mediaButton }), null,
     'The image/video preview must allow reply swipe from its entire area');
-  assert.equal(context.blockingControl({ closest: () => retryButton }), retryButton,
+  assert.equal(context.blockingControl({ closest: () => youtubeCard }), null,
+    'YouTube cards must be swipeable without making their links inert on tap');
+  assert.equal(context.blockingControl({ closest: selector => selector.startsWith('button,') ? previewVideo : mediaButton }), null,
+    'A loaded video thumbnail inside the media opener is still a swipe surface');
+  assert.equal(context.blockingControl({ closest: selector => selector.startsWith('button,') ? retryButton : null }), retryButton,
     'Retry, download, audio, and other controls must keep their interaction');
 });
 
@@ -66,6 +73,8 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   const clickHandlers = section("  app.addEventListener('click'", "  let pressedChatCard = null;");
   assert.match(clickHandlers, /mediaTrigger\.closest\('\.message-row\[data-message-id\]'\)/);
   assert.match(clickHandlers, /messagePointerGesture\?\.row === mediaRow[\s\S]*messagePointerGesture\.moved[\s\S]*event\.preventDefault\(\)/);
+  assert.match(clickHandlers, /swipedPreview = event\.target\.closest\('\[data-open-media\], a\.message-link-preview'\)/);
+  assert.match(clickHandlers, /swipedPreviewRow && messagePointerGesture\?\.row === swipedPreviewRow[\s\S]*event\.stopImmediatePropagation\(\)/);
 });
 
 test('the first distinct chat-card tap after swipe-close opens on pointerup', () => {

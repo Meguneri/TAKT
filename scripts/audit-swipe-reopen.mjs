@@ -73,6 +73,40 @@ try {
     assert.equal(await page.locator('[data-media-viewer]').evaluate(element => element.open), false,
       'The compatibility click after a media reply swipe opened the viewer');
     await page.locator('[data-action="cancel-reply"]').click();
+    await mediaButton.evaluate(button => {
+      const thumbnail = document.createElement('video');
+      thumbnail.muted = true; thumbnail.playsInline = true;
+      thumbnail.style.cssText = 'display:block;width:100%;height:100%;min-height:100px';
+      button.replaceChildren(thumbnail);
+    });
+    await mediaTouch('touchStart'); await mediaTouch('touchMove', -70, 3); await mediaTouch('touchEnd');
+    assert.equal(await page.locator('[data-replying]').evaluate(element => !element.hidden), true,
+      'A swipe starting on a nested video thumbnail did not start a reply');
+    assert.equal(await page.locator('[data-media-viewer]').evaluate(element => element.open), false,
+      'The video thumbnail swipe opened the media viewer');
+    await page.locator('[data-action="cancel-reply"]').click();
+    const youtubeCard = page.locator('.message-row:has(.message-media-open):not(:has(.message-body)) .message-bubble').first();
+    await youtubeCard.evaluate(bubble => {
+      const link = document.createElement('a');
+      link.className = 'message-link-preview youtube-preview';
+      link.href = 'https://www.youtube.com/watch?v=M7lc1UVf-VE';
+      link.textContent = 'YouTube preview';
+      link.style.cssText = 'display:block;width:180px;height:90px';
+      bubble.append(link);
+    });
+    const youtubePoint = await page.locator('.message-link-preview.youtube-preview').first().evaluate(link => {
+      link.scrollIntoView({block:'center'});
+      const rect = link.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    });
+    const youtubeTouch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:youtubePoint.x+dx,y:youtubePoint.y+dy,id:73}],
+    });
+    await youtubeTouch('touchStart'); await youtubeTouch('touchMove', -70, 3); await youtubeTouch('touchEnd');
+    assert.equal(await page.locator('[data-replying]').evaluate(element => !element.hidden), true,
+      'A swipe across a YouTube preview did not start a reply');
+    assert.equal(new URL(page.url()).origin, new URL(base).origin, 'YouTube opened after a reply swipe');
+    await page.locator('[data-action="cancel-reply"]').click();
     await page.locator('[data-action="mobile-back"]').tap();
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();

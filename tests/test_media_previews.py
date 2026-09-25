@@ -2,6 +2,7 @@ import io
 import shutil
 import subprocess
 import threading
+from pathlib import Path
 import pytest
 from PIL import Image
 import app as app_module
@@ -156,4 +157,40 @@ def test_every_video_is_served_as_browser_compatible_mp4_without_rewriting_origi
                            capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     details = probe.stderr.decode(errors='replace')
     assert probe.returncode == 0 and 'Video: h264' in details and 'yuv420p' in details
+    compatible = client.get(attachment['url'] + '?playback=compat')
+    assert compatible.status_code == 200 and compatible.mimetype == 'video/mp4'
+    assert compatible.data != original and compatible.data != playback.data
+    converted.write_bytes(compatible.data)
+    compat_probe = subprocess.run([ffmpeg, '-hide_banner', '-i', str(converted), '-f', 'null', '-'],
+                                  capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    compat_details = compat_probe.stderr.decode(errors='replace')
+    assert compat_probe.returncode == 0 and 'Video: h264' in compat_details and 'Baseline' in compat_details
+    assert client.get(attachment['url'] + '?playback=compat', headers={'If-None-Match': compatible.headers['ETag']}).status_code == 304
     assert client.get(attachment['url'] + '?playback=1', headers={'If-None-Match': playback.headers['ETag']}).status_code == 304
+
+
+def test_old_android_playback_caps_profile_size_and_frame_rate_without_changing_hd(tmp_path, monkeypatch):
+    import takt_media
+    source = tmp_path / 'uploads' / 'high-frame-rate.mov'
+    source.parent.mkdir()
+    source.write_bytes(b'original video')
+    commands = []
+    monkeypatch.setattr(takt_media.shutil, 'which', lambda name: '/usr/bin/ffmpeg' if name == 'ffmpeg' else None)
+
+    def fake_encoder(command, timeout):
+        commands.append(command)
+        Path(command[-1]).write_bytes(b'encoded video')
+
+    monkeypatch.setattr(takt_media, '_run_video_decoder', fake_encoder)
+    directory = takt_media.preview_directory(source)
+    takt_media._generate_video_playback(source, 'video/quicktime', directory)
+    takt_media._generate_video_playback(source, 'video/quicktime', directory, compat=True)
+    normal, compatible = commands
+    assert '-profile:v' not in normal and '1280' in normal[normal.index('-vf') + 1]
+    assert compatible[compatible.index('-profile:v') + 1] == 'baseline'
+    assert compatible[compatible.index('-level:v') + 1] == '3.0'
+    assert compatible[compatible.index('-fpsmax') + 1] == '30'
+    assert '720' in compatible[compatible.index('-vf') + 1]
+    assert compatible[compatible.index('-profile:a') + 1] == 'aac_low'
+    assert (directory / 'playback.mp4').read_bytes() == (directory / 'playback-compat.mp4').read_bytes()
+    assert source.read_bytes() == b'original video'

@@ -4695,10 +4695,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
         force_download = request.args.get("download") == "1"
-        if request.args.get("playback") == "1" and not force_download:
+        playback_variant = request.args.get("playback")
+        if playback_variant in {"1", "compat"} and not force_download:
             if not str(row["content_type"]).lower().startswith("video/"):
                 return jsonify({"error": "Файл не является видео"}), 400
-            playable = attachment_playback(path, str(row["content_type"]))
+            playable = attachment_playback(path, str(row["content_type"]), compat=playback_variant == "compat")
             if playable is None:
                 response = jsonify({"error": "Видео подготавливается", "code": "PLAYBACK_PREPARING"})
                 response.status_code = 503

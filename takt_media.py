@@ -133,21 +133,30 @@ def _generate(source: Path, content_type: str, directory: Path) -> None:
         raise ValueError('This file does not have a visual preview')
 
 
-def _generate_video_playback(source: Path, content_type: str, directory: Path) -> None:
+def _generate_video_playback(source: Path, content_type: str, directory: Path, compat: bool = False) -> None:
     if not content_type.startswith('video/'):
         raise ValueError('This file is not a video')
     ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg:
         raise ValueError('Video converter is unavailable')
     directory.mkdir(parents=True, exist_ok=True)
-    target = directory / 'playback.mp4'
-    temporary = directory / f'playback.{uuid.uuid4().hex}.next.mp4'
+    variant = 'playback-compat' if compat else 'playback'
+    target = directory / f'{variant}.mp4'
+    temporary = directory / f'{variant}.{uuid.uuid4().hex}.next.mp4'
+    size = r'scale=w=min(720\,iw):h=min(480\,ih):force_original_aspect_ratio=decrease' if compat \
+        else r'scale=w=min(1280\,iw):h=min(720\,ih):force_original_aspect_ratio=decrease'
     command = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-threads', '2',
                '-protocol_whitelist', 'file,pipe', '-i', str(source.resolve()),
                '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-map_metadata', '-1',
-               '-vf', r'scale=w=min(1280\,iw):h=min(720\,ih):force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2',
+               '-vf', size + ',scale=trunc(iw/2)*2:trunc(ih/2)*2',
                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-pix_fmt', 'yuv420p',
-               '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', str(temporary)]
+               '-c:a', 'aac', '-b:a', '128k']
+    if compat:
+        # Baseline Level 3.0 / SD / AAC-LC is the conservative Android path;
+        # the existing HD rendition and original download remain unchanged.
+        command.extend(['-fpsmax', '30', '-profile:v', 'baseline', '-level:v', '3.0',
+                        '-maxrate', '1800k', '-bufsize', '3600k', '-profile:a', 'aac_low', '-ac', '2'])
+    command.extend(['-movflags', '+faststart', str(temporary)])
     try:
         _run_video_decoder(command, timeout=105)
         if not temporary.is_file() or not 0 < temporary.stat().st_size <= 150 * 1024 * 1024:
@@ -269,9 +278,9 @@ def attachment_preview(source: Path, content_type: str, variant: str) -> Path | 
         return None
 
 
-def _video_playback_future(source: Path, content_type: str):
+def _video_playback_future(source: Path, content_type: str, compat: bool = False):
     directory = preview_directory(source)
-    target = directory / 'playback.mp4'
+    target = directory / ('playback-compat.mp4' if compat else 'playback.mp4')
     if target.is_file():
         return target, None
     key = str(target)
@@ -282,7 +291,7 @@ def _video_playback_future(source: Path, content_type: str):
         if future is None:
             if len(_jobs) >= 8:
                 return target, None
-            future = _executor().submit(_generate_video_playback, source, content_type, directory)
+            future = _executor().submit(_generate_video_playback, source, content_type, directory, compat)
             _jobs[key] = future
     future.add_done_callback(lambda done: _completed(key, done))
     return target, future
@@ -294,9 +303,9 @@ def warm_video_playback(source: Path, content_type: str) -> None:
         _video_playback_future(source, content_type)
 
 
-def attachment_playback(source: Path, content_type: str) -> Path | None:
+def attachment_playback(source: Path, content_type: str, compat: bool = False) -> Path | None:
     """Return an H.264/AAC MP4 that browsers and packaged WebViews can play."""
-    target, future = _video_playback_future(source, content_type)
+    target, future = _video_playback_future(source, content_type, compat)
     if target.is_file():
         return target
     if future is None:
