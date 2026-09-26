@@ -217,6 +217,8 @@
   const pinnedMessageBar = app.querySelector('[data-pinned-message]');
   const pinnedMessageCopy = app.querySelector('[data-pinned-message-copy]');
   const pinnedMessageCount = app.querySelector('[data-pinned-message-count]');
+  const pinnedListDialog = app.querySelector('[data-pinned-list-dialog]');
+  const pinnedListItems = app.querySelector('[data-pinned-list-items]');
   const messageInput = app.querySelector('[data-message-input]');
   const composerRow = app.querySelector('.composer-row');
   const composerCharacterCount = app.querySelector('[data-composer-character-count]');
@@ -459,7 +461,7 @@
   let searchTimer = 0;
   let peopleTimer = 0;
   let textareaFrame = 0;
-  const messageTextLimit = 4000;
+  const messageTextLimit = 12000;
   let composerIsComposing = false;
   let composerCompositionEndedAt = 0;
   let composerPreparationState = null;
@@ -493,7 +495,9 @@
   let swipeCloseInteractionDeadline = 0;
   let historyNavigationEpoch = 0;
   const historyPageRequests = new Map();
+  const laterHistoryPageRequests = new Map();
   const historyLoadErrors = new Set();
+  const laterHistoryLoadErrors = new Set();
   const conversationCache = new Map();
   const conversationCacheLimit = 12;
   const mediaDimensionCacheLimit = 1024;
@@ -1784,6 +1788,8 @@
     return body || tr('Вложение', 'Attachment');
   };
 
+  const quoteNeedsExpansion = (text) => String(text || '').length > 100 || /\r|\n/.test(String(text || ''));
+
   const isGeneratedAlbumBody = (message, body) => {
     const attachmentCount = Number(message?.attachments?.length || 0);
     if (attachmentCount < 2) return false;
@@ -1872,7 +1878,7 @@
   };
   let lastImageRecoveryAt = -Infinity;
   const retryVisibleImages = () => {
-    if (document.hidden || navigator.onLine === false || Date.now() - lastImageRecoveryAt < 1000) return;
+    if (document.hidden || !canReachServer() || Date.now() - lastImageRecoveryAt < 1000) return;
     lastImageRecoveryAt = Date.now();
     const visible = (node) => {
       const rect = node.getBoundingClientRect();
@@ -2287,7 +2293,9 @@
         lastError = error;
         const retryable = error?.name !== 'AbortError' && error?.code !== 'CLIENT_TIMEOUT' && generation === startupJsonGeneration
           && (!error?.status || [408, 425, 429].includes(error.status) || error.status >= 500);
-        if (attempt || !retryable || navigator.onLine === false) throw error;
+        // One bounded retry is worthwhile even when the platform's offline
+        // flag is stale; the actual request is the source of truth.
+        if (attempt || !retryable) throw error;
         await Promise.race([wait(250 + Math.round(Math.random() * 200)), cancelled]);
       } finally {
         controller.signal.removeEventListener('abort', onAbort);
@@ -2434,6 +2442,9 @@
   const clearReply = () => {
     replyTarget = null;
     replying.hidden = true;
+    replying.classList.remove('is-expanded');
+    const expand = replying.querySelector('[data-action="toggle-reply-preview"]');
+    if (expand) { expand.hidden = true; expand.setAttribute('aria-expanded', 'false'); }
     const preview = replying.querySelector('[data-replying-media]');
     if (preview) { preview.replaceChildren(); preview.hidden = true; }
   };
@@ -2447,7 +2458,15 @@
       media: message.media || null,
     };
     replying.querySelector('strong').textContent = `${tr('Ответ', 'Reply')}: ${replyTarget.sender}`;
-    replying.querySelector('small').textContent = compactMessagePreviewText(replyTarget);
+    const replyPreviewText = compactMessagePreviewText(replyTarget);
+    replying.querySelector('small').textContent = replyPreviewText;
+    replying.classList.remove('is-expanded');
+    const expand = replying.querySelector('[data-action="toggle-reply-preview"]');
+    if (expand) {
+      expand.hidden = !quoteNeedsExpansion(replyPreviewText);
+      expand.textContent = tr('Развернуть', 'Expand');
+      expand.setAttribute('aria-expanded', 'false');
+    }
     const previewSlot = replying.querySelector('[data-replying-media]');
     const preview = compactMediaPreview(replyTarget, 'replying-media-preview');
     if (previewSlot) {
@@ -2465,6 +2484,11 @@
   let connectionNoticeTimer = 0;
   let connectionDisplayState = null;
   let connectionHadDisruption = false;
+  function canReachServer() {
+    // Android WebView and desktop network monitors can report offline while
+    // the app's actual API transport still reaches the server.
+    return navigator.onLine !== false || connectionState === 'connected';
+  }
   const renderConnectionState = (state, { refresh = false } = {}) => {
     connectionState = state;
     app.classList.toggle('is-offline', state === 'offline');
@@ -2534,10 +2558,6 @@
     }
   };
   const checkConnection = async () => {
-    if (navigator.onLine === false) {
-      ++connectionGeneration; connectionProbe?.abort(); connectionProbe = null;
-      renderConnectionState('offline'); return;
-    }
     if (connectionProbe) return;
     const generation = ++connectionGeneration;
     const controller = new AbortController(); connectionProbe = controller;
@@ -3254,7 +3274,7 @@
   };
 
   async function flushOutbox() {
-    if (outboxFlushPromise || outboxSessionPaused || !serverState?.current_user?.id || !navigator.onLine) return outboxFlushPromise;
+    if (outboxFlushPromise || outboxSessionPaused || !serverState?.current_user?.id || !canReachServer()) return outboxFlushPromise;
     const userId = Number(serverState.current_user.id);
     const ownsSession = () => !outboxSessionPaused && Number(serverState?.current_user?.id) === userId;
     outboxFlushPromise = withOutboxLock(async () => {
@@ -4029,9 +4049,10 @@
 
   const refreshHeaderStatus = () => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
-    if (!chat) { typingIndicator.hidden = true; return; }
+    if (!chat) { typingIndicator.hidden = true; chatPanel.classList.remove('is-peer-composing'); return; }
     syncHeaderPresence(chat);
     const typers = activeRemoteTypers(activeChatId);
+    chatPanel.classList.toggle('is-peer-composing', typers.length > 0);
     const typingNames = chat.kind === 'group'
       ? typers.slice(0, 2).map((item) => item.name).join(', ') + (typers.length > 2 ? ` +${typers.length - 2}` : '')
       : chat.title;
@@ -4633,6 +4654,7 @@
     const card = list.querySelector(`.view-card[data-chat-id="${Number(chatId)}"]`);
     if (!chat || !card) return;
     const state = chatListStatus(chat);
+    card.classList.toggle('is-peer-composing', state.typing);
     const status = card.querySelector('[data-chat-status]');
     if (status) renderChatCardStatus(status, state);
     const dot = card.querySelector('.avatar .online-dot');
@@ -4652,7 +4674,8 @@
       return;
     }
     const cards = chats.map((chat) => {
-      const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}`);
+      const listStatus = chat.saved ? null : chatListStatus(chat);
+      const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
@@ -4668,7 +4691,6 @@
       } else {
         heading.append(make('time', '', formatTime(chat.updated_at)));
         const preview = chatCardMediaPreview(chat, tr('Начните разговор', 'Start a conversation'));
-        const listStatus = chatListStatus(chat);
         const presence = make('small', 'chat-card-status'); presence.dataset.chatStatus = '';
         renderChatCardStatus(presence, listStatus);
         copy.append(heading, preview, presence);
@@ -4775,8 +4797,9 @@
     const width = Number(rawWidth);
     const height = Number(rawHeight);
     const hasNaturalSize = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
-    const maxPreviewWidth = sticker ? 240 : 340;
-    const maxPreviewHeight = sticker ? 280 : 420;
+    const image = !sticker && figure.classList.contains('attachment-image');
+    const maxPreviewWidth = sticker ? 240 : image && hasNaturalSize ? 380 : 340;
+    const maxPreviewHeight = sticker ? 280 : image && hasNaturalSize ? 380 : 420;
     const previewScale = hasNaturalSize
       ? Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)
       : 1;
@@ -6284,7 +6307,7 @@
   };
 
   const messageUploadStatusLabel = (message) => {
-    if (message.queued) return typeof navigator === 'undefined' || navigator.onLine ? tr('В очереди', 'Queued') : tr('Ждёт сети', 'Waiting for network');
+    if (message.queued) return typeof navigator === 'undefined' || canReachServer() ? tr('В очереди', 'Queued') : tr('Ждёт сети', 'Waiting for network');
     const value = Math.max(0, Math.min(99, Number(message.upload_progress || 0)));
     return (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${value}%`;
   };
@@ -6293,7 +6316,7 @@
     if (!row) return;
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
     const signatures = syncMessageRowState.signatures ||= new WeakMap();
-    const stateSignature = JSON.stringify([currentLocale, chatKind, typeof navigator === 'undefined' ? true : navigator.onLine, message]);
+    const stateSignature = JSON.stringify([currentLocale, chatKind, typeof navigator === 'undefined' ? true : canReachServer(), message]);
     if (signatures.get(row) === stateSignature) return;
     signatures.set(row, stateSignature);
     const visibleBody = message.body;
@@ -6428,6 +6451,7 @@
       bubble.append(forwarded);
     }
     if (message.reply) {
+      const quoteWrap = make('div', 'message-quote-wrap');
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
       quote.setAttribute('aria-label', tr('Перейти к исходному сообщению', 'Go to original message'));
@@ -6435,9 +6459,20 @@
       const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
       const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
       const quoteCopy = make('span', 'message-quote-copy');
-      quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', compactMessagePreviewText({ ...message.reply, body: replyBody })));
+      const quoteText = compactMessagePreviewText({ ...message.reply, body: replyBody });
+      quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', quoteText));
       quote.append(quotePreview || quoteIcon, quoteCopy);
-      bubble.append(quote);
+      quoteWrap.append(quote);
+      if (quoteNeedsExpansion(quoteText)) {
+        const expanded = make('div', 'message-quote-full', quoteText);
+        expanded.hidden = true;
+        const toggle = make('button', 'message-quote-expand', tr('Развернуть цитату', 'Expand quote'));
+        toggle.type = 'button';
+        toggle.dataset.action = 'toggle-message-quote';
+        toggle.setAttribute('aria-expanded', 'false');
+        quoteWrap.append(toggle, expanded);
+      }
+      bubble.append(quoteWrap);
     }
     const attachment = messageAttachmentAlbum(message) || messageAttachment(message);
     if (attachment) {
@@ -6447,6 +6482,7 @@
     const media = providerMedia(message);
     if (media) bubble.append(media);
     const visualMedia = media || (attachment?.matches?.('.message-media, .message-media-album') ? attachment : null);
+    if (visualMedia?.classList?.contains('attachment-image')) bubbleStack.classList.add('is-image-preview');
     if (visualMedia?.dataset.mediaPreviewWidth) {
       bubbleStack.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
     }
@@ -6557,6 +6593,21 @@
         : tr('Загрузить предыдущие сообщения', 'Load earlier messages');
     if (!existing) messageArea.prepend(control);
     return control;
+  };
+
+  const syncLaterMessagesControl = (chatId, nextAfter = null) => {
+    const existing = messageArea.querySelector('.later-messages');
+    if (!nextAfter) { existing?.remove(); return; }
+    const control = existing || make('button', 'later-messages');
+    control.type = 'button';
+    control.dataset.action = 'load-later-messages';
+    control.dataset.chatId = String(chatId);
+    const pending = laterHistoryPageRequests.get(Number(chatId))?.epoch === historyNavigationEpoch;
+    control.disabled = pending;
+    control.textContent = pending ? tr('Загружаем следующие сообщения…', 'Loading newer messages…')
+      : laterHistoryLoadErrors.has(Number(chatId)) ? tr('Повторить загрузку следующих сообщений', 'Retry loading newer messages')
+        : tr('Показать следующие сообщения', 'Show newer messages');
+    if (messageArea.lastElementChild !== control) messageArea.append(control);
   };
 
   const captureReadingAnchor = () => {
@@ -6738,6 +6789,19 @@
     if (!conversationWindowFrame) conversationWindowFrame = window.requestAnimationFrame(updateConversationWindow);
   };
 
+  const renderPinnedList = () => {
+    pinnedListItems.replaceChildren();
+    activePinnedMessages.forEach((message) => {
+      const item = make('button', 'pinned-list-item');
+      item.type = 'button';
+      item.dataset.action = 'jump-pinned-message';
+      item.dataset.messageId = String(message.id);
+      item.append(make('strong', '', compactMessagePreviewText(message)),
+        make('small', '', [message.sender || '', formatTime(message.pinned_at || message.created_at)].filter(Boolean).join(' · ')));
+      pinnedListItems.append(item);
+    });
+  };
+
   const syncPinnedMessages = (pinnedMessages = []) => {
     activePinnedMessages = pinnedMessages.filter((message) => message && !message.deleted);
     pinnedMessageIds.clear();
@@ -6754,7 +6818,8 @@
     pinnedMessageCopy.textContent = compactMessagePreviewText(current);
     pinnedMessageCount.textContent = activePinnedMessages.length > 1 ? `· ${activePinnedMessages.length}` : '';
     pinnedMessageBar.querySelector('.pinned-message-open')?.setAttribute('aria-label',
-      `${tr('Закреплённое сообщение', 'Pinned message')}: ${pinnedMessageCopy.textContent}`);
+      `${tr('Показать закреплённые сообщения', 'Show pinned messages')}: ${activePinnedMessages.length}`);
+    if (pinnedListDialog.open) renderPinnedList();
   };
 
   const combineConversationMessages = (confirmed, optimistic, failed) => {
@@ -6912,6 +6977,7 @@
 
     syncConversationDateDividers(visibleMessages);
     syncConversationWindowSpacers(windowState);
+    syncLaterMessagesControl(chatId, payload.next_after);
     // Moving an existing node with insertBefore may reset the browser's Range.
     if (savedSelection?.anchorNode?.isConnected && savedSelection.focusNode?.isConnected
       && (selection.anchorNode !== savedSelection.anchorNode || selection.anchorOffset !== savedSelection.anchorOffset
@@ -6965,6 +7031,20 @@
       && Number(current.messages[0].id) < Number(incoming.messages[0].id);
     return { ...incoming, messages: [...messages.values()].sort(compareMessagesChronologically),
       next_before: keepsEarlierCursor ? current.next_before : incoming.next_before };
+  };
+
+  const mergeFocusedHistoryPage = (current, incoming) => {
+    if (!current || Number(current.chat.id) !== Number(incoming.chat.id)
+        || !current.focus_message_id || Number(current.focus_message_id) !== Number(incoming.focus_message_id)) return incoming;
+    const messages = new Map(current.messages.map((message) => [Number(message.id), message]));
+    incoming.messages.forEach((message) => messages.set(Number(message.id), message));
+    const keepsEarlier = current.messages.length && incoming.messages.length
+      && Number(current.messages[0].id) < Number(incoming.messages[0].id);
+    const keepsLater = current.messages.length && incoming.messages.length
+      && Number(current.messages.at(-1).id) > Number(incoming.messages.at(-1).id);
+    return { ...incoming, messages: [...messages.values()].sort(compareMessagesChronologically),
+      next_before: keepsEarlier ? current.next_before : incoming.next_before,
+      next_after: keepsLater ? current.next_after : incoming.next_after };
   };
 
   const mergeHistoryDelta = (current, incoming, afterId) => {
@@ -7092,7 +7172,8 @@
           || current.next_before !== initial.next_before) return;
       const oldStart = conversationRenderStart.get(chatId) || 0;
       const startId = current.messages[oldStart]?.id;
-      const merged = mergeHistoryPage(current, { ...page, focus_message_id: current.focus_message_id });
+      const incoming = { ...page, focus_message_id: current.focus_message_id };
+      const merged = current.focus_message_id ? mergeFocusedHistoryPage(current, incoming) : mergeHistoryPage(current, incoming);
       // Capture the reading position after the request: the user may have scrolled meanwhile.
       const anchor = captureReadingAnchor(), top = messageArea.scrollTop;
       const startIndex = merged.messages.findIndex((message) => message.id === startId);
@@ -7109,6 +7190,34 @@
       if (historyPageRequests.get(chatId) === pending) historyPageRequests.delete(chatId);
       if (Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
         syncEarlierMessagesControl(chatId, conversationRenderStart.get(chatId), conversationCache.get(chatId)?.next_before);
+      }
+    }
+  };
+
+  const loadLaterHistory = async (chatId) => {
+    const initial = conversationCache.get(chatId);
+    const epoch = historyNavigationEpoch;
+    if (!initial?.focus_message_id || !initial.next_after || laterHistoryPageRequests.get(chatId)?.epoch === epoch) return;
+    const pending = { epoch }; laterHistoryPageRequests.set(chatId, pending); laterHistoryLoadErrors.delete(chatId);
+    syncLaterMessagesControl(chatId, initial.next_after);
+    try {
+      const page = await requestStartupJson(`/api/chats/${chatId}/messages?peek=1&after=${initial.next_after}&limit=80`);
+      if (Number(activeChatId) !== chatId || epoch !== historyNavigationEpoch) return;
+      const current = conversationCache.get(chatId);
+      if (!current || Number(current.focus_message_id) !== Number(initial.focus_message_id)
+          || Number(current.next_after) !== Number(initial.next_after)) return;
+      const merged = mergeFocusedHistoryPage(current, { ...page, focus_message_id: current.focus_message_id });
+      rememberConversation(merged, { persist: false });
+      renderMessages(merged, true);
+    } catch (error) {
+      if (error?.name !== 'AbortError' && Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
+        laterHistoryLoadErrors.add(chatId);
+        showToast(tr('Не удалось загрузить следующие сообщения. Нажмите «Повторить».', 'Could not load newer messages. Press Retry.'));
+      }
+    } finally {
+      if (laterHistoryPageRequests.get(chatId) === pending) laterHistoryPageRequests.delete(chatId);
+      if (Number(activeChatId) === chatId && epoch === historyNavigationEpoch) {
+        syncLaterMessagesControl(chatId, conversationCache.get(chatId)?.next_after);
       }
     }
   };
@@ -7147,6 +7256,7 @@
   const confirmReadWhileComposing = (chatId) => {
     const targetChatId = Number(chatId);
     if (!conversationCanMarkRead(targetChatId)) return Promise.resolve(false);
+    if (manuallyUnreadChats.has(targetChatId)) return Promise.resolve(false);
     const chat = serverState?.chats.find((item) => Number(item.id) === targetChatId);
     const userId = Number(serverState?.current_user?.id);
     const latestId = Number(chat?.last_message_id || 0);
@@ -7161,7 +7271,7 @@
     syncTabNotification();
     // A typing signal is not proof of reading on its own. Only the visible end
     // of this conversation may confirm it, using the existing read endpoint.
-    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}`, { cache: 'no-store' })
+    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}&limit=1`, { cache: 'no-store' })
       .then(() => {
         if (Number(serverState?.current_user?.id) !== userId) return false;
         // The response summary can already contain a message that arrived
@@ -7463,6 +7573,9 @@
       if (!payload) continue;
       if (!payload.focus_message_id) void persistConversationSnapshot(payload).catch(() => {});
       if (chatId === Number(activeChatId) && chatId === Number(renderedChatId)) renderMessages(payload, true);
+    }
+    if (previewChats.has(Number(activeChatId)) && conversationCanMarkRead(activeChatId)) {
+      void confirmReadWhileComposing(activeChatId);
     }
     scheduleRealtimeRefresh(refreshConversation, refreshState);
     const windowsNativeNotification = packagedDesktop && !packagedMac;
@@ -7822,7 +7935,7 @@
       await writeComposerRecord(snapshot);
       // Keep an oversized draft durable on this device without letting a
       // server-side validation error replace or truncate the local text.
-      if (Array.from(String(snapshot.body || '')).length > 4000) return;
+      if (messageTextLength(snapshot.body) > messageTextLimit) return;
       const previous = draftSyncChains.get(snapshot.key) || Promise.resolve();
       const sync = previous.catch(() => {}).then(async () => {
         if (Number(serverState?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
@@ -8086,6 +8199,8 @@
   };
 
   const renderNoActiveChat = ({ preserveViews = true } = {}) => {
+    syncPinnedMessages([]);
+    chatPanel.classList.remove('is-peer-composing');
     if (chatPanel.finishClose) return;
     ++chatRequestToken;
     ++historyNavigationEpoch;
@@ -8172,6 +8287,7 @@
     if (userInitiated || chatChanged) ++historyNavigationEpoch;
     let displayedCachedConversation = false;
     let stateChat = null;
+    let pinnedHistorySettled = false;
     if (chatChanged) {
       stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
       cancelInlineMessageEdit();
@@ -8181,6 +8297,16 @@
       // would overwrite its recovered draft with the initially empty textarea.
       if (previousChatId && Number(renderedChatId) === Number(previousChatId)) void persistDraft(previousChatId).catch(() => {});
       activeChatId = chatId;
+      if (pinnedListDialog.open) pinnedListDialog.close();
+      const cachedPins = conversationCache.get(chatId)?.pinned_messages || [];
+      syncPinnedMessages(cachedPins);
+      void requestJson(`/api/chats/${chatId}/pinned`, { cache: 'no-store' }).then((result) => {
+        if (requestToken !== chatRequestToken || pinnedHistorySettled || Number(activeChatId) !== chatId) return;
+        const pins = Array.isArray(result.pinned_messages) ? result.pinned_messages : [];
+        const cached = conversationCache.get(chatId);
+        if (cached) cached.pinned_messages = pins;
+        syncPinnedMessages(pins);
+      }).catch(() => { /* The full history response remains the compatible fallback. */ });
       conversationFollowsEnd = true;
       if (!pendingConversationViewport || Number(pendingConversationViewport.chatId) !== chatId) {
         writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
@@ -8200,6 +8326,7 @@
         const restoredView = restoreConversationView(chatId);
         if (!restoredView || conversationDirty.has(chatId) || summary.added) renderMessages(visiblePayload, restoredView, !restoredView);
         else {
+          syncPinnedMessages(visiblePayload.pinned_messages || []);
           messagesById.clear();
           visiblePayload.messages.forEach((message) => messagesById.set(String(message.id), message));
           observeConversationGeometry();
@@ -8260,7 +8387,11 @@
         }
         payload = mergePendingMessagePreviews(current, payload, stateChat?.last_message_id);
       }
+      if (focusMessageId && preserveScroll) {
+        payload = mergeFocusedHistoryPage(conversationCache.get(chatId), payload);
+      }
       rememberConversation(payload);
+      if (chatChanged) pinnedHistorySettled = true;
       syncOpenChatChrome(payload.chat, { markRead, readThrough: readStartedThrough });
       if (markRead) {
         const key = `${Number(serverState?.current_user?.id)}:${chatId}`;
@@ -8269,6 +8400,7 @@
         clearNativeReadNotifications(chatId, readStartedThrough);
       }
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      if (!focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
       if (chatChanged && reveal) recordUiMetric('chat_open_ms', 'history', Date.now() - openStarted);
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
@@ -8284,6 +8416,9 @@
           { boxShadow: '0 0 0 4px rgba(115,135,233,.5)' },
           { boxShadow: '0 0 0 4px rgba(115,135,233,0)' },
         ], { duration: 1200 });
+        if (payload.next_after && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 180) {
+          void loadLaterHistory(chatId);
+        }
       }
       return payload;
     } catch (error) {
@@ -8723,6 +8858,7 @@
     realtimeCursor = 0;
     stateCommittedEventCursor = 0;
     remoteTypingByChat.clear();
+    chatPanel.classList.remove('is-peer-composing');
     typingReadConfirmed.clear();
     typingReadPending.clear();
     typingIndicator.hidden = true;
@@ -8746,12 +8882,19 @@
     // unseen messages, receipts or calls while that stream is running/retrying.
     if (!realtimeRunning) realtimeCursor = Math.max(realtimeCursor, nextEventCursor);
     const activeChatIsVisible = conversationCanMarkRead(activeChatId);
+    let acknowledgeVisibleChat = 0;
     if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
       const visibleChat = nextState.chats.find((chat) => chat.id === activeChatId);
-      if (visibleChat) visibleChat.unread_count = 0;
+      if (visibleChat && Number(visibleChat.unread_count || 0) > 0
+          && Number(visibleChat.last_sender_id) !== Number(nextState.current_user?.id)
+          && messageArea.querySelector(`[data-message-id="${Number(visibleChat.last_message_id)}"]`)) {
+        visibleChat.unread_count = 0;
+        acknowledgeVisibleChat = Number(activeChatId);
+      }
     }
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
+    if (acknowledgeVisibleChat) void confirmReadWhileComposing(acknowledgeVisibleChat);
     if (activeChatId && !composerSendLocks.has(composerKey(activeChatId))) {
       const localDraft = localComposerDrafts.get(composerKey(activeChatId));
       const remoteDraft = (nextState.drafts || []).find((draft) => Number(draft.chat_id) === Number(activeChatId));
@@ -8900,6 +9043,12 @@
       scheduleOutboxFlush();
     }
   };
+  const composerTextAfterSend = (current, sent) => {
+    // The old body stays in the editable field while attachments are prepared.
+    // Keystrokes during that wait append to it; only the suffix is a new draft.
+    if (current === sent) return '';
+    return sent && current.startsWith(sent) ? current.slice(sent.length) : current;
+  };
   const sendMessage = async () => {
     const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id);
     if (!chatId || !userId || composerSendLocks.has(composerKey(chatId))) return;
@@ -8907,13 +9056,14 @@
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
     if (!snapshot || (!snapshot.body.trim() && !snapshot.attachments.length)) return;
     const sendingBody = messageInput.value;
-    if (Array.from(String(snapshot.body || '')).length > 4000) {
+    if (messageTextLength(snapshot.body) > messageTextLimit) {
       syncComposerCharacterCount();
-      showToast(tr('Сообщение длиннее 4000 символов', 'The message is longer than 4000 characters'));
+      showToast(tr('Сообщение длиннее 12000 символов', 'The message is longer than 12000 characters'));
       messageInput.focus({ preventScroll: true });
       return;
     }
     composerSendLocks.add(snapshot.key); syncComposerState(); closeFloatingMenus(); stopTyping(chatId);
+    let transferred = false;
     try {
       await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
       if (!snapshot.pendingItems) {
@@ -8938,11 +9088,12 @@
         if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
       }
       await finishComposerTransfer(snapshot);
+      transferred = true;
       if (Number(serverState?.current_user?.id) === userId) clearComposerAttachments(chatId);
       if (Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId) {
-        if (messageInput.value === sendingBody) {
-          messageInput.value = ''; messageInput.style.height = 'auto'; clearReply();
-        }
+        const remaining = composerTextAfterSend(messageInput.value, sendingBody);
+        messageInput.value = remaining;
+        if (!remaining) { messageInput.style.height = 'auto'; clearReply(); }
         app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
         if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
       }
@@ -8953,7 +9104,7 @@
     finally {
       composerPreparationState = null;
       composerSendLocks.delete(snapshot.key); syncComposerState();
-      if (Number(activeChatId) === chatId && messageInput.value !== sendingBody) scheduleDraftSave();
+      if (Number(activeChatId) === chatId && (transferred ? Boolean(messageInput.value) : messageInput.value !== sendingBody)) scheduleDraftSave();
       if (Number(activeChatId) === chatId) { renderComposerAttachments(chatId); focusComposer(); }
     }
   };
@@ -9833,8 +9984,8 @@
     const input = form.querySelector('textarea');
     const errorBox = form.querySelector('[data-inline-message-error]');
     const body = input.value.trim();
-    if (!body || Array.from(body).length > 4000) {
-      errorBox.textContent = tr('Текст должен содержать от 1 до 4000 символов', 'Text must contain 1 to 4000 characters');
+    if (!body || messageTextLength(body) > messageTextLimit) {
+      errorBox.textContent = tr('Текст должен содержать от 1 до 12000 символов', 'Text must contain 1 to 12000 characters');
       errorBox.hidden = false;
       input.focus();
       return;
@@ -9906,9 +10057,9 @@
     input.addEventListener('compositionstart', () => { inlineIsComposing = true; });
     input.addEventListener('compositionend', () => { inlineIsComposing = false; inlineCompositionEndedAt = Date.now(); });
     input.addEventListener('input', () => {
-      const count = Array.from(input.value).length;
-      error.textContent = count > 4000 ? tr('Сообщение длиннее 4000 символов', 'The message is longer than 4000 characters') : '';
-      error.hidden = count <= 4000;
+      const count = messageTextLength(input.value);
+      error.textContent = count > messageTextLimit ? tr('Сообщение длиннее 12000 символов', 'The message is longer than 12000 characters') : '';
+      error.hidden = count <= messageTextLimit;
       resizeInlineMessageEditor(input);
     });
     input.addEventListener('keydown', (event) => {
@@ -10678,6 +10829,7 @@
       return;
     }
     if (action === 'load-earlier-messages') { revealEarlierMessages(); return; }
+    if (action === 'load-later-messages') { void loadLaterHistory(Number(activeChatId)); return; }
     if (action === 'jump-to-bottom') {
       if (conversationCache.get(Number(activeChatId))?.focus_message_id) {
         sourceResultsContext = null;
@@ -10902,6 +11054,20 @@
       const replyId = String(target.closest('[data-reply-id]')?.dataset.replyId || '');
       if (replyId) void jumpToReplySource(replyId, target.closest('[data-reply-id]'));
     }
+    if (action === 'toggle-reply-preview') {
+      const expanded = replying.classList.toggle('is-expanded');
+      target.setAttribute('aria-expanded', String(expanded));
+      target.textContent = expanded ? tr('Свернуть', 'Collapse') : tr('Развернуть', 'Expand');
+    }
+    if (action === 'toggle-message-quote') {
+      const full = target.closest('.message-quote-wrap')?.querySelector('.message-quote-full');
+      if (full) {
+        full.hidden = !full.hidden;
+        const expanded = !full.hidden;
+        target.setAttribute('aria-expanded', String(expanded));
+        target.textContent = expanded ? tr('Свернуть цитату', 'Collapse quote') : tr('Развернуть цитату', 'Expand quote');
+      }
+    }
     if (action === 'cancel-reply') { clearReply(); scheduleDraftSave(); }
     if (action === 'later') openLater(target);
     if (action === 'restore') {
@@ -10980,9 +11146,20 @@
     if (action === 'menu-pin' && menuMessage) {
       void updatePinnedMessage(menuMessage, !pinnedMessageIds.has(String(menuMessage.id)));
     }
-    if (action === 'open-pinned-message') {
-      const messageId = Number(pinnedMessageBar.dataset.messageId);
-      if (messageId) void jumpToReplySource(messageId, target);
+    if (action === 'open-pinned-list') {
+      if (activePinnedMessages.length && activeChatId) {
+        pinnedListDialog.dataset.chatId = String(activeChatId);
+        renderPinnedList();
+        openAppDialog(pinnedListDialog);
+      }
+    }
+    if (action === 'jump-pinned-message') {
+      const messageId = Number(target.dataset.messageId);
+      if (Number(pinnedListDialog.dataset.chatId) === Number(activeChatId)
+          && activePinnedMessages.some((item) => Number(item.id) === messageId)) {
+        pinnedListDialog.close();
+        void jumpToReplySource(messageId, target);
+      }
     }
     if (action === 'unpin-current-message') {
       const messageId = Number(pinnedMessageBar.dataset.messageId);
@@ -11040,6 +11217,9 @@
       if (window.confirm(tr('Выйти из этой группы?', 'Leave this group?'))) void requestJson(`/api/chats/${activeChatId}/members/${serverState.current_user.id}`, { method: 'DELETE' }).then(async () => { groupDialog.close(); activeChatId = null; await bootAuthenticated(); showToast(tr('Вы вышли из группы', 'You left the group')); }).catch((error) => showToast(error.message));
     }
   };
+
+  const isSwipeGeneratedPreviewClick = (event, row) => Boolean(mobileLayoutPreference.matches
+    && event.detail !== 0 && row && messagePointerGesture?.row === row && messagePointerGesture.moved);
 
   app.addEventListener('click', (event) => {
     const cancelPreparation = event.target.closest('[data-cancel-composer-preparation]');
@@ -11106,8 +11286,7 @@
     }
     const swipedPreview = event.target.closest('[data-open-media], a.message-link-preview');
     const swipedPreviewRow = swipedPreview?.closest('.message-row[data-message-id]');
-    if (mobileLayoutPreference.matches && swipedPreviewRow && messagePointerGesture?.row === swipedPreviewRow
-      && messagePointerGesture.moved) {
+    if (isSwipeGeneratedPreviewClick(event, swipedPreviewRow)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
@@ -11117,8 +11296,7 @@
       const mediaRow = mediaTrigger.closest('.message-row[data-message-id]');
       // A horizontal reply gesture can start on the media preview itself. Do
       // not let the compatibility click emitted after that drag open it.
-      if (mobileLayoutPreference.matches && mediaRow && messagePointerGesture?.row === mediaRow
-        && messagePointerGesture.moved) {
+      if (isSwipeGeneratedPreviewClick(event, mediaRow)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -11831,9 +12009,12 @@
     conversationDateHideTimer = window.setTimeout(() => {
       dateScrollIndicator.hidden = true;
     }, 650);
-    if (!conversationFollowsEnd && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 2) conversationFollowsEnd = true;
+    const remaining = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight;
+    const focusedCursor = conversationCache.get(Number(activeChatId))?.next_after;
+    if (!conversationFollowsEnd && !focusedCursor && remaining <= 2) conversationFollowsEnd = true;
     syncConversationJumpBottom();
     scheduleConversationViewportCapture();
+    if (focusedCursor && remaining <= 180) void loadLaterHistory(Number(activeChatId));
     const earlierControl = messageArea.querySelector('.earlier-messages');
     if (conversationFollowsEnd || messageArea.scrollTop > 140 || !earlierControl || earlierControl.disabled || earlierControl.dataset?.loadFailed === 'true') return;
     window.cancelAnimationFrame(earlierMessagesFrame);

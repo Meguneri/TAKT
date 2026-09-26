@@ -1081,14 +1081,26 @@ const eventPayload = (value) => {
   return JSON.stringify(compact);
 };
 
-async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = null) {
+async function chatEventStatements(db, chatId, kind, payload = {}, excludedUserId = null, pendingMessageId = null) {
   const members = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId).all();
   const now = new Date().toISOString();
   const targets = members.results.filter((member) => excludedUserId === null || member.user_id !== excludedUserId);
-  if (!targets.length) return;
-  await db.batch(targets.map((member) => db.prepare(
-    'INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).bind(member.user_id, chatId, kind, eventPayload(payload), now)));
+  return targets.map((member) => pendingMessageId === null
+    ? db.prepare('INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(member.user_id, chatId, kind, eventPayload(payload), now)
+    : db.prepare(`INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at)
+      SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM message_fanout_pending WHERE message_id = ?)`)
+      .bind(member.user_id, chatId, kind, eventPayload(payload), now, pendingMessageId));
+}
+
+async function pinnedMessages(db, chatId, user) {
+  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  return json({ pinned_messages: await pinnedMessagesForChat(db, chatId, user.id) });
+}
+
+async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = null) {
+  const statements = await chatEventStatements(db, chatId, kind, payload, excludedUserId);
+  if (statements.length) await db.batch(statements);
 }
 
 async function emitDraftEvent(db, chatId, userId, body = '', replyToId = null) {
@@ -1137,17 +1149,28 @@ async function realtimeEvents(db, url, user) {
     return { id: row.id, chat_id: row.chat_id, kind: row.kind, payload, created_at: row.created_at };
   });
   const deliveredAt = new Date().toISOString();
+  const messageIds = [...new Set(events
+    .filter((event) => event.kind === 'message' && Number.isInteger(event.payload?.message_id))
+    .map((event) => event.payload.message_id))];
+  const messageRows = messageIds.length
+    ? await db.prepare(`SELECT id, sender_id, chat_id, created_at FROM messages
+      WHERE id IN (${messageIds.map(() => '?').join(',')})`).bind(...messageIds).all()
+    : { results: [] };
+  const messagesById = new Map(messageRows.results.map((row) => [Number(row.id), row]));
+  const newlyDelivered = [];
   for (const event of events) {
     if (event.kind !== 'message' || !Number.isInteger(event.payload?.message_id)) continue;
+    const sender = messagesById.get(event.payload.message_id);
+    if (!sender) continue;
     const updated = await db.prepare('UPDATE messages SET delivered_at = ? WHERE id = ? AND sender_id != ? AND delivered_at IS NULL')
       .bind(deliveredAt, event.payload.message_id, user.id).run();
     if (updated.meta.changes) {
-      const sender = await db.prepare('SELECT sender_id, chat_id, created_at FROM messages WHERE id = ?').bind(event.payload.message_id).first();
-      await recordDeliveryLatency(db, sender.created_at, deliveredAt);
       await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'delivery', ?, ?)")
         .bind(sender.sender_id, sender.chat_id, eventPayload({ message_id: event.payload.message_id, delivered_at: deliveredAt }), deliveredAt).run();
+      newlyDelivered.push(sender);
     }
   }
+  if (newlyDelivered.length) await recordDeliveryLatencyBatch(db, newlyDelivered, deliveredAt);
   const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?').bind(user.id).first();
   return json({ events, cursor: events.at(-1)?.id || after, latest_cursor: Number(latest?.id || 0), connected: true });
 }
@@ -1198,7 +1221,7 @@ async function updateTyping(request, db, chatId, user) {
 }
 
 async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
-  await db.prepare(`
+  const inboxStatement = db.prepare(`
     INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
     SELECT cm.user_id, ?, ?, 'reply', 'active', ?
     FROM chat_members cm
@@ -1207,6 +1230,12 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     JOIN messages incoming ON incoming.id = ?
     LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
     WHERE cm.chat_id = ? AND cm.user_id != ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+      AND EXISTS (SELECT 1 FROM message_fanout_pending WHERE message_id = ?)
+      AND NOT EXISTS (
+        SELECT 1 FROM chat_read_state read_state
+        WHERE read_state.chat_id = cm.chat_id AND read_state.user_id = cm.user_id
+          AND read_state.last_read_message_id >= ?
+      )
       AND (
         c.kind = 'direct'
         OR quoted.sender_id = cm.user_id
@@ -1215,13 +1244,13 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     ON CONFLICT(user_id, chat_id) WHERE status = 'active'
     DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
                   created_at = excluded.created_at, remind_at = NULL, note = ''
-  `).bind(chatId, messageId, createdAt, messageId, chatId, senderId).run();
+  `).bind(chatId, messageId, createdAt, messageId, chatId, senderId, messageId, messageId);
   const sender = await db.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first();
   const message = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
   const serialized = message ? messageJson(message, senderId) : null;
   const media = providerMediaFromBody(message?.body || '');
   const messageLabel = systemEventLabel(message?.body || '');
-  await emitChatEvent(db, chatId, 'message', {
+  const events = await chatEventStatements(db, chatId, 'message', {
     message_id: messageId,
     sender_id: senderId,
     client_id: serialized?.client_id || null,
@@ -1238,7 +1267,20 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
       attachment: serialized.reply.attachment, attachments: serialized.reply.attachments || [],
       media: serialized.reply.media,
     } } : {}),
-  });
+  }, null, messageId);
+  await db.batch([
+    inboxStatement,
+    ...events,
+    db.prepare('DELETE FROM message_fanout_pending WHERE message_id = ?').bind(messageId),
+  ]);
+}
+
+async function repairPendingMessageFanout(db, message) {
+  if (!message) return false;
+  const pending = await db.prepare('SELECT created_at FROM message_fanout_pending WHERE message_id = ?').bind(message.id).first();
+  if (!pending) return false;
+  await notifyMembers(db, message.chat_id, message.id, message.sender_id, pending.created_at);
+  return true;
 }
 
 async function ensureSavedChat(db, userId) {
@@ -1299,6 +1341,7 @@ async function ensureTestCompanion(db, user) {
     .bind(chatId, companion.id, TEST_COMPANION_GREETING, now).run();
   await db.prepare("INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at) VALUES (?, ?, ?, 'reply', 'active', ?)")
     .bind(user.id, chatId, greeting.meta.last_row_id, now).run();
+  await db.prepare('DELETE FROM message_fanout_pending WHERE message_id = ?').bind(greeting.meta.last_row_id).run();
   return chatId;
 }
 
@@ -1316,6 +1359,7 @@ async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
   const reply = await db.prepare("INSERT INTO messages (chat_id, sender_id, body, kind, reply_to_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
     .bind(chatId, companion.id, replyBody, messageId, readAt).run();
   await notifyMembers(db, chatId, reply.meta.last_row_id, companion.id, readAt);
+  await db.prepare('DELETE FROM message_fanout_pending WHERE message_id = ?').bind(messageId).run();
   return reply.meta.last_row_id;
 }
 
@@ -1537,6 +1581,10 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     const newlyDelivered = await db.prepare(
       'SELECT created_at FROM messages WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL'
     ).bind(chatId, readThrough, user.id).all();
+    const readEvents = readThrough > Number(previousRead?.last_read_message_id || 0)
+      ? await chatEventStatements(db, chatId, 'read', {
+        user_id: user.id, last_read_message_id: readThrough, read_at: readAt,
+      }) : [];
     await db.batch([
       db.prepare('UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL')
         .bind(readAt, readAt, chatId, readThrough, user.id),
@@ -1549,13 +1597,9 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
       `).bind(user.id, chatId, readThrough, readAt),
       db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)")
         .bind(user.id, chatId, readThrough),
+      ...readEvents,
     ]);
     await recordDeliveryLatencyBatch(db, newlyDelivered.results, readAt);
-    if (readThrough > Number(previousRead?.last_read_message_id || 0)) {
-      await emitChatEvent(db, chatId, 'read', {
-        user_id: user.id, last_read_message_id: readThrough, read_at: readAt,
-      });
-    }
   }
   const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?').bind(chatId).first();
   let rows, nextAfter = null;
@@ -1563,6 +1607,8 @@ async function messages(db, chatId, user, markRead = false, focusId = 0, beforeI
     const before = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?')} ORDER BY m.id DESC LIMIT 31`).bind(chatId, focusId).all();
     const after = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?')} ORDER BY m.id LIMIT 30`).bind(chatId, focusId).all();
     rows = [...before.results.reverse(), ...after.results];
+    nextAfter = rows.length && await db.prepare('SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? LIMIT 1')
+      .bind(chatId, rows.at(-1).id).first() ? rows.at(-1).id : null;
   } else if (afterId) {
     if (completeOnly) {
       const available = await db.prepare('SELECT id FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?')
@@ -1600,11 +1646,14 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
   const payload = await request.json().catch(() => ({}));
   const body = String(payload.body || '').trim();
   if (!body) return json({ error: 'Сообщение не может быть пустым' }, 400);
-  if (body.length > 4000) return json({ error: 'Сообщение длиннее 4000 символов' }, 400);
+  if ([...body].length > 12000) return json({ error: 'Сообщение длиннее 12000 символов' }, 400);
   const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
   if (clientId) {
     const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
+    if (existing) {
+      await repairPendingMessageFanout(db, existing);
+      return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
+    }
   }
   const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
   if (replyToId !== null) {
@@ -1617,6 +1666,7 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
   const storedMessage = result.meta.changes
     ? { id: result.meta.last_row_id }
     : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  if (!result.meta.changes) await repairPendingMessageFanout(db, storedMessage);
   const companionReplyId = result.meta.changes ? await respondAsTestCompanion(db, chatId, user.id, storedMessage.id, body) : null;
   if (result.meta.changes && companionReplyId === null) {
     await notifyMembers(db, chatId, storedMessage.id, user.id, createdAt);
@@ -1648,7 +1698,10 @@ async function forwardMessage(request, db, messageId, user, runtime = null) {
   const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
   if (clientId) {
     const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) return json({ message: messageJson(existing, user.id), duplicate: true });
+    if (existing) {
+      await repairPendingMessageFanout(db, existing);
+      return json({ message: messageJson(existing, user.id), duplicate: true });
+    }
   }
   const createdAt = new Date().toISOString();
   const result = await db.prepare(`
@@ -1659,6 +1712,7 @@ async function forwardMessage(request, db, messageId, user, runtime = null) {
   const stored = result.meta.changes
     ? { id: result.meta.last_row_id }
     : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  if (!result.meta.changes) await repairPendingMessageFanout(db, stored);
   if (result.meta.changes) {
     await db.prepare(`
       INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position)
@@ -1685,7 +1739,10 @@ async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
   if (clientId) {
     const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
+    if (existing) {
+      await repairPendingMessageFanout(db, existing);
+      return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
+    }
   }
   const createdAt = new Date().toISOString();
   const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
@@ -1693,6 +1750,7 @@ async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   const storedMessage = result.meta.changes
     ? { id: result.meta.last_row_id }
     : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  if (!result.meta.changes) await repairPendingMessageFanout(db, storedMessage);
   const companionReplyId = result.meta.changes ? await respondAsTestCompanion(db, chatId, user.id, storedMessage.id, 'GIF') : null;
   if (result.meta.changes && companionReplyId === null) await notifyMembers(db, chatId, storedMessage.id, user.id, createdAt);
   const row = await db.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
@@ -2237,7 +2295,7 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const clientId = String(form.get('client_id') || '').trim().slice(0, 80) || null;
   const messageClientId = String(form.get('message_client_id') || '').trim().slice(0, 80) || clientId;
   const messageBody = String(form.get('body') || '').trim();
-  if (messageBody.length > 4000) return json({ error: 'Сообщение длиннее 4000 символов' }, 400);
+  if ([...messageBody].length > 12000) return json({ error: 'Сообщение длиннее 12000 символов' }, 400);
   const replyValue = String(form.get('reply_to_id') || '').trim();
   const replyToId = replyValue && /^\d+$/.test(replyValue) ? Number(replyValue) : null;
   if (replyValue && !replyToId) return json({ error: 'Некорректное исходное сообщение' }, 400);
@@ -2254,7 +2312,10 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
     const existingAttachment = await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
     if (existingAttachment) {
       const existing = await env.DB.prepare(messageSql('m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)')).bind(existingAttachment.id).first();
-      if (existing) return json({ message: messageJson(existing, user.id), duplicate: true });
+      if (existing) {
+        await repairPendingMessageFanout(env.DB, existing);
+        return json({ message: messageJson(existing, user.id), duplicate: true });
+      }
     }
   }
   const file = form.get('file');
@@ -2315,6 +2376,7 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   }
   await env.DB.prepare('INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) VALUES (?, ?, ?)')
     .bind(storedMessage.id, storedAttachment.id, position).run();
+  if (!messageCreated) await repairPendingMessageFanout(env.DB, storedMessage);
   if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
     await notifyMembers(env.DB, chatId, storedMessage.id, user.id, now);
   } else if (!messageCreated && attachment.meta.changes) {
@@ -2432,7 +2494,7 @@ async function updateMessage(request, db, messageId, user) {
   if (providerMediaFromBody(current.body)) return json({ error: 'GIF и стикеры нельзя изменить как текст' }, 409);
   const payload = await request.json().catch(() => ({}));
   const body = String(payload.body || '').trim();
-  if (!body || body.length > 4000) return json({ error: 'Текст должен содержать от 1 до 4000 символов' }, 400);
+  if (!body || [...body].length > 12000) return json({ error: 'Текст должен содержать от 1 до 12000 символов' }, 400);
   const editedAt = new Date().toISOString();
   await db.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ? AND sender_id = ?').bind(body, editedAt, messageId, user.id).run();
   await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-edited', message_id: messageId });
@@ -2552,7 +2614,8 @@ async function postponeMessage(request, db, messageId, user) {
 async function saveDraft(request, db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   const payload = await request.json().catch(() => ({}));
-  const body = String(payload.body || '').slice(0, 4000);
+  const body = String(payload.body || '');
+  if ([...body].length > 12000) return json({ error: 'Черновик длиннее 12000 символов' }, 400);
   const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
   if (replyToId) {
     const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
@@ -3215,6 +3278,8 @@ async function handleRequest(request, env, context) {
       if (reactionMatch && request.method === 'PUT') return toggleReaction(request, env.DB, Number(reactionMatch[1]), user);
       const postponeMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/later$/);
       if (postponeMatch && request.method === 'POST') return postponeMessage(request, env.DB, Number(postponeMatch[1]), user);
+      const pinnedMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/pinned$/);
+      if (pinnedMatch && request.method === 'GET') return pinnedMessages(env.DB, Number(pinnedMatch[1]), user);
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
       if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0), Number(url.searchParams.get('before') || 0),
         url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null, Number(url.searchParams.get('limit') || 500),

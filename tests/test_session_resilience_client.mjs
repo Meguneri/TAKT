@@ -84,7 +84,7 @@ test('the first realtime failure immediately enables fallback sync and keeps vis
 
 test('safe JSON reads retry one transient failure and allow the native connect deadline',async()=>{
  let attempts=0,delay=0;const timeouts=[];
- const context=vm.createContext({AbortController,navigator:{onLine:true},Math,wait:async value=>{delay=value;},requestJson:()=>{attempts++;if(attempts===1){const error=Error('network');error.code='NETWORK_UNAVAILABLE';return Promise.reject(error);}return Promise.resolve({ok:true});},waitForClientOperation:(operation,timeout)=>{timeouts.push(timeout);return operation;}});
+ const context=vm.createContext({AbortController,navigator:{onLine:true},canReachServer:()=>true,Math,wait:async value=>{delay=value;},requestJson:()=>{attempts++;if(attempts===1){const error=Error('network');error.code='NETWORK_UNAVAILABLE';return Promise.reject(error);}return Promise.resolve({ok:true});},waitForClientOperation:(operation,timeout)=>{timeouts.push(timeout);return operation;}});
  vm.runInContext(section('  const startupJsonRequests =','  const prepareDeviceKey =')+'globalThis.read=requestStartupJson;',context);
  assert.deepEqual(await context.read('/api/state'),{ok:true});assert.equal(attempts,2);assert.ok(delay>=250&&delay<=450);assert.deepEqual(timeouts,[20000,20000]);
 });

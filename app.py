@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import as_completed
+from contextlib import closing
 
 import base64
 import gzip
@@ -11,7 +12,9 @@ import math
 import os
 import re
 import secrets
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 import unicodedata
@@ -104,6 +107,7 @@ except ImportError:  # Android FCM remains disabled until the production depende
 
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024
+MESSAGE_TEXT_MAX_CHARACTERS = 12000
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
@@ -1566,6 +1570,30 @@ def unlink_if_available(path: Path) -> None:
         pass
 
 
+def save_uploaded_file_once(upload: Any, target: Path, limit: int) -> int:
+    """Publish complete bytes once; concurrent retries must not truncate the winner."""
+    with tempfile.NamedTemporaryFile(prefix=f".{target.name}.", suffix=".upload", dir=target.parent, delete=False) as staging:
+        temporary = Path(staging.name)
+    try:
+        with temporary.open("wb") as staging:
+            upload.save(staging)
+            staging.flush()
+        size = temporary.stat().st_size
+        if size > limit:
+            raise OverflowError("uploaded file exceeds limit")
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            if target.stat().st_size != size:
+                raise FileExistsError("retry differs from published attachment") from None
+            with temporary.open("rb") as candidate, target.open("rb") as published:
+                if hashlib.file_digest(candidate, "sha256").digest() != hashlib.file_digest(published, "sha256").digest():
+                    raise FileExistsError("retry differs from published attachment") from None
+        return size
+    finally:
+        unlink_if_available(temporary)
+
+
 def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     raw_reactions = json.loads(row["reactions_json"] or "[]")
     reaction_map: dict[str, dict[str, Any]] = {}
@@ -2714,6 +2742,32 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         # YouTube requires the embedding page's origin as its client identity.
         # This policy sends the origin, never the chat path or query string.
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        return response
+
+    @app.get("/internal/ready")
+    def deployment_readiness() -> tuple[Response, int] | Response:
+        """Check the storage needed for messages, independently of the HTML shell."""
+        try:
+            database = Path(str(app.config["DATABASE"])).resolve()
+            uploads = Path(str(app.config["UPLOAD_FOLDER"])).resolve()
+            with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=2)) as connection:
+                tables = {row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_schema WHERE type = 'table' "
+                    "AND name IN ('messages', 'realtime_events', 'attachments')"
+                )}
+                if tables != {'messages', 'realtime_events', 'attachments'}:
+                    raise sqlite3.DatabaseError("messaging schema unavailable")
+            if shutil.disk_usage(uploads).free < 128 * 1024 * 1024:
+                raise OSError("insufficient upload space")
+            with tempfile.TemporaryFile(dir=uploads) as probe:
+                probe.write(b"ready")
+                probe.flush()
+        except (OSError, sqlite3.Error):
+            response = jsonify({"ready": False})
+            response.status_code = 503
+        else:
+            response = jsonify({"ready": True})
+        response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/downloads")
@@ -4262,6 +4316,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return jsonify({"messages": [serialize_message(row, user_id) for row in page],
                         "next_before": int(page[-1]["id"]) if len(rows) > limit else None})
 
+    @app.get("/api/chats/<int:chat_id>/pinned")
+    @login_required
+    def api_pinned_messages(chat_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        if not require_membership(connection, chat_id, user_id):
+            return jsonify({"error": "Диалог не найден"}), 404
+        return jsonify({"pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id)})
+
     @app.get("/api/chats/<int:chat_id>/messages")
     @login_required
     def api_messages(chat_id: int) -> Response | tuple[Response, int]:
@@ -4331,6 +4393,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if focus_id:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
             rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
+            next_after = int(rows[-1]["id"]) if rows and connection.execute(
+                "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? LIMIT 1",
+                (chat_id, rows[-1]["id"]),
+            ).fetchone() else None
         elif after_id:
             # For a cached mobile conversation, do not transfer an entire old
             # delta page if it cannot reach the newest message. The client can
@@ -4369,7 +4435,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),
             "focus_message_id": focus_id,
             "next_before": next_before,
-            "next_after": next_after if after_id else None,
+            "next_after": next_after if focus_id or after_id else None,
         })
 
     @app.post("/api/chats/<int:chat_id>/typing")
@@ -4412,8 +4478,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         body = str(payload.get("body", "")).strip()
         if not body:
             return jsonify({"error": "Сообщение не может быть пустым"}), 400
-        if len(body) > 4000:
-            return jsonify({"error": "Сообщение длиннее 4000 символов"}), 400
+        if len(body) > MESSAGE_TEXT_MAX_CHARACTERS:
+            return jsonify({"error": "Сообщение длиннее 12000 символов"}), 400
         client_id = str(payload.get("client_id", "")).strip()[:80] or None
         if client_id:
             existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
@@ -4566,8 +4632,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         client_id = str(request.form.get("client_id", "")).strip()[:80] or None
         message_client_id = str(request.form.get("message_client_id", "")).strip()[:80] or client_id
         message_body = str(request.form.get("body", "")).strip()
-        if len(message_body) > 4000:
-            return jsonify({"error": "Сообщение длиннее 4000 символов"}), 400
+        if len(message_body) > MESSAGE_TEXT_MAX_CHARACTERS:
+            return jsonify({"error": "Сообщение длиннее 12000 символов"}), 400
         reply_value = str(request.form.get("reply_to_id", "")).strip()
         try:
             reply_to_id = int(reply_value) if reply_value else None
@@ -4607,12 +4673,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         key_seed = hashlib.sha256(f"{user_id}:{client_id}".encode()).hexdigest() if client_id else uuid.uuid4().hex
         storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
-        upload.save(target)
-        stored_size = target.stat().st_size
         upload_limit = int(current_app.config["VIDEO_MAX_BYTES"] if content_type.startswith("video/") else current_app.config["ATTACHMENT_MAX_BYTES"])
-        if stored_size > upload_limit:
-            unlink_if_available(target)
+        try:
+            stored_size = save_uploaded_file_once(upload, target, upload_limit)
+        except OverflowError:
             return jsonify({"error": "Файл больше 100 МБ"}), 413
+        except FileExistsError:
+            return jsonify({"error": "Повторная загрузка содержит другой файл", "code": "UPLOAD_RETRY_CONFLICT"}), 409
         preview_upload = request.files.get("preview")
         if preview_upload and content_type.startswith(("image/", "video/")):
             store_uploaded_preview(target, preview_upload.read(MAX_PREVIEW_BYTES + 1))
@@ -4631,8 +4698,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at, int(request.form.get("spoiler") == "1" and content_type.startswith("image/"))),
         )
-        attachment_id = int(attachment_cursor.lastrowid)
-        if not attachment_id and client_id:
+        attachment_id = int(attachment_cursor.lastrowid) if attachment_cursor.rowcount else 0
+        if not attachment_cursor.rowcount and client_id:
             stored_attachment = connection.execute(
                 "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
             ).fetchone()
@@ -4649,8 +4716,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (chat_id, user_id, stored_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, reply_to_id, message_client_id, created_at),
             )
-            message_id = int(cursor.lastrowid)
-            if not message_id and message_client_id:
+            message_id = int(cursor.lastrowid) if cursor.rowcount else 0
+            if not cursor.rowcount and message_client_id:
                 stored_message = connection.execute(
                     "SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
                 ).fetchone()
@@ -4824,8 +4891,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if provider_media_from_body(str(current["body"] or "")):
             return jsonify({"error": "GIF и стикеры нельзя изменить как текст"}), 409
         body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
-        if not 1 <= len(body) <= 4000:
-            return jsonify({"error": "Текст должен содержать от 1 до 4000 символов"}), 400
+        if not 1 <= len(body) <= MESSAGE_TEXT_MAX_CHARACTERS:
+            return jsonify({"error": "Текст должен содержать от 1 до 12000 символов"}), 400
         connection.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, utc_now(), message_id))
         emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-edited", "message_id": message_id})
         connection.commit()
@@ -5004,8 +5071,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Диалог не найден"}), 404
         payload = request.get_json(silent=True) or {}
         body = str(payload.get("body", ""))
-        if len(body) > 4000:
-            return jsonify({"error": "Черновик длиннее 4000 символов"}), 400
+        if len(body) > MESSAGE_TEXT_MAX_CHARACTERS:
+            return jsonify({"error": "Черновик длиннее 12000 символов"}), 400
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id:
             reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()

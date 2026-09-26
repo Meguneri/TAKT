@@ -57,6 +57,21 @@ test('selection guard cannot abort a touch gesture when a browser range is stale
   assert.equal(context.hasSelection({}), false);
 });
 
+test('reply swipe suppresses its own preview click but not later keyboard activation', () => {
+  const row = {};
+  const context = vm.createContext({
+    mobileLayoutPreference: { matches: true },
+    messagePointerGesture: { row, moved: true },
+  });
+  vm.runInContext(`${section('  const isSwipeGeneratedPreviewClick =', "  app.addEventListener('click', (event) => {")}
+    globalThis.suppress = isSwipeGeneratedPreviewClick;`, context);
+  assert.equal(context.suppress({ detail: 1 }, row), true, 'the synthetic click after a touch swipe stays blocked');
+  assert.equal(context.suppress({ detail: 0 }, row), false, 'Enter must open the still-focused media or link');
+  assert.equal(context.suppress({ detail: 1 }, {}), false, 'a different message remains interactive');
+  context.messagePointerGesture.moved = false;
+  assert.equal(context.suppress({ detail: 1 }, row), false, 'a normal tap still opens media');
+});
+
 test('mobile conversation gestures preserve controls and dispatch immediate actions', () => {
   const handlers = section("  messageArea.addEventListener('pointerdown'", "  document.addEventListener('paste'");
   assert.match(handlers, /pointerType !== 'touch'/);
@@ -72,9 +87,9 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(stylesheet, /\.messenger-app\.chat-open\.is-chat-back-swiping \.chat-panel/);
   const clickHandlers = section("  app.addEventListener('click'", "  let pressedChatCard = null;");
   assert.match(clickHandlers, /mediaTrigger\.closest\('\.message-row\[data-message-id\]'\)/);
-  assert.match(clickHandlers, /messagePointerGesture\?\.row === mediaRow[\s\S]*messagePointerGesture\.moved[\s\S]*event\.preventDefault\(\)/);
+  assert.match(clickHandlers, /isSwipeGeneratedPreviewClick\(event, mediaRow\)[\s\S]*event\.preventDefault\(\)/);
   assert.match(clickHandlers, /swipedPreview = event\.target\.closest\('\[data-open-media\], a\.message-link-preview'\)/);
-  assert.match(clickHandlers, /swipedPreviewRow && messagePointerGesture\?\.row === swipedPreviewRow[\s\S]*event\.stopImmediatePropagation\(\)/);
+  assert.match(clickHandlers, /isSwipeGeneratedPreviewClick\(event, swipedPreviewRow\)[\s\S]*event\.stopImmediatePropagation\(\)/);
 });
 
 test('the first distinct chat-card tap after swipe-close opens on pointerup', () => {

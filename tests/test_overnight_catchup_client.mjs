@@ -78,7 +78,8 @@ function catchupHarness(count = 1000) {
     conversationFollowsEnd: true, writeConversationViewport: noop, restoreConversationView: () => false,
     applyDraft: noop, mobileLayoutPreference: { matches: true }, focusComposer: noop,
     animateConversation: noop, recordUiMetric: noop, renderConversationPlaceholder: noop,
-    scheduleRealtimeRefresh: noop,
+    scheduleRealtimeRefresh: noop, pinnedListDialog: { open: false }, syncPinnedMessages: noop,
+    requestJson: async () => ({ pinned_messages: [] }),
   });
   vm.runInContext(section('  const mergeHistoryPage =', '  const revealEarlierMessages =')
     + section('  const rememberConversation =', '  const warmConversation =')
@@ -189,6 +190,29 @@ test('navigation wins over a delayed overnight delta without starting its fallba
   assert.equal(h.requests.length, 2, 'Old catch-up must not start another network request after navigation');
 });
 
+test('a late pinned response cannot show a pin from the previous chat', async () => {
+  const h = catchupHarness(100), other = historyApi(12, 8);
+  h.context.serverState.chats.push({ ...other.chat });
+  const pins = [], visiblePins = [];
+  h.context.requestJson = url => new Promise(resolve => pins.push({ url, resolve }));
+  h.context.syncPinnedMessages = messages => visiblePins.push(messages.map(message => message.id));
+  let finishOldHistory;
+  const originalRead = h.context.requestStartupJson;
+  h.context.requestStartupJson = url => url.startsWith('/api/chats/8/')
+    ? new Promise(resolve => { finishOldHistory = () => resolve(other.read(url)); })
+    : originalRead(url);
+  const oldChat = h.context.api.openChat(8, false, true, true);
+  assert.equal(visiblePins.at(-1).length, 0, 'the previous chat pin clears before history arrives');
+  await h.context.api.openChat(7, false, true, true);
+  assert.equal(h.context.activeChatId, 7);
+  assert.equal(pins[0].url, '/api/chats/8/pinned');
+  pins[0].resolve({ pinned_messages: [{ id: 888, body: 'Другой чат' }] });
+  finishOldHistory();
+  await oldChat;
+  await tick();
+  assert.ok(!visiblePins.some(ids => ids.includes(888)));
+});
+
 test('an edit event during user navigation is authoritatively refreshed after its older snapshot completes', async () => {
   const h = catchupHarness(100);
   let releaseSnapshot;
@@ -226,6 +250,7 @@ test('resume replaces a navigation still waiting in its cancelled retry backoff'
   let releaseRetry;
   Object.assign(h.context, {
     AbortController, DOMException, navigator: { onLine: true },
+    canReachServer: () => true,
     waitForClientOperation: promise => promise,
     wait: () => new Promise(resolve => { releaseRetry = resolve; }),
     requestJson: async url => {

@@ -86,9 +86,10 @@ test('replaying older queued messages cannot roll back a newer chat snapshot', (
 });
 
 test('real event handler commits the complete backlog once and retains authoritative refresh and dirty state', async () => {
-  const h = previewHarness(), persisted = [], refreshes = [];
+  const h = previewHarness(), persisted = [], refreshes = [], readConfirms = [];
   Object.assign(h.context, { conversationDirty: new Set(), currentCall: null, packagedDesktop: false, packagedMac: false,
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => false, presenceSurfaceActive: () => true,
+    conversationCanMarkRead: () => true, confirmReadWhileComposing: (id) => { readConfirms.push(id); return Promise.resolve(true); },
     playIncomingRealtimeSound() {}, animateBrandMessage() {},
     persistConversationSnapshot: async payload => persisted.push(payload),
     scheduleRealtimeRefresh: (...args) => refreshes.push(args) });
@@ -101,6 +102,7 @@ test('real event handler commits the complete backlog once and retains authorita
   assert.equal(persisted[0].messages.length, 100);
   assert.equal(h.context.conversationDirty.has(7), true);
   assert.deepEqual(refreshes, [[true, true]]);
+  assert.deepEqual(readConfirms, [7]);
 });
 
 test('suspending the app cancels history/state I/O, never retries it, and a late response cannot commit', async () => {

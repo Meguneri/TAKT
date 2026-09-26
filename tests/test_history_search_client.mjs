@@ -37,8 +37,8 @@ function historyHarness() {
   const context = vm.createContext({
     activeChatId: 7, historyNavigationEpoch: 1, conversationCache: cache,
     conversationRenderStart: new Map([[7, 0]]), conversationRenderChunkSize: 18,
-    historyPageRequests: new Map(), historyLoadErrors: new Set(), loadingEarlierMessages: false,
-    syncEarlierMessagesControl() {}, requestStartupJson: (url) => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),
+    historyPageRequests: new Map(), laterHistoryPageRequests: new Map(), historyLoadErrors: new Set(), laterHistoryLoadErrors: new Set(), loadingEarlierMessages: false,
+    syncEarlierMessagesControl() {}, syncLaterMessagesControl() {}, requestStartupJson: (url) => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),
     compareMessagesChronologically: (a, b) => a.id - b.id,
     anchorPosition: 1, messageArea: { scrollTop: 20 },
     captureReadingAnchor: () => ({ position: context.anchorPosition }),
@@ -46,7 +46,7 @@ function historyHarness() {
     rememberConversation: (value) => cache.set(7, value), renderMessages: (value) => renders.push(value),
     tr: (ru) => ru, showToast() {},
   });
-  vm.runInContext(`${section('  const mergeHistoryPage =', '  const revealEarlierMessages =')} globalThis.api = { mergeHistoryPage, loadEarlierHistory };`, context);
+  vm.runInContext(`${section('  const mergeHistoryPage =', '  const revealEarlierMessages =')} globalThis.api = { mergeHistoryPage, mergeFocusedHistoryPage, loadEarlierHistory, loadLaterHistory };`, context);
   return { context, cache, requests, renders, restored };
 }
 
@@ -83,6 +83,58 @@ test('a history page arriving after navigation cannot change the conversation', 
   requests[0].resolve(payload([8, 9])); await load;
   assert.equal(renders.length, 0);
   assert.deepEqual(cache.get(7).messages.map((message) => message.id), [10, 11]);
+});
+
+test('source history continues downward in bounded pages without losing the focused context', async () => {
+  const { context, cache, requests, renders } = historyHarness();
+  cache.set(7, { ...payload([50, 51, 52], 50, 51), next_after: 52 });
+  const load = context.api.loadLaterHistory(7);
+  await context.api.loadLaterHistory(7);
+  assert.equal(requests.length, 1, 'a scroll burst must not duplicate the page request');
+  assert.match(requests[0].url, /peek=1&after=52&limit=80$/);
+  requests[0].resolve({ ...payload([53, 54]), next_after: 54 }); await load;
+  assert.deepEqual(Array.from(cache.get(7).messages, (message) => message.id), [50, 51, 52, 53, 54]);
+  assert.equal(cache.get(7).focus_message_id, 51);
+  assert.equal(cache.get(7).next_before, 50);
+  assert.equal(cache.get(7).next_after, 54);
+  assert.equal(renders.length, 1);
+  const refreshed = context.api.mergeFocusedHistoryPage(cache.get(7), { ...payload([50, 51, 52], 50, 51), next_after: 52 });
+  assert.deepEqual(Array.from(refreshed.messages, (message) => message.id), [50, 51, 52, 53, 54]);
+  assert.equal(refreshed.next_after, 54, 'a background refresh must not forget pages loaded below the source');
+  const next = context.api.loadLaterHistory(7);
+  requests[1].resolve({ ...payload([55]), next_after: null }); await next;
+  assert.equal(cache.get(7).next_after, null);
+});
+
+test('a late downward history page cannot replace a different navigation', async () => {
+  const { context, cache, requests, renders } = historyHarness();
+  cache.set(7, { ...payload([50, 51], null, 50), next_after: 51 });
+  const load = context.api.loadLaterHistory(7);
+  context.historyNavigationEpoch += 1;
+  requests[0].resolve({ ...payload([52]), next_after: null }); await load;
+  assert.deepEqual(Array.from(cache.get(7).messages, (message) => message.id), [50, 51]);
+  assert.equal(renders.length, 0);
+});
+
+test('a failed newer page remains retryable without discarding the source', async () => {
+  const { context, cache, requests } = historyHarness();
+  cache.set(7, { ...payload([50, 51], null, 50), next_after: 51 });
+  const first = context.api.loadLaterHistory(7);
+  requests[0].reject(new TypeError('offline')); await first;
+  assert.equal(context.laterHistoryLoadErrors.has(7), true);
+  assert.equal(cache.get(7).next_after, 51);
+  const retry = context.api.loadLaterHistory(7);
+  assert.equal(requests[1].url, requests[0].url);
+  requests[1].resolve({ ...payload([52]), next_after: null }); await retry;
+  assert.equal(context.laterHistoryLoadErrors.has(7), false);
+  assert.equal(cache.get(7).next_after, null);
+});
+
+test('scrolling toward the end of focused history fetches more without marking a partial page as the end', () => {
+  const scroll=section("  messageArea.addEventListener('scroll',", "  document.addEventListener('paste',");
+  assert.match(scroll, /!focusedCursor && remaining <= 2\) conversationFollowsEnd = true/);
+  assert.match(scroll, /focusedCursor && remaining <= 180\) void loadLaterHistory\(Number\(activeChatId\)\)/);
+  assert.match(source, /if \(action === 'load-later-messages'\) \{ void loadLaterHistory\(Number\(activeChatId\)\); return; \}/);
 });
 
 test('background refresh keeps loaded history, updates overlapping messages and retains its cursor', () => {

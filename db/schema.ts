@@ -83,6 +83,15 @@ export const schemaStatements = [
     transcript TEXT NOT NULL DEFAULT '',
     client_id TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS message_fanout_pending (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TRIGGER IF NOT EXISTS trg_message_fanout_pending
+    AFTER INSERT ON messages
+    BEGIN
+      INSERT INTO message_fanout_pending(message_id, created_at) VALUES (NEW.id, NEW.created_at);
+    END`,
   `CREATE TABLE IF NOT EXISTS message_attachments (
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     attachment_id INTEGER NOT NULL REFERENCES attachments(id) ON DELETE CASCADE,

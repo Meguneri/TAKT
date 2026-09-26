@@ -5,12 +5,13 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-function boot(items, {mobile = false, now = Date.now(), sendFailure = null} = {}) {
+function boot(items, {mobile = false, now = Date.now(), sendFailure = null, reportedOnline = true, reachable = true} = {}) {
   const stored = new Map(items.map(item => [item.clientId, structuredClone(item)]));
   const sent = [], scheduled = [], opened = [];
   const context = vm.createContext({
     Date: {now: () => now}, Number, String, Set, Map,
-    serverState: {current_user: {id: 1}}, activeChatId: 7, navigator: {onLine: true},
+    serverState: {current_user: {id: 1}}, activeChatId: 7, navigator: {onLine: reportedOnline},
+    canReachServer: () => reachable,
     outboxFlushPromise: null, outboxSessionPaused: false, outboxFlushRequested: false,
     cancelledUploadIds: new Set(), pendingSendsByChat: new Map(),
     optimisticMessagesByChat: new Map(), failedSendsByChat: new Map(), outboxOperationsByChat: new Map(),
@@ -32,6 +33,16 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null} = {}
 }
 const item = (extra = {}) => ({clientId: 'same-id-after-restart', userId: 1, chatId: 7,
   type: 'text', status: 'queued', createdAt: '2026-09-10T00:00:00Z', ...extra});
+
+test('a proven server connection flushes queued messages despite a stale offline flag', async () => {
+  const connected = boot([item()], {reportedOnline: false, reachable: true});
+  await connected.flushOutbox();
+  assert.deepEqual(connected.sent, ['same-id-after-restart']);
+  const disconnected = boot([item()], {reportedOnline: false, reachable: false});
+  await disconnected.flushOutbox();
+  assert.deepEqual(disconnected.sent, []);
+  assert.equal(disconnected.stored.size, 1);
+});
 
 test('another tab settling an item cannot resurrect a stale durable outbox copy', async () => {
   const persisted = [item({clientId: 'remote-updated', status: 'queued', attempts: 2})];

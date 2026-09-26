@@ -77,6 +77,7 @@ test('an unavailable optional preview never fails the original upload or duplica
     const context=vm.createContext({File,Uint8Array,DataView,crypto,TextEncoder,
       json:(data,status=200)=>({data,status}),isMember:async()=>true,blockedResponse:async()=>null,
       messageJson:row=>row,respondAsTestCompanion:async()=>null,notifyMembers:async()=>notifications.push('new'),
+      repairPendingMessageFanout:async()=>false,
       emitChatEvent:async()=>notifications.push('update')});
     vm.runInContext(section('const messageSql =','const messageJson =')+section('async function validatedPreview(','async function getAttachment(')+'globalThis.upload=uploadAttachment;',context);
     const png=Buffer.alloc(32);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.write('IHDR',12);png.writeUInt32BE(96,16);png.writeUInt32BE(54,20);

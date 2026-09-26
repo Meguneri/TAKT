@@ -78,6 +78,10 @@ def test_source_context_beyond_loaded_history_does_not_mark_chat_read(tmp_path):
     context = client.get(f'/api/chats/1/messages?focus={ids[50]}&read=1').get_json()
     assert context['focus_message_id'] == ids[50]
     assert [item['id'] for item in context['messages']] == ids[20:81]
+    assert context['next_after'] == ids[80]
+    following = client.get(f"/api/chats/1/messages?peek=1&after={context['next_after']}&limit=80").get_json()
+    assert [item['id'] for item in following['messages']] == ids[81:161]
+    assert following['next_after'] == ids[160]
     assert db.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone() == before
     assert client.get('/api/chats/1/messages?focus=invalid').status_code == 400
     assert client.get('/api/chats/1/messages?focus=999999').status_code == 404

@@ -5,6 +5,7 @@ import json
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -120,6 +121,91 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
     assert f'/static/css/messenger.css?v={release}' in html
     assert f'/static/js/messenger.js?v={release}' in html
     assert '__RELEASE_VERSION__' not in html
+
+
+def test_deployment_readiness_checks_database_uploads_and_space(tmp_path, monkeypatch):
+    application = make_test_app(tmp_path)
+    client = application.test_client()
+    assert '/internal/ready' in (ROOT / 'docker-compose.vps.yml').read_text(encoding='utf-8')
+    assert client.get('/').status_code == 200
+    response = client.get('/internal/ready')
+    assert response.status_code == 200
+    assert response.get_json() == {'ready': True}
+    assert response.headers['Cache-Control'] == 'no-store'
+
+    database = Path(application.config['DATABASE'])
+    database.rename(database.with_suffix('.offline'))
+    assert client.get('/').status_code == 200
+    assert client.get('/internal/ready').status_code == 503
+
+
+    database.with_suffix('.offline').rename(database)
+
+    with monkeypatch.context() as patch:
+        patch.setitem(application.config, 'DATABASE', str(tmp_path / 'empty.sqlite3'))
+        sqlite3.connect(application.config['DATABASE']).close()
+        assert client.get('/internal/ready').status_code == 503
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app_module.shutil, 'disk_usage', lambda _path: SimpleNamespace(free=127 * 1024 * 1024))
+        assert client.get('/internal/ready').status_code == 503
+
+    def unwritable_probe(*_args, **_kwargs):
+        raise PermissionError('read-only uploads')
+    monkeypatch.setattr(app_module.tempfile, 'TemporaryFile', unwritable_probe)
+    assert client.get('/internal/ready').status_code == 503
+
+
+def test_long_message_and_draft_share_12000_character_limit(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    headers = auth_headers(token)
+    long_body = '🙂' * 5560
+    sent = client.post('/api/chats/1/messages', headers=headers, json={'body': long_body, 'client_id': 'long-text-5560'})
+    assert sent.status_code == 201
+    message_id = sent.get_json()['message']['id']
+    assert sent.get_json()['message']['body'] == long_body
+    assert client.put('/api/chats/1/draft', headers=headers, json={'body': long_body}).status_code == 200
+    assert next(item for item in client.get('/api/state').get_json()['drafts'] if item['chat_id'] == 1)['body'] == long_body
+    assert client.patch(f'/api/messages/{message_id}', headers=headers, json={'body': 'я' * 12000}).status_code == 200
+    boundary = client.post('/api/chats/1/messages', headers=headers, json={'body': 'я' * 12000, 'client_id': 'long-text-12000'})
+    assert boundary.status_code == 201
+    boundary_id = boundary.get_json()['message']['id']
+    assert boundary.get_json()['message']['body'] == 'я' * 12000
+    event = json.loads(app_module.event_payload_json({'message_id': boundary_id, 'body': 'я' * 12000}))
+    assert event['message_id'] == boundary_id and event['requires_history'] is True
+    history = client.get('/api/chats/1/messages?peek=1&limit=80').get_json()['messages']
+    assert next(message for message in history if message['id'] == boundary_id)['body'] == 'я' * 12000
+    assert client.post('/api/chats/1/messages', headers=headers, json={'body': 'я' * 12001}).status_code == 400
+    assert client.put('/api/chats/1/draft', headers=headers, json={'body': 'я' * 12001}).status_code == 400
+
+
+def test_concurrent_attachment_retries_never_overwrite_published_bytes(tmp_path):
+    target = tmp_path / 'attachment.bin'
+    barrier = threading.Barrier(2)
+
+    class Upload:
+        def __init__(self, data):
+            self.data = data
+
+        def save(self, stream):
+            stream.write(self.data)
+            barrier.wait(timeout=5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(app_module.save_uploaded_file_once, Upload(b'first payload'), target, 100)
+        second = pool.submit(app_module.save_uploaded_file_once, Upload(b'other payload'), target, 100)
+        results = []
+        for future in (first, second):
+            try:
+                results.append(future.result(timeout=10))
+            except FileExistsError:
+                results.append('conflict')
+    assert sum(isinstance(result, int) for result in results) == 1
+    assert results.count('conflict') == 1
+    assert target.read_bytes() in {b'first payload', b'other payload'}
+    assert not list(tmp_path.glob('*.upload'))
+    assert not list(tmp_path.glob('.*.upload'))
 
 
 def test_authenticated_youtube_preview_uses_bounded_trusted_proxy(tmp_path, monkeypatch):
@@ -1546,6 +1632,18 @@ def test_reply_quote_is_present_in_realtime_and_chat_summary(tmp_path):
     assert summary["last_reply"]["body"] == "Исходное сообщение"
     assert summary["last_reply_to_id"] == original["id"]
 
+    long_body = ("Длинная цитата с подробностями. " * 35).strip()
+    long_original = alexey.post(
+        "/api/chats/1/messages", headers=auth_headers(alexey_token),
+        json={"body": long_body, "client_id": "long-quote-original"},
+    ).get_json()["message"]
+    long_reply = anton.post(
+        "/api/chats/1/messages", headers=auth_headers(anton_token),
+        json={"body": "Ответ на длинное", "reply_to_id": long_original["id"], "client_id": "long-quote-reply"},
+    ).get_json()["message"]
+    history = alexey.get("/api/chats/1/messages?peek=1").get_json()["messages"]
+    assert next(message for message in history if message["id"] == long_reply["id"])["reply"]["body"] == long_body
+
     anton_cursor = anton.get("/api/state").get_json()["event_cursor"]
     photo = alexey.post(
         "/api/chats/1/attachments", headers=auth_headers(alexey_token),
@@ -1606,6 +1704,10 @@ def test_every_chat_member_can_pin_and_unpin_messages_for_everyone(tmp_path):
     visible_to_anton = anton.get(f"/api/chats/{chat_id}/messages?peek=1").get_json()
     assert [item["id"] for item in visible_to_anton["pinned_messages"]] == [second["id"], first["id"]]
     assert visible_to_anton["pinned_messages"][0]["sender"] == "Алексей Соколов"
+    fast_pins = anton.get(f"/api/chats/{chat_id}/pinned")
+    assert fast_pins.status_code == 200
+    assert [item["id"] for item in fast_pins.get_json()["pinned_messages"]] == [second["id"], first["id"]]
+    assert anton.get("/api/chats/999999/pinned").status_code == 404
     alexey_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()["events"]
     assert any(
         event["kind"] == "chat" and event["payload"] == {"action": "message-pinned", "message_id": first["id"]}
@@ -1625,6 +1727,7 @@ def test_every_chat_member_can_pin_and_unpin_messages_for_everyone(tmp_path):
 
     assert alexey.delete(f"/api/messages/{first['id']}", headers=auth_headers(alexey_token)).status_code == 200
     assert anton.get(f"/api/chats/{chat_id}/messages?peek=1").get_json()["pinned_messages"] == []
+    assert anton.get(f"/api/chats/{chat_id}/pinned").get_json()["pinned_messages"] == []
 
 
 def test_operational_metrics_are_aggregated_without_personal_identifiers(tmp_path):
@@ -3084,7 +3187,7 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     stored = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
     assert stored["body"] == "Синхронизируемый черновик"
     assert stored["reply"]["id"] == 1
-    oversized = client.put("/api/chats/1/draft", headers=headers, json={"body": "🙂" * 4001})
+    oversized = client.put("/api/chats/1/draft", headers=headers, json={"body": "🙂" * 12001})
     assert oversized.status_code == 400
     preserved = next(item for item in client.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)
     assert preserved["body"] == "Синхронизируемый черновик"

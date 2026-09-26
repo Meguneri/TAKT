@@ -70,6 +70,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
   const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
   const context = vm.createContext({
     Blob, File, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
+    messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
     localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
     composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
@@ -295,6 +296,22 @@ test('sending cannot clear a different chat opened during preparation', async ()
   context.activeChatId = 8; context.messageInput.value = 'new chat text'; resume(); await send;
   assert.equal(context.messageInput.value, 'new chat text');
   assert.ok([...db.items.values()].every((item) => item.chatId === 7));
+});
+
+test('typing during send keeps only the newly appended draft, not the already queued message', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'уже отправлено';
+  context.composerAttachmentDrafts.set(7, [{ id: 'photo', file: new File(['image'], 'photo.png', { type: 'image/png' }), kind: 'image' }]);
+  let resume;
+  context.prepareAttachmentForUpload = (file, kind) => new Promise((resolve) => {
+    resume = () => resolve({ clientId: randomUUID(), file, fileName: file.name, kind });
+  });
+  const sending = context.api.sendMessage(); await tick();
+  context.messageInput.value += '\\';
+  resume(); await sending; await tick();
+  assert.equal(context.messageInput.value, '\\');
+  assert.ok([...db.items.values()].some((item) => item.body === 'уже отправлено'));
+  assert.equal(context.localComposerDrafts.get('1:7').body, '\\');
 });
 
 test('synchronous batch failure aborts all writes and failed puts never enter outbox memory', async () => {

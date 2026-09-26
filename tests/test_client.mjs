@@ -61,8 +61,13 @@ test('sending keeps the Android composer enabled and preserves text typed during
   assert.match(script, /messageInput\.disabled = contactBlocked;/);
   assert.match(script, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
   assert.match(script, /const sendingBody = messageInput\.value;/);
-  assert.match(script, /if \(messageInput\.value === sendingBody\) \{\s*messageInput\.value = '';/);
-  assert.match(script, /messageInput\.value !== sendingBody\) scheduleDraftSave\(\)/);
+  assert.match(script, /const remaining = composerTextAfterSend\(messageInput\.value, sendingBody\);/);
+  const context = vm.createContext({});
+  vm.runInContext(`${section('  const composerTextAfterSend =', '  const sendMessage =')} globalThis.afterSend = composerTextAfterSend;`, context);
+  assert.equal(context.afterSend('уже отправлено', 'уже отправлено'), '');
+  assert.equal(context.afterSend('уже отправлено\\', 'уже отправлено'), '\\');
+  assert.equal(context.afterSend('уже отправлено новое', 'уже отправлено'), ' новое');
+  assert.equal(context.afterSend('совсем новый текст', 'уже отправлено'), 'совсем новый текст');
 });
 
 test('Windows catch-up coalesces event pages and toast clicks navigate to the sender chat', () => {
@@ -297,7 +302,7 @@ function mediaHarness() {
 test('known image/video previews stay compact, proportional and never upscale', () => {
   const h = mediaHarness();
   for (const [id, width, height, previewWidth] of [
-    [1, 1600, 1600, 340], [2, 1920, 1080, 340], [3, 900, 1600, 236.25], [4, 96, 80, 96],
+    [1, 1600, 1600, 380], [2, 1920, 1080, 380], [3, 900, 1600, 236.25], [4, 96, 80, 96],
   ]) {
     const message = { attachment: { id, width, height } };
     const figure = h.figure(id === 3 ? 'video' : 'image');
@@ -313,6 +318,12 @@ test('known image/video previews stay compact, proportional and never upscale', 
   const sticker = h.figure();
   h.prepareAdaptiveMedia(sticker, { media: { url: '/sticker', width: 512, height: 512 } }, { sticker: true });
   assert.equal(sticker.dataset.mediaPreviewWidth, '240');
+  const video = h.figure('video');
+  h.prepareAdaptiveMedia(video, { attachment: { id: 5, width: 1920, height: 1080 } });
+  assert.equal(video.dataset.mediaPreviewWidth, '340', 'videos keep the existing compact size');
+  const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
+  assert.match(css, /\.message-row\.has-media \.message-bubble-line > \.message-bubble-stack\.is-image-preview \{[^}]*--media-preview-max-width: 380px;[^}]*max-width: 100%;/);
+  assert.match(script, /visualMedia\?\.classList\?\.contains\('attachment-image'\)\) bubbleStack\.classList\.add\('is-image-preview'\)/);
 });
 
 test('extreme panoramas, tall strips and invalid metadata cannot escape compact bounds', () => {
@@ -322,8 +333,8 @@ test('extreme panoramas, tall strips and invalid metadata cannot escape compact 
     h.prepareAdaptiveMedia(figure, { attachment: { id, width, height } });
     const boxWidth = Number(figure.dataset.mediaPreviewWidth);
     const boxHeight = boxWidth / Number(figure.dataset.mediaAspectRatio);
-    assert.ok(boxWidth >= 1 && boxWidth <= 340);
-    assert.ok(boxHeight >= 1 && boxHeight <= 420);
+    assert.ok(boxWidth >= 1 && boxWidth <= 380);
+    assert.ok(boxHeight >= 1 && boxHeight <= 380);
   }
 });
 
@@ -335,6 +346,7 @@ test('unknown legacy media keep their reserved shape after decode and row replac
     const initial = h.figure(kind);
     h.prepareAdaptiveMedia(initial, message);
     assert.equal(initial.dataset.mediaSized, 'true');
+    assert.equal(initial.dataset.mediaPreviewWidth, '340', 'unknown media keeps its stable reserved size');
     assert.equal(initial.dataset.mediaAspectRatio, String(kind === 'video' ? 16 / 9 : 1));
     const before = { ...initial.properties };
     h.discoverAdaptiveMedia(initial, message, 800, 1600);
@@ -3331,6 +3343,67 @@ test('authentication mode and compact close controls keep their visible meaning'
   assert.doesNotMatch(html, /data-action="(?:cancel-reply|close-native-update)"[^>]*>×<\/button>/);
 });
 
+test('message backgrounds stay translucent in every theme and selected color', () => {
+  assert.match(css, /\.message-bubble \{[^}]*background: rgba\(255,255,255,\.78\)/);
+  assert.match(css, /\.outgoing \.message-bubble \{[^}]*background: rgba\(233,240,255,\.78\)/);
+  assert.match(css, /html\[data-theme="dark"\] \.message-bubble \{ background: rgba\(24,35,56,\.78\); \}/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.message-bubble \{ background: rgba\(31,25,51,\.72\); \}/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="graphite"\] \.message-bubble \{ background: rgba\(26,29,34,\.78\); \}/);
+  assert.match(css, /\.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]*background: rgba\(233,240,255,\.78\)/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]*rgba\(101,57,170,\.76\)/);
+  for (const theme of ['light', 'dark']) {
+    assert.match(css, new RegExp(`html\\[data-theme="${theme}"\\]\\[data-message-color\\] \\{[^}]*--chosen-message-background:[^}]*transparent`));
+  }
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\]\[data-message-color\] \{[^}]*--chosen-message-background:[^}]*transparent/);
+  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="graphite"\]\[data-message-color\] \{[^}]*--chosen-message-background:[^}]*transparent/);
+  assert.match(css, /\.message-row\.is-failed \.message-bubble \{[^}]*background: rgba\(255,242,244,\.88\)/);
+  assert.match(css, /html \.message-row\.is-single-emoji:not\(\.is-editing\):not\(\.is-failed\) \.message-bubble \{ background:transparent;/);
+});
+
+test('long reply keeps the entire quote and can expand without losing the jump action', () => {
+  const longText = `${'Длинное сообщение с подробностями. '.repeat(9)}\nПоследняя строка.`;
+  const strong = { textContent: '' };
+  const small = { textContent: '' };
+  const expand = { hidden: true, textContent: '', attrs: {}, setAttribute(key, value) { this.attrs[key] = value; } };
+  const preview = { hidden: true, replaceChildren() {} };
+  const classes = new Set();
+  const replying = {
+    hidden: true,
+    classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name),
+      toggle(name) { if (classes.has(name)) { classes.delete(name); return false; } classes.add(name); return true; } },
+    querySelector(selector) { return ({ strong, small, '[data-replying-media]': preview,
+      '[data-action="toggle-reply-preview"]': expand })[selector]; },
+  };
+  const context = vm.createContext({ replying, replyTarget: null, compactMediaPreview: () => null,
+    tr: (ru) => ru, messageInput: { focus() {} }, scheduleDraftSave() {} });
+  const previewStart = script.indexOf('  const compactMessagePreviewText =');
+  const previewEnd = script.indexOf('  const isGeneratedAlbumBody =', previewStart);
+  const replyStart = script.indexOf('  const clearReply =');
+  const replyEnd = script.indexOf('  let connectionState =', replyStart);
+  vm.runInContext(`${script.slice(previewStart, previewEnd)}${script.slice(replyStart, replyEnd)}globalThis.showReply = showReplyTarget;`, context);
+  context.showReply({ id: 19, body: longText, sender: 'Собеседник' }, false);
+  assert.equal(small.textContent, longText);
+  assert.equal(expand.hidden, false);
+  assert.equal(expand.attrs['aria-expanded'], 'false');
+  assert.match(html, /data-action="toggle-reply-preview" aria-expanded="false" hidden/);
+  assert.match(css, /\.replying\.is-expanded small \{[^}]*max-height: min\(180px, 28vh\);[^}]*overflow: auto;/);
+  assert.match(script, /const expanded = make\('div', 'message-quote-full', quoteText\);/);
+  assert.match(script, /quote\.dataset\.action = 'jump-reply'/);
+  assert.match(script, /toggle\.dataset\.action = 'toggle-message-quote'/);
+  const actionStart = script.indexOf("    if (action === 'toggle-reply-preview') {");
+  const actionEnd = script.indexOf("    if (action === 'cancel-reply')", actionStart);
+  vm.runInContext(`globalThis.toggleQuote = (action, target) => { ${script.slice(actionStart, actionEnd)} };`, context);
+  context.toggleQuote('toggle-reply-preview', expand);
+  assert.equal(expand.attrs['aria-expanded'], 'true');
+  assert.ok(classes.has('is-expanded'));
+  const full = { hidden: true };
+  const toggle = { attrs: {}, setAttribute(key, value) { this.attrs[key] = value; },
+    closest: () => ({ querySelector: () => full }) };
+  context.toggleQuote('toggle-message-quote', toggle);
+  assert.equal(full.hidden, false);
+  assert.equal(toggle.attrs['aria-expanded'], 'true');
+});
+
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
   assert.match(css, /background: #080814 url\('\.\.\/images\/cosmos-mobile\.svg'\) center \/ cover no-repeat/);
@@ -3730,6 +3803,12 @@ test('every member can pin messages and the shared compact banner follows realti
   assert.match(html, /data-pinned-message[^>]*hidden/);
   assert.match(html, /data-action="menu-pin"[^>]*data-menu-pin-label/);
   assert.match(script, /const syncPinnedMessages = \(pinnedMessages = \[\]\)/);
+  assert.match(html, /data-pinned-list-dialog/);
+  assert.match(html, /data-action="open-pinned-list"/);
+  assert.match(script, /syncPinnedMessages\(cachedPins\)/);
+  assert.match(script, /requestJson\(`\/api\/chats\/\$\{chatId\}\/pinned`/);
+  assert.match(script, /if \(requestToken !== chatRequestToken \|\| pinnedHistorySettled/);
+  assert.match(script, /if \(action === 'jump-pinned-message'\)/);
   assert.match(script, /pinnedMessageIds\.has\(String\(message\.id\)\)/);
   assert.match(script, /url: `\/api\/messages\/\$\{messageId\}\/pin`/);
   assert.match(script, /\['message-pinned', 'message-unpinned'\]\.includes\(event\.payload\?\.action\)/);

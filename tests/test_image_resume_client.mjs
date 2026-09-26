@@ -12,7 +12,8 @@ function setup(){
  const media=[node('media'),node('offscreen-media',false),node('spoiler',true,true)];
  const context=vm.createContext({Date:{now:()=>now},document:{hidden:false},navigator:{onLine:true},
   window:{innerWidth:1280,innerHeight:800},app:{querySelectorAll:s=>s.includes('avatar')?avatars:media},
-  setAvatar:(_node,url,fallback,id)=>calls.push({url,fallback,id})});
+  setAvatar:(_node,url,fallback,id)=>calls.push({url,fallback,id}),
+  canReachServer:()=>context.navigator.onLine||context.provenConnection});
  const start=source.indexOf('  let lastImageRecoveryAt =');
  assert.ok(start>=0,'Missing reconnect image recovery');
  vm.runInContext(source.slice(start,source.indexOf('  const makeAvatar =',start))+'globalThis.retry=retryVisibleImages;',context);
@@ -27,6 +28,10 @@ test('image recovery stays idle offline and hidden, then retries immediately whe
  const {context,calls}=setup();context.navigator.onLine=false;context.retry();assert.equal(calls.length,0);
  context.navigator.onLine=true;context.document.hidden=true;context.retry();assert.equal(calls.length,0);
  context.document.hidden=false;context.retry();assert.equal(calls.length,2);
+});
+test('image recovery trusts a successful server probe over a stale offline flag',()=>{
+ const {context,calls}=setup();context.navigator.onLine=false;context.provenConnection=true;
+ context.retry();assert.equal(calls.length,2);
 });
 test('foreground image recovery starts even when a previous state refresh is still pending',()=>{
  let retries=0;const pending=new Promise(()=>{});

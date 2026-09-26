@@ -72,6 +72,10 @@ try {
       'The media-only reply lost its preview');
     assert.equal(await page.locator('[data-media-viewer]').evaluate(element => element.open), false,
       'The compatibility click after a media reply swipe opened the viewer');
+    await mediaButton.focus();
+    await mediaButton.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[data-media-viewer]')?.open === true);
+    await page.locator('[data-action="close-media-viewer"]').click();
     await page.locator('[data-action="cancel-reply"]').click();
     await mediaButton.evaluate(button => {
       const thumbnail = document.createElement('video');

@@ -16,14 +16,29 @@ function harness(){
  const advance=ms=>{now+=ms;for(const [id,timer] of timers){if(timer.at<=now){timers.delete(id);timer.callback();}}};
  return {context,notice,copy,detail,retry,advance,classes:noticeClasses,render:state=>context.api.renderConnectionState(state),probe:()=>context.api.checkConnection(),get:()=>context.api.get(),pending:()=>pending,timeout:()=>timeout()};
 }
-test('offline state is immediate and makes no request',async()=>{const h=harness();h.context.navigator.onLine=false;await h.probe();assert.equal(h.get(),'offline');assert.equal(h.pending(),undefined);assert.match(h.copy.textContent,/Нет интернета/);assert.equal(h.notice.hidden,false);});
+test('browser offline flag does not hide a reachable Takt server',async()=>{
+ const h=harness();h.context.navigator.onLine=false;const p=h.probe();
+ assert.equal(h.get(),'connecting');assert.ok(h.pending());
+ h.pending().resolve({ok:true,json:async()=>({release:'test'})});await p;
+ assert.equal(h.get(),'connected');
+});
+test('a failed probe with browser offline flag still shows offline',async()=>{
+ const h=harness();h.context.navigator.onLine=false;const p=h.probe();
+ h.pending().reject(Error('network'));await p;
+ assert.equal(h.get(),'offline');assert.match(h.copy.textContent,/Нет интернета/);
+});
 test('server failure is distinct from browser offline and retry recovers',async()=>{const h=harness();const p=h.probe();assert.equal(h.get(),'connecting');h.pending().reject(Error('network'));await p;assert.equal(h.get(),'unavailable');assert.equal(h.retry.disabled,false);const r=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await r;assert.equal(h.get(),'connected');assert.equal(h.copy.textContent,'Снова на связи');h.advance(1800);assert.equal(h.notice.hidden,true);});
-test('late success cannot erase a newer offline event',async()=>{const h=harness();const p=h.probe();const old=h.pending();h.context.navigator.onLine=false;await h.probe();old.resolve({ok:true,json:async()=>({release:'test'})});await p;assert.equal(h.get(),'offline');assert.equal(old.signal.aborted,true);});
+test('browser offline event shares the in-flight probe and accepts a real success',async()=>{
+ const h=harness();const p=h.probe();const old=h.pending();h.context.navigator.onLine=false;
+ await h.probe();assert.equal(h.pending(),old);
+ old.resolve({ok:true,json:async()=>({release:'test'})});await p;
+ assert.equal(h.get(),'connected');assert.equal(old.signal.aborted,false);
+});
 test('connection probes coalesce and reject invalid captive portal responses',async()=>{const h=harness();const p=h.probe();const first=h.pending();await h.probe();assert.equal(h.pending(),first);first.resolve({ok:true,json:async()=>({html:'login'})});await p;assert.equal(h.get(),'unavailable');});
 test('recovery flushes the existing queue and resumes sync once, without opening a chat',async()=>{
  const h=harness(); const calls=[];
  Object.assign(h.context,{serverState:{current_user:{id:7}},realtimeRunning:false,scheduleOutboxFlush:()=>calls.push('queue'),poll:()=>calls.push('poll'),startRealtime:()=>calls.push('realtime')});
- h.context.navigator.onLine=false; await h.probe();
+ h.context.navigator.onLine=false;const disconnected=h.probe();h.pending().reject(Error('offline'));await disconnected;
  h.context.navigator.onLine=true;
  const recovered=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await recovered;
  assert.deepEqual(calls,['queue','poll','realtime']);
@@ -66,10 +81,10 @@ test('selection inside a message suppresses app actions while unrelated selectio
  selection={...selection,isCollapsed:true}; assert.equal(context.selected(row),false);
 });
 
-test('text interaction keeps the 4000-character limit, long quotes and source loading coherent',()=>{
- assert.match(source,/const messageTextLimit = 4000/);
+test('text interaction keeps the 12000-character limit, long quotes and source loading coherent',()=>{
+ assert.match(source,/const messageTextLimit = 12000/);
  assert.doesNotMatch(readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8'),/data-message-input[^>]*maxlength=/);
- assert.match(source,/Array\.from\(String\(snapshot\.body \|\| ''\)\)\.length > 4000/);
+ assert.match(source,/messageTextLength\(snapshot\.body\) > messageTextLimit/);
  assert.match(source,/jumpToReplySource\(replyId/);
  assert.match(source,/openChat\(chatId, false, true, true, targetId\)/);
  assert.match(source,/if \(!focusConversationMessage\(source, false\)\)/);
@@ -186,9 +201,10 @@ test('cancelling an active upload keeps the durable item ready for retry',async(
 });
 
 test('upload status distinguishes queue, offline wait and album progress',()=>{
- const context=vm.createContext({navigator:{onLine:true},tr:(ru,en)=>ru});
+ const context=vm.createContext({navigator:{onLine:true},tr:(ru,en)=>ru,canReachServer:()=>context.navigator.onLine||context.provenConnection});
  vm.runInContext(section('  const messageUploadStatusLabel =','  const syncMessageRowState =')+'globalThis.label=messageUploadStatusLabel;',context);
  assert.equal(context.label({queued:true}),'В очереди');
  context.navigator.onLine=false;assert.equal(context.label({queued:true}),'Ждёт сети');
+ context.provenConnection=true;assert.equal(context.label({queued:true}),'В очереди');
  assert.equal(context.label({upload_progress:42,upload_index:2,upload_total:3}),'Файл 2/3 · 42%');
 });

@@ -18,7 +18,7 @@ test('Worker realtime message includes its own photo and reply on first paint', 
   const photo = { id: 42, url: '/api/attachments/42', content_type: 'image/jpeg' };
   const serialized = { kind: 'text', client_id: 'outbox-photo', avatar: '/avatar', attachment: photo, attachments: [photo], media: null,
     reply: { id: 8, body: 'Earlier photo', attachment: photo, attachments: [photo] }, reply_to_id: 8 };
-  const db = { prepare(sql) { return { bind() { return this; }, async run() {}, async first() {
+  const db = { async batch(statements) { events.push(...statements); }, prepare(sql) { return { bind() { return this; }, async run() {}, async first() {
     if (sql.includes('SELECT display_name FROM users')) return { display_name: 'Peer' };
     if (sql.includes('SELECT 1 AS ok FROM chats')) return null;
     return { body: 'Photo' };
@@ -26,17 +26,99 @@ test('Worker realtime message includes its own photo and reply on first paint', 
   const context = vm.createContext({
     messageSql: () => 'serialized-message', messageJson: () => serialized,
     providerMediaFromBody: () => null, systemEventLabel: () => null,
-    emitChatEvent: async (...args) => events.push(args),
+    chatEventStatements: async (...args) => [args],
   });
   const start = workerSource.indexOf('async function notifyMembers(');
   const end = workerSource.indexOf('async function ensureSavedChat(', start);
   vm.runInContext(`${workerSource.slice(start, end)}; globalThis.notifyMembers = notifyMembers;`, context);
   await context.notifyMembers(db, 3, 9, 7, '2026-09-17');
-  assert.equal(events.length, 1);
-  assert.equal(events[0][3].attachment.id, 42);
-  assert.equal(events[0][3].reply.id, 8);
-  assert.equal(events[0][3].client_id, 'outbox-photo');
-  assert.equal(events[0][4] ?? null, null, 'the sender must receive a silent sync on their other devices');
+  assert.equal(events.length, 3);
+  assert.equal(events[1][3].attachment.id, 42);
+  assert.equal(events[1][3].reply.id, 8);
+  assert.equal(events[1][3].client_id, 'outbox-photo');
+  assert.equal(events[1][4] ?? null, null, 'the sender must receive a silent sync on their other devices');
+});
+
+test('Worker retries a failed message fanout without duplicating inbox or events', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`CREATE TABLE message_fanout_pending (
+      message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, created_at TEXT NOT NULL);
+      CREATE UNIQUE INDEX idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active';
+      CREATE TRIGGER trg_message_fanout_pending AFTER INSERT ON messages BEGIN
+        INSERT INTO message_fanout_pending(message_id, created_at) VALUES (NEW.id, NEW.created_at); END;
+      INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
+        (1, 'sender', 'Sender', '', '2026-09-17'), (2, 'receiver', 'Receiver', '', '2026-09-17');
+      INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-17');
+      INSERT INTO chat_members (chat_id, user_id) VALUES (1, 1), (1, 2);
+      INSERT INTO messages (id, chat_id, sender_id, body, client_id, created_at)
+        VALUES (10, 1, 1, 'Hello', 'retry-10', '2026-09-17');
+      CREATE TRIGGER fail_message_event BEFORE INSERT ON realtime_events
+        WHEN NEW.kind = 'message' BEGIN SELECT RAISE(FAIL, 'injected failure'); END;`);
+    const db = {prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return {args: [], bind(...args) { this.args = args; return this; },
+        async first() { return statement.get(...this.args) || null; },
+        async all() { return {results: statement.all(...this.args)}; },
+        async run() { return statement.run(...this.args); }};
+    }, async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    }};
+    const context = vm.createContext({
+      messageSql: condition => `SELECT m.* FROM messages m WHERE ${condition}`,
+      messageJson: row => ({kind: row.kind, client_id: row.client_id, avatar: '', attachment: null, attachments: []}),
+      providerMediaFromBody: () => null, systemEventLabel: () => null,
+    });
+    const start = workerSource.indexOf('async function notifyMembers(');
+    const end = workerSource.indexOf('async function ensureSavedChat(', start);
+    const eventStart = workerSource.indexOf('const eventPayload = ');
+    const eventEnd = workerSource.indexOf('async function emitDraftEvent(', eventStart);
+    vm.runInContext(`${workerSource.slice(eventStart, eventEnd)}\n${workerSource.slice(start, end)};
+      globalThis.api = { notifyMembers, repairPendingMessageFanout };`, context);
+    const message = {id: 10, chat_id: 1, sender_id: 1};
+    await assert.rejects(context.api.repairPendingMessageFanout(db, message), /injected failure/);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM inbox_items').get().total, 0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM message_fanout_pending').get().total, 1);
+    sqlite.exec('DROP TRIGGER fail_message_event');
+    assert.equal(await context.api.repairPendingMessageFanout(db, message), true);
+    assert.equal(await context.api.repairPendingMessageFanout(db, message), false);
+    await context.api.notifyMembers(db, 1, 10, 1, '2026-09-17');
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM inbox_items').get().total, 1);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM realtime_events WHERE kind = ?').get('message').total, 2);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM message_fanout_pending').get().total, 0);
+    sqlite.exec(`INSERT INTO messages (id, chat_id, sender_id, body, client_id, created_at)
+        VALUES (11, 1, 1, 'Already read', 'retry-11', '2026-09-17');
+      INSERT INTO chat_read_state(user_id, chat_id, last_read_message_id, updated_at)
+        VALUES (2, 1, 11, '2026-09-17');`);
+    await context.api.repairPendingMessageFanout(db, {id: 11, chat_id: 1, sender_id: 1});
+    assert.equal(sqlite.prepare('SELECT message_id FROM inbox_items WHERE user_id = 2 AND status = ?').get('active').message_id, 10,
+      'repair after the recipient has read the message must not resurrect unread inbox state');
+  } finally { sqlite.close(); }
+});
+
+test('D1 fanout migration stages each new message atomically with its insert', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(readFileSync(new URL('../drizzle/0031_message_fanout_pending.sql', import.meta.url), 'utf8'));
+    sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at)
+        VALUES (1, 'sender', 'Sender', '', '2026-09-17');
+      INSERT INTO chats (id, title, kind, avatar, created_at)
+        VALUES (1, 'Chat', 'direct', '', '2026-09-17');
+      INSERT INTO messages (id, chat_id, sender_id, body, created_at)
+        VALUES (1, 1, 1, 'Hello', '2026-09-17');`);
+    assert.equal(sqlite.prepare('PRAGMA user_version').get().user_version, 31);
+    assert.equal(sqlite.prepare('SELECT message_id FROM message_fanout_pending').get().message_id, 1);
+  } finally { sqlite.close(); }
 });
 
 test('Worker oversized and legacy malformed events preserve delivery of subsequent changes', async () => {
@@ -68,6 +150,56 @@ test('Worker oversized and legacy malformed events preserve delivery of subseque
   }
 });
 
+test('Worker catches up an offline message page with one metadata read and one latency metric', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
+        (1, 'sender', 'Sender', '', '2026-09-17'), (2, 'receiver', 'Receiver', '', '2026-09-17');
+      INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-17');
+      INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES
+        (10, 1, 1, 'one', '2026-09-17'), (11, 1, 1, 'two', '2026-09-17'),
+        (12, 1, 1, 'three', '2026-09-17');
+      INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES
+        (2, 1, 'message', '{"message_id":10}', '2026-09-17'),
+        (2, 1, 'message', '{"message_id":11}', '2026-09-17'),
+        (2, 1, 'message', '{"message_id":12}', '2026-09-17');`);
+    let metadataReads = 0;
+    const metricBatches = [];
+    const db = {prepare(sql) {
+      if (sql.includes('SELECT id, sender_id, chat_id, created_at FROM messages')) metadataReads += 1;
+      const statement = sqlite.prepare(sql);
+      return {args: [], bind(...args) { this.args = args; return this; },
+        async first() { return statement.get(...this.args) || null; },
+        async all() { return {results: statement.all(...this.args)}; },
+        async run() { const result = statement.run(...this.args); return {meta: {changes: Number(result.changes)}}; }};
+    }};
+    const context = vm.createContext({Date, URL, json: data => data,
+      recordDeliveryLatencyBatch: async (_database, rows) => metricBatches.push(rows.map(row => row.id))});
+    const start = workerSource.indexOf('const eventPayload = ');
+    const end = workerSource.indexOf('async function updatePresence(', start);
+    vm.runInContext(`${workerSource.slice(start, end)}; globalThis.realtimeEvents = realtimeEvents;`, context);
+    const response = await context.realtimeEvents(db, new URL('https://takt.test/api/events?after=0&wait=0'), {id: 2});
+    assert.equal(response.events.length, 3);
+    assert.equal(metadataReads, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(metricBatches)), [[10, 11, 12]]);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM realtime_events WHERE kind = 'delivery'").get().total, 3);
+    const retry = await context.realtimeEvents(db, new URL('https://takt.test/api/events?after=0&wait=0'), {id: 2});
+    assert.equal(retry.events.length, 3);
+    assert.equal(metricBatches.length, 1, 'replaying a page must not record duplicate delivery');
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM realtime_events WHERE kind = 'delivery'").get().total, 3);
+  } finally { sqlite.close(); }
+});
+
+test('Worker message, edit, media caption and draft accept 12000 Unicode characters without truncation', () => {
+  assert.match(workerSource, /if \(\[\.\.\.body\]\.length > 12000\) return json\(\{ error: 'Сообщение длиннее 12000 символов'/);
+  assert.match(workerSource, /if \(\[\.\.\.messageBody\]\.length > 12000\)/);
+  assert.match(workerSource, /if \(!body \|\| \[\.\.\.body\]\.length > 12000\)/);
+  assert.match(workerSource, /if \(\[\.\.\.body\]\.length > 12000\) return json\(\{ error: 'Черновик длиннее 12000 символов'/);
+  assert.doesNotMatch(workerSource, /String\(payload\.body \|\| ''\)\.slice\(0, 4000\)/);
+});
+
 test('Worker read receipt does not acknowledge messages newer than the visible one', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {
@@ -93,7 +225,9 @@ test('Worker read receipt does not acknowledge messages newer than the visible o
       isMember: async () => true, messageSql: clause => `SELECT m.* FROM messages m WHERE ${clause}`,
       messageJson: row => ({id: row.id, read_at: row.read_at}), chatForUser: async (_db, chat) => chat,
       pinnedMessagesForChat: async () => [], recordDeliveryLatencyBatch: async () => {},
-      emitChatEvent: async (_db, _chatId, kind, payload, excludedUserId) => events.push({kind, payload, excludedUserId})});
+      chatEventStatements: async (_db, _chatId, kind, payload, excludedUserId) => [{
+        run: async () => events.push({kind, payload, excludedUserId}),
+      }]});
     const start = workerSource.indexOf('async function messages('), end = workerSource.indexOf('async function sendMessage(', start);
     vm.runInContext(`${workerSource.slice(start, end)}globalThis.messages = messages;`, context);
     const response = await context.messages(db, 1, {id: 2}, true, 0, 0, 10);
@@ -108,9 +242,52 @@ test('Worker read receipt does not acknowledge messages newer than the visible o
   } finally { sqlite.close(); }
 });
 
+test('Worker read watermark rolls back when its event cannot be written', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
+    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
+      (1, 'sender', 'Sender', '', '2026-09-17'), (2, 'reader', 'Reader', '', '2026-09-17');
+      INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-17');
+      INSERT INTO chat_members (chat_id, user_id) VALUES (1, 1), (1, 2);
+      INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES (10, 1, 1, 'text', '2026-09-17');`);
+    const db = { prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return { args: [], bind(...args) { this.args = args; return this; },
+        async all() { return { results: statement.all(...this.args) }; },
+        async first() { return statement.get(...this.args) || null; },
+        async run() {
+          if (sql.includes('INSERT INTO realtime_events')) throw new Error('injected event failure');
+          const result = statement.run(...this.args); return { meta: { changes: result.changes } };
+        } };
+    }, async batch(statements) {
+      sqlite.exec('BEGIN');
+      try { for (const statement of statements) await statement.run(); sqlite.exec('COMMIT'); }
+      catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    } };
+    const context = vm.createContext({ Date, json: data => data, eventPayload: JSON.stringify,
+      isMember: async () => true, recordDeliveryLatencyBatch: async () => {},
+      messageSql: clause => `SELECT m.* FROM messages m WHERE ${clause}`,
+      messageJson: row => row, chatForUser: async (_db, chat) => chat,
+      pinnedMessagesForChat: async () => [] });
+    const eventStart = workerSource.indexOf('async function chatEventStatements(');
+    const eventEnd = workerSource.indexOf('async function emitChatEvent(', eventStart);
+    const messageStart = workerSource.indexOf('async function messages(');
+    const messageEnd = workerSource.indexOf('async function sendMessage(', messageStart);
+    vm.runInContext(`${workerSource.slice(eventStart, eventEnd)} ${workerSource.slice(messageStart, messageEnd)} globalThis.messages = messages;`, context);
+    await assert.rejects(context.messages(db, 1, { id: 2 }, true, 0, 0, 10), /injected event failure/);
+    assert.equal(sqlite.prepare('SELECT read_at FROM messages WHERE id = 10').get().read_at, null);
+    assert.equal(sqlite.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = 2 AND chat_id = 1').get(), undefined);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM realtime_events').get().count, 0);
+  } finally { sqlite.close(); }
+});
+
 test('Sites and local deployments expose the same shared pinned-message model', () => {
   assert.match(databaseSchema, /CREATE TABLE IF NOT EXISTS chat_pinned_messages/);
   assert.match(workerSource, /async function pinnedMessagesForChat/);
+  assert.match(workerSource, /async function pinnedMessages\(db, chatId, user\)/);
+  assert.match(workerSource, /pinnedMatch[^\n]+\/pinned/);
   assert.match(workerSource, /async function updatePinnedMessage/);
   assert.match(workerSource, /messagePinMatch[^\n]+\/pin/);
   assert.match(workerSource, /emitChatEvent\(db, message\.chat_id, 'chat', \{ action, message_id: messageId \}\)/);
@@ -283,6 +460,7 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const history = await context.api.messages(db, 1, { id: 1 }, true, 50);
     assert.equal(history.data.focus_message_id, 50);
     assert.deepEqual(Array.from(history.data.messages, (item) => item.id), Array.from({ length: 61 }, (_, index) => index + 20));
+    assert.equal(history.data.next_after, 80);
     assert.equal((await context.api.messages(db, 1, { id: 1 }, false, 619)).status, 404);
     assert.equal((await context.api.sharedMessages(db, 1, { id: 2 }, new URLSearchParams())).status, 404);
     assert.equal((await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('limit=51'))).status, 400);
@@ -551,7 +729,8 @@ test('Sites worker includes private chat trash lifecycle and visibility guards',
 
 test('Sites worker keeps delivery distinct from read and proxies bounded YouTube previews', () => {
   assert.match(workerSource, /kind, payload, created_at\) VALUES \(\?, \?, 'delivery', \?, \?\)/);
-  assert.match(workerSource, /emitChatEvent\(db, chatId, 'read',[\s\S]*\}, user\.id\)/);
+  assert.match(workerSource, /const readEvents = readThrough > [\s\S]*chatEventStatements\(db, chatId, 'read'/);
+  assert.match(workerSource, /db\.prepare\("UPDATE inbox_items[\s\S]*\.bind\(user\.id, chatId, readThrough\),\s*\.\.\.readEvents,/);
   assert.match(workerSource, /async function youtubeLinkPreview/);
   assert.match(workerSource, /https:\/\/i\.ytimg\.com\/vi\/\$\{videoId\}\/hqdefault\.jpg/);
   assert.match(workerSource, /content\.byteLength > 2 \* 1024 \* 1024/);
@@ -997,7 +1176,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-reactions \{[^}]+border: 0;[^}]+background: transparent;[^}]+box-shadow: none/);
   assert.match(css, /\.message-reaction \{[^}]+min-height: 28px/);
   assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--muted\) 18%, transparent\)/);
-  assert.match(css, /\.message-row\.has-reactions \.message-bubble-stack \{[^}]+border: 1px solid var\(--line\)[^}]+background: white/);
+  assert.match(css, /\.message-row\.has-reactions \.message-bubble-stack \{[^}]+border: 1px solid var\(--line\)[^}]+background: rgba\(255,255,255,\.78\)/);
   assert.match(css, /data-theme-variant="cosmos"[^}]+\.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]+border-color: rgba\(197,155,255,\.26\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
