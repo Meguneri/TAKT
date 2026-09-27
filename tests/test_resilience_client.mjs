@@ -105,15 +105,17 @@ test('snapshot ordering remains monotonic without acknowledging unseen stream ev
 });
 
 test('switching accounts invalidates old state responses and resets the per-user event cursor',()=>{
+ const panelClasses=new Set(['is-peer-composing']);
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:91,remoteTypingByChat:new Map(),
-  typingReadConfirmed:new Map(),typingReadPending:new Map(),typingIndicator:{hidden:false},typingIndicatorLabel:{textContent:'old'},
-  chatPanel:{classList:{remove(){}}},
+  typingReadConfirmed:new Map(),typingReadPending:new Map(),typingIndicatorLabel:{textContent:'old'},
+  chatPanel:{classList:{remove(name){panelClasses.delete(name);}}},
   catchupNotification:{body:'old account'},catchupNotificationTimer:1,window:{clearTimeout(){}}});
  vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;globalThis.reset=resetStateSynchronization;',context);
  const oldAccount=context.begin();context.reset();
  assert.equal(context.realtimeCursor,0);
  assert.equal(context.catchupNotification,null);
- assert.equal(context.typingIndicator.hidden,true);
+ assert.equal(panelClasses.has('is-peer-composing'),false);
+ assert.equal(context.typingIndicatorLabel.textContent,'');
  assert.equal(context.commit(oldAccount,92),false);
  assert.equal(context.commit(context.begin(),3),true);
 });

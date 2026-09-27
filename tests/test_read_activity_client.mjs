@@ -29,7 +29,7 @@ test('a delayed history response cannot close an envelope already marked read',(
  context.remember({chat:{id:1},messages:[{...readMessage,read_at:null,delivered_at:null}]},{persist:false});
  assert.equal(cache.get(1).messages[0].read_at,readMessage.read_at);
 });
-test('typing appears only in the header, then disappears when expired',()=>{
+test('typing keeps the header status and an in-chat thread without shifting messages',()=>{
  const chat={id:1,kind:'direct',title:'Мегунери'};
  const classes=new Set();
  const panelClasses=new Set();
@@ -43,7 +43,6 @@ test('typing appears only in the header, then disappears when expired',()=>{
   formatPresence:()=> 'в сети',tr:ru=>ru,Date});
  vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;',context);
  context.refresh();
- assert.equal(typingIndicator.hidden,true);
  assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает');
  assert.equal(headerStatus.textContent,'печатает');
  assert.ok(classes.has('is-typing'));
@@ -51,20 +50,20 @@ test('typing appears only in the header, then disappears when expired',()=>{
  context.refresh();
  remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
  context.refresh();
- assert.equal(typingIndicator.hidden,true);
+ assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает','keep the label during fade-out');
  assert.equal(headerStatus.textContent,'в сети');
  assert.ok(!panelClasses.has('is-peer-composing'));
  context.conversationFollowsEnd=false;
  remoteTypingByChat.set(1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]]));
  context.refresh();
- assert.equal(typingIndicator.hidden,true);
+ assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает');
  remoteTypingByChat.get(1).get(2).expires_at=new Date(Date.now()-1000).toISOString();
  context.refresh();
  context.conversationFollowsEnd=true;
  context.renderedChatId=2;
  remoteTypingByChat.set(1,new Map([[2,{user_id:2,name:'Мегунери',typing:true,expires_at:new Date(Date.now()+4000).toISOString()}]]));
  context.refresh();
- assert.equal(typingIndicator.hidden,true);
+ assert.equal(typingIndicatorLabel.textContent,'Мегунери печатает');
 });
 test('composing at the visible end confirms reading once, but scrolling above does not',async()=>{
  let canRead=true;
@@ -109,12 +108,12 @@ test('group typing status keeps identities and only a new author reply stops typ
  context.settle(1,[{id:11,sender_id:2,provisional:true}],10);
  assert.equal(entries.size,1,'a rendered realtime preview is already a visible reply');
  assert.equal(headerStatus.textContent,'Борис печатает');
- assert.equal(typingIndicator.hidden,true);
+ assert.equal(typingIndicatorLabel.textContent,'Борис печатает');
  entries.get(3).after_message_id=12;
  context.settle(1,[{id:12,sender_id:3}],10);
  assert.equal(entries.size,1,'older delayed history cannot stop a newer typing turn');
  context.settle(1,[{id:13,sender_id:3}],12);
- assert.equal(typingIndicator.hidden,true);
+ assert.equal(typingIndicatorLabel.textContent,'Борис печатает');
  assert.ok(!panelClasses.has('is-peer-composing'));
 });
 test('newer inbox and Android notifications survive a bounded read',()=>{
@@ -130,15 +129,18 @@ test('newer inbox and Android notifications survive a bounded read',()=>{
  assert.equal(inbox[1].status,'active');
  assert.deepEqual(calls,[['7','1','10',-1]]);
 });
-test('typing dots stay within the header status without shifting the conversation',()=>{
+test('typing thread is an overlay and keeps the three header status dots',()=>{
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
- assert.match(page, /<span data-chat-typing hidden aria-hidden="true">/);
+ assert.match(page, /class="chat-composing-thread" data-chat-typing aria-hidden="true"/);
+ assert.match(page, /class="chat-composing-track"/);
  assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
  assert.match(css, /@keyframes takt-header-typing-dot/);
  assert.match(section('  const activeRemoteTypers =','  const formatSize ='), /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
- assert.doesNotMatch(css, /\.chat-typing-indicator \{/);
- assert.doesNotMatch(css, /typing-(?:presence|glow)/);
+ assert.match(css, /\.chat-composing-thread \{[^}]*position: absolute;[^}]*opacity: 0;[^}]*transition:/s);
+ assert.match(css, /\.chat-panel\.is-peer-composing \.chat-composing-thread \{[^}]*opacity: 1;/s);
+ assert.match(css, /\.chat-composing-track::after \{/);
+ assert.doesNotMatch(css, /\.chat-panel\.is-peer-composing::before \{/);
  assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
 });
 test('chat list typing status shows three dots and restores presence afterwards',()=>{
@@ -175,7 +177,7 @@ test('typing accents follow the correct chat card and respect reduced motion',()
  assert.ok(!classes.has('is-peer-composing'));
  assert.match(section('  const renderChats =','  const syncActiveConversationCard ='),/listStatus\?\.typing \? ' is-peer-composing' : ''/);
  assert.match(css,/\.view-card\.is-peer-composing::after \{/);
- assert.match(css,/\.chat-panel\.is-peer-composing::before \{/);
- assert.match(css,/@keyframes takt-composing-halo/);
- assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{\s*\.view-card\.is-peer-composing::after, \.chat-panel\.is-peer-composing::before \{ animation: none;/);
+ assert.match(css,/\.chat-panel\.is-peer-composing \.chat-composing-thread \{/);
+ assert.match(css,/@keyframes takt-composing-thread-flow/);
+ assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{\s*\.view-card\.is-peer-composing::after/);
 });

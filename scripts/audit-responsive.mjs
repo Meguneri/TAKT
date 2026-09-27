@@ -195,13 +195,13 @@ const showTypingIndicatorForAudit = () => evaluate(`(() => {
   const indicator = document.querySelector('[data-chat-typing]');
   const stage = document.querySelector('.message-stage');
   const area = stage?.querySelector('.message-area');
-  if (!indicator || !stage || !area) throw new Error('Static typing marker is missing.');
+  if (!indicator || !stage || !area) throw new Error('Typing overlay is missing.');
   area.scrollTop = area.scrollHeight;
   const lastMessage = [...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
   if (!lastMessage) throw new Error('Responsive audit has no conversation message.');
   const idleBottomPadding = Number.parseFloat(getComputedStyle(area).paddingBottom);
   const idleLastMessageGap = area.getBoundingClientRect().bottom - lastMessage.getBoundingClientRect().bottom;
-  return { indicatorHidden: indicator.hidden, idleBottomPadding, idleLastMessageGap };
+  return { indicatorOpacity: Number(getComputedStyle(indicator).opacity), idleBottomPadding, idleLastMessageGap };
 })()`);
 const auditShortDialogOpening = (selector) => evaluate(`(async () => {
   const dialog = document.querySelector(${JSON.stringify(selector)});
@@ -302,7 +302,6 @@ for (const [width, height] of sizes) {
   await new Promise((done) => setTimeout(done, 250));
   report.typing[`${width}x${height}`] = await showTypingIndicatorForAudit();
   await capture('chat-typing', width, height);
-  await evaluate(`document.querySelector('[data-chat-typing]').hidden = true`);
 
   await evaluate(`document.querySelector('[data-action="settings"]')?.click()`);
   await waitFor(`document.querySelector('[data-settings-dialog]')?.open === true`);
@@ -470,7 +469,7 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
   }
 }
 for (const [name, indicator] of Object.entries(report.typing)) {
-  if (!indicator.indicatorHidden || indicator.idleBottomPadding >= 30 || indicator.idleLastMessageGap >= 30) {
+  if (indicator.indicatorOpacity > .03 || indicator.idleBottomPadding >= 30 || indicator.idleLastMessageGap >= 35) {
     report.findings.push({ section: 'typing', name, kind: 'typingIndicatorGeometry', items: [indicator] });
   }
 }

@@ -2150,15 +2150,35 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   border-radius: inherit; background: color-mix(in srgb, var(--primary) 6%, transparent);
   pointer-events: none; animation: takt-composing-halo 3.4s ease-in-out infinite;
 }
-.chat-panel.is-peer-composing::before {
-  content: ""; position: absolute; inset: 2px; z-index: 5;
-  border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent); border-radius: inherit;
-  box-shadow: inset 0 0 14px color-mix(in srgb, var(--primary) 9%, transparent);
-  pointer-events: none; animation: takt-composing-halo 3.8s ease-in-out infinite;
+.chat-composing-thread {
+  position: absolute; right: max(66px, 3%); bottom: 0; left: max(14px, 3%); z-index: 5;
+  display: flex; align-items: center; gap: 6px; height: 27px; min-width: 0; padding-bottom: 7px;
+  color: color-mix(in srgb, var(--primary) 48%, var(--text)); font-size: 12px; font-weight: 650;
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--surface-solid) 80%, transparent);
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(5px);
+  transition: opacity 420ms ease, transform 420ms var(--ease-out), visibility 0s 420ms;
 }
+.chat-panel.is-peer-composing .chat-composing-thread { opacity: 1; visibility: visible; transform: translateY(0); transition-delay: 0s; }
+.chat-composing-copy { min-width: 0; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-composing-dots { display: inline-flex; flex: none; align-items: center; gap: 3px; height: 10px; }
+.chat-composing-dots i { display: block; width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: takt-header-typing-dot 1.2s ease-in-out infinite; animation-play-state: paused; }
+.chat-composing-dots i:nth-child(2) { animation-delay: .16s; }
+.chat-composing-dots i:nth-child(3) { animation-delay: .32s; }
+.chat-panel.is-peer-composing .chat-composing-dots i { animation-play-state: running; }
+.chat-composing-track { position: absolute; right: 0; bottom: 0; left: 0; height: 1px; overflow: hidden; background: color-mix(in srgb, var(--primary) 34%, var(--line)); }
+.chat-composing-track::after {
+  content: ""; position: absolute; top: 0; left: 0; width: 27%; height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--primary) 68%, var(--text)), transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--primary) 36%, transparent);
+  animation: takt-composing-thread-flow 3.4s ease-in-out infinite alternate; animation-play-state: paused;
+}
+.chat-panel.is-peer-composing .chat-composing-track::after { animation-play-state: running; }
+@keyframes takt-composing-thread-flow { from { transform: translateX(-110%); } to { transform: translateX(380%); } }
 @keyframes takt-composing-halo { 0%, 100% { opacity: .24; } 50% { opacity: .66; } }
 @media (prefers-reduced-motion: reduce) {
-  .view-card.is-peer-composing::after, .chat-panel.is-peer-composing::before { animation: none; opacity: .48; }
+  .view-card.is-peer-composing::after { animation: none; opacity: .48; }
+  .chat-composing-thread { transition: none; transform: none; }
+  .chat-composing-dots i, .chat-composing-track::after { animation: none; }
 }
 
 .message-bubble, .message-bubble p, .message-quote-copy { user-select: text; -webkit-user-select: text; }
@@ -3500,3 +3520,7 @@ html .toast:is([popover], .is-dialog-toast).is-visible { visibility: visible; op
   html .toast.is-dialog-toast { top: 10px; }
   .toast-dismiss { width: 40px; height: 40px; }
 }
+
+/* A constant bottom inset gives the typing thread its own paint area without
+   adding a flex row or moving the last message when typing starts or stops. */
+.message-stage > .message-area { padding-bottom: 28px; }

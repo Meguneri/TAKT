@@ -210,7 +210,6 @@
   const listPanel = app.querySelector('.list-panel');
   const chatPanel = app.querySelector('.chat-panel');
   const messageArea = app.querySelector('.message-area');
-  const typingIndicator = app.querySelector('[data-chat-typing]');
   const typingIndicatorLabel = app.querySelector('[data-chat-typing-label]');
   const conversationJumpBottom = app.querySelector('[data-conversation-jump-bottom]');
   const dateScrollIndicator = app.querySelector('[data-date-scroll-indicator]');
@@ -4049,7 +4048,7 @@
 
   const refreshHeaderStatus = () => {
     const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
-    if (!chat) { typingIndicator.hidden = true; chatPanel.classList.remove('is-peer-composing'); return; }
+    if (!chat) { chatPanel.classList.remove('is-peer-composing'); return; }
     syncHeaderPresence(chat);
     const typers = activeRemoteTypers(activeChatId);
     chatPanel.classList.toggle('is-peer-composing', typers.length > 0);
@@ -4057,8 +4056,9 @@
       ? typers.slice(0, 2).map((item) => item.name).join(', ') + (typers.length > 2 ? ` +${typers.length - 2}` : '')
       : chat.title;
     const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
-    typingIndicatorLabel.textContent = typers.length ? `${typingNames} ${typingVerb}` : '';
-    typingIndicator.hidden = true;
+    // Keep the last label while the fixed overlay fades out; only the class
+    // controls its visibility, so the conversation never changes height.
+    if (typers.length) typingIndicatorLabel.textContent = `${typingNames} ${typingVerb}`;
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     const statusText = typers.length
       ? (chat.kind === 'group'
@@ -8208,7 +8208,6 @@
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
     activeChatId = null;
-    typingIndicator.hidden = true;
     typingIndicatorLabel.textContent = '';
     renderedChatId = null;
     lastMessageId = 0;
@@ -8861,7 +8860,6 @@
     chatPanel.classList.remove('is-peer-composing');
     typingReadConfirmed.clear();
     typingReadPending.clear();
-    typingIndicator.hidden = true;
     typingIndicatorLabel.textContent = '';
   };
   const stateSnapshotCanCommit = (requestSequence, eventCursor) => {

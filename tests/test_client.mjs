@@ -43,11 +43,11 @@ test('macOS titlebar leaves distinct panes under traffic lights without a duplic
   assert.match(script, /if \(action === 'cancel-account-switch' && accountSwitchPending\)[\s\S]*?hideAuth\(\)/);
 });
 
-test('three separate typing dots animate centered beside the header status without a conversation lane', () => {
+test('three separate header typing dots remain centered with a fixed in-chat overlay', () => {
   assert.match(css, /\.message-area \{[^}]*padding: 12px max\(16px, 3%\);/);
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
-  assert.doesNotMatch(css, /\.message-stage > \.message-area \{ padding-bottom:/);
+  assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 28px; \}/);
   assert.match(script, /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
   assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
   assert.match(css, /\.chat-person \.chat-header-typing-dots \{ flex: none; display: inline-flex; align-items: center;/);

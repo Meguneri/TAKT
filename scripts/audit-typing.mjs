@@ -74,12 +74,16 @@ try {
       await page.waitForTimeout(100);
       const geometry = await page.evaluate(() => {
         const area=document.querySelector('.message-area');
+        area.scrollTop=area.scrollHeight;
         const last=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1).getBoundingClientRect();
         const status=document.querySelector('.chat-person span');
         const card=document.querySelector('.view-card[data-chat-id="1"] [data-chat-status]');
         const indicator=document.querySelector('[data-chat-typing]');
+        const indicatorStyle=getComputedStyle(indicator);
         return {lastBottom:last.bottom,paddingBottom:Number.parseFloat(getComputedStyle(area).paddingBottom),
-          status:status.textContent,cardStatus:card.textContent,indicatorHidden:indicator.hidden,
+          status:status.textContent,cardStatus:card.textContent,indicatorLabel:indicator.querySelector('[data-chat-typing-label]').textContent,
+          indicatorOpacity:Number(indicatorStyle.opacity),indicatorPosition:indicatorStyle.position,
+          indicatorTransition:indicatorStyle.transitionDuration,indicatorTop:indicator.getBoundingClientRect().top,
           statusAnimation:getComputedStyle(status).animationName,
           dots:[...status.querySelectorAll('.chat-header-typing-dots i')].map(dot=>({
             animation:getComputedStyle(dot).animationName,
@@ -90,7 +94,10 @@ try {
       });
       assert.equal(geometry.status,'печатает',JSON.stringify({platform,geometry}));
       assert.equal(geometry.cardStatus,'печатает',JSON.stringify({platform,geometry}));
-      assert.equal(geometry.indicatorHidden,true,JSON.stringify({platform,geometry}));
+      assert.ok(geometry.indicatorLabel.endsWith(' печатает'),JSON.stringify({platform,geometry}));
+      assert.equal(geometry.indicatorPosition,'absolute',JSON.stringify({platform,geometry}));
+      assert.ok(geometry.indicatorOpacity>.1 && geometry.indicatorTransition.includes('0.42s'),JSON.stringify({platform,geometry}));
+      assert.ok(geometry.lastBottom<=geometry.indicatorTop+1,JSON.stringify({platform,geometry}));
       assert.equal(geometry.statusAnimation,'none');
       assert.equal(geometry.dots.length,3,JSON.stringify({platform,geometry}));
       assert.ok(geometry.dots.every(dot=>dot.animation==='takt-header-typing-dot' && Math.abs(dot.center-geometry.labelCenter)<=2),JSON.stringify({platform,geometry}));
@@ -98,6 +105,11 @@ try {
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
       report.scenarios.push({platform,theme,variant,geometry});
       await page.evaluate(()=>window.__typingAudit.stop());
+      await page.waitForTimeout(80);
+      const leaving=await page.locator('[data-chat-typing]').evaluate(node=>Number(getComputedStyle(node).opacity));
+      assert.ok(leaving>0 && leaving<1,`${platform}/${theme}/${variant}: typing should fade out, got ${leaving}`);
+      await page.waitForTimeout(400);
+      assert.ok((await page.locator('[data-chat-typing]').evaluate(node=>Number(getComputedStyle(node).opacity)))<.03);
     }
     const positions=await page.evaluate(()=>{
       const area=document.querySelector('.message-area');
@@ -126,7 +138,7 @@ try {
     assert.equal(groupTyping.scrollTop,oldTop);
     assert.equal(groupTyping.status,'Аня печатает');
     await page.evaluate(()=>window.__typingAudit.receive());
-    assert.equal(await page.locator('[data-chat-typing]').isHidden(),true);
+    assert.equal(await page.locator('.chat-panel').evaluate(panel=>panel.classList.contains('is-peer-composing')),false);
     assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик остаётся');
     assert.equal(await page.locator('.message-area').evaluate(area=>area.scrollTop),oldTop);
     await context.close();
