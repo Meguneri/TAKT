@@ -741,30 +741,13 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
   assert.equal(attributes['aria-pressed'], 'true');
 });
 
-test('mobile video viewer tries a low-spec rendition before the untouched original', () => {
-  const context = vm.createContext({ location: { href: 'https://talk.test/app' }, URL });
-  vm.runInContext(`${section('  const viewerVideoFallbackUrl =', '  const syncViewerVideoControls =')}
-    globalThis.fallback = viewerVideoFallbackUrl;`, context);
-  const item = { originalUrl: '/api/attachments/9', url: '/api/attachments/9?playback=1' };
-  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', false), 'https://talk.test/api/attachments/9');
-  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', false, false, true), 'https://talk.test/api/attachments/9?playback=compat');
-  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=compat', false, true, true), 'https://talk.test/api/attachments/9');
-  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9', false), '');
-  assert.equal(context.fallback(item, 'https://talk.test/api/attachments/9?playback=1', true), '');
-  assert.equal(context.fallback({ originalUrl: 'http://[' }, '', false), '');
-  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='),
-    /viewerVideoFallbackUrl\(item, mediaViewerVideo\.currentSrc \|\| mediaViewerVideo\.src,[\s\S]*attemptedOriginal, attemptedCompatibility, mobileLayoutPreference\.matches\)/);
-  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='),
-    /searchParams\.get\('playback'\) === 'compat'\) attemptedCompatibility = true;[\s\S]*else attemptedOriginal = true;/);
-});
-
 test('macOS native video uses a complete authenticated blob while other clients keep streaming', () => {
   const source = section('  const fetchMacVideoBlobSource =', '  const syncViewerVideoControls =');
   assert.match(source, /if \(!packagedMac \|\| !isNativeApiResource\(item\.url\)\) return item\.url/);
   assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
   assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
   assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
-  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='), /prepareViewerVideoSource\(item, token\)/);
+  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token\)/);
   assert.match(readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8'),
     /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
 });
@@ -775,8 +758,8 @@ test('macOS desktop video replaces its preview in place without an intermediate 
   assert.match(click, /mediaKind === 'video'[\s\S]*?!mobileLayoutPreference\.matches\)/);
   assert.doesNotMatch(click, /!mobileLayoutPreference\.matches && !packagedMac/);
   assert.match(player, /requiresMacVideoBlob = nativeVideo && packagedMac && isNativeApiResource\(url\.href\)/);
-  assert.match(player, /if \(!requiresMacVideoBlob\) frame\.src = nativeVideo \? url\.href : youtubeEmbedUrl\(url\)/);
-  assert.match(player, /const source = await fetchMacVideoBlobSource\(url\.href, controller\.signal\)/);
+  assert.match(player, /if \(!nativeVideo\) frame\.src = youtubeEmbedUrl\(url\)/);
+  assert.match(player, /const source = await fetchMacVideoBlobSource\(sourceUrl, controller\.signal\)/);
   assert.match(player, /inlineVideoAbortController\?\.abort\(\)/);
   assert.match(player, /URL\.revokeObjectURL\(inlineVideoBlobUrl\)/);
   assert.match(click, /const url = safeInlineVideoUrl\(new URL\(mediaTrigger\.dataset\.mediaUrl, window\.location\.href\)\.href\)/);
@@ -836,6 +819,7 @@ function viewerHarness({ mobile = false } = {}) {
     mediaViewer: viewer, mediaViewerImage: image, mediaViewerVideo: video, mediaViewerStage: stage,
     mediaViewerVideoProgress: node('progress'),
     mediaViewerVideoSpeed: node('speed'),
+    mediaViewerVideoQuality: node('quality'),
     closeMediaViewer: () => { counts.closed += 1; },
     toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
     openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
@@ -3262,7 +3246,8 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-width'/);
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-height'/);
   assert.match(playerSource, /const requiresMacVideoBlob = nativeVideo && packagedMac/);
-  assert.match(playerSource, /if \(requiresMacVideoBlob\) void loadInlineNativeVideo\(\)/);
+  assert.match(playerSource, /if \(!requiresMacVideoBlob\) return sourceUrl/);
+  assert.match(playerSource, /fetchMacVideoBlobSource\(sourceUrl, controller.signal\)/);
   assert.match(playerSource, /bubble\?\.classList\.toggle\('has-native-video-player', nativeVideo\)/);
   assert.match(playerSource, /const enterAppFullscreen = \(\) =>/);
   assert.match(playerSource, /player\.classList\.add\('is-app-fullscreen'\)/);
@@ -3390,7 +3375,7 @@ test('message backgrounds stay translucent in every theme and selected color', (
   assert.match(css, /html \.message-row\.is-single-emoji:not\(\.is-editing\):not\(\.is-failed\) \.message-bubble \{ background:transparent;/);
 });
 
-test('long reply keeps the entire quote and can expand without losing the jump action', () => {
+test('sent quotes are fully visible and composer expansion retains the jump action', () => {
   const longText = `${'Длинное сообщение с подробностями. '.repeat(9)}\nПоследняя строка.`;
   const strong = { textContent: '' };
   const small = { textContent: '' };
@@ -3417,21 +3402,17 @@ test('long reply keeps the entire quote and can expand without losing the jump a
   assert.equal(expand.attrs['aria-expanded'], 'false');
   assert.match(html, /data-action="toggle-reply-preview" aria-expanded="false" hidden/);
   assert.match(css, /\.replying\.is-expanded small \{[^}]*max-height: min\(180px, 28vh\);[^}]*overflow: auto;/);
-  assert.match(script, /const expanded = make\('div', 'message-quote-full', quoteText\);/);
+  assert.doesNotMatch(script, /message-quote-full|toggle-message-quote/);
+  assert.match(css, /\.message-quote-copy > span \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere/);
   assert.match(script, /quote\.dataset\.action = 'jump-reply'/);
-  assert.match(script, /toggle\.dataset\.action = 'toggle-message-quote'/);
+
   const actionStart = script.indexOf("    if (action === 'toggle-reply-preview') {");
   const actionEnd = script.indexOf("    if (action === 'cancel-reply')", actionStart);
   vm.runInContext(`globalThis.toggleQuote = (action, target) => { ${script.slice(actionStart, actionEnd)} };`, context);
   context.toggleQuote('toggle-reply-preview', expand);
   assert.equal(expand.attrs['aria-expanded'], 'true');
   assert.ok(classes.has('is-expanded'));
-  const full = { hidden: true };
-  const toggle = { attrs: {}, setAttribute(key, value) { this.attrs[key] = value; },
-    closest: () => ({ querySelector: () => full }) };
-  context.toggleQuote('toggle-message-quote', toggle);
-  assert.equal(full.hidden, false);
-  assert.equal(toggle.attrs['aria-expanded'], 'true');
+
 });
 
 test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {
@@ -3738,9 +3719,8 @@ test('uploaded videos use a compatible playback stream while downloads keep the 
   assert.match(script, /new URL\(item\.originalUrl \|\| item\.url, location\.href\)/);
   assert.match(script, /const mediaTrigger = card\.matches\?\.\('\[data-open-media\]'\) \? card : card\.querySelector\?\.\('\[data-open-media\]'\)/);
   assert.match(script, /safeMessageUrl\(new URL\(mediaTrigger\.dataset\.mediaOriginalUrl, window\.location\.href\)\.href\) \|\| url/);
-  assert.match(script, /const fallbackToOriginal = \(\) => \{[\s\S]*viewerVideoFallbackUrl\(\{ originalUrl: originalUrl\.href \}, frame\.currentSrc \|\| frame\.src, attemptedOriginal\)/);
-  assert.match(script, /if \(error\?\.name !== 'NotAllowedError'\) fallbackToOriginal\(\)/);
-  assert.match(script, /if \(error\?\.name !== 'NotAllowedError'\) showError\(\)/);
+  assert.match(script, /void inlinePlayback.select\('original'\)/);
+  assert.match(script, /void viewerVideoPlayback.select\('original'\)/);
 });
 
 test('short native update dialog does not create a transient mobile scroll container', () => {
@@ -3798,6 +3778,10 @@ test('Ctrl+F and Command+F open message search in the active chat on every clien
   assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }), false);
   assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true }), false);
   assert.equal(context.isShortcut({ key: 'k', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }), false);
+  assert.equal(context.isShortcut({ key: 'а', code: 'KeyF', ctrlKey: true }), true);
+  assert.equal(context.isShortcut({ key: 'а', ctrlKey: true }), true);
+  assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, isComposing: true }), false);
+  assert.match(script, /window\.addEventListener\('takt:search-current-chat',[\s\S]*?openSearch\(messageSearchChatScope\(activeChatId\)\)/);
   assert.equal(context.scope('42'), 42);
   assert.equal(context.scope(null), null);
   const keyHandler = section("  document.addEventListener('keydown', (event) => {", "  document.addEventListener('visibilitychange',");

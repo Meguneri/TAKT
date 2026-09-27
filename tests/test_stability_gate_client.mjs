@@ -23,9 +23,9 @@ test('server regressions use a per-run temp directory inside the workspace', () 
   assert.match(gate, /process\.pid/);
   assert.match(gate, /--basetemp/);
   assert.match(gate, /-p['"],\s*['"]no:cacheprovider/);
-  assert.match(gate, /finally\s*\{[\s\S]*?rmSync\(serverBaseTemp/);
-  assert.match(gate, /maxRetries:\s*5/);
-  assert.match(gate, /retryDelay:\s*200/);
+  assert.match(gate, /mkdtempSync/);
+  assert.doesNotMatch(gate, /rmSync\(serverBaseTemp/);
+  assert.match(gate, /Server test artifacts retained/);
 });
 
 test('the gate rejects release metadata drift before expensive test and native build work', () => {

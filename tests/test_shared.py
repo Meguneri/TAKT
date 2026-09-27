@@ -112,3 +112,25 @@ def test_sparse_bare_links_remain_reachable_in_shared_and_search(tmp_path):
             assert second['next_before'] is None
     finally:
         db.close()
+
+
+def test_search_requires_every_term_without_sender_or_fuzzy_prefix_matches(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    demo_login(client)
+    user_id = client.get('/api/state').get_json()['current_user']['id']
+    db = sqlite3.connect(app.config['DATABASE'])
+    bodies = ['Отчёт за май 2026', 'Отчёт за март 2026', 'Отчётливый звук', 'Май без документа', 'Сборка 42 готова', 'Ошибка ??']
+    ids = [db.execute("INSERT INTO messages (chat_id, sender_id, body, created_at) VALUES (1, ?, ?, '2026-09-27')", (user_id, body)).lastrowid for body in bodies]
+    db.execute("UPDATE users SET display_name = 'Уникальноеимя' WHERE id = ?", (user_id,))
+    db.commit()
+    def found(query):
+        return [row['id'] for row in client.get('/api/search', query_string={'q': query, 'chat_id': 1}).get_json()['results']]
+    assert found('ОТЧЕТ май') == [ids[0]]
+    assert found('отчет за март') == [ids[1]]
+    assert found('отчет май 2027') == []
+    assert found('отчетность') == []
+    assert found('уникальноеимя') == []
+    assert found('42 готова') == [ids[4]]
+    assert found('??') == [ids[5]]
+    db.close()

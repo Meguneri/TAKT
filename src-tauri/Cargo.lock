@@ -5280,7 +5280,7 @@ dependencies = [
 
 [[package]]
 name = "takt"
-version = "0.8.104"
+version = "0.8.105"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -5301,6 +5301,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-winrt-notification",
  "tempfile",
+ "webview2-com",
  "windows-sys 0.61.2",
  "zeroize",
 ]

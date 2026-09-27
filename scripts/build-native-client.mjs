@@ -1,4 +1,4 @@
-import {cpSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import './check-client-regressions.mjs';
@@ -29,7 +29,13 @@ if (!html.includes('native-transport.js') || html.includes('static/js/messenger.
   throw new Error('Native transport did not replace the direct messenger entry point.');
 }
 
-rmSync(output, {recursive: true, force: true});
+// Preserve generated output instead of recursively cleaning during a build.
+// A fresh directory still prevents stale assets from entering the next bundle.
+if (existsSync(output)) {
+  const retained = resolve(root, '.build-temp');
+  mkdirSync(retained, { recursive: true });
+  renameSync(output, resolve(retained, `native-client-dist-${Date.now()}-${process.pid}`));
+}
 mkdirSync(output, {recursive: true});
 cpSync(resolve(root, 'static'), resolve(output, 'static'), {recursive: true});
 cpSync(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-worker.js'));

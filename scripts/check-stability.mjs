@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,8 +46,9 @@ const assertReleaseMetadata = () => {
 const configuredPython = process.env.TAKT_PYTHON;
 const virtualPython = resolve(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 const python = configuredPython || (existsSync(virtualPython) ? virtualPython : (process.platform === 'win32' ? 'python' : 'python3'));
-const serverBaseTemp = resolve(root, '.test-tmp', `pytest-${process.pid}`);
-mkdirSync(dirname(serverBaseTemp), { recursive: true });
+const serverTempRoot = resolve(root, '.test-tmp');
+mkdirSync(serverTempRoot, { recursive: true });
+const serverBaseTemp = mkdtempSync(resolve(serverTempRoot, `pytest-${process.pid}-`));
 
 let failure = null;
 try {
@@ -65,7 +66,7 @@ try {
 } catch (error) {
   failure = error;
 } finally {
-  rmSync(serverBaseTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  console.log(`Server test artifacts retained at ${serverBaseTemp}`);
 }
 
 if (failure) {

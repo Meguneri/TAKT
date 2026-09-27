@@ -457,6 +457,11 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const dateFiltered = await context.api.search(db, '', { id: 1 }, new URLSearchParams('from=2026-09-05T00:00:00.000Z&until=2026-09-06T00:00:00.000Z'));
     assert.equal(dateFiltered.data.results.length, 30);
     assert.equal((await context.api.search(db, '', { id: 1 }, new URLSearchParams('from=2026-02-30T00:00:00.000Z'))).status, 400);
+    sqlite.exec("UPDATE messages SET body = 'Отчёт за май 2026' WHERE id = 620; UPDATE messages SET body = 'Отчёт за март 2026' WHERE id = 618;");
+    for (const [query, expected] of [['ОТЧЕТ май', [620]], ['отчет март', [618]], ['отчет май 2027', []], ['отчетность', []], ['иван', []]]) {
+      const result = await context.api.search(db, query, { id: 1 }, new URLSearchParams('chat_id=1'));
+      assert.deepEqual(Array.from(result.data.results, item => item.id), expected);
+    }
     const history = await context.api.messages(db, 1, { id: 1 }, true, 50);
     assert.equal(history.data.focus_message_id, 50);
     assert.deepEqual(Array.from(history.data.messages, (item) => item.id), Array.from({ length: 61 }, (_, index) => index + 20));

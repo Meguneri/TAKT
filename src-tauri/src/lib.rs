@@ -1,3 +1,4 @@
+mod search_shortcut;
 use tauri::Manager;
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
@@ -421,6 +422,7 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
                 set_titlebar_icon(&window.as_ref().window())?;
+                search_shortcut::install(&window)?;
             }
             Ok(())
         })

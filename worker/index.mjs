@@ -3089,8 +3089,9 @@ async function search(db, query, user, params = new URLSearchParams()) {
       || (dates[0] && dates[1] && dates[0] >= dates[1])) return json({ error: 'Проверьте фильтры поиска' }, 400);
   if (chatId && !await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
   if (cleaned.length < 2 && !sender && !chatId && !dates.some(Boolean) && kind === 'all') return json({ query: cleaned, results: [], next_before: null });
-  const normalized = cleaned.toLocaleLowerCase('ru').replace(/[^\p{L}\p{N}_]+/gu, ' ').trim();
-  const tokens = normalized.split(/\s+/).filter((token) => token.length > 2).slice(0, 8);
+  const normalizeSearch = (value) => value.normalize('NFKC').toLocaleLowerCase('ru').replaceAll('ё', 'е');
+  const normalized = normalizeSearch(cleaned);
+  const tokens = normalized.match(/[\p{L}\p{N}_]+/gu) || [];
   const where = ['m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND trashed_at IS NULL AND removed_at IS NULL)', 'm.deleted_at IS NULL'];
   const args = [user.id];
   for (const [condition, value] of [['m.chat_id = ?', chatId], ['m.id < ?', before], ['julianday(m.created_at) >= julianday(?)', dates[0]], ['julianday(m.created_at) < julianday(?)', dates[1]]]) {
@@ -3112,12 +3113,9 @@ async function search(db, query, user, params = new URLSearchParams()) {
     if (kind === 'links' && !extractMessageLinks(row.body).length) continue;
     if (sender && !`${row.username} ${row.display_name}`.toLocaleLowerCase('ru').includes(sender)) continue;
     const names = JSON.parse(row.attachments_json || '[]').map((item) => item.name || '').join(' ');
-    const haystack = `${row.body || ''} ${row.transcript || ''} ${row.original_name || ''} ${names} ${row.display_name || ''}`.toLocaleLowerCase('ru');
-    let score = normalized ? (haystack.includes(normalized) ? 10 : 0) : (cleaned ? 0 : 1);
-    tokens.forEach((token) => {
-      if (haystack.includes(token)) score += 3;
-      else if (token.length >= 5 && haystack.includes(token.slice(0, 4))) score += 1;
-    });
+    const haystack = normalizeSearch(`${row.body || ''} ${row.transcript || ''} ${row.original_name || ''} ${names}`);
+    const matched = tokens.length ? tokens.every((token) => haystack.includes(token)) : haystack.includes(normalized);
+    const score = matched ? 1 : 0;
     if (score) {
       const chat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
       results.push({ ...messageJson(row, user.id), score, chat_title: (await chatForUser(db, chat, user.id)).title });

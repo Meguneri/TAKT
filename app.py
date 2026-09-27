@@ -5750,8 +5750,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Диалог не найден"}), 404
         if len(query) < 2 and not (sender or chat_id or any(dates) or kind != "all"):
             return jsonify({"query": query, "results": [], "next_before": None})
-        normalized = " ".join(re.findall(r"[\w]+", query.casefold(), re.UNICODE))
-        tokens = [token for token in normalized.split() if len(token) > 2][:8]
+        normalize_search = lambda value: unicodedata.normalize("NFKC", value).lower().replace("ё", "е")
+        normalized = normalize_search(query)
+        tokens = re.findall(r"[\w]+", normalized, re.UNICODE)
         where = ["m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND trashed_at IS NULL AND removed_at IS NULL)", "m.deleted_at IS NULL"]
         parameters: list[Any] = [user_id]
         for condition, value in (("m.chat_id = ?", chat_id), ("m.id < ?", before), ("julianday(m.created_at) >= julianday(?)", dates[0]), ("julianday(m.created_at) < julianday(?)", dates[1])):
@@ -5782,13 +5783,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if sender and sender not in f"{row['username']} {row['display_name']}".casefold():
                 continue
             attachment_names = " ".join(str(item.get("name", "")) for item in json.loads(row["attachments_json"] or "[]"))
-            haystack = f"{row['body'] or ''} {row['transcript'] or ''} {row['original_name'] or ''} {attachment_names} {row['display_name'] or ''}".casefold()
-            score = (10 if normalized in haystack else 0) if normalized else (0 if query else 1)
-            for token in tokens:
-                if token in haystack:
-                    score += 3
-                elif len(token) >= 5 and token[:4] in haystack:
-                    score += 1
+            haystack = normalize_search(f"{row['body'] or ''} {row['transcript'] or ''} {row['original_name'] or ''} {attachment_names}")
+            # Every query term must occur; do not invent matches from a sender's
+            # name or the first four letters of an unrelated word.
+            matched = all(token in haystack for token in tokens) if tokens else normalized in haystack
+            score = 1 if matched else 0
             if score:
                 chat = connection.execute("SELECT * FROM chats WHERE id = ?", (row["chat_id"],)).fetchone()
                 results.append(serialize_message(row, user_id) | {"score": score, "chat_title": chat_for_user(connection, chat, user_id)["title"]})

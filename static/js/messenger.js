@@ -93,7 +93,7 @@
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
-    ['Что вы хотите найти?', 'What do you want to find?'], ['Закрыть', 'Close'], ['Например: где Антон присылал таблицу?', 'For example: where did Anton send the spreadsheet?'],
+    ['Что вы хотите найти?', 'What do you want to find?'], ['Закрыть', 'Close'], ['Например: отчёт сентябрь', 'For example: September report'],
     ['Файлы по проекту', 'Project files'], ['Когда перенесли встречу?', 'When was the meeting moved?'], ['Голосовое про расходы', 'Voice message about expenses'],
     ['Поиск всегда показывает исходные сообщения.', 'Search always links to the original messages.'], ['Поиск доступен только внутри ваших чатов', 'Search is limited to your chats'],
     ['Когда напомнить?', 'When should we remind you?'], ['Через 30 минут', 'In 30 minutes'], ['точное время рассчитает Такт', 'Takt will calculate the exact time'],
@@ -373,6 +373,8 @@
   const mediaViewerVideoProgress = app.querySelector('[data-viewer-video-progress]');
   const mediaViewerVideoTime = app.querySelector('[data-viewer-video-time]');
   const mediaViewerVideoSpeed = app.querySelector('[data-viewer-video-speed]');
+  const mediaViewerVideoQuality = app.querySelector('[data-viewer-video-quality]');
+  const mediaViewerVideoNotice = app.querySelector('[data-viewer-video-notice]');
   const mediaViewerVideoPlay = app.querySelector('[data-viewer-video-play]');
   const mediaViewerCenterPlayIcon = app.querySelector('[data-viewer-center-play-icon]');
   const mediaViewerVideoDownload = app.querySelector('[data-viewer-video-download]');
@@ -5129,19 +5131,64 @@
     return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
   };
 
-  const viewerVideoFallbackUrl = (item, currentSource, attemptedOriginal, attemptedCompatibility = false, preferCompatibility = false) => {
-    if (attemptedOriginal || !item?.originalUrl) return '';
-    try {
-      const currentUrl = new URL(currentSource, location.href);
-      if (preferCompatibility && !attemptedCompatibility && currentUrl.searchParams.get('playback') === '1') {
-        const compatibleUrl = new URL(item.url, location.href);
-        compatibleUrl.searchParams.set('playback', 'compat');
-        return compatibleUrl.href;
+  const viewerVideoQualities = (item) => {
+    const original = item.originalUrl || item.url;
+    const qualities = [{ id: 'original', url: original, label: tr('Оригинал', 'Original') }];
+    if (/\/api\/attachments\/\d+(?:\?|$)/.test(original)) {
+      for (const [id, playback, label] of [['hd', '1', 'HD'], ['low', 'compat', tr('Низкое', 'Low')]]) {
+        const url = new URL(original, location.href);
+        url.searchParams.set('playback', playback);
+        qualities.push({ id, url: url.href, label });
       }
-      const originalUrl = new URL(item.originalUrl, location.href).href;
-      return originalUrl !== currentSource ? originalUrl : '';
-    } catch { return ''; }
+    }
+    return qualities;
   };
+
+  // Each source attempt owns its callbacks. Late play/fetch failures cannot
+  // downgrade a newer selection, and transport errors never diagnose hardware.
+  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality }) => {
+    const qualities = viewerVideoQualities(item);
+    let generation = 0, index = 0, disposed = false, ready = false;
+    let resume = { time: 0, paused: false, rate: video.playbackRate || 1 };
+    const capture = () => {
+      if (ready) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
+    };
+    const select = async (id, fallback = false) => {
+      const next = qualities.findIndex((quality) => quality.id === id);
+      if (next < 0 || disposed) return;
+      capture(); ready = false; index = next;
+      const attempt = ++generation;
+      const current = () => !disposed && isCurrent() && attempt === generation;
+      video.onloadeddata = null; video.onerror = null; video.onloadedmetadata = null;
+      video.pause(); video.removeAttribute('src');
+      onQuality(qualities, qualities[index], fallback);
+      let failed = false;
+      const fail = (error, mediaFailure = false) => {
+        if (!current() || failed || error?.name === 'AbortError' || error?.name === 'NotAllowedError') return;
+        failed = true;
+        const decodeFailure = error?.name === 'NotSupportedError' || (mediaFailure && [3, 4].includes(video.error?.code));
+        if (decodeFailure && index + 1 < qualities.length) {
+          void select(qualities[index + 1].id, true);
+        } else onError();
+      };
+      try {
+        const source = await prepare(qualities[index].url);
+        if (!source || !current()) return;
+        video.onloadedmetadata = () => {
+          if (!current()) return;
+          video.playbackRate = resume.rate;
+          if (resume.time > 0) video.currentTime = Number.isFinite(video.duration)
+            ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
+        };
+        video.onloadeddata = () => { if (current()) { ready = true; onReady(); } };
+        video.onerror = () => fail(null, true);
+        video.src = source; video.load();
+        if (!resume.paused) void video.play().catch(fail);
+      } catch (error) { fail(error); }
+    };
+    return { select, dispose() { disposed = true; generation += 1; } };
+  };
+  let viewerVideoPlayback = null;
 
   let viewerVideoBlobUrl = '';
   let viewerVideoAbortController = null;
@@ -5221,6 +5268,8 @@
     const item = viewerItems[viewerIndex];
     if (!item) return;
     const token = ++viewerRenderToken;
+    viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
+    mediaViewerVideoNotice.hidden = true;
     const isVideo = item.kind === 'video';
     mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
     mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
@@ -5292,19 +5341,6 @@
     };
     const showError = () => {
       if (token !== viewerRenderToken) return;
-      const videoFallback = isVideo
-        ? viewerVideoFallbackUrl(item, mediaViewerVideo.currentSrc || mediaViewerVideo.src,
-          attemptedOriginal, attemptedCompatibility, mobileLayoutPreference.matches)
-        : '';
-      if (videoFallback) {
-        if (new URL(videoFallback, location.href).searchParams.get('playback') === 'compat') attemptedCompatibility = true;
-        else attemptedOriginal = true;
-        releaseViewerVideoSource();
-        mediaViewerVideo.src = videoFallback;
-        mediaViewerVideo.load();
-        void mediaViewerVideo.play().catch(() => { syncViewerVideoControls(); showViewerVideoControls(true); });
-        return;
-      }
       if (!isVideo && !attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
         attemptedOriginal = true;
         mediaViewerImage.src = item.url;
@@ -5319,18 +5355,30 @@
       mediaViewerError.hidden = false;
     };
     if (isVideo) {
-      mediaViewerVideo.onloadeddata = () => { reveal(); syncViewerVideoControls(); showViewerVideoControls(); };
-      mediaViewerVideo.onerror = showError;
-      void prepareViewerVideoSource(item, token).then((source) => {
-        if (!source || token !== viewerRenderToken) return;
-        mediaViewerVideo.src = source; mediaViewerVideo.load();
-        void mediaViewerVideo.play().catch((error) => {
-          if (error?.name !== 'NotAllowedError') showError();
-          syncViewerVideoControls(); showViewerVideoControls(true);
-        });
-      }).catch((error) => {
-        if (error?.name !== 'AbortError' && token === viewerRenderToken) showError();
+      viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo,
+        prepare: (url) => prepareViewerVideoSource({ ...item, url }, token),
+        isCurrent: () => token === viewerRenderToken && mediaViewer.open,
+        onReady: () => { reveal(); syncViewerVideoControls(); showViewerVideoControls(); },
+        onError: showError,
+        onQuality: (qualities, selected, fallback) => {
+          mediaViewerVideoQuality.replaceChildren(...qualities.map((quality) => {
+            const option = make('option', '', quality.label); option.value = quality.id; return option;
+          }));
+          mediaViewerVideoQuality.value = selected.id;
+          mediaViewerVideoQuality.disabled = qualities.length < 2;
+          mediaViewerVideoNotice.textContent = fallback
+            ? tr('Более высокое качество не удалось воспроизвести на этом устройстве. Включена совместимая версия.',
+              'Higher quality could not play on this device. A compatible version is now selected.') : '';
+          mediaViewerVideoNotice.hidden = !fallback;
+          mediaViewerStage.classList.add('is-loading');
+          mediaViewerStage.classList.remove('has-error');
+          mediaViewerStage.setAttribute('aria-busy', 'true');
+          mediaViewerError.hidden = true;
+          mediaViewerVideoControls.hidden = false;
+          showViewerVideoControls(true);
+        },
       });
+      void viewerVideoPlayback.select('original');
       syncViewerVideoControls();
     } else {
       mediaViewerImage.onload = reveal;
@@ -5480,6 +5528,8 @@
       mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
       mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
       mediaViewerImage.classList.remove('is-video-poster');
+      viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
+      mediaViewerVideo.onloadedmetadata = null;
       mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
       mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
       releaseViewerVideoSource();
@@ -5753,7 +5803,7 @@
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
     frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     frame.allowFullscreen = true;
-    if (!requiresMacVideoBlob) frame.src = nativeVideo ? url.href : youtubeEmbedUrl(url);
+    if (!nativeVideo) frame.src = youtubeEmbedUrl(url);
     if (nativeVideo) {
       frame.controls = true; frame.playsInline = true; frame.preload = 'metadata';
       frame.addEventListener('loadedmetadata', () => {
@@ -5855,7 +5905,7 @@
       actions.insertBefore(download, fullscreen);
     }
     actionMenu.append(actionToggle, actions);
-    actions.addEventListener('click', () => { actionMenu.open = false; });
+    actions.addEventListener('click', (event) => { if (!event.target.closest('select, label')) actionMenu.open = false; });
     const status = make('p', 'inline-video-error'); status.hidden = true;
     status.setAttribute('role', 'status');
     const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
@@ -5871,84 +5921,78 @@
     }
     player.append(ambient, frame, actionMenu, status, retry);
     let retryCount = 0;
-    let attemptedOriginal = false;
+    let inlinePlayback = null;
+    let selectedQuality = 'original';
+    let compatibilityFallback = false;
     let loadingTimer;
-    const loaded = () => { if (disposed) return; window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = true; retry.hidden = true; };
+    const loaded = () => {
+      if (disposed) return;
+      window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); retry.hidden = true;
+      status.textContent = compatibilityFallback
+        ? tr('Более высокое качество не удалось воспроизвести на этом устройстве. Включена совместимая версия.',
+          'Higher quality could not play on this device. A compatible version is now selected.') : '';
+      status.hidden = !compatibilityFallback;
+    };
     const waiting = () => {
       if (disposed) return;
       window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true;
       loadingTimer = window.setTimeout(() => {
         status.textContent = tr('Видео долго не отвечает. Можно повторить или открыть снаружи.', 'Video is taking too long. Retry or open externally.');
-        status.hidden = false;
-        retry.hidden = retryCount >= 2;
+        status.hidden = false; retry.hidden = retryCount >= 2;
       }, 12000);
-    };
-    const fallbackToOriginal = () => {
-      if (requiresMacVideoBlob) return false;
-      const fallback = viewerVideoFallbackUrl({ originalUrl: originalUrl.href }, frame.currentSrc || frame.src, attemptedOriginal);
-      if (!fallback) return false;
-      attemptedOriginal = true;
-      waiting(); frame.src = fallback; frame.load();
-      void frame.play().catch(() => {});
-      return true;
-    };
-    const loadInlineNativeVideo = async () => {
-      releaseInlineVideoSource();
-      const controller = new AbortController();
-      inlineVideoAbortController = controller;
-      waiting();
-      try {
-        const source = await fetchMacVideoBlobSource(url.href, controller.signal);
-        if (disposed || controller.signal.aborted) { URL.revokeObjectURL(source); return; }
-        inlineVideoAbortController = null;
-        inlineVideoBlobUrl = source;
-        frame.src = source;
-        frame.load();
-        void frame.play().catch((error) => {
-          if (error?.name !== 'NotAllowedError') frame.dispatchEvent(new Event('error'));
-        });
-      } catch (error) {
-        if (disposed || error?.name === 'AbortError') return;
-        window.clearTimeout(loadingTimer);
-        status.textContent = tr('Не удалось загрузить видео. Проверьте соединение.', 'Could not load video. Check your connection.');
-        status.hidden = false;
-        retry.hidden = retryCount >= 2;
-      }
     };
     waiting();
     if (nativeVideo) {
-      frame.addEventListener('loadeddata', loaded); frame.addEventListener('playing', loaded);
-      frame.addEventListener('waiting', waiting);
-      frame.addEventListener('error', () => {
-        if (disposed) return;
-        if (!requiresMacVideoBlob && fallbackToOriginal()) return;
-        window.clearTimeout(loadingTimer); status.hidden = false;
-        status.textContent = frame.error?.code === 4
-          ? tr('Этот формат не поддерживается плеером. Откройте видео снаружи.', 'This format is unsupported. Open the video externally.')
-          : tr('Не удалось загрузить видео. Проверьте соединение.', 'Could not load video. Check your connection.');
-        retry.hidden = retryCount >= 2 || frame.error?.code === 4;
+      const qualityLabel = make('label', 'inline-video-quality', tr('Качество', 'Quality'));
+      const qualitySelect = make('select'); qualitySelect.setAttribute('aria-label', tr('Качество видео', 'Video quality'));
+      qualityLabel.append(qualitySelect); actions.prepend(qualityLabel);
+      inlinePlayback = createViewerVideoPlayback({
+        item: { originalUrl: originalUrl.href, url: url.href }, video: frame,
+        isCurrent: () => !disposed && player.isConnected,
+        prepare: async (sourceUrl) => {
+          releaseInlineVideoSource();
+          if (!requiresMacVideoBlob) return sourceUrl;
+          const controller = new AbortController(); inlineVideoAbortController = controller;
+          const source = await fetchMacVideoBlobSource(sourceUrl, controller.signal);
+          if (disposed || controller.signal.aborted) { URL.revokeObjectURL(source); return ''; }
+          inlineVideoAbortController = null; inlineVideoBlobUrl = source;
+          return source;
+        },
+        onReady: loaded,
+        onError: () => {
+          window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = false;
+          status.textContent = tr('Не удалось воспроизвести видео. Повторите загрузку или откройте оригинал снаружи.',
+            'Could not play video. Retry loading or open the original externally.');
+          retry.hidden = retryCount >= 2;
+        },
+        onQuality: (qualities, selected, fallback) => {
+          selectedQuality = selected.id; compatibilityFallback = fallback;
+          qualitySelect.replaceChildren(...qualities.map((quality) => {
+            const option = make('option', '', quality.label); option.value = quality.id; return option;
+          }));
+          qualitySelect.value = selected.id; qualitySelect.disabled = qualities.length < 2;
+          waiting();
+        },
       });
+      qualitySelect.addEventListener('change', () => { actionMenu.open = false; void inlinePlayback.select(qualitySelect.value); });
+      frame.addEventListener('playing', loaded); frame.addEventListener('waiting', waiting);
     } else frame.addEventListener('load', loaded);
     retry.addEventListener('click', () => {
       if (retryCount >= 2) return;
       retryCount++; retry.hidden = true; waiting();
-      if (requiresMacVideoBlob) void loadInlineNativeVideo();
-      else if (nativeVideo) { frame.load(); void frame.play().catch(() => {}); }
+      if (nativeVideo) void inlinePlayback.select(selectedQuality);
       else frame.src = youtubeEmbedUrl(url);
     });
     card.hidden = true;
     card.after(player);
     if (mobileInlinePlayer) enterAppFullscreen();
-    if (requiresMacVideoBlob) void loadInlineNativeVideo();
-    else if (nativeVideo) void frame.play().catch((error) => {
-      if (error?.name !== 'NotAllowedError') fallbackToOriginal();
-      /* Native controls and the error handler remain available. */
-    });
+    if (nativeVideo) void inlinePlayback.select('original');
     bubble?.classList.add('has-youtube-player');
     bubble?.classList.toggle('has-native-video-player', nativeVideo);
     const stop = () => {
       if (disposed) return;
       disposed = true;
+      inlinePlayback?.dispose();
       window.clearTimeout(loadingTimer);
       observer.disconnect();
       leaveAppFullscreen();
@@ -6462,15 +6506,6 @@
       quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', quoteText));
       quote.append(quotePreview || quoteIcon, quoteCopy);
       quoteWrap.append(quote);
-      if (quoteNeedsExpansion(quoteText)) {
-        const expanded = make('div', 'message-quote-full', quoteText);
-        expanded.hidden = true;
-        const toggle = make('button', 'message-quote-expand', tr('Развернуть цитату', 'Expand quote'));
-        toggle.type = 'button';
-        toggle.dataset.action = 'toggle-message-quote';
-        toggle.setAttribute('aria-expanded', 'false');
-        quoteWrap.append(toggle, expanded);
-      }
       bubble.append(quoteWrap);
     }
     const attachment = messageAttachmentAlbum(message) || messageAttachment(message);
@@ -9512,7 +9547,8 @@
   }, { passive: true });
   const searchContextKey = () => JSON.stringify([Number(serverState?.current_user?.id), globalSearch.value, ...searchFilters.map(field => field.value)]);
   const isMessageSearchShortcut = (event) => !event.altKey && !event.shiftKey
-    && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f';
+    && !event.isComposing && (event.ctrlKey || event.metaKey)
+    && (event.code === 'KeyF' || ['f', 'а'].includes(event.key.toLowerCase()));
   const messageSearchChatScope = (chatId) => Number(chatId) || null;
   const openSearch = (chatId = undefined) => {
     closeFloatingMenus();
@@ -11073,15 +11109,6 @@
       target.setAttribute('aria-expanded', String(expanded));
       target.textContent = expanded ? tr('Свернуть', 'Collapse') : tr('Развернуть', 'Expand');
     }
-    if (action === 'toggle-message-quote') {
-      const full = target.closest('.message-quote-wrap')?.querySelector('.message-quote-full');
-      if (full) {
-        full.hidden = !full.hidden;
-        const expanded = !full.hidden;
-        target.setAttribute('aria-expanded', String(expanded));
-        target.textContent = expanded ? tr('Свернуть цитату', 'Collapse quote') : tr('Развернуть цитату', 'Expand quote');
-      }
-    }
     if (action === 'cancel-reply') { clearReply(); scheduleDraftSave(); }
     if (action === 'later') openLater(target);
     if (action === 'restore') {
@@ -12195,6 +12222,9 @@
     if (event.pointerType === 'touch') return;
     if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls();
   }, { passive: true });
+  mediaViewerVideoQuality.addEventListener('change', () => {
+    void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
+  });
   mediaViewerVideoSpeed.addEventListener('change', () => {
     mediaViewerVideo.playbackRate = Number(mediaViewerVideoSpeed.value) || 1;
     showViewerVideoControls();
@@ -12378,12 +12408,18 @@
     if (!clickedWithin('[data-chat-card-menu], [data-action="chat-card-menu"]')) closeChatCardMenu();
     if (!clickedWithin('[data-theme-control], [data-action="theme"]')) setThemePickerOpen(false);
   });
+  window.addEventListener('takt:search-current-chat', () => {
+    if (serverState) openSearch(messageSearchChatScope(activeChatId));
+  });
   document.addEventListener('keydown', (event) => {
     if (isMessageSearchShortcut(event) && serverState) {
       event.preventDefault();
+      event.stopPropagation();
       openSearch(messageSearchChatScope(activeChatId));
       return;
     }
+  }, { capture: true });
+  document.addEventListener('keydown', (event) => {
     if (topAppDialog() === mediaViewer) {
       if (event.key === 'ArrowLeft') { event.preventDefault(); navigateMediaViewer(-1); }
       if (event.key === 'ArrowRight') { event.preventDefault(); navigateMediaViewer(1); }

@@ -1,6 +1,6 @@
 [package]
 name = "takt"
-version = "0.8.104"
+version = "0.8.105"
 description = "Takt anonymous messenger for Android, Windows and macOS"
 authors = ["Meguneri"]
 edition = "2021"
@@ -32,8 +32,9 @@ cookie_store = "0.22"
 takt-mls = { path = "../crypto/takt-mls" }
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.38.2"
 winrt-notification = { package = "tauri-winrt-notification", version = "0.7" }
-windows-sys = { version = "0.61", features = ["Win32_Media_Audio", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Media_Audio", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mac-notification-sys = "0.6.15"
