@@ -75,6 +75,15 @@ const inspectPeerAvatar=async(page,locator,expectedUserId,label)=>{
   await locator.evaluate(node=>delete node.dataset.p0AvatarProbe);
   return diagnostic;
 };
+const closeAuditSurface = async (surface) => {
+  if (!surface) return;
+  let timer;
+  try {
+    await Promise.race([surface.close(), new Promise(done => {
+      timer = setTimeout(() => { report.closeTimeouts = (report.closeTimeouts || 0) + 1; done(); }, 5000);
+    })]);
+  } finally { clearTimeout(timer); }
+};
 try {
   for(let attempt=0;attempt<100;attempt++){try{if((await fetch(base+'api/version')).ok)break;}catch{}if(server.exitCode!==null)throw new Error('Audit server exited');await delay(100);}
   browser=await playwright.chromium.launch({
@@ -241,8 +250,8 @@ try {
       result.errors=await page.evaluate(()=>window.auditErrors);
       assert.deepEqual(result.errors,[]);
       await page.screenshot({path:resolve(output,`${name}-avatars.png`)});
-      await senderContext.close();
-      await context.close();
+      await closeAuditSurface(senderContext);
+      await closeAuditSurface(context);
       continue;
     }
     // A voice message must keep playing when its row leaves the rendered window.
@@ -548,8 +557,8 @@ try {
       releaseOvernightEvents();
       await page.unroute('**/api/events?*',holdOvernightEvents);
     }
-    await senderContext.close();
-    await context.close();
+    await closeAuditSurface(senderContext);
+    await closeAuditSurface(context);
   }
   if(process.env.TAKT_AUDIT_AVATARS_ONLY!=='1') {
   for(const [name,width,height,cpu] of [['desktop',1440,900,1],['mobile',390,844,4]]) {
@@ -593,7 +602,7 @@ try {
   await page.locator('.message-area .message-media-open').first().click();
   await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
   assert.equal(await page.locator('[data-media-viewer-counter]').textContent(),'1 / 4');
-  await context.close();
+  await closeAuditSurface(context);
   }
   }
   }
@@ -712,18 +721,27 @@ try {
     assert.equal((await cleared).status(),200);
     assert.equal(await recoveryPage.evaluate(()=>localStorage.getItem('audit.keep-draft')),'keep');
     report.scenarios.push({name:`${name}-spoiler-settings-cache`,spoiler:true,stableReveal:true,settingsAligned:true,clearCache:true});
-    await recoveryContext.close();
+    await closeAuditSurface(recoveryContext);
   }
   }
   assert.doesNotMatch(readFileSync(resolve(output,'server.log'),'utf8'), /"event":"server_error"|Traceback/);
   assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');
 } catch(error) {report.error=error.stack;process.exitCode=1;}
 finally {
-  await peerBrowser?.close();
-  await browser?.close();
+  writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
+  await closeAuditSurface(peerBrowser);
+  await closeAuditSurface(browser);
   server.stdin.end();
-  await new Promise(resolveExit=>server.exitCode!==null?resolveExit():server.once('exit',resolveExit));
+  await new Promise(done => {
+    if (server.exitCode !== null || server.signalCode !== null) { done(); return; }
+    const timer = setTimeout(() => { server.kill(); done(); }, 5000);
+    server.once('exit', () => { clearTimeout(timer); done(); });
+  });
   writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
   console.log(resolve(output,'report.json'));
   if(report.error)console.error(report.error);
 }
+
+// Closing a Chromium transport may stay pending after all assertions and reports.
+// Exit only after the saved result; a failed assertion retains exit code 1.
+process.exit(process.exitCode || 0);
