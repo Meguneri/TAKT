@@ -2479,7 +2479,6 @@
   let connectionState = 'connecting';
   let connectionProbe = null;
   let connectionGeneration = 0;
-  let connectionCompactTimer = 0;
   let connectionNoticeTimer = 0;
   let connectionDisplayState = null;
   let connectionHadDisruption = false;
@@ -2491,15 +2490,14 @@
   const renderConnectionState = (state, { refresh = false } = {}) => {
     connectionState = state;
     app.classList.toggle('is-offline', state === 'offline');
+    app.classList.toggle('is-connection-lost', state === 'offline' || state === 'unavailable' || (state === 'connecting' && connectionHadDisruption));
     // Routine probes must not replay an announcement or restart its timers.
     if (connectionDisplayState === state && !refresh) return;
     connectionDisplayState = state;
-    window.clearTimeout(connectionCompactTimer);
     window.clearTimeout(connectionNoticeTimer);
     const notices = [...app.querySelectorAll('[data-connection-notice]')];
     const alreadyVisible = notices.some((notice) => !notice.hidden);
     const recovered = state === 'connected' && (connectionHadDisruption || (refresh && alreadyVisible));
-    const continuingDisruption = connectionHadDisruption;
     if (state === 'offline' || state === 'unavailable') connectionHadDisruption = true;
     if (state === 'connected') connectionHadDisruption = false;
     const labels = {
@@ -2509,19 +2507,14 @@
       connected: tr('Снова на связи', 'Back online'),
     };
     const details = {
-      offline: tr('Можно писать дальше — сообщения подождут в очереди.', 'Keep writing — your messages will wait in the queue.'),
-      unavailable: tr('Пробуем связаться с сервером. Сообщения остаются в очереди.', 'Reconnecting to the server. Your messages stay queued.'),
-      connecting: tr('Восстанавливаем связь с сервером.', 'Reconnecting to the server.'),
+      offline: tr('Сообщения в очереди', 'Messages are queued'),
+      unavailable: tr('Сообщения в очереди', 'Messages are queued'),
+      connecting: tr('Восстанавливаем связь', 'Restoring connection'),
       connected: '',
-    };
-    const compact = (notice, value) => {
-      notice.classList.toggle('is-compact', value);
-      notice.querySelector('[data-connection-detail]').setAttribute('aria-hidden', String(value));
     };
     notices.forEach((notice) => {
       activeAnimations.get(notice)?.cancel();
       notice.dataset.state = state;
-      compact(notice, state === 'connecting' || state === 'connected' || (continuingDisruption && notice.classList.contains('is-compact')));
       notice.querySelector('[data-connection-copy]').textContent = labels[state] || '';
       notice.querySelector('[data-connection-detail]').textContent = details[state] || '';
       notice.querySelector('[data-connection-icon]').setAttribute('href', `#icon-${state === 'connected' ? 'check' : state === 'offline' ? 'cloud-off' : 'restore'}`);
@@ -2539,11 +2532,6 @@
       connectionNoticeTimer = window.setTimeout(() => {
         if (connectionState === 'connecting') notices.forEach((notice) => { notice.hidden = false; });
       }, 1200);
-    }
-    if (state === 'offline' || state === 'unavailable') {
-      connectionCompactTimer = window.setTimeout(() => {
-        notices.forEach((notice) => compact(notice, true));
-      }, 5200);
     }
     if (recovered) {
       connectionNoticeTimer = window.setTimeout(() => {
@@ -3629,7 +3617,7 @@
       if (timeout) window.clearTimeout(timeout);
     }
   };
-  const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0) => {
+  const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true) => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
     const invoke = nativeNotificationInvoke();
@@ -3645,7 +3633,7 @@
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
       avatar,
-      sound: soundsEnabled,
+      sound: soundsEnabled && withSound,
       chatId: Number(chatId) || null,
     }));
     // Windows can accept a toast into its history while suppressing the popup
@@ -4056,9 +4044,7 @@
       ? typers.slice(0, 2).map((item) => item.name).join(', ') + (typers.length > 2 ? ` +${typers.length - 2}` : '')
       : chat.title;
     const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
-    // Keep the last label while the fixed overlay fades out; only the class
-    // controls its visibility, so the conversation never changes height.
-    if (typers.length) typingIndicatorLabel.textContent = `${typingNames} ${typingVerb}`;
+    if (typers.length) typingIndicatorLabel.textContent = tr('печатает', 'typing');
     headerStatus.classList.toggle('is-typing', typers.length > 0);
     const statusText = typers.length
       ? (chat.kind === 'group'
@@ -4666,6 +4652,8 @@
     syncAttentionIndicator();
     list.hidden = false;
     const chats = serverState?.chats || [];
+    const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')]
+      .map((card) => [String(card.dataset.chatId), card]));
     const retainedAvatars = captureListAvatars('.view-card');
     if (!chats.length) {
       const empty = make('div', 'empty-state');
@@ -4709,9 +4697,20 @@
       menu.innerHTML = iconMarkup('more');
       menu.hidden = Boolean(chat.saved);
       card.append(menu);
-      return card;
+      const existing = existingCards.get(String(chat.id));
+      if (!existing) return card;
+      // Retain the card node across state refreshes so its typing glow can
+      // transition in either direction instead of popping on a new element.
+      existing.className = card.className;
+      existing.tabIndex = card.tabIndex;
+      existing.dataset.kind = card.dataset.kind;
+      existing.replaceChildren(...card.childNodes);
+      return existing;
     });
-    list.replaceChildren(...cards);
+    cards.forEach((card, index) => {
+      if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
+    });
+    while (list.children.length > cards.length) list.lastElementChild.remove();
   };
 
   const renderSpaces = () => {
@@ -6838,6 +6837,15 @@
       .sort(compareMessagesChronologically);
   };
 
+  const normalizeConversationWindowStart = (start, messageCount) => {
+    // A refreshed bounded page can contain fewer messages than the previous
+    // cached window. Never render only a spacer with no actual message rows.
+    if (!Number.isInteger(start) || start >= messageCount) {
+      return Math.max(0, messageCount - conversationRenderChunkSize);
+    }
+    return Math.max(0, start);
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     const renderStarted = Date.now();
     messageArea.removeAttribute('aria-busy');
@@ -6856,11 +6864,13 @@
       [...(optimisticMessagesByChat.get(chatId)?.values() || [])], failedSendsByChat.get(chatId) || []);
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
     let windowStart = conversationRenderStart.get(chatId);
-    if (!sameConversation || !Number.isInteger(windowStart)) {
-      windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
+    if (!sameConversation) {
+      windowStart = normalizeConversationWindowStart(undefined, combinedMessages.length);
     } else {
-      windowStart = Math.max(0, Math.min(windowStart, combinedMessages.length));
-      if (nearBottom && !loadingEarlierMessages && combinedMessages.length - windowStart > conversationRenderChunkSize + 6) {
+      windowStart = normalizeConversationWindowStart(windowStart, combinedMessages.length);
+      if (nearBottom && !loadingEarlierMessages && combinedMessages.length > conversationRenderChunkSize
+          && (combinedMessages.length - windowStart > conversationRenderChunkSize + 6
+            || combinedMessages.length - windowStart < conversationRenderChunkSize)) {
         windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
       }
     }
@@ -7478,6 +7488,10 @@
     let callSignal = false;
     let incomingMessage = Boolean(previousNotification);
     let incomingNotification = previousNotification;
+    let shouldPlayIncomingSound = Boolean(previousNotification?._playSound);
+    const incomingConversationVisible = (chatId) => Number(chatId) > 0
+      && Number(chatId) === Number(activeChatId)
+      && app.classList.contains('chat-open') && presenceSurfaceActive();
     for (const event of events) {
       if (event.kind === 'typing') {
         const chatId = Number(event.chat_id);
@@ -7499,7 +7513,9 @@
         if (!ownMessage) {
           latestTabSender = String(event.payload?.sender || '');
           incomingMessage = true;
-          incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0) };
+          shouldPlayIncomingSound ||= !incomingConversationVisible(event.chat_id);
+          incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0),
+            _playSound: shouldPlayIncomingSound };
         }
       }
       if (event.kind === 'read' && Number(event.payload?.user_id) === Number(serverState.current_user?.id)) {
@@ -7586,19 +7602,19 @@
       && (windowsNativeNotification || !presenceSurfaceActive())
     );
     if (incomingMessage && !deferNotification) {
-      // Windows uses the same native application-audio path in the foreground
-      // and behind a toast. This avoids WebAudio autoplay/mixer silence while
-      // retaining exactly one sound for each incoming realtime batch.
-      if (!useNativeSystemNotification) playIncomingRealtimeSound();
+      // A visible open conversation needs no alert sound. Other chats and a
+      // minimized app keep their existing audio path and one sound per batch.
+      if (shouldPlayIncomingSound && !useNativeSystemNotification) playIncomingRealtimeSound();
       animateBrandMessage();
     }
     if (useNativeSystemNotification && !deferNotification) {
-      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url, incomingNotification.chat_id)
+      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url,
+        incomingNotification.chat_id, shouldPlayIncomingSound)
         .then((shown) => {
-          if (!shown && incomingMessage) playIncomingRealtimeSound();
+          if (!shown && shouldPlayIncomingSound) playIncomingRealtimeSound();
         })
         .catch(() => {
-          if (incomingMessage) playIncomingRealtimeSound();
+          if (shouldPlayIncomingSound) playIncomingRealtimeSound();
         });
     }
     if (callSignal && currentCall) void pollCallSignals();

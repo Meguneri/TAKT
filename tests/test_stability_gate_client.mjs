@@ -141,6 +141,7 @@ test('browser release audits retry once from a fresh fixture without weakening d
     'audit-responsive-release.mjs',
     'audit-typing.mjs',
     'audit-motion.mjs',
+    'audit-connection.mjs',
     'audit-swipe-reopen.mjs',
     'audit-toasts.mjs',
   ]) {
@@ -277,9 +278,10 @@ test('responsive audit prints actionable findings before failing', () => {
   assert.match(audit, /JSON\.stringify\(report\.findings, null, 2\)/);
 });
 
-test('motion audit ignores subpixel renderer noise without accepting visible layout shifts', () => {
+test('motion audit allows the chosen in-flow status line but no shifts during a long outage', () => {
   const audit = read('../scripts/audit-motion.mjs');
-  assert.match(audit, /geometryDelta\(baseline, await geometry\(\)\) <= 0\.5/);
+  assert.match(audit, /geometryDelta\(offlineGeometry, await geometry\(\)\) <= 0\.5/);
+  assert.match(audit, /The connection status must stay a full-width line/);
   assert.doesNotMatch(audit, /deepEqual\(await geometry\(\), baseline/);
 });
 

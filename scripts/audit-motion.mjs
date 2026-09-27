@@ -50,7 +50,10 @@ const checkNotice = () => page.locator('[data-connection-notice]:visible').evalu
   const retry = notice.querySelector('button');
   const button = retry.getBoundingClientRect();
   const composer = document.querySelector('.composer').getBoundingClientRect();
+  const panel = notice.parentElement.getBoundingClientRect();
   return { text: copy.textContent, compact: notice.classList.contains('is-compact'),
+    inFlow: getComputedStyle(notice).position === 'relative' && Math.abs(rect.width - panel.width) <= 1,
+    top: rect.top, bottom: rect.bottom,
     fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
     readable: copy.clientWidth >= copy.scrollWidth - 1 && copy.getBoundingClientRect().height > 0,
     retry: { width: button.width, height: button.height },
@@ -80,13 +83,20 @@ try {
     await page.waitForTimeout(400);
     const expanded = await checkNotice();
     assert.equal(expanded.fits && expanded.readable, true, JSON.stringify(expanded));
+    assert.equal(expanded.inFlow, true, 'The connection status must stay a full-width line.');
     assert.equal(expanded.overlapsComposer, false);
     assert.ok(expanded.retry.width >= 44 && expanded.retry.height >= 44);
-    assert.ok(geometryDelta(baseline, await geometry()) <= 0.5, 'Connection notice moved conversation geometry.');
+    const offlineGeometry = await geometry();
+    assert.ok(Math.abs(baseline['.chat-header'].y - offlineGeometry['.chat-header'].y) <= 0.5);
+    assert.ok(Math.abs(baseline['.composer'].y - offlineGeometry['.composer'].y) <= 0.5);
+    assert.ok(Math.abs(offlineGeometry['.message-area'].y - expanded.bottom) <= 1,
+      'Messages must begin below the connection line.');
     await page.screenshot({ path: resolve(output, `${name}-offline.png`) });
     await page.waitForTimeout(5400);
     const compact = await checkNotice();
-    assert.equal(compact.compact && compact.readable && compact.fits, true, JSON.stringify(compact));
+    assert.equal(!compact.compact && compact.readable && compact.fits && compact.inFlow, true, JSON.stringify(compact));
+    assert.ok(geometryDelta(offlineGeometry, await geometry()) <= 0.5,
+      'The connection line must not shrink or move messages during a long outage.');
     await page.screenshot({ path: resolve(output, `${name}-compact.png`) });
     await page.locator('[data-connection-notice]:visible [data-connection-copy]').evaluate(copy => { copy.style.fontSize = '24px'; });
     const largeText = await checkNotice();

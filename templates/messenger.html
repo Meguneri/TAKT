@@ -30,6 +30,8 @@
     <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830p"></canvas>
   </div>
   <svg class="icon-sprite" aria-hidden="true">
+    <defs><linearGradient id="takt-status-mark-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-status-mark-bottom" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs>
+    <symbol id="icon-takt-mark" viewBox="0 0 64 64"><path d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-status-mark-top)"/><path d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-status-mark-bottom)"/></symbol>
     <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 4h16v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Z"/><path d="M4 14h4l2 3h4l2-3h4"/></symbol>
     <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 5h14a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 3v-3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/></symbol>
     <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
@@ -112,11 +114,6 @@
       </aside>
 
       <section class="list-panel" aria-label="Чаты">
-        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
-          <span class="connection-indicator" aria-hidden="true"><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
-          <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
-          <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
-        </div>
         <header class="list-header" data-list-view="chats">
           <div class="mobile-list-brand" aria-label="Такт">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="38" height="38"><defs><linearGradient id="takt-mark-mobile-header-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-mobile-header-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-mobile-header-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-mobile-header-1)"/></svg>
@@ -134,6 +131,11 @@
             <button class="icon-button search-trigger" type="button" data-action="search" aria-label="Поиск" aria-keyshortcuts="Control+F Meta+F" title="Поиск (Ctrl/⌘+F)"><svg class="ui-icon"><use href="#icon-search"/></svg></button>
           </div>
         </header>
+        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
+          <span class="connection-indicator" aria-hidden="true"><svg class="takt-brand connection-brand" data-takt-icon="meeting" viewBox="0 0 64 64"><use href="#icon-takt-mark"/></svg><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
+          <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
+          <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
+        </div>
 
         <div class="attention-summary" hidden data-attention-summary>
           <div class="summary-ring"><strong>4</strong></div>
@@ -157,11 +159,6 @@
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
-        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
-          <span class="connection-indicator" aria-hidden="true"><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
-          <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
-          <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
-        </div>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
           <span><svg class="ui-icon"><use href="#icon-paperclip"/></svg></span>
           <strong>Отпустите файлы, чтобы отправить</strong>
@@ -178,6 +175,11 @@
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
+        <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
+          <span class="connection-indicator" aria-hidden="true"><svg class="takt-brand connection-brand" data-takt-icon="meeting" viewBox="0 0 64 64"><use href="#icon-takt-mark"/></svg><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
+          <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
+          <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
+        </div>
 
         <div class="pinned-message-bar" data-pinned-message hidden>
           <button class="pinned-message-open" type="button" data-action="open-pinned-list" aria-label="Показать закреплённые сообщения">
@@ -195,8 +197,7 @@
           <a class="cosmos-credit" href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noreferrer">Небо: ESO/S. Brunier · звёзды: ESA/Gaia/DPAC</a>
           <section class="message-area" aria-live="polite" aria-busy="true"></section>
           <div class="chat-composing-thread" data-chat-typing aria-hidden="true">
-            <span class="chat-composing-copy" data-chat-typing-label></span>
-            <span class="chat-composing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="chat-composing-status"><span class="chat-composing-copy" data-chat-typing-label></span><span class="chat-composing-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
             <span class="chat-composing-track" aria-hidden="true"></span>
           </div>
           <button class="conversation-jump-bottom" type="button" data-action="jump-to-bottom" data-conversation-jump-bottom hidden aria-label="К последнему сообщению" title="К последнему сообщению"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>

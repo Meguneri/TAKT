@@ -7,14 +7,15 @@ const stylesheet=readFileSync(new URL('../static/css/messenger.css',import.meta.
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
  const noticeClasses=new Set();
+ const appClasses=new Set();
  const node=()=>({setAttribute(name,value){this[name]=value;}});
  const copy=node(),detail=node(),icon=node(),retryLabel=node(),retry={...node(),querySelector:()=>retryLabel};
  const notice={hidden:true,dataset:{},querySelector:s=>({'button':retry,'[data-connection-copy]':copy,'[data-connection-detail]':detail,'[data-connection-icon]':icon})[s],classList:{contains:name=>noticeClasses.has(name),toggle:(name,force)=>force?noticeClasses.add(name):noticeClasses.delete(name)}};
  let pending;let timeout;let now=0;let nextTimer=0;const timers=new Map();
- const context=vm.createContext({AbortController,activeAnimations:new WeakMap(),playMotion:()=>null,window:{clearTimeout:id=>timers.delete(id),setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,at:now+delay});return id;}},navigator:{onLine:true},serverState:null,app:{classList:{toggle(){}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
+ const context=vm.createContext({AbortController,activeAnimations:new WeakMap(),playMotion:()=>null,window:{clearTimeout:id=>timers.delete(id),setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,at:now+delay});return id;}},navigator:{onLine:true},serverState:null,app:{classList:{toggle(name,on){if(on)appClasses.add(name);else appClasses.delete(name);}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
  vm.runInContext(section("  let connectionState =","  const requestJson =")+'globalThis.api={checkConnection,renderConnectionState,get:()=>connectionState};',context);
  const advance=ms=>{now+=ms;for(const [id,timer] of timers){if(timer.at<=now){timers.delete(id);timer.callback();}}};
- return {context,notice,copy,detail,retry,advance,classes:noticeClasses,render:state=>context.api.renderConnectionState(state),probe:()=>context.api.checkConnection(),get:()=>context.api.get(),pending:()=>pending,timeout:()=>timeout()};
+ return {context,notice,copy,detail,retry,advance,classes:noticeClasses,appClasses,render:state=>context.api.renderConnectionState(state),probe:()=>context.api.checkConnection(),get:()=>context.api.get(),pending:()=>pending,timeout:()=>timeout()};
 }
 test('browser offline flag does not hide a reachable Takt server',async()=>{
  const h=harness();h.context.navigator.onLine=false;const p=h.probe();
@@ -45,11 +46,14 @@ test('recovery flushes the existing queue and resumes sync once, without opening
  const healthy=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await healthy;
  assert.deepEqual(calls,['queue','poll','realtime']);
 });
-test('connection status floats compactly without changing chat geometry',()=>{
- assert.match(stylesheet,/\.connection-notice \{ position: absolute; right: 12px; bottom: 12px;/);
+test('connection status is one solid line with the real Takt mark',()=>{
+ const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
+ assert.match(stylesheet,/\.connection-notice \{[^}]*position: relative;[^}]*width: 100%;[^}]*border-radius: 0;[^}]*background: var\(--surface-solid\);/s);
  assert.match(stylesheet,/\.connection-content > strong \{[^}]*overflow-wrap: anywhere;/);
  assert.match(stylesheet,/\.connection-notice button \{[^}]*width: 44px;[^}]*min-height: 44px;/);
- assert.match(stylesheet,/\.connection-notice\.is-compact \.connection-detail \{ grid-template-rows: 0fr;/);
+ assert.doesNotMatch(stylesheet,/\.connection-notice\.is-compact/);
+ assert.match(stylesheet,/\.is-connection-lost \.brand-icon \{[^}]*animation: takt-connection-spin/);
+ assert.match(page,/data-connection-notice[\s\S]*?data-takt-icon="meeting"[\s\S]*?data-connection-copy/);
  assert.doesNotMatch(stylesheet,/\.list-panel, \.chat-panel \{ position: relative; \}/);
  assert.ok(stylesheet.lastIndexOf('.chat-panel { position: fixed;') > stylesheet.lastIndexOf('.chat-panel, .chat-header { position: relative;'), 'mobile fixed chat positioning must win the cascade');
 });
@@ -111,12 +115,15 @@ test('fast initial connections stay silent while slow connections become visible
  slow.pending().resolve({ok:true,json:async()=>({release:'test'})});await pending;
  assert.equal(slow.notice.hidden,true);
 });
-test('compacting retains a readable status and retry, and repeated failures do not expand it',()=>{
+test('connection line stays readable and retryable through a long outage',()=>{
  const h=harness();h.render('offline');h.advance(4000);h.render('offline');h.advance(1200);
- assert.equal(h.classes.has('is-compact'),true);assert.equal(h.copy.textContent,'Нет интернета');
- assert.equal(h.retry.hidden,false);assert.equal(h.retry.disabled,false);assert.equal(h.detail['aria-hidden'],'true');
+ assert.equal(h.classes.has('is-compact'),false);assert.equal(h.copy.textContent,'Нет интернета');
+ assert.equal(h.retry.hidden,false);assert.equal(h.retry.disabled,false);assert.notEqual(h.detail['aria-hidden'],'true');
  assert.match(h.retry.title,/очереди/);
- h.render('connecting');h.render('unavailable');assert.equal(h.classes.has('is-compact'),true);
+ assert.ok(h.appClasses.has('is-connection-lost'));
+ h.render('connecting');h.render('unavailable');assert.equal(h.classes.has('is-compact'),false);
+ assert.ok(h.appClasses.has('is-connection-lost'));
+ h.render('connected');assert.ok(!h.appClasses.has('is-connection-lost'));
 });
 test('a new outage cancels success dismissal and a delayed connecting reveal',()=>{
  const h=harness();h.render('offline');h.render('connected');h.advance(1000);h.render('offline');h.advance(3000);
@@ -129,10 +136,10 @@ test('a completed recovery fade cannot hide a more recent offline warning',()=>{
  h.render('offline');h.render('connected');h.advance(1800);h.render('offline');finish();
  assert.equal(h.notice.hidden,false);assert.equal(h.get(),'offline');
 });
-test('locale refresh updates an offline notice without removing its compact state or retry',()=>{
+test('locale refresh updates an offline line without hiding its detail or retry',()=>{
  const h=harness();h.render('offline');h.advance(5200);h.context.tr=(_ru,en)=>en;
  h.context.api.renderConnectionState('offline',{refresh:true});
- assert.equal(h.copy.textContent,'You’re offline');assert.equal(h.classes.has('is-compact'),true);
+ assert.equal(h.copy.textContent,'You’re offline');assert.equal(h.classes.has('is-compact'),false);
  assert.equal(h.retry.disabled,false);assert.equal(h.notice.hidden,false);
 });
 

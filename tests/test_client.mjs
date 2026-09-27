@@ -47,7 +47,7 @@ test('three separate header typing dots remain centered with a fixed in-chat ove
   assert.match(css, /\.message-area \{[^}]*padding: 12px max\(16px, 3%\);/);
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
-  assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 28px; \}/);
+  assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 17px; \}/);
   assert.match(script, /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
   assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
   assert.match(css, /\.chat-person \.chat-header-typing-dots \{ flex: none; display: inline-flex; align-items: center;/);
@@ -1713,9 +1713,9 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /\/api\/push\/native/);
   assert.match(notificationSource, /rememberRegistration/);
   assert.match(notificationSource, /FCM доставит сообщение/);
-  assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\) \}/);
+  assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\),/);
   assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url, incomingNotification\.chat_id\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
@@ -2331,6 +2331,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   const nativeSounds = [];
   const notifications = [];
   let surfaceActive = false;
+  let chatOpen = true;
   let notificationResult = true;
   const context = vm.createContext({
     Map, Set, Number, Boolean, Promise,
@@ -2342,7 +2343,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
     conversationDirty: new Set(),
     currentCall: null,
     document: { hidden: false },
-    app: { classList: { contains: () => false } },
+    app: { classList: { contains: (name) => name === 'chat-open' && chatOpen } },
     applyRealtimeMessagePreview() {},
     removeConversationMessage() {},
     applyRealtimeReceipt() {},
@@ -2361,7 +2362,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
     animateBrandMessage() {},
     showNativeNotification: async (...args) => {
       notifications.push(args);
-      if (notificationResult) nativeSounds.push('toast');
+      if (notificationResult && args[4]) nativeSounds.push('toast');
       return notificationResult;
     },
   });
@@ -2373,6 +2374,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sounds, []);
   assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][4], true, 'a minimized conversation keeps its sound');
   assert.deepEqual(nativeSounds, ['toast']);
 
   surfaceActive = true;
@@ -2380,20 +2382,34 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sounds, []);
   assert.equal(notifications.length, 2, 'The open active conversation must still produce a Windows toast');
-  assert.deepEqual(nativeSounds, ['toast', 'toast']);
+  assert.equal(notifications[1][4], false, 'the visible conversation must be silent');
+  assert.deepEqual(nativeSounds, ['toast']);
 
   context.activeChatId = 9;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(notifications.length, 3);
-  assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast']);
+  assert.equal(notifications[2][4], true, 'another conversation remains audible');
+  assert.deepEqual(nativeSounds, ['toast', 'toast']);
+
+  context.activeChatId = 7;
+  chatOpen = false;
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notifications.at(-1)[4], true, 'the closed mobile conversation remains audible');
+
+  chatOpen = true;
+  await context.handle([{ kind: 'message', chat_id: 9, payload: { sender_id: 2, sender: 'Борис', body: 'Другое' } }, ...message]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notifications.at(-1)[4], true, 'a mixed batch stays audible even if the last message is in the visible chat');
 
   notificationResult = false;
+  context.activeChatId = 9;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sounds, []);
-  assert.equal(notifications.length, 4);
-  assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast', 'standalone']);
+  assert.equal(notifications.length, 6);
+  assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast', 'toast', 'standalone']);
 });
 
 test('native notification avatar loading has a deadline and cannot block the toast', () => {
@@ -3286,7 +3302,7 @@ test('Android back exits the in-app video fullscreen surface first', () => {
   assert.match(source, /if \(exitInlineVideoFullscreen\) \{ exitInlineVideoFullscreen\(\); return true; \}/);
 });
 
-test('the interface polish package keeps compact states attached to their surfaces', () => {
+test('the interface polish package keeps status and controls attached to their surfaces', () => {
   assert.match(html, /<dialog data-settings-dialog aria-labelledby="settings-title">/);
   assert.match(html, /class="profile-popover profile-popover-compact"/);
   assert.match(html, /data-action="settings"[^>]*>[\s\S]*?Все настройки/);
@@ -3297,8 +3313,8 @@ test('the interface polish package keeps compact states attached to their surfac
   assert.match(html, /class="settings-section-label">Аккаунт</);
   assert.match(script, /if \(action === 'close-profile-popover'\) profilePopover\.hidden = true/);
   assert.match(css, /\.message-quick-actions \{ position: absolute; z-index: 4; left: calc\(100% \+ 6px\); top: 50%;/);
-  assert.match(css, /\.connection-notice\.is-compact \{ width: 252px;/);
-  assert.match(css, /\.connection-notice \{ position: absolute; right: 12px; bottom: 12px;/);
+  assert.match(css, /\.connection-notice \{ position: relative;[^}]*width: 100%;/);
+  assert.doesNotMatch(css, /\.connection-notice\.is-compact/);
   assert.match(css, /\.message-video-menu\[open\] \.message-youtube-actions \{[\s\S]*?grid-template-columns: repeat\(2/);
   assert.match(css, /@media \(min-width: 600px\) and \(max-height: 520px\) \{[\s\S]*?grid-template-columns: minmax\(200px/);
 });
@@ -3341,6 +3357,20 @@ test('authentication mode and compact close controls keep their visible meaning'
   assert.match(html, /data-action="cancel-reply" aria-label="Отменить ответ"><svg class="ui-icon"><use href="#icon-close"\/>/);
   assert.match(html, /data-action="close-native-update" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"\/>/);
   assert.doesNotMatch(html, /data-action="(?:cancel-reply|close-native-update)"[^>]*>×<\/button>/);
+});
+
+test('a shorter refreshed history never leaves the visible conversation window empty', () => {
+  const context = vm.createContext({ conversationRenderChunkSize: 18 });
+  vm.runInContext(`${section('  const normalizeConversationWindowStart =', '  const renderMessages =')}
+    globalThis.normalize = normalizeConversationWindowStart;`, context);
+  assert.equal(context.normalize(120, 80), 62);
+  assert.equal(context.normalize(80, 80), 62);
+  assert.equal(context.normalize(45, 80), 45);
+  assert.equal(context.normalize(undefined, 80), 62);
+  assert.equal(context.normalize(0, 0), 0);
+  const render = section('  const renderMessages =', '  const mergeHistoryPage =');
+  assert.match(render, /windowStart = normalizeConversationWindowStart\(windowStart, combinedMessages\.length\)/);
+  assert.match(render, /combinedMessages\.length - windowStart < conversationRenderChunkSize/);
 });
 
 test('message backgrounds stay translucent in every theme and selected color', () => {

@@ -57,6 +57,7 @@ run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', {
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });
+run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });
 run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs', { attempts: 2 });
 run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { attempts: 2 });
 
