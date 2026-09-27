@@ -62,7 +62,9 @@ test('performance release audit does not wait for unrelated media before checkin
   assert.match(source, /Object\.defineProperty\(document,'hasFocus',\{configurable:true,value:\(\)=>true\}\)/);
   assert.match(source, /peerBrowser=await playwright\.chromium\.launch/);
   assert.match(source, /const senderContext=await peerBrowser\.newContext/);
-  assert.match(source, /await peerBrowser\?\.close\(\)/);
+  assert.match(source, /await closeAuditSurface\(peerBrowser\)/);
+  assert.match(source, /surface.close\(\)/);
+  assert.match(source, /process.exit\(process.exitCode \|\| 0\)/);
   assert.match(source, /realtime sender did not finish booting/);
   assert.match(source, /startupErrors:\(window\.auditStartupErrors\|\|\[\]\)\.slice\(-5\)/);
   assert.ok((source.match(/await senderPage\.bringToFront\(\)/g) || []).length >= 2);
