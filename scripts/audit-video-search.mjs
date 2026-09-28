@@ -62,15 +62,25 @@ try {
     console.log(name,'search passed');
     await page.locator('[data-search-dialog] button[type="submit"]').click();
     const trigger=page.locator(`.message-row[data-message-id="${videoMessage.id}"] [data-open-media]`);
-    if(name==='mobile') {
-      // Actual decoder errors, not a fake device heuristic: preserve the valid SD source.
-      await page.route(`**${attachmentPath}*`,route=>{
-        const url=new URL(route.request().url());
-        if(url.searchParams.has('preview')||url.searchParams.get('playback')==='compat') return route.continue();
+    const preparationPolls = new Map();
+    await page.route(`**${attachmentPath}*`,route=>{
+      const url=new URL(route.request().url());
+      if(url.searchParams.get('playback_status')==='1') {
+        const variant=url.searchParams.get('playback'), count=preparationPolls.get(variant)||0;
+        preparationPolls.set(variant,count+1);
+        if(count<2) return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({state:'preparing',retry_after:3})});
+        return route.continue();
+      }
+      if(name==='mobile' && !url.searchParams.has('preview') && url.searchParams.get('playback')!=='compat') {
         return route.fulfill({status:200,contentType:'video/mp4',body:'invalid test video'});
-      });
-    }
+      }
+      return route.continue();
+    });
     await trigger.click();
+    if(name==='mobile') {
+      await page.locator('[data-viewer-video-notice]').filter({hasText:'Готовим выбранное качество'}).waitFor();
+      await page.screenshot({path:resolve(output,`${name}-preparing.png`)});
+    }
     const video=page.locator(name==='windows'?'.message-youtube-player video':'[data-media-viewer-video]');
     await page.waitForFunction(()=>{const v=document.querySelector('.message-youtube-player video') || document.querySelector('[data-media-viewer-video]');return v.readyState>=2 && !v.hidden;},null,{timeout:120000});
     const dimensions=await video.evaluate(v=>[v.videoWidth,v.videoHeight]);
@@ -80,6 +90,11 @@ try {
       await video.evaluate(v=>{v.pause();v.currentTime=2;v.playbackRate=1.5;});
       await page.locator('.message-video-menu summary').click();
       await quality.selectOption('hd');
+      await page.locator('.inline-video-error').filter({hasText:'Готовим видео'}).waitFor();
+      assert.equal(await page.locator('.inline-video-error').evaluate(el=>{
+        const r=el.getBoundingClientRect();return document.elementFromPoint(r.left+8,r.top+8)===el;
+      }),true);
+      await page.screenshot({path:resolve(output,`${name}-preparing.png`)});
       await page.waitForFunction(()=>{const v=document.querySelector('.message-youtube-player video');return v.readyState>=2 && v.videoWidth===1280;},null,{timeout:120000});
       const retained=await video.evaluate(v=>({time:v.currentTime,paused:v.paused,rate:v.playbackRate}));
       assert.ok(Math.abs(retained.time-2)<.2 && retained.paused && retained.rate===1.5,JSON.stringify(retained));
@@ -92,7 +107,7 @@ try {
     const controls=await page.locator(name==='windows'?'.message-youtube-player':'[data-media-viewer-video-controls]').evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,scroll:el.scrollWidth,width:el.clientWidth};});
     assert.ok(controls.left>=0 && controls.right<=width && controls.bottom<=height && (name==='windows' || controls.scroll<=controls.width+1),JSON.stringify(controls));
     await page.screenshot({path:resolve(output,`${name}-video.png`)});
-    report.scenarios.push({name,dimensions,quote:geometry,controls}); await context.close();
+    report.scenarios.push({name,dimensions,quote:geometry,controls,preparationPolls:Object.fromEntries(preparationPolls)}); await context.close();
   }
   assert.deepEqual(report.errors,[]);
 } catch (error) {

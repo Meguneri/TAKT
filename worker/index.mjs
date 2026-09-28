@@ -2399,6 +2399,11 @@ async function getAttachment(request, env, attachmentId, user) {
       AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
   `).bind(attachmentId, user.id).first();
   if (!row) return json({ error: 'Файл не найден' }, 404);
+  const playbackParams = new URL(request.url).searchParams;
+  if (playbackParams.get('playback_status') === '1' && playbackParams.get('download') !== '1') {
+    // This backend stores originals only; never advertise the original as HD/SD.
+    return json({ state: 'unavailable' });
+  }
   const previewVariant = new URL(request.url).searchParams.get('preview');
   if (previewVariant && new URL(request.url).searchParams.get('download') !== '1') {
     if (!['thumb', 'display'].includes(previewVariant)) return json({ error: 'Некорректный размер превью' }, 400);

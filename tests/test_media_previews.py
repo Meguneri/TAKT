@@ -148,6 +148,16 @@ def test_every_video_is_served_as_browser_compatible_mp4_without_rewriting_origi
     assert sent.status_code == 201
     attachment = sent.get_json()['message']['attachment']
     assert attachment['content_type'] == 'video/x-msvideo'
+    def wait_ready(variant):
+        import time
+        for _ in range(200):
+            status = client.get(attachment['url'] + '?playback=' + variant + '&playback_status=1')
+            assert status.status_code == 200
+            if status.get_json()['state'] == 'ready':
+                return
+            time.sleep(.05)
+        pytest.fail('Test video did not become ready')
+    wait_ready('1')
     playback = client.get(attachment['url'] + '?playback=1')
     assert playback.status_code == 200 and playback.mimetype == 'video/mp4'
     assert playback.data != original and client.get(attachment['url'] + '?download=1').data == original
@@ -157,6 +167,7 @@ def test_every_video_is_served_as_browser_compatible_mp4_without_rewriting_origi
                            capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     details = probe.stderr.decode(errors='replace')
     assert probe.returncode == 0 and 'Video: h264' in details and 'yuv420p' in details
+    wait_ready('compat')
     compatible = client.get(attachment['url'] + '?playback=compat')
     assert compatible.status_code == 200 and compatible.mimetype == 'video/mp4'
     assert compatible.data != original and compatible.data != playback.data
@@ -194,3 +205,56 @@ def test_old_android_playback_caps_profile_size_and_frame_rate_without_changing_
     assert compatible[compatible.index('-profile:a') + 1] == 'aac_low'
     assert (directory / 'playback.mp4').read_bytes() == (directory / 'playback-compat.mp4').read_bytes()
     assert source.read_bytes() == b'original video'
+
+
+def test_playback_status_never_waits_for_conversion_and_preserves_original(tmp_path, monkeypatch):
+    import takt_media
+    class Pending:
+        def result(self, **kwargs):
+            pytest.fail('HTTP request waited for encoding')
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    monkeypatch.setattr(app_module, 'warm_video_playback', lambda *_: None)
+    monkeypatch.setattr(app_module, 'warm_attachment_previews', lambda *_: None)
+    raw = b'isolated-video-fixture'
+    sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={'file': (io.BytesIO(raw), 'fixture.mp4', 'video/mp4')})
+    assert sent.status_code == 201
+    url = sent.get_json()['message']['attachment']['url']
+    target = tmp_path / 'ready.mp4'
+    monkeypatch.setattr(takt_media, '_video_playback_future', lambda *_: (target, Pending()))
+    status = client.get(url + '?playback=compat&playback_status=1')
+    assert status.get_json()['state'] == 'preparing'
+    assert status.headers['Cache-Control'] == 'no-store'
+    assert client.get(url + '?playback=compat&playback_ready=1').status_code == 503
+    assert client.get(url + '?download=1&playback=compat').data == raw
+    anonymous = app.test_client()
+    assert anonymous.get(url + '?playback=compat&playback_status=1').status_code == 401
+    target.write_bytes(b'ready-video')
+    assert client.get(url + '?playback=compat&playback_status=1').get_json()['state'] == 'ready'
+    response = client.get(url + '?playback=compat', headers={'Range': 'bytes=0-4'})
+    assert response.status_code == 206 and response.data == b'ready'
+
+
+def test_playback_failure_and_full_queue_are_distinct(tmp_path, monkeypatch):
+    import takt_media
+    target = tmp_path / 'pending.mp4'
+    monkeypatch.setattr(takt_media, '_video_playback_future', lambda *_: (target, None))
+    assert takt_media.video_playback_status(target, 'video/mp4') == 'queued'
+    monkeypatch.setitem(takt_media._failures, str(target), takt_media.time.monotonic() + 60)
+    assert takt_media.video_playback_status(target, 'video/mp4') == 'failed'
+
+
+def test_legacy_installed_clients_keep_the_waiting_contract(tmp_path, monkeypatch):
+    import takt_media
+    target = tmp_path / 'legacy-ready.mp4'
+    waits = []
+    class LegacyJob:
+        def result(self, timeout):
+            waits.append(timeout)
+            target.write_bytes(b'legacy-playback')
+    monkeypatch.setattr(takt_media, '_video_playback_future', lambda *_: (target, LegacyJob()))
+    assert takt_media.attachment_playback(target, 'video/mp4') is None
+    assert waits == []
+    assert takt_media.attachment_playback(target, 'video/mp4', wait=True) == target
+    assert waits == [106]

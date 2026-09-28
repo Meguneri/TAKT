@@ -303,15 +303,23 @@ def warm_video_playback(source: Path, content_type: str) -> None:
         _video_playback_future(source, content_type)
 
 
-def attachment_playback(source: Path, content_type: str, compat: bool = False) -> Path | None:
-    """Return an H.264/AAC MP4 that browsers and packaged WebViews can play."""
+def video_playback_status(source: Path, content_type: str, compat: bool = False) -> str:
+    """Schedule once and inspect readiness; never wait for encoding in HTTP."""
     target, future = _video_playback_future(source, content_type, compat)
     if target.is_file():
-        return target
-    if future is None:
-        return None
-    try:
-        future.result(timeout=106)
-        return target if target.is_file() else None
-    except (TimeoutError, OSError, ValueError, subprocess.SubprocessError):
-        return None
+        return 'ready'
+    if future is not None:
+        return 'preparing'
+    with _lock:
+        return 'failed' if _failures.get(str(target), 0) > time.monotonic() else 'queued'
+
+
+def attachment_playback(source: Path, content_type: str, compat: bool = False, wait: bool = False) -> Path | None:
+    """New clients never wait; legacy installed clients retain their old contract."""
+    target, future = _video_playback_future(source, content_type, compat)
+    if wait and not target.is_file() and future is not None:
+        try:
+            future.result(timeout=106)
+        except (TimeoutError, OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return target if target.is_file() else None

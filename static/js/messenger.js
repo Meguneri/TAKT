@@ -5134,6 +5134,30 @@
     return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
   };
 
+  const waitForVideoPlayback = async (source, signal, onPreparing) => {
+    const url = new URL(source, location.href);
+    if (!['1', 'compat'].includes(url.searchParams.get('playback'))) return;
+    url.searchParams.set('playback_status', '1');
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      const state = await requestJson(url.href, { signal });
+      if (state.state === 'ready') return;
+      if (!['preparing', 'queued'].includes(state.state)) {
+        throw new Error(tr('Не удалось подготовить выбранное качество. Можно повторить позже или выбрать оригинал.',
+          'This quality could not be prepared. Try again later or select the original.'));
+      }
+      onPreparing?.();
+      await new Promise((resolve, reject) => {
+        const cancel = () => { window.clearTimeout(timer); reject(new DOMException('Cancelled', 'AbortError')); };
+        const timer = window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, 3000);
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+      });
+    }
+    throw new Error(tr('Подготовка занимает больше времени. Повторите позже или выберите оригинал.',
+      'Preparation is taking longer. Retry later or select the original.'));
+  };
+
   const viewerVideoQualities = (item) => {
     const original = item.originalUrl || item.url;
     const qualities = [{ id: 'original', url: original, label: tr('Оригинал', 'Original') }];
@@ -5141,6 +5165,7 @@
       for (const [id, playback, label] of [['hd', '1', 'HD'], ['low', 'compat', tr('Низкое', 'Low')]]) {
         const url = new URL(original, location.href);
         url.searchParams.set('playback', playback);
+        url.searchParams.set('playback_ready', '1');
         qualities.push({ id, url: url.href, label });
       }
     }
@@ -5149,9 +5174,10 @@
 
   // Each source attempt owns its callbacks. Late play/fetch failures cannot
   // downgrade a newer selection, and transport errors never diagnose hardware.
-  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality }) => {
+  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, checkPrepared = waitForVideoPlayback }) => {
     const qualities = viewerVideoQualities(item);
     let generation = 0, index = 0, disposed = false, ready = false;
+    let preparationController;
     let resume = { time: 0, paused: false, rate: video.playbackRate || 1 };
     const capture = () => {
       if (ready) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
@@ -5159,6 +5185,9 @@
     const select = async (id, fallback = false) => {
       const next = qualities.findIndex((quality) => quality.id === id);
       if (next < 0 || disposed) return;
+      preparationController?.abort();
+      preparationController = new AbortController();
+      const preparation = preparationController;
       capture(); ready = false; index = next;
       const attempt = ++generation;
       const current = () => !disposed && isCurrent() && attempt === generation;
@@ -5172,9 +5201,13 @@
         const decodeFailure = error?.name === 'NotSupportedError' || (mediaFailure && [3, 4].includes(video.error?.code));
         if (decodeFailure && index + 1 < qualities.length) {
           void select(qualities[index + 1].id, true);
-        } else onError();
+        } else onError(error);
       };
       try {
+        await waitForClientOperation(checkPrepared(qualities[index].url, preparation.signal, () => {
+          if (current()) onPreparing?.();
+        }), 135000, () => preparation.abort());
+        if (!current()) return;
         const source = await prepare(qualities[index].url);
         if (!source || !current()) return;
         video.onloadedmetadata = () => {
@@ -5189,7 +5222,7 @@
         if (!resume.paused) void video.play().catch(fail);
       } catch (error) { fail(error); }
     };
-    return { select, dispose() { disposed = true; generation += 1; } };
+    return { select, dispose() { disposed = true; generation += 1; preparationController?.abort(); } };
   };
   let viewerVideoPlayback = null;
 
@@ -5342,7 +5375,7 @@
         { opacity: 1, transform: 'translateX(0) scale(1)' },
       ], { duration: motionValue('--motion-base', 200) });
     };
-    const showError = () => {
+    const showError = (error) => {
       if (token !== viewerRenderToken) return;
       if (!isVideo && !attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
         attemptedOriginal = true;
@@ -5354,24 +5387,35 @@
       mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerImage.hidden = true;
       mediaViewerVideo.hidden = true;
-      mediaViewerError.textContent = tr('Не удалось загрузить медиа', 'Could not load this media');
+      if (isVideo) mediaViewerVideoNotice.hidden = true;
+      mediaViewerError.textContent = error?.message || tr('Не удалось загрузить медиа', 'Could not load this media');
       mediaViewerError.hidden = false;
     };
     if (isVideo) {
+      let fallbackNotice = '';
       viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo,
         prepare: (url) => prepareViewerVideoSource({ ...item, url }, token),
         isCurrent: () => token === viewerRenderToken && mediaViewer.open,
-        onReady: () => { reveal(); syncViewerVideoControls(); showViewerVideoControls(); },
+        onReady: () => {
+          mediaViewerVideoNotice.textContent = fallbackNotice;
+          mediaViewerVideoNotice.hidden = !fallbackNotice;
+          reveal(); syncViewerVideoControls(); showViewerVideoControls();
+        },
         onError: showError,
+        onPreparing: () => {
+          mediaViewerVideoNotice.textContent = tr('Готовим выбранное качество… Оригинал доступен в меню качества.', 'Preparing this quality… The original is available in the quality menu.');
+          mediaViewerVideoNotice.hidden = false;
+        },
         onQuality: (qualities, selected, fallback) => {
           mediaViewerVideoQuality.replaceChildren(...qualities.map((quality) => {
             const option = make('option', '', quality.label); option.value = quality.id; return option;
           }));
           mediaViewerVideoQuality.value = selected.id;
           mediaViewerVideoQuality.disabled = qualities.length < 2;
-          mediaViewerVideoNotice.textContent = fallback
+          fallbackNotice = fallback
             ? tr('Более высокое качество не удалось воспроизвести на этом устройстве. Включена совместимая версия.',
               'Higher quality could not play on this device. A compatible version is now selected.') : '';
+          mediaViewerVideoNotice.textContent = fallbackNotice;
           mediaViewerVideoNotice.hidden = !fallback;
           mediaViewerStage.classList.add('is-loading');
           mediaViewerStage.classList.remove('has-error');
@@ -5962,9 +6006,14 @@
           return source;
         },
         onReady: loaded,
-        onError: () => {
+        onPreparing: () => {
+          window.clearTimeout(loadingTimer);
+          status.textContent = tr('Готовим видео…', 'Preparing video…');
+          status.hidden = false; retry.hidden = true;
+        },
+        onError: (error) => {
           window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = false;
-          status.textContent = tr('Не удалось воспроизвести видео. Повторите загрузку или откройте оригинал снаружи.',
+          status.textContent = error?.message || tr('Не удалось воспроизвести видео. Повторите загрузку или откройте оригинал снаружи.',
             'Could not play video. Retry loading or open the original externally.');
           retry.hidden = retryCount >= 2;
         },

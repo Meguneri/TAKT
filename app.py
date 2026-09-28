@@ -52,7 +52,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
-from takt_media import attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
+from takt_media import video_playback_status, attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 import takt_search
@@ -4777,7 +4777,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if playback_variant in {"1", "compat"} and not force_download:
             if not str(row["content_type"]).lower().startswith("video/"):
                 return jsonify({"error": "Файл не является видео"}), 400
-            playable = attachment_playback(path, str(row["content_type"]), compat=playback_variant == "compat")
+            if request.args.get("playback_status") == "1":
+                state = video_playback_status(path, str(row["content_type"]), compat=playback_variant == "compat")
+                response = jsonify({"state": state, "retry_after": 3 if state != "failed" else 60})
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Vary"] = "Cookie"
+                return response
+            playable = attachment_playback(path, str(row["content_type"]), compat=playback_variant == "compat", wait=request.args.get("playback_ready") != "1")
             if playable is None:
                 response = jsonify({"error": "Видео подготавливается", "code": "PLAYBACK_PREPARING"})
                 response.status_code = 503

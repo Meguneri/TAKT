@@ -1430,3 +1430,14 @@ test('Worker draft acknowledgements identify the exact emitted event for save an
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM drafts').get().n,0);
   } finally { sqlite.close(); }
 });
+
+test('Worker preparation status never labels the original as converted and requires access', async()=>{
+  let authorized=true, reads=0;
+  const context=vm.createContext({URL,Response,Headers,json:body=>new Response(JSON.stringify(body))});
+  vm.runInContext(workerSource.slice(workerSource.indexOf('async function getAttachment('),workerSource.indexOf('async function updateAttachmentDimensions('))+';globalThis.get=getAttachment;',context);
+  const env={FILES:{get:async()=>{reads++;throw new Error('must not fetch file for status');}},DB:{prepare:()=>({bind(){return this;},first:async()=>authorized?{storage_key:'private',content_type:'video/mp4'}:null})}};
+  const request=new Request('https://takt.test/api/attachments/7?playback=compat&playback_status=1');
+  assert.deepEqual(await (await context.get(request,env,7,{id:1})).json(),{state:'unavailable'});
+  authorized=false;assert.deepEqual(await (await context.get(request,env,7,{id:1})).json(),{error:'Файл не найден'});
+  assert.equal(reads,0);
+});
