@@ -10891,6 +10891,9 @@
         root.classList.add('theme-gradient-transition');
         const transition = document.startViewTransition(applyTheme);
         activeThemeTransition = transition;
+        // Superseding an animation rejects ready even when finished resolves.
+        // Observe that expected cancellation without removing the reveal.
+        transition.ready.catch(() => {});
         transition.finished.catch(() => {}).finally(() => {
           if (activeThemeTransition === transition) activeThemeTransition = null;
           finishThemeTransition();
