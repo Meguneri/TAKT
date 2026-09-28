@@ -3131,8 +3131,8 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 
 .inline-video-retry { min-height: 44px; margin: 0 12px 10px; padding: 8px 12px; border: 1px solid #ffffff50; border-radius: 10px; background: #ffffff18; color: white; cursor: pointer; }
 .message-youtube-player { position: relative; }
-.message-youtube-player > .inline-video-error { position: absolute; top: 8px; left: 8px; right: 8px; max-height: 35%; overflow: auto; margin: 0; border-radius: 10px; background: #101018e8; pointer-events: none; }
-.message-youtube-player > .inline-video-retry { position: absolute; bottom: 60px; left: 8px; margin: 0; background: #202030ed; }
+.message-youtube-player > .inline-video-error { position: absolute; z-index: 2; top: 8px; left: 8px; right: 56px; max-height: calc(100% - 56px); overflow: auto; margin: 0; border-radius: 10px; background: #101018e8; pointer-events: auto; }
+.message-youtube-player > .inline-video-retry { position: absolute; z-index: 3; bottom: 60px; left: 8px; margin: 0; background: #202030ed; }
 .notification-status > [data-action="retry-notification-device"] { grid-column: 1 / -1; min-height: 44px; }
 .messenger-app.is-updating [data-action="reload-app"] .ui-icon { animation: update-pulse 1s ease-in-out infinite; }
 @keyframes update-pulse { 50% { opacity: .35; } }
