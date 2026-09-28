@@ -9851,8 +9851,9 @@
       }
       searchResults.classList.add('is-loading');
       searchStatus.textContent = tr('Ищем в истории…', 'Searching history…');
-      // Empty scan pages are advanced automatically, with a bounded amount of work per click.
-      for (let batch = 0; batch < 3; batch += 1) {
+      // Older servers and non-text filters can return empty scan windows.
+      // Continue until a match or the actual end; abort on close/filter change.
+      while (true) {
         if (searchCursor) params.set('before', searchCursor); else params.delete('before');
         const data = await waitForClientOperation(requestJson(`/api/search?${params}`, { signal: controller.signal }), 12000, () => controller.abort());
         if (requestToken !== searchRequestToken || !searchDialog.open) return;
@@ -9874,7 +9875,11 @@
           card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(currentLocale === 'en' ? 'en-GB' : 'ru-RU')));
           searchResults.append(card);
         });
-        searchCursor = data.next_before;
+        const nextCursor = data.next_before == null ? null : Number(data.next_before);
+        if (nextCursor !== null && (!Number.isSafeInteger(nextCursor) || nextCursor <= 0 || (searchCursor && nextCursor >= Number(searchCursor)))) {
+          throw new Error(tr('Поиск не продвинулся. Попробуйте ещё раз.', 'Search made no progress. Please retry.'));
+        }
+        searchCursor = nextCursor;
         if (data.results.length || !searchCursor) break;
       }
       searchMore.dataset.append = 'true'; searchMore.hidden = !searchCursor;

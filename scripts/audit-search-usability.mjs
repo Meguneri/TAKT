@@ -1,6 +1,6 @@
 // Search scope, literal queries and visible match context across desktop and mobile.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
@@ -27,6 +27,13 @@ try {
   await context.request.post(base+'/api/chats/2/messages',{headers,data:{body:`Другой чат ${needle}`}});
   const upload=await context.request.post(base+'/api/chats/1/attachments',{headers,multipart:{file:{name:`${needle}-смета.txt`,mimeType:'text/plain',buffer:Buffer.from('File contents')}}});
   assert.equal(upload.status(),201);
+  const seeded=spawnSync(resolveAuditPython(root),['-c', `
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+ user=db.execute('SELECT sender_id FROM messages WHERE id=?',(sys.argv[2],)).fetchone()[0]
+ db.executemany("INSERT INTO messages(chat_id,sender_id,body,created_at) VALUES(1,?,?,'2026-09-28')",((user,'Рабочая запись без маркера') for i in range(1200)))
+`,resolve(output,'audit.sqlite3'),String(source.id)],{encoding:'utf8'});
+  assert.equal(seeded.status,0,seeded.stderr);
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();
   await page.keyboard.press('Control+f');
@@ -34,9 +41,12 @@ try {
   await dialog.waitFor({state:'visible'});
   assert.equal(await page.locator('[data-search-scope="current"]').getAttribute('aria-pressed'),'true');
   assert.ok(await page.locator('[data-search-scope-label]').textContent());
+  const searchRequests=[];
+  page.on('request',request=>{if(request.url().includes('/api/search?') && new URL(request.url()).searchParams.get('q')===needle)searchRequests.push(request.url());});
   await input.fill(needle);
   const card=page.locator(`[data-search-message-id="${source.id}"]`);
   await card.waitFor();
+  assert.equal(searchRequests.length,1);
   assert.equal(await card.locator('mark').textContent(),needle);
   assert.ok((await card.locator('.search-source-excerpt').textContent()).startsWith('…'));
   assert.equal(await page.locator('.search-source[data-search-chat-id="2"]').count(),0);
@@ -66,7 +76,7 @@ try {
   await card.click();
   await page.locator('[data-action="return-to-results"]').click();
   await dialog.waitFor({state:'visible'});assert.equal(await input.inputValue(),needle);
-  assert.deepEqual(errors,[]);report.push({width,geometry,scope:true,filters:true,excerpt:true,singleCharacter:true,returnToResults:true});
+  assert.deepEqual(errors,[]);report.push({width,geometry,oldHistoryInOneRequest:true,scope:true,filters:true,excerpt:true,singleCharacter:true,returnToResults:true});
   await context.close();
  }
  console.log(JSON.stringify(report));

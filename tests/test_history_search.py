@@ -23,10 +23,8 @@ def test_search_continues_beyond_scan_window_and_matches_cyrillic_sender(tmp_pat
     db.commit()
     params = {'q': 'уникальный', 'sender': 'иван', 'chat_id': '1'}
     first = client.get('/api/search', query_string=params).get_json()
-    assert first['results'] == [] and first['next_before']
-    second = client.get('/api/search', query_string=params | {'before': first['next_before']}).get_json()
-    assert [item['id'] for item in second['results']] == [ids[5]]
-    assert second['next_before'] is None
+    assert [item['id'] for item in first['results']] == [ids[5]]
+    assert first['next_before'] is None
     db.close()
 
 

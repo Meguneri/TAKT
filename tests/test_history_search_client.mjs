@@ -197,21 +197,30 @@ test('changing search filters aborts and ignores the previous response', async (
   assert.equal(results.children[0].dataset.searchMessageId, 20);
 });
 
-test('search advances empty scan pages and exposes a continuation without a false no-results state', async () => {
+test('search automatically crosses empty scan pages until an old match', async () => {
   const { context, requests, results } = searchHarness();
   const search = context.api.renderSearch('редкость');
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     requests[i].resolve({ results: [], next_before: 1000 - i }); await tick();
+    assert.match(context.searchStatus.textContent, /Ищем/);
   }
-  await search;
-  assert.equal(requests.length, 3);
-  assert.equal(context.searchMore.hidden, false);
-  assert.match(context.searchStatus.textContent, /продолжить/);
-  const next = context.api.renderSearch('редкость', true);
-  assert.match(requests[3].url, /before=998/);
-  requests[3].resolve({ results: [{ id: 900, chat_id: 7, created_at: '2026-09-05' }], next_before: null }); await next;
+  assert.equal(requests.length, 9);
+  assert.match(requests[8].url, /before=993/);
+  requests[8].resolve({ results: [{ id: 900, chat_id: 7, created_at: '2026-09-05' }], next_before: null }); await search;
   assert.equal(results.childElementCount, 1);
+  assert.equal(context.searchMore.hidden, true);
 });
+
+test('a non-progressing search cursor stops with retry instead of looping', async () => {
+  const { context, requests } = searchHarness();
+  const search = context.api.renderSearch('редкость');
+  requests[0].resolve({ results: [], next_before: 100 }); await tick();
+  requests[1].resolve({ results: [], next_before: 100 }); await search;
+  assert.equal(requests.length, 2);
+  assert.match(context.searchStatus.textContent, /не продвинулся/);
+  assert.equal(context.searchMore.textContent, 'Повторить');
+});
+
 
 test('search pagination retry preserves results and uses the same cursor', async () => {
   const { context, requests, results } = searchHarness();

@@ -55,6 +55,7 @@ from takt_release import compute_release
 from takt_media import attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
+import takt_search
 
 
 def message_links(body: str | None) -> list[str]:
@@ -112,7 +113,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 30
+DATABASE_SCHEMA_VERSION = 32
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -1051,6 +1052,7 @@ def get_db() -> sqlite3.Connection:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
+        takt_search.register(connection)
         connection.watch_events(current_app.extensions['event_wakeups'])
         g.db = connection
     return g.db
@@ -1226,6 +1228,11 @@ def init_database(app: Flask) -> None:
         for statement in sql_statements(SCHEMA):
             connection.execute(statement)
         migrate_database(connection)
+        had_search_index = connection.execute("SELECT 1 FROM sqlite_schema WHERE name = 'message_search'").fetchone()
+        for statement in sql_statements(takt_search.SCHEMA):
+            connection.execute(statement)
+        if not had_search_index:
+            connection.execute('INSERT OR IGNORE INTO message_search_dirty SELECT id FROM messages')
         if app.config["DEMO_MODE"]:
             seed_database(connection)
         else:
@@ -1240,9 +1247,11 @@ def init_database(app: Flask) -> None:
                 """,
                 (utc_now(),),
             )
+        while takt_search.refresh(connection, 1000):
+            pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0030_chat_pinned_messages", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0032_message_search", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -5773,6 +5782,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             where.append(condition)
         elif kind == "links":
             where.append("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'")
+        if normalized:
+            takt_search.refresh_batch(connection)
+            condition, values = takt_search.candidates(tokens or [normalized])
+            if condition:
+                where.append(condition)
+                parameters.extend(values)
         rows = connection.execute(
             message_select(" AND ".join(where)) + " ORDER BY m.id DESC LIMIT 501", parameters,
         ).fetchall()

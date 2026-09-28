@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +25,12 @@ const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyril
 const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
 const releaseVersion = new Date().toISOString();
 
-await rm(dist, { recursive: true, force: true });
+await mkdir(resolve(root, '.build-temp'), { recursive: true });
+try {
+  await rename(dist, resolve(root, '.build-temp', `dist-${Date.now()}-${process.pid}`));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 await mkdir(resolve(dist, 'server'), { recursive: true });
 await mkdir(resolve(dist, '.openai'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
