@@ -221,6 +221,10 @@ def test_playback_status_never_waits_for_conversion_and_preserves_original(tmp_p
     sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={'file': (io.BytesIO(raw), 'fixture.mp4', 'video/mp4')})
     assert sent.status_code == 201
     url = sent.get_json()['message']['attachment']['url']
+    options = client.get(url + '?playback_options=1')
+    assert options.status_code == 200 and options.get_json()['qualities'][0]['id'] == 'original'
+    assert options.headers['Cache-Control'] == 'no-store'
+    assert app.test_client().get(url + '?playback_options=1').status_code == 401
     target = tmp_path / 'ready.mp4'
     monkeypatch.setattr(takt_media, '_video_playback_future', lambda *_: (target, Pending()))
     status = client.get(url + '?playback=compat&playback_status=1')
@@ -258,3 +262,20 @@ def test_legacy_installed_clients_keep_the_waiting_contract(tmp_path, monkeypatc
     assert waits == []
     assert takt_media.attachment_playback(target, 'video/mp4', wait=True) == target
     assert waits == [106]
+
+
+def test_quality_capabilities_keep_cached_renditions_without_a_converter(tmp_path, monkeypatch):
+    import takt_media
+    source = tmp_path / 'uploads' / 'video.mp4'
+    source.parent.mkdir(); source.write_bytes(b'original')
+    monkeypatch.setattr(takt_media.shutil, 'which', lambda _: None)
+    assert [option['id'] for option in takt_media.video_playback_options(source)] == ['original']
+    directory = takt_media.preview_directory(source);directory.mkdir(parents=True)
+    (directory / 'playback-compat.mp4').write_bytes(b'cached')
+    options = takt_media.video_playback_options(source)
+    assert [option['id'] for option in options] == ['original', 'low']
+    assert options[1]['state'] == 'ready'
+    monkeypatch.setattr(takt_media.shutil, 'which', lambda _: '/ffmpeg')
+    options = takt_media.video_playback_options(source)
+    assert [option['id'] for option in options] == ['original', 'hd', 'low']
+    assert options[1]['state'] == 'preparable'

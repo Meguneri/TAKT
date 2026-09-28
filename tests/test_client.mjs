@@ -3016,7 +3016,10 @@ test('phone settings stay fixed horizontally while retaining vertical scrolling'
 });
 
 test('phone profile and settings open with stable symmetric chrome', () => {
-  assert.match(html, /class="dialog-header settings-dialog-header"[\s\S]*?class="settings-back"[^>]*data-action="close-settings"[^>]*aria-label="Назад"[\s\S]*?<use href="#icon-back"\/>[\s\S]*?class="settings-header-mark"[\s\S]*?class="settings-dialog-copy"[\s\S]*?id="settings-title">Настройки<\/h2>/);
+  const settingsHeader = html.match(/class="dialog-header settings-dialog-header"[^]*?<\/header>/)[0];
+  assert.equal((settingsHeader.match(/data-action="close-settings"/g) || []).length, 1);
+  assert.doesNotMatch(settingsHeader, /aria-label="Назад"/);
+  assert.match(settingsHeader, /class="settings-header-mark"/);
   assert.match(css, /\.settings-header-leading,[\s\S]*?\.settings-header-mark \{ display: none; \}/);
   assert.match(css, /\.settings-shell > \.settings-dialog-header \{[^}]*position: relative;[^}]*top: auto;[^}]*display: flex;[^}]*justify-content: center;/);
   assert.match(css, /\.settings-dialog-header \.settings-header-leading \{[^}]*position: absolute;[^}]*left: 12px;[^}]*display: flex;/);
@@ -3035,7 +3038,7 @@ test('phone profile and settings open with stable symmetric chrome', () => {
 test('privacy opens a real security dialog and links to active sessions', () => {
   assert.match(html, /data-privacy-dialog aria-labelledby="privacy-title"/);
   assert.match(html, /class="privacy-status-list"[\s\S]*?Защита доступа[\s\S]*?Ключ устройства[\s\S]*?Шифрование переписки/);
-  assert.match(script, /if \(action === 'privacy'\) \{ settingsDialog\.close\(\); openAppDialog\(privacyDialog\); \}/);
+  assert.match(script, /if \(action === 'privacy'\) \{ openAppDialog\(privacyDialog\); \}/);
   assert.match(script, /if \(action === 'privacy-sessions'\) \{ privacyDialog\.close\(\); void openSessions\(\); \}/);
 });
 

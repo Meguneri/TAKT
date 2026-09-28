@@ -323,3 +323,15 @@ def attachment_playback(source: Path, content_type: str, compat: bool = False, w
         except (TimeoutError, OSError, ValueError, subprocess.SubprocessError):
             return None
     return target if target.is_file() else None
+
+
+def video_playback_options(source: Path) -> list[dict]:
+    """Report existing renditions or ones this server can prepare; never encode here."""
+    directory = preview_directory(source)
+    converter = bool(shutil.which('ffmpeg'))
+    options = [{"id": "original", "state": "ready"}]
+    for quality, filename, height in [('hd', 'playback.mp4', 720), ('low', 'playback-compat.mp4', 480)]:
+        ready = (directory / filename).is_file()
+        if ready or converter:
+            options.append({"id": quality, "max_height": height, "state": "ready" if ready else "preparable"})
+    return options

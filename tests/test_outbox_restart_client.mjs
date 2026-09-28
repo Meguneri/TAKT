@@ -115,3 +115,14 @@ test('transient failure still auto-retries after its visible retry control appea
   assert.deepEqual(retry.sent, ['same-id-after-restart']);
   assert.equal(retry.stored.size, 0);
 });
+
+test('a later message cannot overtake a delayed retry in the same chat after wake or restart', async () => {
+  const first=item({clientId:'first',nextAttemptAt:6000,autoRetry:true});
+  const second=item({clientId:'second',createdAt:'2026-09-10T00:00:01Z'});
+  const other=item({clientId:'other-chat',chatId:8,createdAt:'2026-09-10T00:00:02Z'});
+  const h=boot([first,second,other],{now:1000});
+  await h.restoreOutbox();await h.flushOutbox();
+  assert.deepEqual(h.sent,['other-chat']);
+  const resumed=boot([...h.stored.values()],{now:6000});await resumed.flushOutbox();
+  assert.deepEqual(resumed.sent,['first','second']);
+});

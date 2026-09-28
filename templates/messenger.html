@@ -686,20 +686,21 @@
 
     <dialog data-settings-dialog aria-labelledby="settings-title">
       <section class="dialog-shell settings-shell">
-      <header class="dialog-header settings-dialog-header"><span class="settings-header-leading"><button class="settings-back" type="button" data-action="close-settings" aria-label="Назад"><svg class="ui-icon"><use href="#icon-back"/></svg></button><span class="settings-header-mark" aria-hidden="true"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260905meeting" alt=""></span></span><div class="settings-dialog-copy"><p class="eyebrow">Такт</p><h2 id="settings-title">Настройки</h2></div><button type="button" data-action="close-settings" aria-label="Закрыть настройки"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
+      <header class="dialog-header settings-dialog-header"><span class="settings-header-leading"><span class="settings-header-mark" aria-hidden="true"><img src="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260905meeting" alt=""></span></span><div class="settings-dialog-copy"><p class="eyebrow">Такт</p><h2 id="settings-title">Настройки</h2></div><button type="button" data-action="close-settings" aria-label="Закрыть настройки"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
       <p class="settings-section-label">Аккаунт</p>
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
       <button type="button" data-action="switch-account"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Сменить аккаунт</button>
-      <button type="button" class="danger-action" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
       <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Проверить обновления <b data-native-update-version></b></button>
-      <p class="settings-section-label">Настройки устройства</p>
+      <p class="settings-section-label">Общение</p>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
-      <button type="button" data-action="youtube-settings"><span><svg class="ui-icon"><use href="#icon-play"/></svg></span>Видео YouTube</button>
       <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
+      <p class="settings-section-label">Медиа</p>
+      <button type="button" data-action="youtube-settings"><span><svg class="ui-icon"><use href="#icon-play"/></svg></span>Видео YouTube</button>
+      <p class="settings-section-label">Оформление</p>
       <button type="button" data-action="theme"><span><svg class="ui-icon"><use href="#icon-stars"/></svg></span>Оформление <b data-theme-label>Тёмная</b></button>
       <div class="mobile-theme-options" role="radiogroup" aria-label="Оформление">
         <strong>Оформление</strong>
@@ -740,6 +741,8 @@
       <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
+      <p class="settings-section-label">Выход из аккаунта</p>
+      <button type="button" class="danger-action" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
       <p class="profile-build-label">Такт · рабочая beta</p>
       </section>
     </dialog>

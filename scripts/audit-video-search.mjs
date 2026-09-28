@@ -15,7 +15,7 @@ const port=socket.address().port; await new Promise(done=>socket.close(done));
 const base=`http://127.0.0.1:${port}`;
 const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_HOST:'127.0.0.1',PORT:String(port)};
 const movie=resolve(output,'detail.mp4');
-const generated=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=1920x1080:rate=24','-t','8','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',movie],{encoding:'utf8'});
+const generated=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=1920x1080:rate=24','-t',String(Number(process.env.TAKT_AUDIT_VIDEO_SECONDS)||8),'-c:v','libx264','-preset','ultrafast',...(Number(process.env.TAKT_AUDIT_VIDEO_SECONDS)>8 ? ['-b:v','2500k','-maxrate','3000k','-bufsize','6000k'] : ['-crf','18']),'-pix_fmt','yuv420p','-movflags','+faststart',movie],{encoding:'utf8'});
 assert.equal(generated.status,0,generated.stderr);
 const log=openSync(resolve(output,'server.log'),'w');
 const server=spawn(python,['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log]}); closeSync(log);
@@ -65,6 +65,7 @@ try {
     const preparationPolls = new Map();
     await page.route(`**${attachmentPath}*`,route=>{
       const url=new URL(route.request().url());
+      if(url.searchParams.get('playback_options')==='1') return route.continue();
       if(url.searchParams.get('playback_status')==='1') {
         const variant=url.searchParams.get('playback'), count=preparationPolls.get(variant)||0;
         preparationPolls.set(variant,count+1);

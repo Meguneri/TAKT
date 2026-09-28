@@ -23,7 +23,7 @@ try {
   const headers={'X-CSRF-Token':auth.csrf_token};
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const text=`Отправка ${width}\n`+'Многострочный текст для проверки высоты.\n'.repeat(6);
-  let releaseEcho, echoHeld=false;
+  let releaseEcho, echoHeld=false, recoveryTesting=false;
   const echoGate=new Promise(resolve=>releaseEcho=resolve);
   await page.route('**/api/events?**',async route=>{
    try {
@@ -33,7 +33,7 @@ try {
     echoHeld=true;await echoGate;
    }
    await route.fulfill({response,json:data});
-   } catch { if(!closing && !page.isClosed()) errors.push("Event transport failed during audit"); }
+   } catch { if(!closing && !recoveryTesting && !page.isClosed()) errors.push("Event transport failed during audit"); }
   });
   if(process.env.TAKT_AUDIT_CLIENT_SOURCE) await page.route('**/static/js/messenger.js*', route=>route.fulfill({contentType:'text/javascript',body:readFileSync(process.env.TAKT_AUDIT_CLIENT_SOURCE,'utf8')}));
   await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();
@@ -63,6 +63,45 @@ try {
    await page.locator('[data-action="send"]').click();await sent;
    await page.waitForFunction(()=>document.querySelector('[data-message-input]').value==='');
   }
+  // The server commits, but the sender loses the acknowledgement and reloads.
+  recoveryTesting=true;
+  const lostBody=`Потерянное подтверждение ${width}`;
+  let lostAck=false;
+  await page.route('**/api/chats/1/messages', async route=>{
+    if(route.request().method()==='POST' && route.request().postDataJSON()?.body===lostBody && !lostAck) {
+      const response=await route.fetch();assert.equal(response.status(),201);lostAck=true;
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await input.fill(lostBody);await page.locator('[data-action="send"]').click();
+  for(let i=0;i<100&&!lostAck;i++)await new Promise(r=>setTimeout(r,50));
+  assert.ok(lostAck);await page.reload();
+  await page.locator('.view-card[data-chat-id="1"]').click();
+  await page.waitForFunction(body=>[...document.querySelectorAll('.message-row')].filter(r=>r.textContent.includes(body)).length===1,lostBody);
+  await page.waitForTimeout(1200);
+  let history=await (await context.request.get(base+'/api/chats/1/messages?peek=1')).json();
+  assert.equal(history.messages.filter(m=>m.body===lostBody).length,1);
+  assert.equal(await input.inputValue(),'');
+  // Retry-After must preserve order inside a chat after offline sends.
+  const firstBody=`Порядок первый ${width}`, secondBody=`Порядок второй ${width}`;
+  let limited=false;
+  await page.route('**/api/chats/1/messages',async route=>{
+    if(route.request().method()==='POST' && route.request().postDataJSON()?.body===firstBody && !limited) {
+      limited=true;return route.fulfill({status:429,headers:{'Retry-After':'2'},contentType:'application/json',body:JSON.stringify({error:'Тестовая задержка'})});
+    }
+    return route.fallback();
+  });
+  await context.setOffline(true);
+  for(const body of [firstBody,secondBody]) {
+    await input.fill(body);await page.locator('[data-action="send"]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-message-input]').value==='');
+  }
+  await context.setOffline(false);
+  await page.waitForFunction(body=>[...document.querySelectorAll('.message-row')].some(r=>Number(r.dataset.messageId)>0 && r.textContent.includes(body)),secondBody,{timeout:45000});
+  history=await (await context.request.get(base+'/api/chats/1/messages?peek=1')).json();
+  const first=history.messages.filter(m=>m.body===firstBody), second=history.messages.filter(m=>m.body===secondBody);
+  assert.equal(first.length,1);assert.equal(second.length,1);assert.ok(first[0].id<second[0].id);
   await page.waitForTimeout(300);
   const geometry=await page.evaluate(()=>{
    const area=document.querySelector('[data-message-area]') || document.querySelector('.message-area');

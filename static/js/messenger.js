@@ -160,6 +160,7 @@
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
     ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'], ['Поиск (Ctrl/⌘+F)', 'Search (Ctrl/⌘+F)'],
     ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
+    ['Общение', 'Communication'], ['Выход из аккаунта', 'Sign out'],
     ['Скачать новую версию', 'Download latest version'], ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
@@ -3278,7 +3279,7 @@
         if (cancelledUploadIds.has(item.clientId)) continue;
         if (blockedChats.has(item.chatId) || (item.status === 'failed' && !item.autoRetry)) continue;
         const retryIn = Number(item.nextAttemptAt || 0) - Date.now();
-        if (retryIn > 0) { scheduleOutboxFlush(retryIn); continue; }
+        if (retryIn > 0) { blockedChats.add(item.chatId); scheduleOutboxFlush(retryIn); continue; }
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false);
         if (!ownsSession()) return;
@@ -3783,7 +3784,7 @@
       denied: [tr('Заблокированы системой', 'Blocked by the system'), tr('Разрешите уведомления в настройках приложения или сайта в системе.', 'Allow notifications in the system settings for this app or site.')],
       error: [tr('Не удалось проверить уведомления', 'Could not check notifications'), tr('Проверьте соединение и повторите проверку.', 'Check your connection and retry.')],
       unsupported: [tr('Не поддерживаются', 'Not supported'), tr('Этот браузер не умеет принимать фоновые push-уведомления.', 'This browser cannot receive background push notifications.')],
-      unavailable: [tr('Сервер ещё не подключён', 'Server is not configured yet'), tr('Откройте опубликованную версию Такта или настройте Web Push.', 'Open the published Takt site or configure Web Push.')],
+      unavailable: [tr('Уведомления пока недоступны', 'Notifications are currently unavailable'), tr('Попробуйте позже. Пока уведомления недоступны, новые сообщения можно проверять в Такте.', 'Try again later. Until notifications are available, check new messages in Takt.')],
     }[state] || [];
     notificationStatusTitle.textContent = copy[0] || '';
     notificationStatusCopy.textContent = copy[1] || '';
@@ -5158,6 +5159,15 @@
       'Preparation is taking longer. Retry later or select the original.'));
   };
 
+  const loadVideoQualities = async (item, signal) => {
+    const original = item.originalUrl || item.url;
+    if (!/\/api\/attachments\/\d+(?:\?|$)/.test(original)) return null;
+    const url = new URL(original, location.href);
+    url.searchParams.delete('playback'); url.searchParams.set('playback_options', '1');
+    const data = await requestJson(url.href, { signal });
+    return Array.isArray(data.qualities) ? data.qualities : null;
+  };
+
   const viewerVideoQualities = (item) => {
     const original = item.originalUrl || item.url;
     const qualities = [{ id: 'original', url: original, label: tr('Оригинал', 'Original') }];
@@ -5174,8 +5184,8 @@
 
   // Each source attempt owns its callbacks. Late play/fetch failures cannot
   // downgrade a newer selection, and transport errors never diagnose hardware.
-  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, checkPrepared = waitForVideoPlayback }) => {
-    const qualities = viewerVideoQualities(item);
+  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
+    let qualities = viewerVideoQualities(item);
     let generation = 0, index = 0, disposed = false, ready = false;
     let preparationController;
     let resume = { time: 0, paused: false, rate: video.playbackRate || 1 };
@@ -5222,7 +5232,21 @@
         if (!resume.paused) void video.play().catch(fail);
       } catch (error) { fail(error); }
     };
-    return { select, dispose() { disposed = true; generation += 1; preparationController?.abort(); } };
+    const discovery = new AbortController();
+    void waitForClientOperation(discoverQualities(item, discovery.signal), 8000, () => discovery.abort()).then((available) => {
+      if (disposed || !available?.some(quality => quality.id === 'original')) return;
+      const selectedId = qualities[index]?.id;
+      qualities = qualities.filter(quality => available.some(option => option.id === quality.id)).map(quality => {
+        const option = available.find(candidate => candidate.id === quality.id);
+        const label = quality.id === 'hd' ? tr('До 720p', 'Up to 720p')
+          : quality.id === 'low' ? tr('Совместимое · до 480p', 'Compatible · up to 480p') : quality.label;
+        return { ...quality, label };
+      });
+      index = qualities.findIndex(quality => quality.id === selectedId);
+      if (index < 0) { index = 0; void select('original'); }
+      else onOptions?.(qualities, qualities[index]);
+    }).catch(() => { /* Older servers keep the established quality menu. */ });
+    return { select, dispose() { disposed = true; generation += 1; preparationController?.abort(); discovery.abort(); } };
   };
   let viewerVideoPlayback = null;
 
@@ -5393,6 +5417,13 @@
     };
     if (isVideo) {
       let fallbackNotice = '';
+      const syncQualityOptions = (qualities, selected) => {
+        mediaViewerVideoQuality.replaceChildren(...qualities.map(quality => {
+          const option = make('option', '', quality.label); option.value = quality.id; return option;
+        }));
+        mediaViewerVideoQuality.value = selected.id;
+        mediaViewerVideoQuality.disabled = qualities.length < 2;
+      };
       viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo,
         prepare: (url) => prepareViewerVideoSource({ ...item, url }, token),
         isCurrent: () => token === viewerRenderToken && mediaViewer.open,
@@ -5402,6 +5433,7 @@
           reveal(); syncViewerVideoControls(); showViewerVideoControls();
         },
         onError: showError,
+        onOptions: syncQualityOptions,
         onPreparing: () => {
           mediaViewerVideoNotice.textContent = tr('Готовим выбранное качество… Оригинал доступен в меню качества.', 'Preparing this quality… The original is available in the quality menu.');
           mediaViewerVideoNotice.hidden = false;
@@ -5993,6 +6025,12 @@
       const qualityLabel = make('label', 'inline-video-quality', tr('Качество', 'Quality'));
       const qualitySelect = make('select'); qualitySelect.setAttribute('aria-label', tr('Качество видео', 'Video quality'));
       qualityLabel.append(qualitySelect); actions.prepend(qualityLabel);
+      const syncQualityOptions = (qualities, selected) => {
+        qualitySelect.replaceChildren(...qualities.map(quality => {
+          const option = make('option', '', quality.label); option.value = quality.id; return option;
+        }));
+        qualitySelect.value = selected.id; qualitySelect.disabled = qualities.length < 2;
+      };
       inlinePlayback = createViewerVideoPlayback({
         item: { originalUrl: originalUrl.href, url: url.href }, video: frame,
         isCurrent: () => !disposed && player.isConnected,
@@ -6006,6 +6044,7 @@
           return source;
         },
         onReady: loaded,
+        onOptions: syncQualityOptions,
         onPreparing: () => {
           window.clearTimeout(loadingTimer);
           status.textContent = tr('Готовим видео…', 'Preparing video…');
@@ -11060,7 +11099,10 @@
       setThemePickerOpen(true);
       themeChoices.find((choice) => choice.classList.contains('is-active'))?.focus({ preventScroll: true });
     }
-    if (action === 'profile') { closeFloatingMenus(); togglePopover(profilePopover); }
+    if (action === 'profile') {
+      closeFloatingMenus(); togglePopover(profilePopover);
+      if (!profilePopover.hidden && event.detail === 0) profilePopover.querySelector('button')?.focus({ preventScroll: true });
+    }
     if (action === 'close-profile-popover') profilePopover.hidden = true;
     if (action === 'clear-cache') {
       target.disabled = true;
@@ -11098,7 +11140,7 @@
     if (action === 'remove-profile-avatar') void removeProfileAvatar();
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
-    if (action === 'privacy') { settingsDialog.close(); openAppDialog(privacyDialog); }
+    if (action === 'privacy') { openAppDialog(privacyDialog); }
     if (action === 'close-privacy') privacyDialog.close();
     if (action === 'privacy-sessions') { privacyDialog.close(); void openSessions(); }
     if (action === 'export') void exportData();
@@ -11744,12 +11786,12 @@
 
   app.addEventListener('keydown', (event) => {
     const themeChoice = event.target.closest?.('[data-theme-choice], [data-mobile-theme-choice]');
-    if (themeChoice && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+    if (themeChoice && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
       const choices = themeChoice.matches('[data-mobile-theme-choice]') ? mobileThemeChoices : themeChoices;
       const currentIndex = choices.indexOf(themeChoice);
       const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
-        : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+        : (currentIndex + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + choices.length) % choices.length;
       choices[nextIndex].focus();
       return;
     }

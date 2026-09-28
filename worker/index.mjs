@@ -2400,6 +2400,9 @@ async function getAttachment(request, env, attachmentId, user) {
   `).bind(attachmentId, user.id).first();
   if (!row) return json({ error: 'Файл не найден' }, 404);
   const playbackParams = new URL(request.url).searchParams;
+  if (playbackParams.get('playback_options') === '1' && playbackParams.get('download') !== '1') {
+    return json({ qualities: [{ id: 'original', width: row.width || null, height: row.height || null }] });
+  }
   if (playbackParams.get('playback_status') === '1' && playbackParams.get('download') !== '1') {
     // This backend stores originals only; never advertise the original as HD/SD.
     return json({ state: 'unavailable' });

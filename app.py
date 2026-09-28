@@ -52,7 +52,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
-from takt_media import video_playback_status, attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
+from takt_media import video_playback_options, video_playback_status, attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 import takt_search
@@ -4774,6 +4774,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Файл недоступен"}), 404
         force_download = request.args.get("download") == "1"
         playback_variant = request.args.get("playback")
+        if request.args.get("playback_options") == "1" and not force_download:
+            if not str(row["content_type"]).lower().startswith("video/"):
+                return jsonify({"error": "Файл не является видео"}), 400
+            qualities = video_playback_options(path)
+            qualities[0].update({"width": row["width"], "height": row["height"]})
+            response = jsonify({"qualities": qualities})
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Vary"] = "Cookie"
+            return response
         if playback_variant in {"1", "compat"} and not force_download:
             if not str(row["content_type"]).lower().startswith("video/"):
                 return jsonify({"error": "Файл не является видео"}), 400

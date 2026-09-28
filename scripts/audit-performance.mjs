@@ -708,7 +708,7 @@ try {
         await recoveryPage.setViewportSize({width:settingsWidth,height});
         const geometry=await recoveryPage.locator('.settings-dialog-header').evaluate(header=>{
           const rect=element=>element.getBoundingClientRect();
-          const h=rect(header.closest('[data-settings-dialog]')), title=rect(header.querySelector('h2')), back=rect(header.querySelector('.settings-back')), close=rect(header.querySelector(':scope > button'));
+          const h=rect(header.closest('[data-settings-dialog]')), title=rect(header.querySelector('h2')), back=rect(header.querySelector('.settings-header-leading')), close=rect(header.querySelector(':scope > button'));
           return {offset:Math.abs(title.x+title.width/2-h.x-h.width/2),back:[back.width,back.height,back.y],close:[close.width,close.height,close.y]};
         });
         assert.ok(geometry.offset<1,JSON.stringify(geometry));assert.ok(geometry.back.every((value,index)=>Math.abs(value-geometry.close[index])<.25),JSON.stringify(geometry));

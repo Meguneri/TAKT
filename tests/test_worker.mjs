@@ -1438,6 +1438,8 @@ test('Worker preparation status never labels the original as converted and requi
   const env={FILES:{get:async()=>{reads++;throw new Error('must not fetch file for status');}},DB:{prepare:()=>({bind(){return this;},first:async()=>authorized?{storage_key:'private',content_type:'video/mp4'}:null})}};
   const request=new Request('https://takt.test/api/attachments/7?playback=compat&playback_status=1');
   assert.deepEqual(await (await context.get(request,env,7,{id:1})).json(),{state:'unavailable'});
+  const options=new Request('https://takt.test/api/attachments/7?playback_options=1');
+  assert.deepEqual((await (await context.get(options,env,7,{id:1})).json()).qualities.map(q=>q.id),['original']);
   authorized=false;assert.deepEqual(await (await context.get(request,env,7,{id:1})).json(),{error:'Файл не найден'});
   assert.equal(reads,0);
 });

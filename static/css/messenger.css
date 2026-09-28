@@ -3552,3 +3552,10 @@ html .toast:is([popover], .is-dialog-toast).is-visible { visibility: visible; op
   .search-source .search-media-preview { display: none; }
   .search-source time { grid-column: 2; justify-self: end; }
 }
+
+/* Settings hierarchy: quiet rows, one close action at the root. */
+.settings-dialog-header .settings-header-mark { display: grid; place-items: center; width: 44px; height: 44px; }
+.settings-dialog-header .settings-header-mark img { width: 28px; height: 28px; }
+.settings-shell > :is(button, .settings-download-link) { border-color: transparent; background: color-mix(in srgb, var(--soft) 65%, transparent); box-shadow: none; }
+.settings-shell > :is(button, .settings-download-link):hover { background: var(--soft); }
+.settings-shell > :is(button, .settings-download-link):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

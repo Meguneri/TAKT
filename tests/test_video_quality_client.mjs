@@ -5,17 +5,17 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const code = source.slice(source.indexOf('  const viewerVideoQualities ='), source.indexOf('  let viewerVideoPlayback ='));
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function harness(prepare = async url => url, checkPrepared = async () => {}) {
+function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null) {
   const video = { playbackRate: 1, currentTime: 0, duration: 90, paused: false, error: null,
     pause() { this.paused = true; }, removeAttribute() {}, load() { this.error = null; },
     play() { this.paused = false; return Promise.resolve(); } };
-  const changes = [], errors = [], ready = [];
-  const context = vm.createContext({ URL, AbortController, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru });
+  const changes = [], errors = [], ready = [], options = [];
+  const context = vm.createContext({ URL, AbortController, loadVideoQualities: async () => null, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru });
   vm.runInContext(`${code} globalThis.create = createViewerVideoPlayback;`, context);
   const player = context.create({ item: { originalUrl: '/api/attachments/7', url: '/api/attachments/7?playback=1' }, video,
-    prepare, checkPrepared, isCurrent: () => true, onReady: () => ready.push(true), onError: () => errors.push(true),
+    prepare, checkPrepared, discoverQualities, onOptions: qualities => options.push(qualities.map(q=>q.id)), isCurrent: () => true, onReady: () => ready.push(true), onError: () => errors.push(true),
     onQuality: (_, selected, fallback) => changes.push([selected.id, fallback]) });
-  return { player, video, changes, errors, ready };
+  return { player, video, changes, errors, ready, options };
 }
 test('original is untouched; manual quality switching preserves time, pause and speed', async () => {
   const {player,video,changes}=harness();
@@ -103,4 +103,13 @@ test('switching away aborts preparation and does not attach the stale rendition'
   await h.player.select('original');await old;
   assert.equal(pendingSignal.aborted,true);assert.equal(h.video.src,'/api/attachments/7');
   assert.equal(h.errors.length,0);
+});
+test('server capabilities update the quality menu without delaying or restarting the original',async()=>{
+  let discovered;
+  const h=harness(async url=>url,async()=>{},()=>new Promise(resolve=>discovered=resolve));
+  await h.player.select('original');assert.equal(h.video.src,'/api/attachments/7');
+  discovered([{id:'original'}]);await tick();
+  assert.deepEqual(Array.from(h.options[0]),['original']);
+  assert.equal(h.changes.length,1);assert.equal(h.video.src,'/api/attachments/7');
+  await h.player.select('hd');assert.equal(h.changes.length,1);
 });
