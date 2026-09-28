@@ -169,7 +169,7 @@ function searchHarness() {
     waitForClientOperation: (promise) => promise,
     requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
   });
-  vm.runInContext(`${section('  const searchParameters =', '  const scheduleSearch =')} globalThis.api = { searchParameters, renderSearch };`, context);
+  vm.runInContext(`${section('  const searchParameters =', '  const scheduleSearch =')} globalThis.api = { searchParameters, renderSearch, searchExcerptParts };`, context);
   return { context, fields, results, requests };
 }
 
@@ -233,5 +233,35 @@ test('search results show attachment context when the message has no caption', a
   await search;
   const card = results.children[0];
   assert.equal(card.children.some((child) => child.kind === 'preview'), true);
-  assert.equal(card.children.find((child) => child.children?.length)?.children.at(-1).textContent, 'Файл');
+  const excerpt = card.children.find((child) => child.children?.length)?.children.at(-1);
+  assert.equal(excerpt.children.map(child => child.textContent).join(''), 'Имя файла: план.pdf');
+});
+
+
+test('single-character queries remain actual queries in both chat and global search', () => {
+  const { context, fields } = searchHarness();
+  assert.equal(context.api.searchParameters('7').get('q'), '7');
+  fields[0].value = '7';
+  assert.equal(context.api.searchParameters('я').get('q'), 'я');
+});
+
+test('search excerpts reveal late matches and preserve Unicode text safely', () => {
+  const { context } = searchHarness();
+  const excerpt = context.api.searchExcerptParts({ body: 'Начало. '.repeat(70) + 'Отчёт ﬁle <script> конец' }, 'отчет file');
+  assert.equal(excerpt.parts[0].text, '…');
+  assert.ok(excerpt.parts.some(part => part.match && part.text === 'Отчёт'));
+  assert.ok(excerpt.parts.some(part => part.match && part.text === 'ﬁle'));
+  assert.ok(excerpt.parts.map(part => part.text).join('').includes('<script>'));
+  const combined = context.api.searchExcerptParts({ body: 'Café встреча' }, 'café');
+  assert.equal(combined.parts.find(part => part.match).text, 'Café');
+});
+
+test('search excerpts explain matches in transcript and attachment names', () => {
+  const { context } = searchHarness();
+  const voice = context.api.searchExcerptParts({ body: 'Голосовое сообщение', transcript: 'Смета готова' }, 'смета');
+  assert.equal(voice.label, 'Расшифровка');
+  assert.equal(voice.parts.find(part => part.match).text, 'Смета');
+  const file = context.api.searchExcerptParts({ body: 'Держи', attachments: [{name:'договор.pdf'}] }, 'договор');
+  assert.equal(file.label, 'Имя файла');
+  assert.equal(file.parts.find(part => part.match).text, 'договор');
 });

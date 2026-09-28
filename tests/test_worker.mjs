@@ -448,6 +448,9 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       const found = await context.api.search(db, 'notes', { id: 1 }, new URLSearchParams(`kind=${kind}&chat_id=1`));
       assert.deepEqual(Array.from(found.data.results, (item) => item.id), [620]);
     }
+    const single = await context.api.search(db, '7', { id: 1 }, new URLSearchParams());
+    assert.ok(single.data.results.length > 0);
+    assert.ok(single.data.results.every(item => String(item.id).includes('7')));
     sqlite.exec("UPDATE messages SET body = 'Уникальный протокол' WHERE id = 1; UPDATE users SET display_name = 'ИвАн' WHERE id = 1");
     const scanned = await context.api.search(db, 'уникальный', { id: 1 }, new URLSearchParams('sender=иван'));
     assert.equal(scanned.data.results.length, 0);

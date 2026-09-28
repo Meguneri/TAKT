@@ -1,0 +1,77 @@
+// Search scope, literal queries and visible match context across desktop and mobile.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+import { resolveAuditPython } from './audit-python.mjs';
+const root=process.cwd(), output=resolve(root,'output/ui-audit',`search-usability-${Date.now()}`);
+mkdirSync(output,{recursive:true});
+const socket=createServer();await new Promise(done=>socket.listen(0,'127.0.0.1',done));
+const port=socket.address().port;await new Promise(done=>socket.close(done));
+const base=`http://127.0.0.1:${port}`;
+const log=openSync(resolve(output,'server.log'),'w');
+const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env:{...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',PORT:String(port)},stdio:['pipe',log,log]});closeSync(log);
+let browser;const report=[];
+try {
+ for(let i=0;i<100;i++){try{if((await fetch(base+'/api/version')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
+ browser=await chromium.launch({executablePath:process.env.TAKT_BROWSER||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+ for(const width of [1280,320]) {
+  const context=await browser.newContext({viewport:{width,height:844},isMobile:width<820,hasTouch:width<820,serviceWorkers:'block'});
+  const auth=await (await context.request.post(base+'/api/auth/demo')).json();
+  const headers={'X-CSRF-Token':auth.csrf_token};
+  const needle=`клен${width}`;
+  const response=await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:'Вступление. '.repeat(70)+`Отчёт ${needle} готов 7`}});
+  assert.equal(response.status(),201);const source=(await response.json()).message;
+  await context.request.post(base+'/api/chats/2/messages',{headers,data:{body:`Другой чат ${needle}`}});
+  const upload=await context.request.post(base+'/api/chats/1/attachments',{headers,multipart:{file:{name:`${needle}-смета.txt`,mimeType:'text/plain',buffer:Buffer.from('File contents')}}});
+  assert.equal(upload.status(),201);
+  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();
+  await page.keyboard.press('Control+f');
+  const dialog=page.locator('[data-search-dialog]'), input=page.locator('[data-global-search]');
+  await dialog.waitFor({state:'visible'});
+  assert.equal(await page.locator('[data-search-scope="current"]').getAttribute('aria-pressed'),'true');
+  assert.ok(await page.locator('[data-search-scope-label]').textContent());
+  await input.fill(needle);
+  const card=page.locator(`[data-search-message-id="${source.id}"]`);
+  await card.waitFor();
+  assert.equal(await card.locator('mark').textContent(),needle);
+  assert.ok((await card.locator('.search-source-excerpt').textContent()).startsWith('…'));
+  assert.equal(await page.locator('.search-source[data-search-chat-id="2"]').count(),0);
+  await page.locator('[data-search-scope="all"]').click();
+  await page.locator('.search-source[data-search-chat-id="2"]').waitFor();
+  await page.locator('[data-search-kind="files"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-search-filter="kind"]').value==='files' && document.querySelectorAll('.search-source').length===1);
+  assert.equal(await input.inputValue(),needle);
+  assert.ok((await page.locator('.search-source-excerpt').textContent()).includes(needle));
+  assert.equal(await page.locator('[data-search-kind="files"]').getAttribute('aria-pressed'),'true');
+  await page.screenshot({path:resolve(output,`files-${width}.png`)});
+  await page.locator('[data-search-kind="files"]').click();
+  assert.equal(await page.locator('[data-search-kind="files"]').getAttribute('aria-pressed'),'false');
+  const shortResponse=page.waitForResponse(r=>r.url().includes('/api/search?') && new URL(r.url()).searchParams.get('q')==='7');
+  await input.fill('7'); await shortResponse;
+  await page.waitForFunction(()=>[...document.querySelectorAll('.search-source mark')].some(el=>el.textContent==='7'));
+  await card.waitFor();
+  assert.ok(await card.locator('mark').count());
+  const refreshed=page.waitForResponse(r=>r.url().includes('/api/search?') && new URL(r.url()).searchParams.get('q')===needle);
+  await input.fill(needle);await refreshed;await card.waitFor();
+  await page.waitForFunction(expected=>[...document.querySelectorAll('.search-source mark')].some(el=>el.textContent===expected),needle);
+  const fragment=await card.locator('.search-source-excerpt').evaluate(el=>({height:el.clientHeight,scroll:el.scrollHeight}));
+  assert.ok(fragment.height>=fragment.scroll-1,JSON.stringify(fragment));
+  const geometry=await dialog.evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,scroll:el.scrollWidth,width:el.clientWidth};});
+  assert.ok(geometry.left>=0 && geometry.right<=width && geometry.scroll<=geometry.width+1,JSON.stringify(geometry));
+  await page.screenshot({path:resolve(output,`search-${width}.png`)});
+  await card.click();
+  await page.locator('[data-action="return-to-results"]').click();
+  await dialog.waitFor({state:'visible'});assert.equal(await input.inputValue(),needle);
+  assert.deepEqual(errors,[]);report.push({width,geometry,scope:true,filters:true,excerpt:true,singleCharacter:true,returnToResults:true});
+  await context.close();
+ }
+ console.log(JSON.stringify(report));
+} finally {
+ writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
+ server.kill();await Promise.race([browser?.close(),new Promise(r=>setTimeout(r,5000))]);
+}
+console.log(output);

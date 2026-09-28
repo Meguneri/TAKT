@@ -5750,7 +5750,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Проверьте фильтры поиска"}), 400
         if chat_id and not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        if len(query) < 2 and not (sender or chat_id or any(dates) or kind != "all"):
+        if not query and not (sender or chat_id or any(dates) or kind != "all"):
             return jsonify({"query": query, "results": [], "next_before": None})
         normalize_search = lambda value: unicodedata.normalize("NFKC", value).lower().replace("ё", "е")
         normalized = normalize_search(query)

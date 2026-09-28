@@ -3089,7 +3089,7 @@ async function search(db, query, user, params = new URLSearchParams()) {
       || dates.some((value) => value && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value))
       || (dates[0] && dates[1] && dates[0] >= dates[1])) return json({ error: 'Проверьте фильтры поиска' }, 400);
   if (chatId && !await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  if (cleaned.length < 2 && !sender && !chatId && !dates.some(Boolean) && kind === 'all') return json({ query: cleaned, results: [], next_before: null });
+  if (!cleaned && !sender && !chatId && !dates.some(Boolean) && kind === 'all') return json({ query: cleaned, results: [], next_before: null });
   const normalizeSearch = (value) => value.normalize('NFKC').toLocaleLowerCase('ru').replaceAll('ё', 'е');
   const normalized = normalizeSearch(cleaned);
   const tokens = normalized.match(/[\p{L}\p{N}_]+/gu) || [];

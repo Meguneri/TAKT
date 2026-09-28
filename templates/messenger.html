@@ -245,10 +245,15 @@
     <dialog class="search-dialog" data-search-dialog aria-labelledby="search-title">
       <form method="dialog" class="dialog-shell search-shell">
         <header class="dialog-header">
-          <div><p class="eyebrow">Поиск по вашей истории</p><h2 id="search-title">Что вы хотите найти?</h2></div>
+          <div><h2 id="search-title">Поиск сообщений</h2></div>
           <button type="submit" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
         <label class="search-field"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><input type="search" placeholder="Например: отчёт сентябрь" aria-label="Поиск по вашей истории" autocomplete="off" data-global-search></label>
+        <div class="search-scope" role="group" aria-label="Область поиска">
+          <button type="button" data-search-scope="current" aria-pressed="false">Этот чат</button>
+          <button type="button" data-search-scope="all" aria-pressed="true">Все чаты</button>
+          <span data-search-scope-label></span>
+        </div>
         <details class="search-filters">
           <summary>Фильтры поиска</summary>
           <div class="search-filter-fields">
@@ -261,9 +266,9 @@
           </div>
         </details>
         <div class="search-hints" data-search-hints>
-          <button type="button" data-search-query="Файлы по проекту">Файлы по проекту</button>
-          <button type="button" data-search-query="Когда перенесли встречу?">Когда перенесли встречу?</button>
-          <button type="button" data-search-query="Голосовое про расходы">Голосовое про расходы</button>
+          <button type="button" data-search-kind="files" aria-pressed="false">Файлы</button>
+          <button type="button" data-search-kind="audio" aria-pressed="false">Аудио</button>
+          <button type="button" data-search-kind="links" aria-pressed="false">Ссылки</button>
         </div>
         <section class="search-results" data-search-results>
           <div class="search-empty"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><p>Поиск всегда показывает исходные сообщения.</p></div>

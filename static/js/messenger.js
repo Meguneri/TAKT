@@ -93,8 +93,9 @@
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
+    ['Поиск сообщений', 'Search messages'], ['Область поиска', 'Search scope'], ['Этот чат', 'This chat'],
     ['Что вы хотите найти?', 'What do you want to find?'], ['Закрыть', 'Close'], ['Например: отчёт сентябрь', 'For example: September report'],
-    ['Файлы по проекту', 'Project files'], ['Когда перенесли встречу?', 'When was the meeting moved?'], ['Голосовое про расходы', 'Voice message about expenses'],
+    ['Файлы', 'Files'], ['Ссылки', 'Links'], ['Все чаты', 'All chats'],
     ['Поиск всегда показывает исходные сообщения.', 'Search always links to the original messages.'], ['Поиск доступен только внутри ваших чатов', 'Search is limited to your chats'],
     ['Когда напомнить?', 'When should we remind you?'], ['Через 30 минут', 'In 30 minutes'], ['точное время рассчитает Такт', 'Takt will calculate the exact time'],
     ['Вечером', 'This evening'], ['в ближайшие 19:00', 'at the next 7:00 PM'], ['Завтра', 'Tomorrow'], ['в 09:00', 'at 9:00 AM'],
@@ -9576,6 +9577,17 @@
     && !event.isComposing && (event.ctrlKey || event.metaKey)
     && (event.code === 'KeyF' || ['f', 'а'].includes(event.key.toLowerCase()));
   const messageSearchChatScope = (chatId) => Number(chatId) || null;
+  const syncSearchControls = () => {
+    const chat = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
+    const kind = searchFilters.find(field => field.dataset.searchFilter === 'kind').value;
+    searchDialog.querySelectorAll('[data-search-scope]').forEach(button => {
+      button.disabled = button.dataset.searchScope === 'current' && !activeChatId;
+      button.setAttribute('aria-pressed', String(button.dataset.searchScope === 'all' ? !chat.value : Boolean(chat.value) && Number(chat.value) === Number(activeChatId)));
+    });
+    searchDialog.querySelector('[data-search-scope-label]').textContent = chat.value
+      ? chat.selectedOptions[0]?.textContent || '' : tr('По всей истории ваших чатов', 'Across your chat history');
+    searchDialog.querySelectorAll('[data-search-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.searchKind === kind)));
+  };
   const openSearch = (chatId = undefined) => {
     closeFloatingMenus();
     const chatFilter = searchFilters.find((field) => field.dataset.searchFilter === 'chat_id');
@@ -9583,6 +9595,7 @@
     chatFilter.replaceChildren(new Option(tr('Все чаты', 'All chats'), ''));
     (serverState?.chats || []).forEach((chat) => chatFilter.append(new Option(chat.title, String(chat.id))));
     chatFilter.value = [...chatFilter.options].some((option) => option.value === selected) ? selected : '';
+    syncSearchControls();
     openAppDialog(searchDialog);
     if (retainedSearch?.key === searchContextKey()) {
       searchDialog.querySelector('.dialog-shell').scrollTop = retainedSearch.scroll; searchMore.disabled = false;
@@ -9752,7 +9765,6 @@
   });
 
   const searchParameters = (query) => {
-    if (query.trim().length === 1) throw new Error(tr('Введите хотя бы два символа или очистите текст для поиска по фильтрам.', 'Enter two characters or clear the text to search by filters.'));
     const values = Object.fromEntries(searchFilters.map((field) => [field.dataset.searchFilter, field.value.trim()]));
     if (values.from && values.to && values.from > values.to) throw new Error(tr('Начальная дата должна быть раньше конечной.', 'The start date must not be after the end date.'));
     const params = new URLSearchParams();
@@ -9766,8 +9778,61 @@
       if (key === 'to') date.setDate(date.getDate() + 1);
       params.set(key === 'to' ? 'until' : 'from', date.toISOString());
     }
-    if (query.trim().length >= 2) params.set('q', query.trim().slice(0, 200));
+    if (query.trim()) params.set('q', query.trim().slice(0, 200));
     return params;
+  };
+
+  const searchExcerptParts = (result, query) => {
+    const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replaceAll('ё', 'е');
+    const normalizedQuery = normalize(query).trim();
+    const tokens = [...new Set(normalizedQuery.match(/[\p{L}\p{N}_]+/gu) || (normalizedQuery ? [normalizedQuery] : []))];
+    const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
+    const candidates = [
+      { text: result.body || '', label: '' },
+      { text: result.transcript || '', label: tr('Расшифровка', 'Transcript') },
+      ...attachments.map(item => ({ text: item.name || '', label: tr('Имя файла', 'File name') })),
+    ].filter(item => item.text);
+    const score = item => tokens.filter(token => normalize(item.text).includes(token)).length;
+    candidates.sort((a, b) => score(b) - score(a));
+    const selected = candidates[0] || { text: attachmentPreviewLabel(attachments[0], attachments.length), label: '' };
+    const text = selected.text;
+    let fallbackIndex = 0;
+    const segments = typeof Intl.Segmenter === 'function'
+      ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)]
+      : [...text].map(segment => { const item = { segment, index: fallbackIndex }; fallbackIndex += segment.length; return item; });
+    let folded = '';
+    const offsets = [];
+    for (const { segment, index } of segments) {
+      const normalized = normalize(segment);
+      for (let i = 0; i < normalized.length; i += 1) offsets.push({ start: index, end: index + segment.length });
+      folded += normalized;
+    }
+    const ranges = [];
+    for (const token of tokens) {
+      let index = folded.indexOf(token);
+      while (index >= 0) {
+        ranges.push([offsets[index].start, offsets[index + token.length - 1].end]);
+        index = folded.indexOf(token, index + token.length);
+      }
+    }
+    ranges.sort((a, b) => a[0] - b[0]);
+    const first = ranges[0]?.[0] || 0;
+    const desiredStart = Math.max(0, first - 55);
+    const start = segments.find(item => item.index >= desiredStart)?.index || 0;
+    const desiredEnd = Math.max(start + 220, ranges[0]?.[1] || 0);
+    const end = segments.find(item => item.index >= desiredEnd)?.index ?? text.length;
+    const parts = [];
+    if (start) parts.push({ text: '…', match: false });
+    let cursor = start;
+    for (const [from, until] of ranges) {
+      if (until <= cursor || from >= end) continue;
+      const left = Math.max(cursor, from), right = Math.min(end, until);
+      if (left > cursor) parts.push({ text: text.slice(cursor, left), match: false });
+      parts.push({ text: text.slice(left, right), match: true }); cursor = right;
+    }
+    if (cursor < end) parts.push({ text: text.slice(cursor, end), match: false });
+    if (end < text.length) parts.push({ text: '…', match: false });
+    return { label: selected.label, parts };
   };
 
   const renderSearch = async (query, append = false) => {
@@ -9782,7 +9847,7 @@
       searchSpecKey = params.toString();
       if (!append) { searchResults.replaceChildren(); searchCursor = null; }
       if (!params.size) {
-        searchStatus.textContent = tr('Введите хотя бы два символа или выберите фильтры.', 'Enter at least two characters or choose filters.'); return;
+        searchStatus.textContent = tr('Введите текст или выберите тип сообщения.', 'Enter text or choose a message type.'); return;
       }
       searchResults.classList.add('is-loading');
       searchStatus.textContent = tr('Ищем в истории…', 'Searching history…');
@@ -9798,11 +9863,14 @@
           const copy = make('div', 'search-source-copy');
           const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
           const preview = compactMediaPreview(result, 'search-media-preview');
-          const resultLabel = result.body || attachmentPreviewLabel(attachments[0], attachments.length);
+          const excerpt = searchExcerptParts(result, query);
+          const excerptNode = make('span', 'search-source-excerpt');
+          if (excerpt.label) excerptNode.append(make('small', 'search-excerpt-label', `${excerpt.label}: `));
+          excerpt.parts.forEach(part => excerptNode.append(make(part.match ? 'mark' : 'span', '', part.text)));
           const heading = make('span', 'search-source-heading');
           heading.append(make('strong', '', result.sender), make('span', 'search-source-chat', result.chat_title));
-          copy.append(heading, make('span', 'search-source-excerpt', resultLabel));
-          card.append(avatar); if (preview) card.append(preview);
+          copy.append(heading, excerptNode);
+          card.append(avatar); if (preview) { card.classList.add('has-preview'); card.append(preview); }
           card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(currentLocale === 'en' ? 'en-GB' : 'ru-RU')));
           searchResults.append(card);
         });
@@ -9831,7 +9899,12 @@
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => { searchTimer = 0; void renderSearch(globalSearch.value); }, 220);
   };
-  searchFilters.forEach((field) => field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', scheduleSearch));
+  searchFilters.forEach((field) => field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', () => { syncSearchControls(); scheduleSearch(); }));
+  searchDialog.querySelectorAll('[data-search-scope]').forEach(button => button.addEventListener('click', () => {
+    const chat = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
+    chat.value = button.dataset.searchScope === 'current' && activeChatId ? String(activeChatId) : '';
+    syncSearchControls(); void renderSearch(globalSearch.value);
+  }));
   searchMore.addEventListener('click', () => void renderSearch(globalSearch.value, searchMore.dataset.append === 'true'));
   searchDialog.addEventListener('close', () => {
     if (searchDialog.open) return;
@@ -9843,6 +9916,7 @@
   });
   app.querySelector('[data-search-reset]').addEventListener('click', () => {
     searchFilters.forEach((field) => { field.value = field.dataset.searchFilter === 'kind' ? 'all' : ''; });
+    syncSearchControls();
     void renderSearch(globalSearch.value);
   });
   searchResults.addEventListener('click', (event) => {
@@ -11483,8 +11557,12 @@
     handleAction(actionTarget?.dataset.action, actionTarget);
     const authTab = event.target.closest('[data-auth-mode]');
     if (authTab) setAuthMode(authTab.dataset.authMode);
-    const hint = event.target.closest('[data-search-query]');
-    if (hint) { globalSearch.value = hint.dataset.searchQuery; void renderSearch(globalSearch.value); }
+    const hint = event.target.closest('[data-search-kind]');
+    if (hint) {
+      const filter = searchFilters.find(field => field.dataset.searchFilter === 'kind');
+      filter.value = filter.value === hint.dataset.searchKind ? 'all' : hint.dataset.searchKind;
+      syncSearchControls(); void renderSearch(globalSearch.value);
+    }
     const laterOption = event.target.closest('[data-later-option]');
     if (laterOption) {
       const note = app.querySelector('[data-later-note]').value.trim();

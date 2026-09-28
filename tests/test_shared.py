@@ -134,3 +134,15 @@ def test_search_requires_every_term_without_sender_or_fuzzy_prefix_matches(tmp_p
     assert found('42 готова') == [ids[4]]
     assert found('??') == [ids[5]]
     db.close()
+
+
+def test_search_single_character_is_not_ignored_in_global_or_chat_scope(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    headers = {"X-CSRF-Token": token}
+    sent = client.post('/api/chats/1/messages', headers=headers, json={"body": "Редкий знак 7"}).get_json()['message']
+    for params in ({'q': '7'}, {'q': '7', 'chat_id': 1}):
+        found = client.get('/api/search', query_string=params).get_json()['results']
+        assert sent['id'] in [item['id'] for item in found]
+        assert all('7' in item['body'] for item in found)
