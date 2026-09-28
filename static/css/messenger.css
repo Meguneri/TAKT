@@ -519,8 +519,14 @@ h1, h2, h3, p { margin-top: 0; }
 .composer-attachment-file { display: grid; place-items: center; align-content: center; gap: 4px; padding: 8px; }
 .composer-attachment-file .ui-icon { width: 22px; height: 22px; color: var(--blue-dark); }
 .composer-attachment-file small { width: 100%; overflow: hidden; color: var(--muted); font-size: 8px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
-.composer-attachment-remove { position: absolute; z-index: 2; top: 4px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid rgba(255,255,255,.46); border-radius: 999px; color: white; background: rgba(12,20,35,.74); box-shadow: 0 3px 8px rgba(4,9,18,.24); cursor: pointer; font-size: 16px; line-height: 1; }
-.composer-attachment-remove:hover { background: rgba(12,20,35,.92); transform: scale(1.04); }
+/* The visual disk is smaller than its touch target; neither grows on hover. */
+.composer-attachment-remove { position: absolute; z-index: 2; top: 0; right: 0; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; color: white; background: transparent; box-shadow: none; cursor: pointer; transform: none; }
+.composer-attachment-remove::before { content: ''; position: absolute; width: 26px; height: 26px; box-sizing: border-box; border: 1px solid rgba(255,255,255,.32); border-radius: 50%; background: rgba(12,20,35,.8); box-shadow: 0 2px 5px rgba(4,9,18,.2); pointer-events: none; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+.composer-attachment-remove > .ui-icon { position: relative; width: 14px; height: 14px; pointer-events: none; }
+.composer-attachment-remove:hover::before { background: rgba(12,20,35,.96); border-color: rgba(255,255,255,.65); }
+.composer-attachment-remove:active::before { background: #0c1423; }
+.composer-attachment-remove:focus-visible { outline: none; }
+.composer-attachment-remove:focus-visible::before { border-color: white; box-shadow: 0 0 0 2px var(--primary), 0 0 0 3px white; }
 
 .caught-up { min-height: 0; flex: 1; place-items: center; align-content: center; padding: 30px; text-align: center; }
 .caught-up:not([hidden]) { display: grid; }
@@ -3124,8 +3130,6 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 .composer-attachment-order { position: absolute; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; height: 44px; background: var(--surface-solid); font-size: 11px; }
 .composer-attachment-order button { min-width: 44px; height: 44px; border: 0; color: var(--text); background: transparent; cursor: pointer; font-size: 22px; }
 .composer-attachment-order button:disabled { opacity: .25; }
-.composer-attachment-remove { width: 44px; height: 44px; }
-.composer-attachment-remove { top: 0; right: 0; border: 8px solid transparent; background-clip: padding-box; box-shadow: none; font-size: 20px; }
 .composer-attachments-summary { flex-basis: auto; width: auto; height: auto; min-width: 100px; border: 0; background: transparent; }
 .attachment-video .video-thumbnail { object-fit: contain; }
 

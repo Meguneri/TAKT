@@ -9477,7 +9477,8 @@
         preview.innerHTML = `${iconMarkup('file')}<small></small>`;
         preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
       }
-      const remove = make('button', 'composer-attachment-remove', '×');
+      const remove = make('button', 'composer-attachment-remove');
+      remove.innerHTML = iconMarkup('close');
       remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
       remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
       preview.title = attachment.file.name;
