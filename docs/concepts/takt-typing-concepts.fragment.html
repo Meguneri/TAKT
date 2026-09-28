@@ -1,0 +1,104 @@
+<div id="takt-typing-concepts" aria-label="Три концепта индикатора набора сообщения">
+  <style>
+    #takt-typing-concepts { --tt-bg:light-dark(#f5f2fa,#171222); --tt-panel:light-dark(#fff,#221a32); --tt-ink:light-dark(#282034,#f1eaf9); --tt-muted:light-dark(#71667e,#b4a5c6); --tt-accent:light-dark(#7853b2,#bb9ce8); --tt-in:light-dark(#ebe4f5,#302640); --tt-out:light-dark(#dfd3f0,#44305e); --tt-line:light-dark(#e3dcea,#392c49); color:var(--tt-ink); font:14px/1.45 system-ui,sans-serif; }
+    #takt-typing-concepts * { box-sizing:border-box; }
+    #takt-typing-concepts .tt-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+    #takt-typing-concepts .tt-title { margin:0 0 10px; font-size:14px; font-weight:600; }
+    #takt-typing-concepts .tt-phone { overflow:hidden; background:var(--tt-bg); border:1px solid var(--tt-line); border-radius:22px; }
+    #takt-typing-concepts .tt-header { display:flex; align-items:center; gap:10px; min-height:76px; padding:14px; background:var(--tt-panel); border-bottom:1px solid var(--tt-line); }
+    #takt-typing-concepts .tt-avatar { position:relative; display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:50%; background:var(--tt-out); color:var(--tt-accent); font-weight:600; }
+    #takt-typing-concepts .tt-name { font-size:14px; font-weight:600; }
+    #takt-typing-concepts .tt-presence { font-size:11px; color:var(--tt-muted); }
+    #takt-typing-concepts .tt-history { position:relative; display:flex; flex-direction:column; gap:14px; min-height:244px; padding:22px 12px 14px; }
+    #takt-typing-concepts .tt-bubble { align-self:flex-start; max-width:94%; padding:10px 12px; border-radius:15px 15px 15px 4px; background:var(--tt-in); font-size:13px; }
+    #takt-typing-concepts .tt-bubble.tt-out { align-self:flex-end; border-radius:15px 15px 4px 15px; background:var(--tt-out); }
+    #takt-typing-concepts .tt-time { display:block; text-align:right; margin-top:3px; color:var(--tt-muted); font-size:11px; }
+    #takt-typing-concepts .tt-slot { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows 280ms ease,opacity 200ms ease; }
+    #takt-typing-concepts .tt-slot>div { min-height:0; overflow:hidden; }
+    #takt-typing-concepts .tt-slot .tt-bubble { width:fit-content; }
+    #takt-typing-concepts .tt-dots { display:flex; align-items:center; gap:5px; height:19px; }
+    #takt-typing-concepts .tt-dots i { display:block; width:5px; height:5px; border-radius:50%; background:var(--tt-accent); animation:tt-dots 1500ms ease-in-out infinite; }
+    #takt-typing-concepts .tt-dots i:nth-child(2) { animation-delay:160ms; }
+    #takt-typing-concepts .tt-dots i:nth-child(3) { animation-delay:320ms; }
+    #takt-typing-concepts .tt-reply { display:none; }
+    #takt-typing-concepts .tt-composer { position:relative; display:flex; align-items:center; gap:10px; margin:0 10px 10px; padding:11px; border:1px solid var(--tt-line); border-radius:18px; background:var(--tt-panel); color:var(--tt-muted); font-size:12px; }
+    #takt-typing-concepts .tt-composer span:nth-child(2) { flex:1; }
+    #takt-typing-concepts .tt-composer svg { width:16px; height:16px; }
+    #takt-typing-concepts .tt-halo { position:absolute; inset:-5px; border:2px solid var(--tt-accent); border-radius:50%; opacity:0; }
+    #takt-typing-concepts .tt-header-dots { display:none; position:absolute; right:-7px; bottom:-2px; padding:3px 4px; border:2px solid var(--tt-panel); border-radius:9px; background:var(--tt-in); }
+    #takt-typing-concepts .tt-header-dots .tt-dots { height:6px; gap:2px; }
+    #takt-typing-concepts .tt-header-dots i { width:3px; height:3px; }
+    #takt-typing-concepts .tt-edge { position:absolute; left:15px; right:15px; top:-8px; display:flex; align-items:center; gap:7px; opacity:0; transition:opacity 220ms ease; }
+    #takt-typing-concepts .tt-edge-avatar { display:grid; place-items:center; width:19px; height:19px; border-radius:50%; background:var(--tt-out); color:var(--tt-accent); font-size:11px; }
+    #takt-typing-concepts .tt-wave { width:44px; display:flex; gap:3px; align-items:center; height:12px; }
+    #takt-typing-concepts .tt-wave i { width:3px; height:6px; background:var(--tt-accent); border-radius:2px; animation:tt-wave 1700ms ease-in-out infinite; }
+    #takt-typing-concepts .tt-wave i:nth-child(2n) { animation-delay:180ms; }
+    #takt-typing-concepts .tt-wave i:nth-child(3n) { animation-delay:370ms; }
+    #takt-typing-concepts[data-state="typing"] .tt-first .tt-slot,
+    #takt-typing-concepts[data-state="received"] .tt-slot { grid-template-rows:1fr; opacity:1; }
+    #takt-typing-concepts[data-state="typing"] .tt-second .tt-halo { opacity:.7; animation:tt-halo 2200ms ease-in-out infinite; }
+    #takt-typing-concepts[data-state="typing"] .tt-header-dots { display:block; }
+    #takt-typing-concepts[data-state="typing"] .tt-edge { opacity:1; }
+    #takt-typing-concepts[data-state="received"] .tt-slot .tt-dots { display:none; }
+    #takt-typing-concepts[data-state="received"] .tt-reply { display:block; animation:tt-reply 220ms ease-out; }
+    #takt-typing-concepts[data-motion="off"] * { animation:none!important; transition:none!important; }
+    #takt-typing-concepts .tt-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; }
+    #takt-typing-concepts .tt-controls button { font:inherit; padding:10px 14px; min-height:44px; border:1px solid var(--tt-line); border-radius:12px; background:var(--tt-panel); color:var(--tt-ink); }
+    #takt-typing-concepts .tt-controls button[aria-pressed="true"] { background:var(--tt-out); border-color:var(--tt-accent); }
+    #takt-typing-concepts .tt-state { flex-basis:100%; font-size:12px; color:var(--tt-muted); margin-top:2px; }
+    @keyframes tt-dots { 0%,65%,100% { opacity:.35; transform:translateY(0); } 30% { opacity:1; transform:translateY(-2px); } }
+    @keyframes tt-halo { 0%,100% { transform:scale(1); opacity:.25; } 50% { transform:scale(1.035); opacity:.8; } }
+    @keyframes tt-wave { 0%,100% { transform:scaleY(.55); opacity:.4; } 45% { transform:scaleY(1.4); opacity:.9; } }
+    @keyframes tt-reply { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:translateY(0); } }
+    @media(max-width:620px) { #takt-typing-concepts .tt-grid { grid-template-columns:1fr; } #takt-typing-concepts .tt-history { min-height:210px; } }
+    @media(prefers-reduced-motion:reduce) { #takt-typing-concepts * { animation:none!important; transition:none!important; } }
+  </style>
+  <div class="tt-grid">
+    <section class="tt-first" aria-label="Концепт: будущее сообщение"><p class="tt-title">1. Будущее сообщение</p><div class="tt-phone"></div></section>
+    <section class="tt-second" aria-label="Концепт: живой аватар"><p class="tt-title">2. Живой аватар</p><div class="tt-phone"></div></section>
+    <section class="tt-third" aria-label="Концепт: сигнал у поля ввода"><p class="tt-title">3. Сигнал у поля ввода</p><div class="tt-phone"></div></section>
+  </div>
+  <div class="tt-controls" aria-label="Состояния демонстрации">
+    <button type="button" class="cursor-interaction" data-state="typing" aria-pressed="true">Набирает ответ</button>
+    <button type="button" class="cursor-interaction" data-state="received" aria-pressed="false">Сообщение пришло</button>
+    <button type="button" class="cursor-interaction" data-state="idle" aria-pressed="false">Перестал печатать</button>
+    <span class="tt-state" role="status" aria-live="polite"></span>
+  </div>
+  <script>
+    (() => {
+      const root = document.getElementById('takt-typing-concepts');
+      const dots = '<span class="tt-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+      root.querySelectorAll('.tt-phone').forEach(phone => {
+        phone.innerHTML = '<div class="tt-header"><div class="tt-avatar">А<span class="tt-halo"></span><span class="tt-header-dots">'+dots+'</span></div><div><div class="tt-name">Аня</div><div class="tt-presence">в сети</div></div></div><div class="tt-history"><div class="tt-bubble">Встретимся вечером?<span class="tt-time">18:42</span></div><div class="tt-bubble tt-out">Да, во сколько удобно?<span class="tt-time">18:43 · ✓✓</span></div><div class="tt-slot"><div><div class="tt-bubble">'+dots+'<span class="tt-reply">Давай в семь 🙂<span class="tt-time">18:44</span></span></div></div></div></div><div class="tt-composer"><i data-lucide="plus" aria-hidden="true"></i><span>Сообщение…</span><i data-lucide="smile" aria-hidden="true"></i><div class="tt-edge"><span class="tt-edge-avatar">А</span><span class="tt-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span></div></div>';
+      });
+      root.querySelector('.tt-first .tt-edge').remove();
+      root.querySelector('.tt-second .tt-edge').remove();
+      root.querySelector('.tt-first .tt-header-dots').remove();
+      root.querySelector('.tt-third .tt-header-dots').remove();
+      const state = { motion: true, situation: 'typing' };
+      const saved = globalThis.openai?.widgetState?.modelContent;
+      if (['typing','received','idle'].includes(saved?.situation)) state.situation = saved.situation;
+      function render() {
+        root.dataset.state = state.situation;
+        root.dataset.motion = state.motion ? 'on' : 'off';
+        root.querySelectorAll('.tt-controls button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.state === state.situation)));
+        root.querySelector('.tt-state').textContent = { typing:'Аня набирает сообщение', received:'Ответ получен — индикатор исчез', idle:'Набор остановлен — индикатор исчез' }[state.situation];
+      }
+      root.querySelectorAll('.tt-controls button').forEach(button => button.addEventListener('click', () => {
+        state.situation = button.dataset.state;
+        render();
+        globalThis.openai?.setWidgetState?.({modelContent:{situation:state.situation},privateContent:null}).catch(() => {});
+      }));
+      window.addEventListener('openai:set_globals', event => {
+        const next = event.detail?.globals?.widgetState?.modelContent?.situation;
+        if (['typing','received','idle'].includes(next)) { state.situation = next; render(); }
+      });
+      render();
+      if (globalThis.Tweak) {
+        const tweak = new Tweak({container:root,onChange:render});
+        tweak.addToggle(state,'motion',{label:'Анимация'});
+      }
+      globalThis.lucide?.createIcons({attrs:{width:16,height:16}});
+    })();
+  </script>
+</div>

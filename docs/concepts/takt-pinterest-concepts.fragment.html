@@ -1,0 +1,165 @@
+<div id="takt-pinterest-concepts">
+  <style>
+    #takt-pinterest-concepts .tp-stage { min-height:730px; display:flex; align-items:flex-start; justify-content:center; padding:16px 0; }
+    #takt-pinterest-concepts .tp-product { --tp-bg:light-dark(#faf8fc,#171320); --tp-surface:light-dark(#ffffff,#231c30); --tp-ink:light-dark(#2b2239,#f2edf8); --tp-muted:light-dark(#74677f,#b8abc6); --tp-line:light-dark(#e6dfed,#3a3048); --tp-accent:light-dark(#7542ac,#bc99e8); --tp-soft:light-dark(#eee4fa,#382748); --tp-card-radius:18px; width:min(100%,390px); position:relative; min-height:684px; border:1px solid var(--tp-line); border-radius:26px; overflow:hidden; background:var(--tp-bg); color:var(--tp-ink); font:14px/1.45 system-ui,sans-serif; }
+    #takt-pinterest-concepts .tp-product * { box-sizing:border-box; }
+    #takt-pinterest-concepts .tp-product button,#takt-pinterest-concepts .tp-product input { font:inherit; }
+    #takt-pinterest-concepts .tp-product button { cursor:inherit; color:inherit; }
+    #takt-pinterest-concepts .tp-product [hidden] { display:none!important; }
+    #takt-pinterest-concepts .tp-head { padding:20px 18px 14px; display:flex; align-items:center; gap:12px; }
+    #takt-pinterest-concepts .tp-heading { flex:1; min-width:0; }
+    #takt-pinterest-concepts .tp-heading strong { display:block; font-size:23px; line-height:1.2; font-weight:650; }
+    #takt-pinterest-concepts .tp-heading small { display:block; margin-top:5px; font-size:12px; color:var(--tp-muted); }
+    #takt-pinterest-concepts .tp-round { border:0; background:var(--tp-soft); width:44px; height:44px; flex:none; border-radius:50%; display:grid; place-items:center; }
+    #takt-pinterest-concepts .tp-round svg { width:20px; height:20px; }
+    #takt-pinterest-concepts .tp-letter { display:grid; place-items:center; width:40px; height:40px; border-radius:50%; background:var(--tp-soft); color:var(--tp-accent); font-weight:600; }
+    #takt-pinterest-concepts .tp-search { display:flex; align-items:center; gap:8px; margin:0 16px 12px; padding:0 12px; min-height:44px; background:var(--tp-surface); border:1px solid var(--tp-line); border-radius:15px; color:var(--tp-muted); }
+    #takt-pinterest-concepts .tp-search svg { width:18px; height:18px; flex:none; }
+    #takt-pinterest-concepts .tp-search input { width:100%; min-width:0; border:0; padding:10px 0; outline-offset:4px; background:transparent; color:var(--tp-ink); font-size:16px; }
+    #takt-pinterest-concepts .tp-filters { display:flex; flex-wrap:wrap; gap:5px; padding:0 16px 14px; }
+    #takt-pinterest-concepts .tp-filters button { border:0; border-radius:12px; padding:8px 11px; min-height:40px; background:transparent; font-size:12px; }
+    #takt-pinterest-concepts .tp-filters button[aria-pressed="true"] { background:var(--tp-soft); color:var(--tp-accent); }
+    #takt-pinterest-concepts .tp-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:0 16px; }
+    #takt-pinterest-concepts .tp-column { display:flex; flex-direction:column; gap:14px; min-width:0; }
+    #takt-pinterest-concepts .tp-tile { min-width:0; }
+    #takt-pinterest-concepts .tp-cover { display:block; width:100%; padding:0; border:0; border-radius:var(--tp-card-radius); overflow:hidden; background:transparent; text-align:left; }
+    #takt-pinterest-concepts .tp-art { position:relative; display:block; isolation:isolate; overflow:hidden; min-height:150px; background:linear-gradient(125deg,#d9c4a8,#f0e5d6 64%,#c5b294); }
+    #takt-pinterest-concepts .tp-art.room::before { content:''; position:absolute; width:51%; height:65%; left:22%; top:10%; border:8px solid #e8d9c3; border-radius:100px 100px 0 0; background:linear-gradient(145deg,#899776,#d8d0ad); box-shadow:12px 8px 18px #75695122; }
+    #takt-pinterest-concepts .tp-art.room .tp-object { position:absolute; width:73%; height:24%; bottom:12%; left:14%; border-radius:20px 20px 9px 9px; background:#b58261; box-shadow:0 11px 12px #66543e44,inset 0 10px #c19679; }
+    #takt-pinterest-concepts .tp-art.lamp { background:linear-gradient(100deg,#857452,#d2bd98 45%,#af9771); }
+    #takt-pinterest-concepts .tp-art.lamp::before { content:''; position:absolute; width:4px; height:57%; left:50%; bottom:10%; background:#5b4333; }
+    #takt-pinterest-concepts .tp-art.lamp .tp-object { position:absolute; width:61%; height:32%; top:24%; left:20%; border-radius:60% 60% 12% 12%; background:repeating-linear-gradient(90deg,#f1d3a0 0 3px,#ddbc88 3px 5px); box-shadow:0 12px 38px #fce4b477; }
+    #takt-pinterest-concepts .tp-art.vase { background:linear-gradient(145deg,#cbbbad,#ead7c1); }
+    #takt-pinterest-concepts .tp-art.vase .tp-object { position:absolute; width:39%; height:57%; left:30%; bottom:13%; border-radius:35% 35% 43% 43%; background:linear-gradient(90deg,#af7a54,#c79670,#a46f4c); box-shadow:9px 12px 14px #78543633; }
+    #takt-pinterest-concepts .tp-art.vase .tp-object::before { content:''; position:absolute; left:20%; top:-8%; width:60%; height:22%; border-radius:8px 8px 0 0; background:#bd8961; }
+    #takt-pinterest-concepts .tp-art.palette { background:linear-gradient(0deg,#45574c 0 25%,#8c9e81 25% 50%,#c7c5a9 50% 75%,#eee5d4 75%); }
+    #takt-pinterest-concepts .tp-art.palette::after { content:'SAGE / SAND'; position:absolute; bottom:11px; left:12px; color:#fff9ed; font-size:11px; letter-spacing:2px; }
+    #takt-pinterest-concepts .tp-caption { padding:7px 3px 0; display:flex; gap:4px; align-items:center; }
+    #takt-pinterest-concepts .tp-caption>span { flex:1; font-size:12px; line-height:1.3; font-weight:550; }
+    #takt-pinterest-concepts .tp-caption small { display:block; color:var(--tp-muted); font-size:11px; font-weight:400; margin-top:4px; }
+    #takt-pinterest-concepts .tp-save { display:grid; place-items:center; width:40px; height:40px; flex:none; border:0; background:transparent; border-radius:12px; }
+    #takt-pinterest-concepts .tp-save svg { width:17px; height:17px; }
+    #takt-pinterest-concepts .tp-save[aria-pressed="true"] { background:var(--tp-soft); color:var(--tp-accent); }
+    #takt-pinterest-concepts .tp-status { min-height:36px; padding:10px 16px; color:var(--tp-accent); font-size:12px; }
+    #takt-pinterest-concepts .tp-nav { display:flex; justify-content:space-around; gap:3px; padding:12px 8px; background:var(--tp-surface); border-top:1px solid var(--tp-line); }
+    #takt-pinterest-concepts .tp-nav span { display:flex; align-items:center; flex-direction:column; gap:5px; color:var(--tp-muted); font-size:11px; }
+    #takt-pinterest-concepts .tp-nav span[aria-current] { color:var(--tp-accent); }
+    #takt-pinterest-concepts .tp-nav svg { width:20px; height:20px; }
+    #takt-pinterest-concepts .tp-chat { padding:4px 16px 20px; display:flex; flex-direction:column; gap:12px; }
+    #takt-pinterest-concepts .tp-message { max-width:85%; padding:11px 13px; border-radius:17px 17px 17px 5px; background:var(--tp-surface); align-self:flex-start; }
+    #takt-pinterest-concepts .tp-message.mine { align-self:flex-end; background:var(--tp-soft); border-radius:17px 17px 5px 17px; }
+    #takt-pinterest-concepts .tp-compose { display:flex; gap:9px; align-items:center; padding:10px 16px; background:var(--tp-surface); border-top:1px solid var(--tp-line); }
+    #takt-pinterest-concepts .tp-compose input { min-width:0; flex:1; color:var(--tp-ink); background:transparent; border:0; font-size:16px; }
+    #takt-pinterest-concepts .tp-sheet { background:var(--tp-surface); border-radius:26px 26px 0 0; border-top:1px solid var(--tp-line); padding-top:8px; }
+    #takt-pinterest-concepts .tp-handle { width:35px; height:4px; margin:0 auto; border-radius:8px; background:var(--tp-line); }
+    #takt-pinterest-concepts .tp-sheet .tp-head { padding-top:12px; }
+    #takt-pinterest-concepts .tp-sheet .tp-heading strong { font-size:19px; }
+    #takt-pinterest-concepts .tp-sheet .tp-art { min-height:105px!important; }
+    #takt-pinterest-concepts .tp-sheet .tp-caption { padding-top:4px; }
+    #takt-pinterest-concepts .tp-sheet .tp-caption small { display:none; }
+    #takt-pinterest-concepts .tp-sheet .tp-grid { gap:10px; }
+    #takt-pinterest-concepts .tp-actions { display:flex; gap:8px; padding:12px 16px 16px; }
+    #takt-pinterest-concepts .tp-action { flex:1; min-height:46px; padding:10px 12px; border:1px solid var(--tp-line); border-radius:15px; background:var(--tp-surface); font-weight:550; }
+    #takt-pinterest-concepts .tp-action.primary { background:var(--tp-accent); color:light-dark(#fff,#23122f); border-color:transparent; }
+    #takt-pinterest-concepts .tp-action:disabled { opacity:.5; }
+    #takt-pinterest-concepts .tp-detail { position:absolute; z-index:3; inset:0; background:var(--tp-bg); padding-bottom:16px; animation:tp-enter 240ms ease-out; }
+    #takt-pinterest-concepts .tp-detail .tp-art { margin:0 16px; border-radius:20px; height:320px; }
+    #takt-pinterest-concepts .tp-detail h3 { margin:20px 18px 5px; font-size:22px; }
+    #takt-pinterest-concepts .tp-detail p { margin:4px 18px; color:var(--tp-muted); font-size:12px; }
+    #takt-pinterest-concepts .tp-members { display:flex; align-items:center; gap:5px; padding:0 18px 15px; color:var(--tp-muted); font-size:12px; }
+    #takt-pinterest-concepts .tp-members b { display:grid; place-items:center; width:27px; height:27px; margin-right:-9px; border:2px solid var(--tp-bg); border-radius:50%; background:var(--tp-soft); color:var(--tp-accent); font-size:11px; }
+    #takt-pinterest-concepts .tp-members span { margin-left:12px; }
+    #takt-pinterest-concepts .tp-board-link { display:flex; align-items:center; gap:12px; margin:0 16px 15px; width:calc(100% - 32px); padding:12px; border:1px solid var(--tp-line); border-radius:16px; background:var(--tp-surface); text-align:left; }
+    #takt-pinterest-concepts .tp-board-link svg { width:22px; height:22px; }
+    #takt-pinterest-concepts .tp-board-link span { flex:1; }
+    #takt-pinterest-concepts .tp-board-link small { display:block; color:var(--tp-muted); margin-top:3px; }
+    #takt-pinterest-concepts .tp-draft { margin:0 16px 12px; padding:10px; border-radius:14px; background:var(--tp-soft); }
+    #takt-pinterest-concepts .tp-draft small { color:var(--tp-muted); display:block; }
+    @keyframes tp-enter { from { opacity:.5; transform:translateY(14px) scale(.98); } to { opacity:1; transform:none; } }
+    @media(prefers-reduced-motion:reduce) { #takt-pinterest-concepts .tp-product * { animation:none!important; transition:none!important; } }
+    @media(max-width:350px) { #takt-pinterest-concepts .tp-stage { min-height:760px; } #takt-pinterest-concepts .tp-head { padding-inline:14px; } #takt-pinterest-concepts .tp-heading strong { font-size:21px; } }
+  </style>
+  <div class="viz-carousel viz-dotted-background" aria-label="Pinterest в Такте: три концепта" data-previous-label="Предыдущий концепт" data-next-label="Следующий концепт">
+    <section data-variant="Идеи" aria-label="Отдельный раздел Идеи"><div class="tp-stage"><div class="tp-product" data-design="ideas" aria-label="Раздел Идеи"></div></div></section>
+    <section data-variant="Из диалога" aria-label="Выбор картинки внутри диалога" hidden><div class="tp-stage"><div class="tp-product" data-design="picker" aria-label="Картинки из диалога"></div></div></section>
+    <section data-variant="Наши доски" aria-label="Совместная доска в чате" hidden><div class="tp-stage"><div class="tp-product" data-design="board" aria-label="Совместная доска"></div></div></section>
+  </div>
+  <script>
+    (()=>{
+      const root=document.getElementById('takt-pinterest-concepts');
+      const pins=[{id:1,title:'Тихий уголок',art:'room',height:176,source:'Из Pinterest'},
+        {id:2,title:'Тёплый свет',art:'lamp',height:142,source:'Из Pinterest'},
+        {id:3,title:'Шалфей и песок',art:'palette',height:135,source:'Из чата с Аней'},
+        {id:4,title:'Фактурная керамика',art:'vase',height:170,source:'Из Pinterest'}];
+      const icon=name=>'<i data-lucide="'+name+'" aria-hidden="true"></i>';
+      const art=pin=>'<span class="tp-art '+pin.art+'" style="min-height:'+pin.height+'px"><span class="tp-object"></span></span>';
+      const title=(name,sub,action='')=>'<header class="tp-head"><div class="tp-heading"><strong>'+name+'</strong><small>'+sub+'</small></div>'+action+'</header>';
+      const search='<label class="tp-search">'+icon('search')+'<input aria-label="Поиск в сохранённых идеях" placeholder="В сохранённых идеях"></label>';
+      const nav='<nav class="tp-nav" aria-label="Навигация Такта"><span>'+icon('message-circle')+'Чаты</span><span>'+icon('users')+'Группы</span><span aria-current="page">'+icon('layout-grid')+'Идеи</span><span>'+icon('phone')+'Звонки</span><span>'+icon('settings')+'Настройки</span></nav>';
+      const chatHead='<header class="tp-head"><span class="tp-letter">А</span><div class="tp-heading"><strong style="font-size:19px">Аня</strong><small>в сети</small></div></header>';
+      const chat='<div class="tp-chat"><div class="tp-message">Давай выберем свет в гостиную?</div><div class="tp-message mine">Да, покажу пару вариантов</div></div>';
+      const compose='<div class="tp-compose"><button type="button" class="tp-round cursor-interaction" data-action="open-picker" aria-label="Выбрать картинку">'+icon('image')+'</button><input aria-label="Черновик сообщения" value="Мне нравится этот вариант"><button type="button" class="tp-round cursor-interaction" data-action="send-draft" aria-label="Отправить пример сообщения">'+icon('send')+'</button></div>';
+      const saved=new Set();
+      const previous=globalThis.openai?.widgetState?.modelContent?.saved;
+      if(Array.isArray(previous))previous.filter(id=>pins.some(pin=>pin.id===id)).forEach(id=>saved.add(id));
+      function persist(){globalThis.openai?.setWidgetState?.({modelContent:{saved:[...saved]},privateContent:null}).catch(()=>{});}
+      function refreshIcons(){globalThis.lucide?.createIcons({attrs:{width:18,height:18}});}
+      function grid(container,items=pins,select=false){
+        container.innerHTML='<div class="tp-column"></div><div class="tp-column"></div>';
+        items.forEach((pin,index)=>{
+          const tile=document.createElement('div');tile.className='tp-tile';
+          tile.dataset.pin=String(pin.id);
+          tile.innerHTML='<button type="button" class="tp-cover cursor-interaction" data-open="'+pin.id+'" aria-label="Открыть: '+pin.title+'">'+art(pin)+'</button><div class="tp-caption"><span>'+pin.title+'<small>'+pin.source+'</small></span><button type="button" class="tp-save cursor-interaction" data-save="'+pin.id+'" aria-pressed="'+saved.has(pin.id)+'" aria-label="'+(select?'Выбрать':'Сохранить')+': '+pin.title+'">'+icon(select?'circle-check':'bookmark')+'</button></div>';
+          container.children[index%2].append(tile);
+        });
+        refreshIcons();
+      }
+      root.querySelectorAll('.tp-product').forEach(product=>{
+        const mode=product.dataset.design;
+        const status='<div class="tp-status" role="status" aria-live="polite"></div>';
+        if(mode==='ideas')product.innerHTML=title('Идеи','Собирай то, что хочется сохранить')+search+'<div class="tp-filters"><button type="button" class="cursor-interaction" data-filter="all" aria-pressed="true">Всё</button><button type="button" class="cursor-interaction" data-filter="pinterest" aria-pressed="false">Из Pinterest</button><button type="button" class="cursor-interaction" data-filter="chats" aria-pressed="false">Из чатов</button></div><div class="tp-grid"></div>'+status+nav;
+        if(mode==='picker')product.innerHTML=chatHead+chat+'<div class="tp-draft" hidden></div>'+compose+'<section class="tp-sheet"><div class="tp-handle"></div>'+title('Картинки','Сохранённое · Pinterest · Доски')+search+'<div class="tp-grid"></div><div class="tp-actions"><button type="button" class="tp-action primary cursor-interaction" data-action="attach">Вставить в сообщение</button></div></section>'+status;
+        if(mode==='board')product.innerHTML=title('Наша гостиная','Общая доска · 4 идеи')+'<div class="tp-members"><b>А</b><b>В</b><span>Аня и вы · только участники</span></div><button type="button" class="tp-board-link cursor-interaction" data-action="conversation">'+icon('message-circle')+'<span>Обсудить в чате<small>Переписка с Аней</small></span>'+icon('arrow-up-right')+'</button><div class="tp-filters"><button type="button" class="cursor-interaction" data-filter="all" aria-pressed="true">Все идеи</button><button type="button" class="cursor-interaction" data-filter="chosen" aria-pressed="false">Выбранное</button></div><div class="tp-grid"></div>'+status;
+        const gallery=product.querySelector('.tp-grid');
+        const selected=new Set();let lastOpen=null;let query='';let filter='all';
+        const notify=text=>{product.querySelector('.tp-status').textContent=text;};
+        function update(){
+          const items=pins.filter(pin=>(!query||pin.title.toLowerCase().includes(query.toLowerCase()))&&(filter!=='pinterest'||pin.source==='Из Pinterest')&&(filter!=='chats'||pin.source!=='Из Pinterest')&&(filter!=='chosen'||saved.has(pin.id)));
+          grid(gallery,mode==='picker'?items.slice(0,2):items,mode==='picker');
+          if(mode==='picker')gallery.querySelectorAll('[data-save]').forEach(button=>button.setAttribute('aria-pressed',String(selected.has(Number(button.dataset.save)))));
+        }
+        function close(){product.querySelector('.tp-detail')?.remove();if(lastOpen)product.querySelector('[data-open="'+lastOpen+'"]')?.focus({preventScroll:true});}
+        function detail(pin){
+          close();lastOpen=pin.id;
+          const panel=document.createElement('section');panel.className='tp-detail';panel.setAttribute('aria-label',pin.title);
+          panel.innerHTML=title('Идея',pin.source,'<button type="button" class="tp-round cursor-interaction" data-action="close" aria-label="Назад к картинкам">'+icon('arrow-left')+'</button>')+art(pin)+'<h3>'+pin.title+'</h3><p>Доска «Наша гостиная»</p><div class="tp-actions"><button type="button" class="tp-action cursor-interaction" data-save="'+pin.id+'" aria-pressed="'+saved.has(pin.id)+'">'+(saved.has(pin.id)?'Сохранено':'Сохранить')+'</button><button type="button" class="tp-action primary cursor-interaction" data-action="discuss" data-id="'+pin.id+'">'+(mode==='picker'?'Выбрать':'Обсудить')+'</button></div><p data-detail-status role="status" aria-live="polite"></p>';
+          product.append(panel);refreshIcons();panel.querySelector('button').focus({preventScroll:true});
+        }
+        function openConversation(pin){
+          close();const panel=document.createElement('section');panel.className='tp-detail';
+          panel.innerHTML=title('Аня','в сети','<button type="button" class="tp-round cursor-interaction" data-action="close" aria-label="Вернуться к идеям">'+icon('arrow-left')+'</button>')+chat+'<div class="tp-draft">'+(pin?pin.title:'Наша гостиная')+'<small>Карточка добавлена в черновик</small></div>'+compose+'<div class="tp-status" role="status"></div>';
+          product.append(panel);refreshIcons();panel.querySelector('button').focus({preventScroll:true});
+        }
+        product.addEventListener('input',event=>{if(event.target.matches('.tp-search input')){query=event.target.value;update();}});
+        product.addEventListener('keydown',event=>{if(event.key==='Escape')close();});
+        product.addEventListener('click',event=>{
+          const button=event.target.closest('button');if(!button)return;
+          if(button.dataset.open){detail(pins.find(pin=>pin.id===Number(button.dataset.open)));return;}
+          if(button.dataset.filter){filter=button.dataset.filter;product.querySelectorAll('[data-filter]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));update();return;}
+          if(button.dataset.save){const id=Number(button.dataset.save),collection=mode==='picker'?selected:saved;collection.has(id)?collection.delete(id):collection.add(id);button.setAttribute('aria-pressed',String(collection.has(id)));if(button.closest('.tp-detail')){button.textContent=collection.has(id)?'Сохранено':'Сохранить';product.querySelector('[data-detail-status]').textContent=collection.has(id)?'В доске «Наша гостиная»':'';}else notify(mode==='picker'?'Выбрано: '+selected.size:(collection.has(id)?'Сохранено в «Нашу гостиную»':'Убрано из выбранного'));persist();return;}
+          const action=button.dataset.action;
+          if(action==='close'){close();update();}
+          if(action==='discuss'){const pin=pins.find(pin=>pin.id===Number(button.dataset.id));if(mode==='picker'){selected.add(pin.id);close();update();notify('Выбрано: '+selected.size);}else openConversation(pin);}
+          if(action==='conversation')openConversation(null);
+          if(action==='attach'){if(!selected.size){notify('Выбери картинку значком рядом с названием');return;}const draft=product.querySelector('.tp-draft');draft.hidden=false;draft.textContent='В черновике: '+selected.size+' '+(selected.size===1?'идея':'идеи');product.querySelector('.tp-sheet').hidden=true;notify('Можно добавить подпись и отправить');}
+          if(action==='open-picker'){const sheet=product.querySelector('.tp-sheet');if(sheet)sheet.hidden=!sheet.hidden;}
+          if(action==='send-draft'){const scope=button.closest('.tp-detail')||product;const draft=scope.querySelector('.tp-draft');if(draft){draft.textContent='Карточка отправлена Ане';draft.hidden=false;}else notify('Сообщение отправлено в демонстрации');}
+        });
+        update();
+        if(globalThis.Tweak){const settings={radius:18};const tweak=new Tweak({container:product,onChange:()=>product.style.setProperty('--tp-card-radius',settings.radius+'px')});tweak.addSlider(settings,'radius',{label:'Скругление карточек',min:8,max:26,unit:'px'});}
+      });
+      window.addEventListener('openai:set_globals',event=>{const next=event.detail?.globals?.widgetState?.modelContent?.saved;if(Array.isArray(next)){saved.clear();next.filter(id=>pins.some(pin=>pin.id===id)).forEach(id=>saved.add(id));root.querySelectorAll('[data-design]:not([data-design="picker"]) [data-save]').forEach(button=>button.setAttribute('aria-pressed',String(saved.has(Number(button.dataset.save)))));}});
+      refreshIcons();
+    })();
+  </script>
+</div>

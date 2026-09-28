@@ -1,0 +1,127 @@
+<div id="pinterest-space-entry">
+  <style>
+    #pinterest-space-entry .ps-stage { min-height:770px; padding:16px 0; display:flex; justify-content:center; align-items:flex-start; }
+    #pinterest-space-entry .ps-phone { --ps-bg:light-dark(#f8f5fb,#17121f); --ps-surface:light-dark(#fff,#231b30); --ps-ink:light-dark(#282034,#f2ebfa); --ps-muted:light-dark(#73667e,#b5a5c5); --ps-line:light-dark(#e6ddec,#392d48); --ps-accent:light-dark(#7644ae,#bd9be7); --ps-soft:light-dark(#ede2f9,#3d2854); --ps-duration:220ms; --ps-web:light-dark(#fff,#242427); --ps-web-ink:light-dark(#48484d,#dddde2); position:relative; width:min(100%,390px); min-height:674px; border:1px solid var(--ps-line); border-radius:26px; background:var(--ps-bg); overflow:hidden; color:var(--ps-ink); font:14px/1.45 system-ui,sans-serif; }
+    #pinterest-space-entry .ps-phone * { box-sizing:border-box; }
+    #pinterest-space-entry .ps-phone [hidden] { display:none!important; }
+    #pinterest-space-entry .ps-phone button { font:inherit; color:inherit; cursor:inherit; }
+    #pinterest-space-entry .ps-toolbar { display:flex; align-items:center; gap:10px; padding:12px; min-height:72px; background:var(--ps-surface); border-bottom:1px solid var(--ps-line); }
+    #pinterest-space-entry .ps-brand { flex:1; min-width:0; }
+    #pinterest-space-entry .ps-brand strong { display:block; font-size:16px; font-weight:600; }
+    #pinterest-space-entry .ps-brand small { display:block; color:var(--ps-muted); font-size:11px; margin-top:2px; }
+    #pinterest-space-entry .ps-icon { display:grid; place-items:center; flex:none; width:42px; height:44px; border:0; border-radius:14px; background:transparent; }
+    #pinterest-space-entry .ps-icon:disabled { opacity:.3; }
+    #pinterest-space-entry .ps-icon svg { width:21px; height:21px; }
+    #pinterest-space-entry .ps-webview { padding:18px 15px 20px; min-height:512px; background:var(--ps-web); color:var(--ps-web-ink); animation:ps-enter var(--ps-duration) ease-out; }
+    #pinterest-space-entry .ps-web-label { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 15px; font-size:12px; }
+    #pinterest-space-entry .ps-web-label strong { font-weight:550; }
+    #pinterest-space-entry .ps-web-label span { opacity:.7; font-size:11px; }
+    #pinterest-space-entry .ps-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    #pinterest-space-entry .ps-column { display:flex; flex-direction:column; gap:12px; }
+    #pinterest-space-entry .ps-pin { display:block; width:100%; padding:0; border:0; overflow:hidden; border-radius:16px; background:transparent; }
+    #pinterest-space-entry .ps-art { display:block; position:relative; isolation:isolate; overflow:hidden; height:188px; background:#dcd0bb; }
+    #pinterest-space-entry .ps-art::before,#pinterest-space-entry .ps-art::after { content:''; position:absolute; }
+    #pinterest-space-entry .ps-room::before { left:21%; top:10%; height:67%; width:59%; background:#a1aa8a; border:8px solid #eee5d3; border-radius:70px 70px 0 0; }
+    #pinterest-space-entry .ps-room::after { bottom:8%; left:9%; width:80%; height:25%; border-radius:20px 20px 7px 7px; background:#ae8063; box-shadow:0 9px 12px #6f523c33; }
+    #pinterest-space-entry .ps-lamp { height:144px; background:#b6a17e; }
+    #pinterest-space-entry .ps-lamp::before { bottom:15%; left:49%; width:4px; height:64%; background:#6b543b; }
+    #pinterest-space-entry .ps-lamp::after { width:64%; height:36%; left:18%; top:21%; border-radius:70% 70% 10% 10%; background:repeating-linear-gradient(90deg,#f2dcae 0 3px,#dec292 3px 6px); box-shadow:0 16px 23px #f3dba933; }
+    #pinterest-space-entry .ps-color { height:144px; background:linear-gradient(0deg,#526657 0 25%,#a5b19a 25% 50%,#d1cbb0 50% 75%,#eee6d3 75%); }
+    #pinterest-space-entry .ps-vase { background:#e7d6c5; }
+    #pinterest-space-entry .ps-vase::before { width:40%; height:60%; bottom:12%; left:30%; border-radius:35% 35% 40% 40%; background:linear-gradient(90deg,#ae7455,#cb9c7a,#b9825d); box-shadow:9px 9px 12px #70523f22; }
+    #pinterest-space-entry .ps-vase::after { width:24%; height:18%; top:21%; left:38%; background:#be8b68; border-radius:6px 6px 0 0; }
+    #pinterest-space-entry .ps-site-caption { margin-top:15px; color:var(--ps-web-ink); opacity:.7; font-size:11px; }
+    #pinterest-space-entry .ps-pinview .ps-art { height:375px; border-radius:18px; }
+    #pinterest-space-entry .ps-pinview strong { display:block; margin-top:16px; font-size:19px; }
+    #pinterest-space-entry .ps-pinview p { font-size:12px; opacity:.7; margin:4px 0; }
+    #pinterest-space-entry .ps-nav { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:8px 3px 10px; background:var(--ps-surface); border-top:1px solid var(--ps-line); }
+    #pinterest-space-entry .ps-nav button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; min-height:54px; padding:5px 0; border:0; border-radius:13px; background:transparent; font-size:10px; color:var(--ps-muted); }
+    #pinterest-space-entry .ps-nav svg { width:20px; height:20px; }
+    #pinterest-space-entry .ps-nav button[aria-current="page"] { color:var(--ps-accent); background:var(--ps-soft); }
+    #pinterest-space-entry .ps-return-area { padding:12px; background:var(--ps-surface); border-top:1px solid var(--ps-line); }
+    #pinterest-space-entry .ps-return { display:flex; align-items:center; justify-content:center; gap:9px; width:100%; min-height:48px; border:1px solid var(--ps-line); border-radius:16px; color:var(--ps-ink); background:var(--ps-soft); }
+    #pinterest-space-entry .ps-return svg { width:18px; height:18px; }
+    #pinterest-space-entry .ps-chat { padding:22px 16px; min-height:398px; display:flex; flex-direction:column; gap:14px; animation:ps-enter var(--ps-duration) ease-out; }
+    #pinterest-space-entry .ps-message { max-width:85%; align-self:flex-start; border-radius:17px 17px 17px 5px; background:var(--ps-surface); padding:11px 13px; }
+    #pinterest-space-entry .ps-message.mine { align-self:flex-end; border-radius:17px 17px 5px 17px; background:var(--ps-soft); }
+    #pinterest-space-entry .ps-time { display:block; margin-top:6px; color:var(--ps-muted); font-size:11px; text-align:right; }
+    #pinterest-space-entry .ps-resume { display:flex; align-items:center; gap:10px; margin:0 12px 12px; padding:11px 13px; width:calc(100% - 24px); text-align:left; border:1px solid var(--ps-line); border-radius:15px; background:var(--ps-surface); }
+    #pinterest-space-entry .ps-resume span { flex:1; }
+    #pinterest-space-entry .ps-resume small { display:block; color:var(--ps-muted); font-size:11px; }
+    #pinterest-space-entry .ps-resume svg { width:20px; height:20px; }
+    #pinterest-space-entry .ps-composer { display:flex; align-items:center; gap:8px; padding:12px; border-top:1px solid var(--ps-line); background:var(--ps-surface); }
+    #pinterest-space-entry .ps-composer input { flex:1; min-width:0; font:16px system-ui,sans-serif; color:var(--ps-ink); background:transparent; border:0; padding:8px 0; }
+    #pinterest-space-entry .ps-draft { margin:0 12px 12px; padding:10px 13px; background:var(--ps-soft); border-radius:14px; font-size:12px; }
+    #pinterest-space-entry .ps-draft small { display:block; color:var(--ps-muted); margin-top:3px; }
+    #pinterest-space-entry .ps-sheet { position:absolute; z-index:5; inset:auto 0 0; padding:20px 16px 18px; border-top:1px solid var(--ps-line); border-radius:25px 25px 0 0; background:var(--ps-surface); box-shadow:0 -18px 80px #0003; animation:ps-enter var(--ps-duration) ease-out; }
+    #pinterest-space-entry .ps-sheet h3 { margin:0 0 4px; font-size:19px; }
+    #pinterest-space-entry .ps-sheet p { margin:0 0 16px; color:var(--ps-muted); font-size:12px; }
+    #pinterest-space-entry .ps-recipient { display:flex; gap:11px; align-items:center; width:100%; min-height:56px; border:0; border-radius:16px; padding:9px 12px; background:var(--ps-soft); text-align:left; }
+    #pinterest-space-entry .ps-avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:var(--ps-surface); color:var(--ps-accent); }
+    #pinterest-space-entry .ps-cancel { width:100%; min-height:44px; margin-top:10px; padding:8px; border:0; border-radius:12px; background:transparent; color:var(--ps-muted); }
+    #pinterest-space-entry .ps-toast { position:absolute; z-index:6; top:78px; left:14px; right:14px; padding:12px; border:1px solid var(--ps-line); border-radius:14px; background:var(--ps-surface); color:var(--ps-ink); font-size:12px; }
+    @keyframes ps-enter { from { opacity:.6; transform:translateY(8px); } to { opacity:1; transform:none; } }
+    @media(prefers-reduced-motion:reduce) { #pinterest-space-entry .ps-phone * { animation:none!important; } }
+    @media(max-width:350px) { #pinterest-space-entry .ps-toolbar { gap:5px; padding:10px; } }
+  </style>
+  <div class="viz-carousel viz-dotted-background" aria-label="Как открыть Pinterest в Такте" data-previous-label="Предыдущий вариант" data-next-label="Следующий вариант">
+    <section data-variant="Пространство" aria-label="Pinterest с быстрым возвратом в диалог"><div class="ps-stage"><div class="ps-phone" data-concept="space" aria-label="Полноэкранное пространство Pinterest"></div></div></section>
+    <section data-variant="Вкладка" aria-label="Pinterest в постоянной навигации Такта" hidden><div class="ps-stage"><div class="ps-phone" data-concept="tab" aria-label="Вкладка Pinterest"></div></div></section>
+  </div>
+  <script>
+    (()=>{
+      const root=document.getElementById('pinterest-space-entry');
+      const icon=name=>'<i data-lucide="'+name+'" aria-hidden="true"></i>';
+      const art=name=>'<span class="ps-art ps-'+name+'" aria-hidden="true"></span>';
+      const saved=globalThis.openai?.widgetState?.privateContent||{};
+      const states={};
+      function persist(){globalThis.openai?.setWidgetState?.({modelContent:{concept:'Официальный Pinterest внутри Такта'},privateContent:states}).catch(()=>{});}
+      root.querySelectorAll('.ps-phone').forEach(phone=>{
+        const concept=phone.dataset.concept;
+        const old=saved[concept]||{};
+        const state=states[concept]={screen:old.screen==='chat'?'chat':'pinterest',pin:old.pin===true,draft:old.draft===true,text:typeof old.text==='string'?old.text:'Посмотри, какой уютный вариант'};
+        let lastFocus=null;
+        const toolbar=()=>state.screen==='pinterest'
+          ?'<header class="ps-toolbar"><button type="button" class="ps-icon cursor-interaction" data-action="back" aria-label="Назад внутри Pinterest" '+(state.pin?'':'disabled')+'>'+icon('arrow-left')+'</button><div class="ps-brand"><strong>Pinterest</strong><small>pinterest.com</small></div><button type="button" class="ps-icon cursor-interaction" data-action="share" aria-label="Поделиться '+(state.pin?'пином':'страницей')+'">'+icon('share-2')+'</button></header>'
+          :'<header class="ps-toolbar"><span class="ps-avatar">А</span><div class="ps-brand"><strong>Аня</strong><small>в сети</small></div><button type="button" class="ps-icon cursor-interaction" data-action="pinterest" aria-label="Вернуться в Pinterest">'+icon('panels-top-left')+'</button></header>';
+        function navigation(){return '<nav class="ps-nav" aria-label="Разделы Такта">'+[['chats','message-circle','Чаты'],['groups','users','Группы'],['pinterest','panels-top-left','Pinterest'],['calls','phone','Звонки'],['settings','settings','Настройки']].map(([action,name,label])=>'<button type="button" class="cursor-interaction" data-action="'+action+'" '+((state.screen==='pinterest'&&action==='pinterest')||(state.screen==='chat'&&action==='chats')?'aria-current="page"':'')+'>'+icon(name)+'<span>'+label+'</span></button>').join('')+'</nav>';}
+        function website(){return '<section class="ps-webview" aria-label="Условное изображение официального сайта Pinterest">'+(state.pin?'<div class="ps-pinview">'+art('room')+'<strong>Тихий уголок</strong><p>Открытый пин · Pinterest</p></div>':'<div class="ps-web-label"><strong>Страница Pinterest</strong><span>Схематичный вид</span></div><div class="ps-grid"><div class="ps-column"><button type="button" class="ps-pin cursor-interaction" data-action="pin" aria-label="Открыть пример пина">'+art('room')+'</button><button type="button" class="ps-pin cursor-interaction" data-action="pin" aria-label="Открыть пример пина с палитрой">'+art('color')+'</button></div><div class="ps-column"><button type="button" class="ps-pin cursor-interaction" data-action="pin" aria-label="Открыть пример пина с лампой">'+art('lamp')+'</button><button type="button" class="ps-pin cursor-interaction" data-action="pin" aria-label="Открыть пример пина с керамикой">'+art('vase')+'</button></div></div><div class="ps-site-caption">Содержимое официального сайта</div>')+'</section>';}
+        function render(){
+          const chat='<div class="ps-chat"><div class="ps-message">Посмотри идеи для нашей гостиной<span class="ps-time">18:42</span></div><div class="ps-message mine">Сейчас поищу в Pinterest<span class="ps-time">18:43 · ✓✓</span></div></div><button type="button" class="ps-resume cursor-interaction" data-action="pinterest">'+icon('panels-top-left')+'<span>Продолжить в Pinterest<small>'+(state.pin?'Открытый пин':'Последняя открытая страница')+'</small></span>'+icon('arrow-up-right')+'</button>'+(state.draft?'<div class="ps-draft">Ссылка на '+(state.pin?'пин «Тихий уголок»':'страницу Pinterest')+'<small>Добавлена в черновик</small></div>':'')+'<div class="ps-composer"><input aria-label="Сообщение Ане"><button type="button" class="ps-icon cursor-interaction" data-action="send" aria-label="Отправить пример сообщения">'+icon('send')+'</button></div>';
+          phone.innerHTML=toolbar()+(state.screen==='pinterest'?website():chat)+(concept==='tab'||state.screen==='chat'?navigation():'<div class="ps-return-area"><button type="button" class="ps-return cursor-interaction" data-action="chats">'+icon('arrow-left')+'<span>В чат с Аней</span></button></div>');
+          const input=phone.querySelector('input');if(input)input.value=state.text;
+          globalThis.lucide?.createIcons({attrs:{width:20,height:20}});
+        }
+        function toast(text){phone.querySelector('.ps-toast')?.remove();const element=document.createElement('div');element.className='ps-toast';element.setAttribute('role','status');element.textContent=text;phone.append(element);setTimeout(()=>element.remove(),2200);}
+        function closeSheet(){phone.querySelector('.ps-sheet')?.remove();lastFocus?.focus({preventScroll:true});}
+        phone.addEventListener('input',event=>{if(event.target.matches('input')){state.text=event.target.value;persist();}});
+        phone.addEventListener('keydown',event=>{if(event.key==='Escape')closeSheet();});
+        phone.addEventListener('click',event=>{
+          const button=event.target.closest('button');if(!button)return;
+          const action=button.dataset.action;
+          if(action==='share'){
+            lastFocus=button;const sheet=document.createElement('section');sheet.className='ps-sheet';sheet.setAttribute('aria-label','Добавить ссылку в сообщение');
+            sheet.innerHTML='<h3>Поделиться в Такте</h3><p>Ссылка на '+(state.pin?'открытый пин':'текущую страницу')+'</p><button type="button" class="ps-recipient cursor-interaction" data-action="attach"><span class="ps-avatar">А</span><span>Аня</span></button><button type="button" class="ps-cancel cursor-interaction" data-action="cancel">Отмена</button>';
+            phone.querySelector('.ps-sheet')?.remove();phone.append(sheet);sheet.querySelector('button').focus({preventScroll:true});return;
+          }
+          if(action==='cancel'){closeSheet();return;}
+          if(['groups','calls','settings'].includes(action)){toast({groups:'Группы остаются отдельным разделом Такта',calls:'Звонки остаются отдельным разделом Такта',settings:'Настройки остаются отдельным разделом Такта'}[action]);return;}
+          if(action==='pin'){state.pin=true;}
+          if(action==='back'){state.pin=false;}
+          if(action==='pinterest'){state.screen='pinterest';}
+          if(action==='chats'){state.screen='chat';}
+          if(action==='attach'){state.draft=true;state.screen='chat';}
+          if(action==='send'){toast('Пример отправки · реальные сообщения не отправляются');return;}
+          render();persist();
+        });
+        render();
+        if(globalThis.Tweak){const options={duration:220};const tweak=new Tweak({container:phone,onChange:()=>phone.style.setProperty('--ps-duration',options.duration+'ms')});tweak.addSlider(options,'duration',{label:'Длительность перехода',min:120,max:320,step:20,unit:'мс'});}
+      });
+      window.addEventListener('openai:set_globals',event=>{
+        const next=event.detail?.globals?.widgetState?.privateContent;
+        if(!next)return;
+        for(const [concept,state] of Object.entries(states)){if(typeof next[concept]?.text==='string'){state.text=next[concept].text;const input=root.querySelector('[data-concept="'+concept+'"] input');if(input)input.value=state.text;}}
+      });
+    })();
+  </script>
+</div>
