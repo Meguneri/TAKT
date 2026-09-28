@@ -97,7 +97,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     ${section('  const prepareComposerItems =', '  const compressImageForUpload =')}
     globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
       prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation,
-      putOutboxItem, deleteOutboxItem, listOutboxItems };`, context);
+      putOutboxItem, deleteOutboxItem, listOutboxItems, composerDraftEventIsCurrent, preserveAcknowledgedDrafts };`, context);
   return { context, db, status };
 }
 
@@ -392,4 +392,47 @@ test('changing only the photo spoiler updates the saved draft and prepared uploa
   const restarted=harness(db).context;await restarted.api.restoreComposerDrafts();
   assert.equal(restarted.composerAttachmentDrafts.get(7)[0].spoiler,true);
   assert.equal((await context.api.prepareComposerItems(after))[0].spoiler,true);
+});
+
+
+test('acknowledged send rejects old draft events and snapshots but accepts a newer device draft', async () => {
+  const { context } = harness();
+  context.messageInput.value = 'Отправлено';
+  await context.api.sendMessage();
+  const deletion = [...context.outboxMemory.values()].find(item => item.operation === 'draft');
+  context.api.markComposerDraftSynced(deletion, { event_cursor: 42 });
+  assert.equal(context.api.composerDraftEventIsCurrent(7, 40), false);
+  assert.equal(context.api.composerDraftEventIsCurrent(7, 42), false);
+  assert.equal(context.api.composerDraftEventIsCurrent(7, 43), true);
+  const stale = { current_user: { id: 1 }, chats: [{ id: 7 }], event_cursor: 41,
+    drafts: [{ chat_id: 7, body: 'Отправлено' }] };
+  context.api.preserveAcknowledgedDrafts(stale);
+  assert.equal(stale.drafts.length, 0);
+  const fresh = { ...stale, event_cursor: 43, drafts: [{ chat_id: 7, body: 'На другом устройстве' }] };
+  context.api.preserveAcknowledgedDrafts(fresh);
+  context.serverState = fresh;
+  context.api.applyDraft(7);
+  assert.equal(context.messageInput.value, 'На другом устройстве');
+  const otherAccount = { current_user: { id: 2 }, chats: [{ id: 7 }], event_cursor: 1, drafts: [{ chat_id: 7, body: 'Другой аккаунт' }] };
+  context.api.preserveAcknowledgedDrafts(otherAccount);
+  assert.equal(otherAccount.drafts.length, 1);
+});
+
+test('outgoing row renders after composer clears and collapses, while new typing is preserved', async () => {
+  const { context } = harness();
+  context.messageInput.value = 'Длинное сообщение';
+  context.messageInput.style.height = '120px';
+  const rendered = [];
+  context.renderOutboxItem = () => rendered.push({ body: context.messageInput.value, height: context.messageInput.style.height });
+  await context.api.sendMessage();
+  assert.deepEqual(rendered, [{ body: '', height: 'auto' }]);
+  context.messageInput.value = 'Следующее';
+  context.prepareAttachmentForUpload = async () => {
+    context.messageInput.value += ' новый черновик';
+    return { clientId: randomUUID(), fileName: 'a.png', kind: 'image' };
+  };
+  context.composerAttachmentDrafts.set(7, [{ id: 'image', file: new File(['a'], 'a.png'), kind: 'image' }]);
+  await context.api.sendMessage();
+  assert.equal(rendered.at(-1).body, ' новый черновик');
+  assert.equal(context.messageInput.value, ' новый черновик');
 });

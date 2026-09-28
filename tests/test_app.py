@@ -3219,12 +3219,15 @@ def test_draft_changes_reach_another_session_of_the_same_account(tmp_path):
     event_page = phone.get(f"/api/events?after={cursor}&wait=0").get_json()
     assert any(event["chat_id"] == 1 and event["payload"].get("action") == "draft-changed"
                and event["payload"].get("body") == "С ПК на телефон" for event in event_page["events"])
+    assert saved.get_json()["event_cursor"] == next(event["id"] for event in event_page["events"] if event["payload"].get("body") == "С ПК на телефон")
     assert next(item for item in phone.get("/api/state").get_json()["drafts"] if item["chat_id"] == 1)["body"] == "С ПК на телефон"
 
     deleted = desktop.delete("/api/chats/1/draft", headers=auth_headers(token))
     assert deleted.status_code == 200
     cleared = phone.get(f"/api/events?after={event_page['cursor']}&wait=0").get_json()["events"]
     assert any(event["payload"].get("action") == "draft-changed" and event["payload"].get("body") == "" for event in cleared)
+    assert deleted.get_json()["event_cursor"] == next(event["id"] for event in cleared if event["payload"].get("action") == "draft-changed")
+    assert deleted.get_json()["event_cursor"] > saved.get_json()["event_cursor"]
     assert all(item["chat_id"] != 1 for item in phone.get("/api/state").get_json()["drafts"])
 
 

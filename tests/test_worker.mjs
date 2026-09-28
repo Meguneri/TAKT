@@ -1405,3 +1405,25 @@ test('notification rules respect quiet hours and exact mentions', () => {
   assert.equal(mentionsUsername('Привет, @meguneri_team', 'meguneri'), false);
   assert.equal(mentionsUsername('Обычное сообщение', 'meguneri'), false);
 });
+
+test('Worker draft acknowledgements identify the exact emitted event for save and clear', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec(`CREATE TABLE drafts (user_id INTEGER, chat_id INTEGER, body TEXT, reply_to_id INTEGER, updated_at TEXT, PRIMARY KEY(user_id,chat_id));
+      CREATE TABLE realtime_events (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, kind TEXT, payload TEXT, created_at TEXT);`);
+    const db = { prepare(sql) { const statement = sqlite.prepare(sql); return { args: [], bind(...args) { this.args=args; return this; },
+      async run() { const result=statement.run(...this.args); return { meta: { last_row_id:Number(result.lastInsertRowid) } }; } }; } };
+    const context=vm.createContext({ Date, json:data=>data, isMember:async()=>true, eventPayload:JSON.stringify });
+    const emit=workerSource.slice(workerSource.indexOf('async function emitDraftEvent'),workerSource.indexOf('async function emitPresenceEvent'));
+    const routes=workerSource.slice(workerSource.indexOf('async function saveDraft'),workerSource.indexOf('async function chatMembers'));
+    vm.runInContext(`${emit}\n${routes}\nglobalThis.api={saveDraft,deleteDraft}`,context);
+    const saved=await context.api.saveDraft({json:async()=>({body:'Черновик'})},db,7,{id:1});
+    const cleared=await context.api.deleteDraft(db,7,{id:1});
+    assert.ok(cleared.event_cursor>saved.event_cursor);
+    assert.equal(JSON.parse(sqlite.prepare('SELECT payload FROM realtime_events WHERE id=?').get(saved.event_cursor).payload).body,'Черновик');
+    assert.equal(JSON.parse(sqlite.prepare('SELECT payload FROM realtime_events WHERE id=?').get(cleared.event_cursor).payload).body,'');
+    const empty=await context.api.saveDraft({json:async()=>({body:''})},db,7,{id:1});
+    assert.ok(empty.event_cursor>cleared.event_cursor);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM drafts').get().n,0);
+  } finally { sqlite.close(); }
+});

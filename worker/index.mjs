@@ -1105,8 +1105,9 @@ async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = nu
 
 async function emitDraftEvent(db, chatId, userId, body = '', replyToId = null) {
   const now = new Date().toISOString();
-  await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)")
+  const result = await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)")
     .bind(userId, chatId, eventPayload({ action: 'draft-changed', body, reply_to_id: replyToId, updated_at: now }), now).run();
+  return Number(result.meta.last_row_id);
 }
 
 async function emitPresenceEvent(db, user, online = true) {
@@ -2623,8 +2624,8 @@ async function saveDraft(request, db, chatId, user) {
   }
   if (!body.trim() && !replyToId) {
     await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
-    await emitDraftEvent(db, chatId, user.id);
-    return json({ ok: true, deleted: true });
+    const eventCursor = await emitDraftEvent(db, chatId, user.id);
+    return json({ ok: true, deleted: true, event_cursor: eventCursor });
   }
   const updatedAt = new Date().toISOString();
   await db.prepare(`
@@ -2632,14 +2633,14 @@ async function saveDraft(request, db, chatId, user) {
     ON CONFLICT(user_id, chat_id) DO UPDATE SET body = excluded.body,
       reply_to_id = excluded.reply_to_id, updated_at = excluded.updated_at
   `).bind(user.id, chatId, body, replyToId, updatedAt).run();
-  await emitDraftEvent(db, chatId, user.id, body, replyToId);
-  return json({ ok: true, chat_id: chatId, updated_at: updatedAt });
+  const eventCursor = await emitDraftEvent(db, chatId, user.id, body, replyToId);
+  return json({ ok: true, chat_id: chatId, updated_at: updatedAt, event_cursor: eventCursor });
 }
 
 async function deleteDraft(db, chatId, user) {
   await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
-  await emitDraftEvent(db, chatId, user.id);
-  return json({ ok: true });
+  const eventCursor = await emitDraftEvent(db, chatId, user.id);
+  return json({ ok: true, event_cursor: eventCursor });
 }
 
 async function chatMembers(db, chatId, user) {

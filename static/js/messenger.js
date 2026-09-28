@@ -3038,7 +3038,9 @@
     const nextRow = messageRow(message, chatKind, showIdentity);
     if (current) { releaseObservedMedia(current); current.replaceWith(nextRow); } else {
       messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
-      if (animate) { animateMessage(nextRow); scrollConversationToEnd(true); }
+      // The composer has already collapsed. Keep the end anchored while the
+      // row animates instead of racing native smooth scroll with resize events.
+      if (animate) { animateMessage(nextRow); scrollConversationToEnd(false); }
     }
   };
 
@@ -3284,7 +3286,7 @@
         try {
           const response = await sendOutboxItem(item);
           if (!ownsSession()) return;
-          markComposerDraftSynced(item);
+          markComposerDraftSynced(item, response);
           if (item.type !== 'operation') playSound('sent');
           if (item.type !== 'operation') {
             removeOutboxVisual(item);
@@ -7569,6 +7571,7 @@
       }
       if (event.kind === 'chat' && event.payload?.action === 'draft-changed') {
         const draftChatId = Number(event.chat_id);
+        if (!composerDraftEventIsCurrent(draftChatId, event.id)) continue;
         const key = composerKey(draftChatId);
         const local = localComposerDrafts.get(key);
         if (!local?.dirty && !local?.pendingItems && !composerSendLocks.has(key)) {
@@ -7778,6 +7781,24 @@
   };
 
   const composerKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
+  // A mutation acknowledgement can overtake both the event stream and a state
+  // request. Fence only draft updates; unrelated realtime events must still run.
+  const composerDraftCursors = new Map();
+  const composerDraftEventIsCurrent = (chatId, cursor) => Number(cursor || 0) > Math.max(
+    composerDraftCursors.get(composerKey(chatId)) || 0,
+    typeof stateCommittedEventCursor === 'number' ? stateCommittedEventCursor : 0);
+  const preserveAcknowledgedDrafts = (nextState) => {
+    const userId = Number(nextState.current_user?.id);
+    if (Number(serverState?.current_user?.id) !== userId) return;
+    for (const chat of nextState.chats || []) {
+      const key = composerKey(chat.id, userId);
+      if (Number(nextState.event_cursor || 0) >= (composerDraftCursors.get(key) || 0)) continue;
+      const acknowledged = (serverState?.drafts || []).find((draft) => Number(draft.chat_id) === Number(chat.id));
+      nextState.drafts = (nextState.drafts || []).filter((draft) => Number(draft.chat_id) !== Number(chat.id));
+      if (acknowledged) nextState.drafts.push(acknowledged);
+    }
+  };
+
   const composerJournalKey = (key) => `takt.composer.text.${key}`;
   const invalidBlobStorageError = (error) => error?.code === 'INVALID_LOCAL_FILE'
     || /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
@@ -7966,8 +7987,10 @@
     }
     if (token === composerRestoreToken) composerHydratedUserId = userId;
   };
-  const markComposerDraftSynced = (item) => {
+  const markComposerDraftSynced = (item, response = {}) => {
     if (item.operation !== 'draft' || !item.draftRevision) return;
+    const cursorKey = composerKey(item.chatId, item.userId);
+    composerDraftCursors.set(cursorKey, Math.max(composerDraftCursors.get(cursorKey) || 0, Number(response.event_cursor || 0)));
     const key = composerKey(item.chatId, item.userId), current = localComposerDrafts.get(key);
     if (!current || current.revision !== item.draftRevision || current.pendingItems) return;
     const synced = { ...current, dirty: false };
@@ -8941,6 +8964,7 @@
         acknowledgeVisibleChat = Number(activeChatId);
       }
     }
+    preserveAcknowledgedDrafts(nextState);
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
     if (acknowledgeVisibleChat) void confirmReadWhileComposing(acknowledgeVisibleChat);
@@ -9051,7 +9075,7 @@
       status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     }));
   };
-  const finishComposerTransfer = async (snapshot) => {
+  const finishComposerTransfer = async (snapshot, beforeRender = null) => {
     const items = snapshot.pendingItems;
     if (!items?.length) return;
     const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
@@ -9086,6 +9110,7 @@
     writeComposerJournal(cleared);
     // The send intent survives a failed cleanup; recovery reuses every client_id.
     await writeComposerRecord(cleared).catch(showComposerSaveError);
+    beforeRender?.();
     if (Number(serverState?.current_user?.id) === snapshot.userId) {
       queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
       outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
@@ -9136,16 +9161,17 @@
         }
         if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
       }
-      await finishComposerTransfer(snapshot);
-      transferred = true;
-      if (Number(serverState?.current_user?.id) === userId) clearComposerAttachments(chatId);
-      if (Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId) {
-        const remaining = composerTextAfterSend(messageInput.value, sendingBody);
-        messageInput.value = remaining;
-        if (!remaining) { messageInput.style.height = 'auto'; clearReply(); }
-        app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
-        if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
-      }
+      await finishComposerTransfer(snapshot, () => {
+        transferred = true;
+        if (Number(serverState?.current_user?.id) === userId) clearComposerAttachments(chatId);
+        if (Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId) {
+          const remaining = composerTextAfterSend(messageInput.value, sendingBody);
+          messageInput.value = remaining;
+          if (!remaining) { messageInput.style.height = 'auto'; clearReply(); }
+          app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
+          if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
+        }
+      });
     } catch (error) {
       if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
       else { showComposerSaveError(error); showToast(invalidBlobStorageError(error) || quotaStorageError(error) ? composerStorageErrorCopy(error) : error.message); }

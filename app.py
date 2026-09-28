@@ -1935,13 +1935,15 @@ def emit_chat_event(
     )
 
 
-def emit_draft_event(connection: sqlite3.Connection, user_id: int, chat_id: int, body: str = "", reply_to_id: int | None = None) -> None:
+def emit_draft_event(connection: sqlite3.Connection, user_id: int, chat_id: int, body: str = "", reply_to_id: int | None = None) -> int:
     updated_at = utc_now()
-    connection.execute(
+    result = connection.execute(
         "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)",
         (user_id, chat_id, event_payload_json({"action": "draft-changed", "body": body,
                                                 "reply_to_id": reply_to_id, "updated_at": updated_at}), updated_at),
     )
+
+    return int(result.lastrowid)
 
 
 def emit_presence_event(connection: sqlite3.Connection, user_id: int, online: bool = True) -> None:
@@ -5080,9 +5082,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return jsonify({"error": "Исходное сообщение не найдено"}), 400
         if not body.strip() and not reply_to_id:
             connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
-            emit_draft_event(connection, user_id, chat_id)
+            event_cursor = emit_draft_event(connection, user_id, chat_id)
             connection.commit()
-            return jsonify({"ok": True, "deleted": True})
+            return jsonify({"ok": True, "deleted": True, "event_cursor": event_cursor})
         updated_at = utc_now()
         connection.execute(
             """
@@ -5092,9 +5094,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, chat_id, body, reply_to_id, updated_at),
         )
-        emit_draft_event(connection, user_id, chat_id, body, reply_to_id)
+        event_cursor = emit_draft_event(connection, user_id, chat_id, body, reply_to_id)
         connection.commit()
-        return jsonify({"ok": True, "chat_id": chat_id, "updated_at": updated_at})
+        return jsonify({"ok": True, "chat_id": chat_id, "updated_at": updated_at, "event_cursor": event_cursor})
 
     @app.delete("/api/chats/<int:chat_id>/draft")
     @login_required
@@ -5103,9 +5105,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection = get_db()
         user_id = int(current_user_id())
         connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
-        emit_draft_event(connection, user_id, chat_id)
+        event_cursor = emit_draft_event(connection, user_id, chat_id)
         connection.commit()
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "event_cursor": event_cursor})
 
     def group_members_payload(connection: sqlite3.Connection, chat_id: int, user_id: int) -> tuple[dict[str, Any] | None, int]:
         membership = connection.execute("SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id, user_id)).fetchone()
