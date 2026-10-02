@@ -37,12 +37,16 @@ fn write_event(directory: &std::path::Path, kind: &str, line: Option<u32>) -> st
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
+    let mut file = options.open(&path)?;
     if file.metadata()?.len().saturating_add(row.len() as u64) > MAX_LOG_BYTES {
         // Copy + truncate works when a previous archive already exists on
         // Windows. If archiving fails, return before appending anything.
-        fs::copy(directory.join("native-events.log"), directory.join("native-events.previous.log"))?;
-        file.set_len(0)?;
+        fs::copy(&path, directory.join("native-events.previous.log"))?;
+        // Windows append-only handles have FILE_APPEND_DATA, not the
+        // FILE_WRITE_DATA permission required by set_len. Reopen for truncate
+        // only after the archive succeeded, under the same writer guard.
+        drop(file);
+        file = fs::OpenOptions::new().write(true).truncate(true).open(&path)?;
     }
     file.write_all(row.as_bytes())
 }
