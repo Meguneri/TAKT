@@ -18,11 +18,23 @@ test('photos fade into a stable tile without a moving loading stripe', async () 
       const state = await page.locator('figure').evaluate(el => ({ background: getComputedStyle(el, '::after').backgroundImage, opacity: getComputedStyle(el.querySelector('img')).opacity }));
       assert.equal(state.opacity, '0');
       assert.ok(!state.background.includes('105deg'), 'No travelling band over photos.');
-      await page.locator('figure').evaluate(el => el.classList.remove('is-loading'));
-      await page.waitForTimeout(70);
-      const opacity = Number(await page.locator('img').evaluate(el => getComputedStyle(el).opacity));
+      // Seek the real CSS transition instead of assuming a headless browser
+      // paints within 70ms while other regression files compete for CPU.
+      const transition = await page.locator('figure').evaluate(el => {
+        const img = el.querySelector('img');
+        getComputedStyle(img).opacity;
+        el.classList.remove('is-loading');
+        getComputedStyle(img).opacity;
+        const animation = img.getAnimations().find(item => item.transitionProperty === 'opacity');
+        if (!animation) return {opacity: Number(getComputedStyle(img).opacity), duration: 0};
+        const duration = animation.effect.getComputedTiming().duration;
+        animation.pause(); animation.currentTime = duration / 2;
+        return {opacity: Number(getComputedStyle(img).opacity), duration};
+      });
+      const opacity = transition.opacity;
+      assert.equal(transition.duration, 260, 'The agreed photo fade remains enabled.');
       assert.ok(opacity > 0 && opacity < 1, `Photo fades rather than appearing abruptly: ${opacity}`);
-      await page.waitForTimeout(300);
+      await page.locator('img').evaluate(el => el.getAnimations().filter(item => item.transitionProperty === 'opacity').forEach(item => item.finish()));
       assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).opacity), '1');
       assert.deepEqual(await measure(), before, 'Loading does not move surrounding messages.');
       assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).filter), 'blur(3px)', 'Tiny thumbnail retains its soft preview.');

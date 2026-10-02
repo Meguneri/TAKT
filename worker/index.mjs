@@ -2,6 +2,7 @@ const page = __PAGE_JSON__;
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
+const spellingAssets = __SPELLING_ASSETS_JSON__;
 const bootScript = __BOOT_SCRIPT_JSON__;
 const serviceWorker = __SERVICE_WORKER_JSON__;
 const favicon = __FAVICON_JSON__;
@@ -3145,6 +3146,11 @@ async function handleRequest(request, env, context) {
     const assetCache = url.searchParams.has('v')
       ? 'public, max-age=31536000, immutable'
       : 'public, max-age=3600';
+    const spellingAsset = spellingAssets[url.pathname.replace(/^\/assets\//, '')];
+    if (url.pathname.startsWith('/assets/') && typeof spellingAsset === 'string') return new Response(Uint8Array.from(atob(spellingAsset), c => c.charCodeAt(0)), {headers: {
+      'content-type': url.pathname.endsWith('.js') ? 'application/javascript; charset=utf-8' : url.pathname.endsWith('.txt') ? 'text/plain; charset=utf-8' : 'application/octet-stream',
+      'cache-control': assetCache, 'x-content-type-options': 'nosniff',
+    }});
     if (url.pathname === '/assets/messenger.css') return new Response(stylesheet, { headers: {
       'content-type': 'text/css; charset=utf-8',
       'cache-control': assetCache,

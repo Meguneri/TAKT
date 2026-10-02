@@ -507,6 +507,9 @@ h1, h2, h3, p { margin-top: 0; }
 .composer-row.has-character-count textarea { padding-right: 64px; }
 .composer textarea { flex: 1; min-height: 36px; max-height: 100px; overflow-y: hidden; padding: 7px 5px 6px; resize: none; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; line-height: 1.5; }
 .composer textarea::placeholder { color: #a1abb9; }
+.composer-spelling-overlay { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.composer-spelling-overlay > div { box-sizing: border-box; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
+.composer-spelling-overlay .spelling-mistake { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .attach-button, .emoji-button, .send-button { flex: 0 0 auto; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 10px; cursor: pointer; }
 .attach-button, .emoji-button { color: #75839a; background: transparent; font-size: 19px; }
 .send-button { color: white; background: linear-gradient(145deg, #6385f1, #4167df); box-shadow: 0 6px 14px rgba(59,93,200,.2); }

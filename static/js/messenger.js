@@ -237,6 +237,7 @@
   const pinnedListDialog = app.querySelector('[data-pinned-list-dialog]');
   const pinnedListItems = app.querySelector('[data-pinned-list-items]');
   const messageInput = app.querySelector('[data-message-input]');
+  const composerSpelling = window.TaktSpelling?.attach(messageInput);
   const composerRow = app.querySelector('.composer-row');
   const composerCharacterCount = app.querySelector('[data-composer-character-count]');
   const composerAttachments = app.querySelector('[data-composer-attachments]');
@@ -2212,6 +2213,7 @@
     // Disabling a textarea dismisses the keyboard and makes the mobile chat
     // briefly appear to close while the visual viewport is being resized.
     messageInput.disabled = contactBlocked;
+    composerSpelling?.sync();
     messageInput.placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');

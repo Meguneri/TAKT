@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './build-spelling.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
@@ -47,6 +48,7 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
+  .replace(/\{\{ url_for\('static', filename='js\/spelling(-worker)?\.js'\) \}\}\?v=([^\"']+)/g, '/assets/spelling$1.js?v=$2')
   .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1')
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-180\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-180.png?v=$1')
@@ -79,6 +81,9 @@ const stylesheet = rawStylesheet
 
 await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
+await cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
+await cp(resolve(root, 'static/js/spelling-worker.js'), resolve(dist, 'assets/spelling-worker.js'));
+await cp(resolve(root, 'static/data/spelling'), resolve(dist, 'assets/data/spelling'), {recursive: true});
 await cp(resolve(root, 'static', 'js', 'boot.js'), resolve(dist, 'assets', 'boot.js'));
 await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
 await cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
@@ -112,6 +117,11 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
+  .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
+    ['spelling.js', 'static/js/spelling.js'], ['spelling-worker.js', 'static/js/spelling-worker.js'],
+    ['data/spelling/ru.bin', 'static/data/spelling/ru.bin'], ['data/spelling/en.bin', 'static/data/spelling/en.bin'],
+    ['data/spelling/LICENSE-ru.txt', 'static/data/spelling/LICENSE-ru.txt'], ['data/spelling/LICENSE-en.txt', 'static/data/spelling/LICENSE-en.txt'],
+  ].map(async ([url, path]) => [url, (await readFile(resolve(root, path))).toString('base64')])))))
   .replace('__BOOT_SCRIPT_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'js', 'boot.js'), 'utf8')))
   .replace('__SERVICE_WORKER_JSON__', JSON.stringify(serviceWorker))
   .replace('__FAVICON_JSON__', JSON.stringify(favicon))

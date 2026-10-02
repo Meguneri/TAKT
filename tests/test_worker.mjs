@@ -1246,6 +1246,28 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(inflateSync(Buffer.concat(idat))[4], 0);
 });
 
+test('built Sites worker serves local spelling scripts and dictionaries with no asset binding', async () => {
+  for (const [url, file, type] of [
+    ['spelling.js', 'js/spelling.js', 'application/javascript; charset=utf-8'],
+    ['spelling-worker.js', 'js/spelling-worker.js', 'application/javascript; charset=utf-8'],
+    ['data/spelling/ru.bin', 'data/spelling/ru.bin', 'application/octet-stream'],
+    ['data/spelling/en.bin', 'data/spelling/en.bin', 'application/octet-stream'],
+    ['data/spelling/LICENSE-ru.txt', 'data/spelling/LICENSE-ru.txt', 'text/plain; charset=utf-8'],
+    ['data/spelling/LICENSE-en.txt', 'data/spelling/LICENSE-en.txt', 'text/plain; charset=utf-8'],
+  ]) {
+    const response = await worker.fetch(new Request(`https://takt.test/assets/${url}?v=spelling-test`), {});
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), type);
+    assert.match(response.headers.get('cache-control'), /immutable/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), readFileSync(new URL(`../static/${file}`, import.meta.url)));
+  }
+  const response = await worker.fetch(new Request('https://takt.test/'), {});
+  const page = await response.text();
+  assert.match(page, /src="\/assets\/spelling\.js\?v=/);
+  assert.match(page, /data-spelling-worker="\/assets\/spelling-worker\.js\?v=/);
+  assert.doesNotMatch(page, /\{\{ url_for/);
+});
+
 
 test('built Sites worker fails closed without configured storage', async () => {
   const response = await worker.fetch(new Request('https://takt.test/api/state', {

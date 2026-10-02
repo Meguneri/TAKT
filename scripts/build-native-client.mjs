@@ -1,6 +1,7 @@
 import {cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import './build-spelling.mjs';
 import './check-client-regressions.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');

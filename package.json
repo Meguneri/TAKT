@@ -1,7 +1,7 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.116",
+  "version": "0.8.117",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_*client.mjs",
@@ -37,6 +37,10 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.11.4",
+    "dictionary-en": "4.0.0",
+    "dictionary-ru": "3.0.0",
+    "esbuild": "0.28.2",
+    "nspell": "2.1.5",
     "playwright-core": "1.55.0"
   }
 }

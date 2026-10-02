@@ -1,0 +1,14 @@
+{
+  "ru": {
+    "fingerprint": "9b93173aaf2c49864acacd4a165a867f130fe021d3780c74f464c342add23fb4",
+    "words": 1436553,
+    "bytes": 1486792,
+    "sha256": "fe16cb23539dc66a380774e295b5564764171bb9cb2d518872580f50ac99cca7"
+  },
+  "en": {
+    "fingerprint": "d3a01e775bbb2661ae97f2498efe5283be4ebcea5a40016ccee6e3296702bb05",
+    "words": 121272,
+    "bytes": 654240,
+    "sha256": "f0420fdcd41695907e59fd829e17ed286218323f667e9ec4a22695652c2aae43"
+  }
+}
