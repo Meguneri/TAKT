@@ -92,6 +92,7 @@
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
+          <button class="rail-button" type="button" data-action="pinterest-open" aria-label="Pinterest — изолированный раздел" hidden><span class="rail-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 19 2-11c.6-2.5 5-2 5 1s-2 5-4 3"/></svg></span><small>Pinterest</small></button>
           <button class="rail-button mobile-settings-button" type="button" data-action="settings" aria-label="Настройки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-user"/></svg></span><small>Настройки</small></button>
         </nav>
         <div class="rail-bottom">
@@ -112,6 +113,24 @@
           <button class="user-avatar" type="button" data-action="profile" aria-label="Профиль">АС<span class="online-dot" aria-hidden="true"></span></button>
         </div>
       </aside>
+
+      <section class="pinterest-space" data-pinterest-space hidden aria-label="Pinterest">
+        <header class="pinterest-toolbar" data-tauri-drag-region="deep">
+          <div class="pinterest-navigation">
+            <button class="icon-button" type="button" data-action="pinterest-back" aria-label="Назад в Pinterest" title="Назад"><svg class="ui-icon"><use href="#icon-chevron-left"/></svg></button>
+            <button class="icon-button" type="button" data-action="pinterest-forward" aria-label="Вперёд в Pinterest" title="Вперёд"><svg class="ui-icon"><use href="#icon-chevron-right"/></svg></button>
+            <button class="icon-button" type="button" data-action="pinterest-reload" aria-label="Обновить Pinterest" title="Обновить"><svg class="ui-icon" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg></button>
+          </div>
+          <div class="pinterest-heading"><strong>Pinterest</strong><small data-pinterest-status role="status">pinterest.com</small></div>
+          <div class="pinterest-toolbar-actions">
+            <button type="button" data-action="pinterest-external">В браузере ↗</button>
+            <button type="button" class="pinterest-share-button" data-action="pinterest-share">Пин в чат</button>
+          </div>
+        </header>
+        <div class="pinterest-surface" data-pinterest-surface>
+          <div class="pinterest-placeholder"><strong>Открываем Pinterest</strong><p>Картинки загружаются напрямую с сайта, без сжатия Тактом.</p><p data-pinterest-error role="alert"></p><button type="button" data-action="pinterest-open">Повторить</button></div>
+        </div>
+      </section>
 
       <section class="list-panel" aria-label="Чаты">
         <header class="list-header" data-list-view="chats">
@@ -521,6 +540,17 @@
         </header>
         <p class="forward-preview" data-forward-preview></p>
         <div class="forward-list" data-forward-list></div>
+      </section>
+    </dialog>
+
+    <dialog class="forward-dialog" data-pinterest-share-dialog aria-labelledby="pinterest-share-title">
+      <section class="dialog-shell forward-shell">
+        <header class="dialog-header">
+          <div><p class="eyebrow">Пин из Pinterest</p><h2 id="pinterest-share-title">Добавить в черновик</h2></div>
+          <button type="button" data-action="close-pinterest-share" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+        </header>
+        <p class="forward-preview">Выберите чат. Сообщение не отправится автоматически.</p>
+        <div class="forward-list" data-pinterest-share-list></div>
       </section>
     </dialog>
 

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "local-pinterest-entry",
+  "description": "Only the local macOS messenger may control the isolated, embedded Pinterest surface.",
+  "webviews": ["main"],
+  "local": true,
+  "platforms": ["macOS"],
+  "permissions": ["allow-pinterest-open", "allow-pinterest-control"]
+}

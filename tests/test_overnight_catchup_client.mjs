@@ -224,7 +224,7 @@ test('an edit event during user navigation is authoritatively refreshed after it
   };
   Object.assign(h.context, {
     document: { hidden: false }, app: { classList: { contains: () => true } },
-    currentCall: null, packagedDesktop: false, packagedMac: false,
+    currentCall: null, packagedDesktop: false, packagedMac: false, pinterestActive: false,
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => true,
     presenceSurfaceActive: () => true, loadState: async () => h.context.serverState,
   });
@@ -297,7 +297,7 @@ test('one thousand own-account event messages do not wait for history or state t
     payload: { message_id: (101 + index) * 3, sender_id: 1, body: `Sent on desktop ${index + 1}` },
   }));
   Object.assign(h.context, {
-    currentCall: null, packagedDesktop: true, packagedMac: false,
+    currentCall: null, packagedDesktop: true, packagedMac: false, pinterestActive: false,
     nativeNotificationsSupported: () => true, nativeFcmSupported: () => false,
     presenceSurfaceActive: () => true, playIncomingRealtimeSound: () => assert.fail('Own messages must stay silent'),
     showNativeNotification: () => assert.fail('Own messages must not notify the sender'),

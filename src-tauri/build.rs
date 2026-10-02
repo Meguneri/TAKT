@@ -25,6 +25,8 @@ fn main() {
             "play_native_notification_sound",
             "show_native_notification",
             "open_external_url",
+            "pinterest_open",
+            "pinterest_control",
             "unlock_private_vault",
             "lock_private_vault",
             "initialize_private_mls",

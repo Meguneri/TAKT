@@ -5,9 +5,10 @@ import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
 test('read receipts require recent activity and the end of the visible conversation',()=>{
- let active=true;const context=vm.createContext({activeChatId:1,presenceWindowActive:()=>active,conversationFollowsEnd:true,conversationCache:new Map(),document:{querySelector:()=>null},profilePopover:{hidden:true},mobileLayoutPreference:{matches:false}});
+ let active=true;const context=vm.createContext({pinterestActive:false,activeChatId:1,presenceWindowActive:()=>active,conversationFollowsEnd:true,conversationCache:new Map(),document:{querySelector:()=>null},profilePopover:{hidden:true},mobileLayoutPreference:{matches:false}});
  const start=source.indexOf('  const conversationCanMarkRead =');const end=source.indexOf('  const syncMobilePanelAccessibility =',start);vm.runInContext(source.slice(start,end)+'globalThis.canRead=conversationCanMarkRead;',context);
  assert.equal(context.canRead(1),true);active=false;assert.equal(context.canRead(1),false);active=true;context.conversationFollowsEnd=false;assert.equal(context.canRead(1),false);context.conversationFollowsEnd=true;assert.equal(context.canRead(2),false);
+ context.pinterestActive=true;assert.equal(context.canRead(1),false,'Pinterest must not silently mark the hidden chat as read');context.pinterestActive=false;assert.equal(context.canRead(1),true);
 });
 test('read event updates the cached conversation view, not just the visible envelope',()=>{
  const message={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:null};
@@ -182,5 +183,5 @@ test('typing accents follow the correct chat card and respect reduced motion',()
  assert.match(css,/\.chat-panel\.is-peer-composing \.chat-composing-thread \{/);
  assert.match(css,/@keyframes takt-composing-thread-flow/);
  assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{\s*\.view-card::after \{ transition: none; \}/);
- assert.match(css,/\.view-card\.is-peer-composing::after \{ animation: none; opacity: \.48; \}/);
+ assert.match(css,/\.view-card\.is-peer-composing::after \{ animation: none; opacity: \.48; background: color-mix\(in srgb, var\(--primary\) 6%, transparent\); \}/);
 });

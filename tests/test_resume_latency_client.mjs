@@ -87,7 +87,7 @@ test('replaying older queued messages cannot roll back a newer chat snapshot', (
 
 test('real event handler commits the complete backlog once and retains authoritative refresh and dirty state', async () => {
   const h = previewHarness(), persisted = [], refreshes = [], readConfirms = [];
-  Object.assign(h.context, { conversationDirty: new Set(), currentCall: null, packagedDesktop: false, packagedMac: false,
+  Object.assign(h.context, { conversationDirty: new Set(), currentCall: null, packagedDesktop: false, packagedMac: false, pinterestActive: false,
     app: { classList: { contains: (name) => name === 'chat-open' } },
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => false, presenceSurfaceActive: () => true,
     conversationCanMarkRead: () => true, confirmReadWhileComposing: (id) => { readConfirms.push(id); return Promise.resolve(true); },

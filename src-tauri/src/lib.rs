@@ -1,4 +1,7 @@
 mod search_shortcut;
+mod crash_diagnostics;
+#[cfg(target_os = "macos")]
+mod pinterest;
 use tauri::Manager;
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
@@ -393,7 +396,11 @@ pub fn run() {
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol(
             "takt-api",
-            move |_context, request, responder| {
+            move |context, request, responder| {
+                if context.webview_label() != "main" {
+                    responder.respond(tauri::http::Response::builder().status(403).body(Vec::<u8>::new()).unwrap());
+                    return;
+                }
                 let api = protocol_api.clone();
                 std::thread::spawn(move || responder.respond(api.handle(request)));
             },
@@ -416,6 +423,7 @@ pub fn run() {
                 app.manage(desktop_update::PendingUpdate::default());
             }
             let directory = app.path().app_local_data_dir()?;
+            crash_diagnostics::install(directory.join("diagnostics"));
             setup_api
                 .configure_storage(&directory)
                 .map_err(std::io::Error::other)?;
@@ -447,6 +455,10 @@ pub fn run() {
             play_native_notification_sound,
             show_native_notification,
             open_external_url,
+            #[cfg(target_os = "macos")]
+            pinterest::pinterest_open,
+            #[cfg(target_os = "macos")]
+            pinterest::pinterest_control,
             unlock_private_vault,
             lock_private_vault,
             initialize_private_mls,

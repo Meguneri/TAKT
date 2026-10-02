@@ -391,6 +391,7 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
       const root = document.documentElement;
       root.dataset.appShell = 'native';
       root.dataset.nativePlatform = 'macos';
+      document.querySelector('[data-action="pinterest-open"]').hidden = false;
       root.dataset.theme = ${JSON.stringify(theme)};
       root.dataset.themeVariant = ${JSON.stringify(variant)};
       [...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close());
@@ -459,7 +460,7 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
       || layout.railBrand.y < toolbar.bottom
       || layout.railBrand.right > rail.right || layout.railNav.right > rail.right
       || layout.railBottom.right > rail.right || layout.railNav.bottom >= layout.railBottom.y
-      || layout.railButtons.length !== 3
+      || layout.railButtons.length !== 4
       || layout.railButtons.some((button) => button.height < 60 || button.iconWidth < 25
         || button.x < layout.railNav.x || button.right > layout.railNav.right)
       || Math.abs(layout.listHeader.y) > 1 || Math.abs(layout.chatHeader.y) > 1

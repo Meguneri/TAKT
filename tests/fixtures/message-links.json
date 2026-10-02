@@ -22,5 +22,9 @@
   {"body":"www.example.com/report.pdf https://report.pdf", "links":["www.example.com/report.pdf","https://report.pdf"]},
   {"body":"example.com/a example.com/b example.com/a", "links":["example.com/a","example.com/b","example.com/a"]},
   {"body":"Сайт:\nexample.com.\nГотово!", "links":["example.com"]},
-  {"body":"Без ссылок вообще", "links":[]}
+  {"body":"Без ссылок вообще", "links":[]},
+  {"body":"в яндекс.маркете мне ещё не давали", "links":[]},
+  {"body":"слово.слово www.яндекс.маркете", "links":[]},
+  {"body":"https://яндекс.маркете/test", "links":["https://яндекс.маркете/test"]},
+  {"body":"пример.рус и пример.рф/тест", "links":["пример.рус", "пример.рф/тест"]}
 ]

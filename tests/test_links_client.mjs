@@ -11,6 +11,14 @@ const parser = source.slice(source.indexOf('  const trimMessageUrl ='), source.i
 const context = vm.createContext({ URL });
 vm.runInContext(`${parser}; globalThis.links = extractMessageLinks;`, context);
 
+test('Python IDN snapshot matches the client and Worker zones', () => {
+  const zones = JSON.parse(read('../static/data/message-idn-zones.json'));
+  const clientZones = source.match(/const messageIdnZones = new Set\('([^']+)'/)[1]
+    .split(' ').map(zone => `xn--${zone}`);
+  assert.deepEqual(zones, clientZones);
+  assert.equal(new Set(zones).size, zones.length);
+});
+
 test('Worker and client use the same link parser', () => {
   const workerParser = worker.slice(worker.indexOf('  const trimMessageUrl ='), worker.indexOf('async function sharedMessages('));
   assert.equal(workerParser.trim().replace(/\r/g, ''), parser.trim().replace(/\r/g, ''));
@@ -29,4 +37,10 @@ for (const fixture of fixtures) {
 
 test('bare Unicode domain gets a browser-compatible HTTPS destination', () => {
   assert.equal(context.links('пример.рф/тест')[0].href, 'https://xn--e1afmkfd.xn--p1ai/%D1%82%D0%B5%D1%81%D1%82');
+});
+test('ordinary dotted Cyrillic words do not become links or previews', () => {
+  assert.equal(context.links('в яндекс.маркете мне ещё не давали').length, 0);
+  assert.equal(context.links('слово.слово').length, 0);
+  assert.equal(context.links('https://яндекс.маркете/test').length, 1, 'Explicit URLs remain intentional links.');
+  assert.equal(context.links('пример.рус')[0].text, 'пример.рус');
 });

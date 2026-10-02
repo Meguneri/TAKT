@@ -86,6 +86,10 @@ sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
 cd "$repo_root"
 node scripts/check-release.mjs
 "$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q -- --test-threads=1
+# Browser tests cannot exercise WK popup configuration or panic=abort. Run the
+# real native regression in release mode, using only an ephemeral localhost
+# fixture and incognito store; never open the installed app or its data.
+"$cargo_bin" run --manifest-path "$tauri_root/Cargo.toml" --locked --release --example pinterest_popup_regression
 if [ "$tauri_cli" = "$cargo_bin tauri" ]; then
   "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 else

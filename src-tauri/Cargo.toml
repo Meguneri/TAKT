@@ -1,6 +1,6 @@
 [package]
 name = "takt"
-version = "0.8.111"
+version = "0.8.116"
 description = "Takt anonymous messenger for Android, Windows and macOS"
 authors = ["Meguneri"]
 edition = "2021"
@@ -37,7 +37,10 @@ winrt-notification = { package = "tauri-winrt-notification", version = "0.7" }
 windows-sys = { version = "0.61", features = ["Win32_Media_Audio", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "2", features = ["unstable"] }
 mac-notification-sys = "0.6.15"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSThread"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKUserContentController", "WKWebViewConfiguration"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"

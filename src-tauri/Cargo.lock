@@ -5280,7 +5280,7 @@ dependencies = [
 
 [[package]]
 name = "takt"
-version = "0.8.111"
+version = "0.8.116"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -5288,6 +5288,8 @@ dependencies = [
  "cookie_store",
  "getrandom 0.3.4",
  "mac-notification-sys",
+ "objc2-foundation",
+ "objc2-web-kit",
  "reqwest 0.12.28",
  "reqwest_cookie_store",
  "serde",

@@ -128,6 +128,24 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .messenger-app { position: relative; z-index: 1; height: 100vh; height: 100dvh; min-height: 0; padding: clamp(8px, 1.35vh, 14px); }
 .app-shell { position: relative; width: min(1680px, 100%); height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr); overflow: hidden; background: var(--surface); border: 1px solid rgba(255,255,255,.8); border-radius: 22px; box-shadow: var(--shadow); backdrop-filter: blur(22px); }
 .mac-window-toolbar { display: none; }
+.app-shell.is-pinterest-open > .list-panel { grid-column: 2; grid-row: 1; visibility: hidden; pointer-events: none; }
+.app-shell.is-pinterest-open > .chat-panel { grid-column: 3; grid-row: 1; visibility: hidden; pointer-events: none; }
+.pinterest-space { grid-column: 2 / -1; grid-row: 1; z-index: 4; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
+.pinterest-toolbar { flex: 0 0 58px; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.pinterest-toolbar { user-select: none; -webkit-user-select: none; }
+.pinterest-navigation, .pinterest-toolbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pinterest-navigation .icon-button { width: 34px; height: 34px; border-radius: 10px; }
+.pinterest-heading { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.pinterest-heading strong { font-size: 15px; }
+.pinterest-heading small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pinterest-toolbar-actions button, .pinterest-placeholder button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; color: var(--text); background: var(--surface); }
+.pinterest-toolbar-actions button:hover, .pinterest-placeholder button:hover { background: var(--soft); }
+.pinterest-toolbar-actions .pinterest-share-button { background: var(--primary); color: white; border-color: transparent; }
+.pinterest-surface { position: relative; flex: 1; min-height: 1px; min-width: 0; overflow: hidden; }
+.pinterest-placeholder { max-width: 480px; margin: 64px auto; padding: 24px; text-align: center; color: var(--muted); line-height: 1.6; }
+.pinterest-placeholder strong { color: var(--text); font-size: 20px; }
+[data-pinterest-error] { color: #db627c; }
+.rail-button[data-action="pinterest-open"] .rail-icon .ui-icon { width: 27px; height: 27px; }
 .app-boot-screen { position: absolute; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--muted); background: var(--surface-solid); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--motion-fast) linear, visibility 0s var(--motion-fast); }
 .app-boot-screen img, .app-boot-screen .takt-brand { display: block; width: 44px; height: 44px; }
 .app-boot-screen strong { font-size: 12px; font-weight: 650; }
@@ -2154,7 +2172,12 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   border-radius: inherit; background: color-mix(in srgb, var(--primary) 6%, transparent);
   pointer-events: none; opacity: 0; transition: opacity 420ms ease;
 }
-.view-card.is-peer-composing::after { opacity: 1; animation: takt-composing-halo 3.4s ease-in-out infinite; }
+.view-card.is-peer-composing::after {
+  opacity: 1;
+  background: linear-gradient(105deg, transparent 35%, color-mix(in srgb, var(--primary) 12%, transparent) 50%, transparent 65%);
+  background-size: 300% 100%;
+  animation: takt-composing-light-wave 4s ease-in-out infinite;
+}
 .chat-composing-thread {
   position: absolute; right: 0; bottom: 0; left: 0; z-index: 5; height: 1px;
   opacity: 0; visibility: hidden; pointer-events: none;
@@ -2178,10 +2201,13 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 .chat-panel.is-peer-composing .chat-composing-track::after { animation-play-state: running; }
 .message-stage > .message-area { padding-bottom: 17px; }
 @keyframes takt-composing-thread-flow { from { transform: translateX(-110%); } to { transform: translateX(380%); } }
-@keyframes takt-composing-halo { 0%, 100% { box-shadow: inset 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent); } 50% { box-shadow: inset 0 0 10px color-mix(in srgb, var(--primary) 15%, transparent); } }
+@keyframes takt-composing-light-wave {
+  0%, 12% { background-position: 100% 0; }
+  88%, 100% { background-position: 0% 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .view-card::after { transition: none; }
-  .view-card.is-peer-composing::after { animation: none; opacity: .48; }
+  .view-card.is-peer-composing::after { animation: none; opacity: .48; background: color-mix(in srgb, var(--primary) 6%, transparent); }
   .chat-composing-thread { transition: none; }
   .chat-composing-dots i, .chat-composing-track::after { animation: none; }
 }
@@ -2388,6 +2414,39 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   background-size: 220% 100%;
   animation: media-preview-loading var(--motion-shimmer) var(--ease-standard) infinite;
   pointer-events: none;
+}
+
+/* Keep the photo tile stable while its thumbnail arrives, then crossfade it. */
+.message-row.has-media .attachment-image .message-media-open {
+  background: color-mix(in srgb, var(--soft-blue) 55%, var(--surface-solid));
+}
+.message-row.has-media .attachment-image .message-media-open > img {
+  /* Keep the blurred thumbnail on a stable compositing surface during
+     async source replacement and the existing filter transition. */
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  transition: opacity 260ms ease-out, filter 260ms ease-out;
+}
+.message-row.has-media .attachment-image::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 35% 25%, color-mix(in srgb, var(--soft-blue) 75%, var(--surface-solid)), color-mix(in srgb, var(--soft) 65%, var(--surface-solid)));
+  opacity: 0;
+  transition: opacity 260ms ease-out;
+  pointer-events: none;
+}
+.message-row.has-media .attachment-image.is-loading::after {
+  background: radial-gradient(ellipse at 35% 25%, color-mix(in srgb, var(--soft-blue) 75%, var(--surface-solid)), color-mix(in srgb, var(--soft) 65%, var(--surface-solid)));
+  background-size: 100% 100%;
+  animation: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-row.has-media .attachment-image .message-media-open > img,
+  .message-row.has-media .attachment-image::after { transition: none; }
 }
 
 .message-media-album {

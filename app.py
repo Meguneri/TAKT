@@ -58,6 +58,12 @@ from takt_push_delivery import push_delivery_pool
 import takt_search
 
 
+# IANA IDN root-zone snapshot 2026-09-30, shared with the client/Worker.
+MESSAGE_IDN_ZONES = frozenset(json.loads(
+    (Path(__file__).resolve().parent / 'static/data/message-idn-zones.json').read_text(encoding='utf-8')
+))
+
+
 def message_links(body: str | None) -> list[str]:
     """Detect the same web-link text as the clients; shared fixtures guard parity."""
     value = str(body or "")
@@ -83,7 +89,10 @@ def message_links(body: str | None) -> list[str]:
             host, port = parsed.hostname, parsed.port
             if not host or parsed.username or parsed.password or parsed.scheme not in ('http', 'https'):
                 continue
-            host.encode('idna')
+            ascii_host = host.encode('idna').decode('ascii').lower()
+            zone = ascii_host.rsplit('.', 1)[-1]
+            if not explicit and zone.startswith('xn--') and zone not in MESSAGE_IDN_ZONES:
+                continue
             if not explicit and not text.lower().startswith('www.') and host.rsplit('.', 1)[-1].lower() in file_extensions:
                 continue
         except (ValueError, UnicodeError):

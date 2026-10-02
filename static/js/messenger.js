@@ -2,6 +2,22 @@
   const app = document.querySelector('#messenger-app');
   if (!app) return;
 
+  // Local metadata only: error messages, stacks, URLs and payloads can contain
+  // private chat content. Keep diagnostics bounded and never upload them.
+  const recordRuntimeFault = (kind) => {
+    try {
+      const key = 'takt.runtime-faults.v1';
+      const previous = JSON.parse(localStorage.getItem(key) || '[]');
+      const entries = Array.isArray(previous) ? previous.filter((entry) =>
+        entry && ['script-error', 'unhandled-rejection'].includes(entry.kind)
+        && Number.isFinite(entry.time)).map(({ kind, time }) => ({ kind, time })) : [];
+      entries.push({ kind, time: Date.now() });
+      localStorage.setItem(key, JSON.stringify(entries.slice(-32)));
+    } catch { /* Diagnostics must never interrupt the messenger. */ }
+  };
+  window.addEventListener?.('error', () => recordRuntimeFault('script-error'));
+  window.addEventListener?.('unhandledrejection', () => recordRuntimeFault('unhandled-rejection'));
+
   // Only the selected chat survives a reload. Browser-restored scroll offsets
   // must not compete with our initial positioning at its newest message.
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
@@ -620,6 +636,20 @@
   const packagedAndroid = nativeShellDetected && /Android/i.test(navigator.userAgent || '');
   const packagedDesktop = nativeShellDetected && !/Android/i.test(navigator.userAgent);
   const packagedMac = packagedDesktop && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+  const pinterestEntry = app.querySelector('[data-action="pinterest-open"]');
+  if (pinterestEntry) pinterestEntry.hidden = !packagedMac;
+  let pinterestUserId = null;
+  let pinterestShareUrl = '';
+  const pinterestShareDialog = app.querySelector('[data-pinterest-share-dialog]');
+  const pinterestShareList = app.querySelector('[data-pinterest-share-list]');
+  const pinterestSpace = app.querySelector('[data-pinterest-space]');
+  const pinterestSurface = app.querySelector('[data-pinterest-surface]');
+  const pinterestStatus = app.querySelector('[data-pinterest-status]');
+  const pinterestError = app.querySelector('[data-pinterest-error]');
+  let pinterestActive = false;
+  let pinterestReady = false;
+  let pinterestSurfaceQueue = Promise.resolve();
+  let pinterestSurfaceKey = '';
   const packagedVersion = packagedDesktop ? String(document.documentElement.dataset.shellVersion || '') : '';
   let desktopUpdateState = { status: 'idle', installed_version: packagedVersion, version: '' };
   const nativeUpdateState = () => {
@@ -938,7 +968,7 @@
   const presenceRecentlyActive = (now = Date.now()) => now - lastPresenceActivityAt < presenceIdleMs;
   const presenceWindowActive = () => presenceSurfaceActive() && presenceRecentlyActive();
   const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
-    chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive() && conversationFollowsEnd
+    chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive() && conversationFollowsEnd && !pinterestActive
     && !conversationCache.get(Number(chatId))?.focus_message_id
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
@@ -4772,7 +4802,7 @@
     const viewChanged = currentView !== view;
     currentView = view;
     listHeader.dataset.listView = view;
-    app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
+    app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', !pinterestActive && button.dataset.view === view));
     const views = staticViews();
     app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? tr('Входящие', 'Inbox') : view === 'chats' ? tr('Чаты', 'Chats') : views[view]?.title || tr('Раздел', 'Section'));
     if (view === 'inbox') {
@@ -5662,6 +5692,8 @@
     } catch { return null; }
   };
 
+  // IANA IDN root zones, snapshot 2026-09-30. No network lookup of chat text.
+  const messageIdnZones = new Set('11b4c3d 1ck2e1b 1qqw23a 2scrj9c 30rr7y 3bst00m 3ds443g 3e0b707e 3hcrj9c 3pxu8k 42c2d9a 45br5cyl 45brj9c 45q11c 4dbrk0ce 4gbrim 54b7fta0cc 55qw42g 55qx5d 5su34j936bgsg 5tzm5g 6frz82g 6qq986b3xl 80adxhks 80ao21a 80aqecdr1a 80asehdb 80aswg 8y0a063a 90a3ac 90ae 90ais 9dbq2a 9et52u 9krt00a b4w605ferd bck1b9a5dre4c c1avg c2br7g cck2b3b cckwcxetd cg4bki clchc0ea0b2g2a9gcd czr694b czrs0t czru2d d1acj3b d1alf e1a4c eckvdtc9d efvy88h fct429k fhbei fiq228c5hs fiq64b fiqs8s fiqz9s fjq720a flw351e fpcrj9c3d fzc2c9e2c fzys8d69uvgm g2xx48c gckr3f0f gecrj9c gk3at1e h2breg3eve h2brj9c h2brj9c8c hxt814e i1b6b1a6a2e imr513n io0a7i j1aef j1amh j6w193g jlq480n2rg jvr189m kcrx77d1x4a kprw13d kpry57d kput3i l1acc lgbbat1ad8j mgb9awbf mgba3a3ejt mgba3a4f16a mgba7c0bbn0a mgbaam7a8h mgbab2bd mgbah1a3hjkrd mgbai9azgqp6j mgbayh7gpa mgbbh1a mgbbh1a71e mgbc0a9azcg mgbca7dzdo mgbcpq6gpa1a mgberp4a5d4ar mgbgu82a mgbi4ecexp mgbpl2fh mgbt3dhd mgbtx2b mgbx4cd0ab mix891f mk1bu44c mxtq1m ngbc5azd ngbe9e0a ngbrx node nqv7f nqv7fs00ema nyqy26a o3cw4h ogbpf8fl otu796d p1acf p1ai pgbs0dh pssy2u q7ce6a q9jyb4c qcka1pmc qxa6a qxam rhqv96g rovu88b rvc1e0am3e s9brj9c ses554g t60b56a tckwe tiq49xqyj unup4y vermgensberater-ctb vermgensberatung-pwb vhquv vuq861b w4r85el8fhu5dnra w4rs40l wgbh1c wgbl6a xhq521b xkc2al3hye2a xkc2dl3a5ee0h y9a3aq yfro4i67o ygbi2ammx zfr164b'.split(' ').map(zone => `xn--${zone}`));
   const extractMessageLinks = (body) => {
     const value = String(body || ''), links = [];
     const pattern = /https?:\/\/[^\s<>{}"'«»“”‘’]+|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{2,59}|[\p{L}]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>{}"'«»“”‘’]*)?/giu;
@@ -5674,6 +5706,8 @@
       const explicit = /^https?:\/\//iu.test(url);
       const parsed = safeMessageUrl(explicit ? url : `https://${url}`);
       if (!parsed) continue;
+      const zone = parsed.hostname.split('.').at(-1).toLowerCase();
+      if (!explicit && zone.startsWith('xn--') && !messageIdnZones.has(zone)) continue;
       if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
       links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
     }
@@ -7617,7 +7651,7 @@
     let shouldPlayIncomingSound = Boolean(previousNotification?._playSound);
     const incomingConversationVisible = (chatId) => Number(chatId) > 0
       && Number(chatId) === Number(activeChatId)
-      && app.classList.contains('chat-open') && presenceSurfaceActive();
+      && app.classList.contains('chat-open') && presenceSurfaceActive() && !pinterestActive;
     for (const event of events) {
       if (event.kind === 'typing') {
         const chatId = Number(event.chat_id);
@@ -7726,7 +7760,7 @@
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
       // Windows users expect an OS notification even while Takt is focused and
       // the incoming conversation is already open, as in Discord and Telegram.
-      && (windowsNativeNotification || !presenceSurfaceActive())
+      && (windowsNativeNotification || !presenceSurfaceActive() || pinterestActive)
     );
     if (incomingMessage && !deferNotification) {
       // A visible open conversation needs no alert sound. Other chats and a
@@ -8635,7 +8669,10 @@
     }
   };
 
-  const navigateToChat = (chatId, preserveScroll = false) => openChat(chatId, preserveScroll, true, true);
+  const navigateToChat = (chatId, preserveScroll = false) => {
+    if (pinterestActive) closePinterestSpace();
+    return openChat(chatId, preserveScroll, true, true);
+  };
 
   const syncCurrentUserUI = (user) => {
     if (!user) return;
@@ -8698,6 +8735,114 @@
       peerBlockButton.disabled = false;
     }
   };
+
+  const pinterestRect = () => {
+    const rect = pinterestSurface.getBoundingClientRect();
+    return {x: rect.x, y: rect.y, width: rect.width, height: rect.height, viewportWidth: innerWidth, viewportHeight: innerHeight};
+  };
+  const syncPinterestSurface = () => {
+    if (!packagedMac || !pinterestReady) return;
+    if (pinterestActive && Number(serverState?.current_user?.id) !== pinterestUserId) { closePinterestSpace(); return; }
+    const visible = pinterestActive && !document.querySelector('dialog[open]') && profilePopover.hidden;
+    const rect = visible ? pinterestRect() : null;
+    const action = visible ? 'show' : pinterestActive ? 'hide' : 'leave';
+    // Temporary modal hiding and leaving the section have different native
+    // lifecycles, even though both have no surface rectangle.
+    const key = JSON.stringify({action, rect});
+    if (key === pinterestSurfaceKey) return;
+    pinterestSurfaceKey = key;
+    pinterestSurfaceQueue = pinterestSurfaceQueue.catch(() => {}).then(async () => {
+      // Discard stale resize/show requests after returning to chat or opening a modal.
+      if (pinterestSurfaceKey !== key && action !== 'leave') return;
+      await window.__TAURI__.core.invoke('pinterest_control', {action, rect});
+    }).catch(error => { pinterestSurfaceKey = ''; pinterestStatus.textContent = String(error); });
+  };
+  const closePinterestSpace = () => {
+    pinterestActive = false;
+    pinterestSpace.hidden = true;
+    app.querySelector('.app-shell').classList.remove('is-pinterest-open');
+    pinterestEntry.classList.remove('is-active');
+    app.querySelectorAll('.rail-button[data-view]').forEach(button => button.classList.toggle('is-active', button.dataset.view === currentView));
+    syncPinterestSurface();
+  };
+  const openPinterestSpace = async (target) => {
+    if (!packagedMac || !serverState?.current_user) return;
+    pinterestUserId = Number(serverState.current_user.id);
+    pinterestActive = true;
+    pinterestSpace.hidden = false;
+    app.querySelector('.app-shell').classList.add('is-pinterest-open');
+    app.querySelectorAll('.rail-button[data-view]').forEach(button => button.classList.remove('is-active'));
+    pinterestEntry.classList.add('is-active');
+    pinterestError.textContent = '';
+    pinterestStatus.textContent = pinterestReady ? 'pinterest.com' : tr('Загрузка…', 'Loading…');
+    target.disabled = true;
+    try {
+      await window.__TAURI__.core.invoke('pinterest_open', {rect: pinterestRect()});
+      pinterestReady = true;
+      pinterestSurfaceKey = '';
+      syncPinterestSurface();
+    } catch (error) { pinterestError.textContent = String(error); pinterestStatus.textContent = tr('Не удалось открыть', 'Could not open'); }
+    finally { target.disabled = false; }
+  };
+  const pinterestPinUrl = (value) => {
+    try {
+      const url = new URL(String(value));
+      if (url.protocol !== 'https:' || url.hostname !== 'www.pinterest.com' || url.username || url.password || !/^\/pin\/\d{1,40}\/$/.test(url.pathname)) return '';
+      return `https://www.pinterest.com${url.pathname}`;
+    } catch { return ''; }
+  };
+  const pinterestDraftText = (body, url) => `${body}${body && !body.endsWith('\n') ? '\n' : ''}${url}`;
+  const openPinterestShare = async (value) => {
+    const url = pinterestPinUrl(value);
+    if (!url || !packagedMac || !serverState?.current_user || Number(serverState.current_user.id) !== pinterestUserId) return;
+    closePinterestSpace();
+    await pinterestSurfaceQueue;
+    if (Number(serverState?.current_user?.id) !== pinterestUserId) return;
+    pinterestShareUrl = url;
+    pinterestShareList.replaceChildren();
+    for (const chat of serverState.chats || []) {
+      const button = make('button', 'forward-chat');
+      button.type = 'button'; button.dataset.pinterestChatId = chat.id;
+      button.disabled = chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me);
+      button.append(makeAvatar(`avatar avatar-${chat.accent || 'blue'}`, chat.avatar, chat.title), make('strong', '', chat.title));
+      pinterestShareList.append(button);
+    }
+    if (!pinterestShareList.childElementCount) pinterestShareList.append(make('p', '', tr('Сначала создайте чат', 'Create a chat first')));
+    openAppDialog(pinterestShareDialog);
+  };
+  const addPinterestToDraft = async (chatId) => {
+    const url = pinterestPinUrl(pinterestShareUrl);
+    if (!url || Number(serverState?.current_user?.id) !== pinterestUserId) return;
+    const chat = serverState.chats?.find(item => Number(item.id) === chatId);
+    if (!chat || (chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me))) return;
+    pinterestShareList.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    try {
+      await navigateToChat(chatId);
+      if (Number(activeChatId) !== chatId || Number(serverState?.current_user?.id) !== pinterestUserId) return;
+      const body = pinterestDraftText(messageInput.value, url);
+      if (messageTextLength(body) > messageTextLimit) throw new Error(tr('В черновике недостаточно места для ссылки', 'Not enough room for the link in this draft'));
+      // Only change text: keep existing attachments, reply target and local draft.
+      messageInput.value = body;
+      messageInput.dispatchEvent(new Event('input'));
+      scheduleDraftSave();
+      pinterestShareDialog.close(); pinterestShareUrl = '';
+      messageInput.focus();
+      showToast(tr('Пин добавлен в черновик — отправьте, когда будете готовы', 'Pin added to draft — send when ready'));
+    } catch (error) { showToast(error.message); }
+    finally { pinterestShareList.querySelectorAll('button').forEach(button => { button.disabled = false; }); }
+  };
+  if (packagedMac && window.__TAURI__?.event?.listen) {
+    void window.__TAURI__.event.listen('pinterest-share', event => { void openPinterestShare(event.payload).catch(error => showToast(String(error))); })
+      .catch(error => { pinterestError.textContent = String(error); });
+    void window.__TAURI__.event.listen('pinterest-load', event => { if (pinterestActive) pinterestStatus.textContent = event.payload ? 'pinterest.com' : tr('Загрузка…', 'Loading…'); }).catch(() => {});
+    void window.__TAURI__.event.listen('pinterest-error', event => { pinterestStatus.textContent = String(event.payload); }).catch(() => {});
+    new ResizeObserver(syncPinterestSurface).observe(pinterestSurface);
+    for (const dialog of app.querySelectorAll('dialog')) {
+      new MutationObserver(syncPinterestSurface).observe(dialog, {attributes: true, attributeFilter: ['open']});
+    }
+    new MutationObserver(syncPinterestSurface).observe(profilePopover, {attributes: true, attributeFilter: ['hidden']});
+    window.addEventListener('resize', syncPinterestSurface);
+  }
 
   const openForwardDialog = (message) => {
     if (!message?.id || message.deleted || message.pending || message.failed) return;
@@ -11068,6 +11213,17 @@
   };
 
   const handleAction = (action, target) => {
+    if (action === 'pinterest-open' && packagedMac) {
+      void openPinterestSpace(target);
+      return;
+    }
+    if (packagedMac && ['pinterest-back', 'pinterest-forward', 'pinterest-reload', 'pinterest-external', 'pinterest-share'].includes(action)) {
+      target.disabled = true;
+      void window.__TAURI__.core.invoke('pinterest_control', {action: action.slice('pinterest-'.length), rect: null})
+        .catch(error => { pinterestStatus.textContent = String(error); }).finally(() => { target.disabled = false; });
+      return;
+    }
+    if (action === 'close-pinterest-share') { pinterestShareDialog.close(); pinterestShareUrl = ''; }
     if (!action) return;
     if (['reply', 'reply-message', 'menu-reply', 'cancel-reply'].includes(action) && messageInput.disabled) return;
     if (action === 'retry-composer-save') {
@@ -11641,7 +11797,9 @@
     const sessionButton = event.target.closest('[data-session-id]');
     if (sessionButton) { void requestJson(`/api/sessions/${sessionButton.dataset.sessionId}`, { method: 'DELETE' }).then(openSessions).catch((error) => showToast(error.message)); return; }
     const viewButton = event.target.closest('[data-view]');
-    if (viewButton) switchView(viewButton.dataset.view);
+    const pinterestChat = event.target.closest('[data-pinterest-chat-id]');
+    if (pinterestChat) { void addPinterestToDraft(Number(pinterestChat.dataset.pinterestChatId)); return; }
+    if (viewButton) { if (pinterestActive) closePinterestSpace(); switchView(viewButton.dataset.view); }
     const filter = event.target.closest('[data-filter]');
     if (filter) {
       currentInboxFilter = filter.dataset.filter;
@@ -12791,7 +12949,7 @@
     settings?.classList.toggle('is-active', open);
     settings?.setAttribute('aria-expanded', String(open));
     app.querySelectorAll('.rail-button[data-view]').forEach((button) => {
-      button.classList.toggle('is-active', !open && button.dataset.view === currentView);
+      button.classList.toggle('is-active', !open && !pinterestActive && button.dataset.view === currentView);
     });
   };
   new MutationObserver(syncSettingsNavigation).observe(profilePopover, { attributes: true, attributeFilter: ['hidden'] });

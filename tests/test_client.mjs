@@ -2291,6 +2291,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
     nativeNotificationsSupported: () => false,
     nativeFcmSupported: () => false,
     presenceSurfaceActive: () => true,
+    pinterestActive: false,
     packagedDesktop: false,
     packagedMac: false,
     playIncomingRealtimeSound() {},
@@ -2340,6 +2341,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
     nativeFcmSupported: () => false,
     packagedDesktop: true,
     packagedMac: false,
+    pinterestActive: false,
     presenceSurfaceActive: () => surfaceActive,
     playSound: (kind) => sounds.push(kind),
     playIncomingRealtimeSound: () => nativeSounds.push('standalone'),
@@ -2394,6 +2396,19 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   assert.deepEqual(sounds, []);
   assert.equal(notifications.length, 6);
   assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast', 'toast', 'standalone']);
+
+  notificationResult = true;
+  context.packagedMac = true;
+  context.activeChatId = 7;
+  context.pinterestActive = true;
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notifications.length, 7, 'Focused Pinterest must not suppress notifications for the hidden chat on Mac');
+  assert.equal(notifications.at(-1)[4], true);
+  context.pinterestActive = false;
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(notifications.length, 7, 'Returning to the visible chat preserves the existing quiet Mac behavior');
 });
 
 test('native notification avatar loading has a deadline and cannot block the toast', () => {
