@@ -726,7 +726,26 @@ try {
   }
   assert.doesNotMatch(readFileSync(resolve(output,'server.log'),'utf8'), /"event":"server_error"|Traceback/);
   assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');
-} catch(error) {report.error=error.stack;process.exitCode=1;}
+} catch(error) {
+  report.error=error.stack;process.exitCode=1;
+  // CI keeps the failed gate closed and exposes only isolated fixture data.
+  // Capture before closing pages so a delivery timeout has actionable evidence.
+  report.failedPages=[];
+  for(const client of [browser,peerBrowser]) for(const context of client?.contexts()||[]) for(const page of context.pages()) {
+    try { report.failedPages.push(await page.evaluate(()=>({
+      url:location.pathname,visibility:document.visibilityState,errors:window.auditErrors,
+      chat:document.querySelector('.view-card.is-active')?.dataset.chatId,
+      rows:[...document.querySelectorAll('.message-row')].slice(-5).map(row=>({id:row.dataset.messageId,text:row.querySelector('.message-body')?.textContent})),
+      composer:document.querySelector('[data-message-input]')?.value,
+      sendBusy:document.querySelector('[data-action="send"]')?.getAttribute('aria-busy'),
+      toasts:[...document.querySelectorAll('[role="status"],[role="alert"]')].map(node=>node.textContent).slice(-10),
+      videos:[...document.querySelectorAll('.attachment-video')].slice(-3).map(card=>({id:card.closest('.message-row')?.dataset.messageId,
+        image:card.querySelector('img')&&{complete:card.querySelector('img').complete,width:card.querySelector('img').naturalWidth,src:card.querySelector('img').getAttribute('src')}})),
+    }))); } catch(captureError) { report.failedPages.push({captureError:captureError.message}); }
+  }
+  console.error(JSON.stringify({scenarios:report.scenarios,failedPages:report.failedPages},null,2));
+  console.error(readFileSync(resolve(output,'server.log'),'utf8').split('\n').slice(-100).join('\n'));
+}
 finally {
   writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
   await closeAuditSurface(peerBrowser);

@@ -57,7 +57,8 @@ try {
     assert.equal(server.exitCode, null);
     await new Promise(done => setTimeout(done, 100));
   }
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await chromium.launch({ executablePath, headless: true,
+    args:['--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding'] });
   for (const [platform,width,height] of [['android',390,844],['browser',320,720],['windows',1280,800],['macos',1920,1080]]) {
     const context = await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     await context.request.post(base+'api/auth/demo');
@@ -72,7 +73,12 @@ try {
     await page.evaluate(platform => { document.documentElement.dataset.appShell=platform==='browser'?'web':'native'; document.documentElement.dataset.nativePlatform=platform; },platform);
     for (const [theme,variant] of [['light',''],['dark',''],['dark','cosmos'],['dark','graphite']]) {
       await page.evaluate(({theme,variant}) => {document.documentElement.dataset.theme=theme;document.documentElement.dataset.themeVariant=variant;window.__typingAudit.type();},{theme,variant});
-      await page.waitForTimeout(100);
+      // A fixed sleep can end before the first painted frame on a busy runner.
+      // Require the actual fade-in to finish; missing indicators still time out.
+      await page.waitForFunction(() =>
+        Number(getComputedStyle(document.querySelector('[data-chat-typing]')).opacity) > .99 &&
+        Number(getComputedStyle(document.querySelector('.view-card[data-chat-id="1"]'),'::after').opacity) > .99,
+      null, {timeout:5000});
       const geometry = await page.evaluate(() => {
         const area=document.querySelector('.message-area');
         area.scrollTop=area.scrollHeight;
@@ -94,6 +100,7 @@ try {
           dots:[...status.querySelectorAll('.chat-header-typing-dots i')].map(dot=>({
             animation:getComputedStyle(dot).animationName,
             center:(dot.getBoundingClientRect().top+dot.getBoundingClientRect().bottom)/2,
+            offset:new DOMMatrix(getComputedStyle(dot).transform).m42,
           })),
           labelCenter:(()=>{const bounds=status.querySelector('.chat-header-typing-label')?.getBoundingClientRect();return bounds?(bounds.top+bounds.bottom)/2:null;})(),
           overflow:document.documentElement.scrollWidth>innerWidth};
@@ -108,19 +115,27 @@ try {
       assert.ok(geometry.lastBottom<=geometry.indicatorTop+1,JSON.stringify({platform,geometry}));
       assert.equal(geometry.statusAnimation,'none');
       assert.equal(geometry.dots.length,3,JSON.stringify({platform,geometry}));
-      assert.ok(geometry.dots.every(dot=>dot.animation==='takt-header-typing-dot' && Math.abs(dot.center-geometry.labelCenter)<=2),JSON.stringify({platform,geometry}));
+      assert.ok(geometry.dots.every(dot=>dot.animation==='takt-header-typing-dot' &&
+        Math.abs(dot.center-dot.offset-geometry.labelCenter)<.1 && dot.offset>=-2 && dot.offset<=0),JSON.stringify({platform,geometry}));
       assert.ok(geometry.paddingBottom<=17.5 && geometry.indicatorTop-geometry.lastBottom<24 && !geometry.overflow,JSON.stringify(geometry));
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
       report.scenarios.push({platform,theme,variant,geometry});
-      await page.evaluate(()=>window.__typingAudit.stop());
-      await page.waitForTimeout(80);
-      const leaving=await page.locator('[data-chat-typing]').evaluate(node=>Number(getComputedStyle(node).opacity));
-      assert.ok(leaving>0 && leaving<1,`${platform}/${theme}/${variant}: typing should fade out, got ${leaving}`);
-      const cardLeaving=await page.locator('.view-card[data-chat-id="1"]').evaluate(node=>Number(getComputedStyle(node,'::after').opacity));
-      assert.ok(cardLeaving>0 && cardLeaving<1,`${platform}/${theme}/${variant}: card glow should fade out, got ${cardLeaving}`);
-      await page.waitForTimeout(400);
-      assert.ok((await page.locator('[data-chat-typing]').evaluate(node=>Number(getComputedStyle(node).opacity)))<.03);
-      assert.ok((await page.locator('.view-card[data-chat-id="1"]').evaluate(node=>Number(getComputedStyle(node,'::after').opacity)))<.03);
+      // Observe intermediate frames inside the renderer, without a round trip
+      // that can arrive after the entire 420 ms transition has already ended.
+      const fade=await page.evaluate(async()=>{
+        window.__typingAudit.stop();
+        const deadline=performance.now()+5000;
+        const intermediate=[false,false];
+        while(performance.now()<deadline){
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const opacity=[Number(getComputedStyle(document.querySelector('[data-chat-typing]')).opacity),
+            Number(getComputedStyle(document.querySelector('.view-card[data-chat-id="1"]'),'::after').opacity)];
+          opacity.forEach((value,index)=>{if(value>0&&value<1)intermediate[index]=true;});
+          if(opacity.every(value=>value<.03))return {intermediate,finished:true};
+        }
+        return {intermediate,finished:false};
+      });
+      assert.deepEqual(fade,{intermediate:[true,true],finished:true},`${platform}/${theme}/${variant}: both accents must fade progressively`);
     }
     const positions=await page.evaluate(()=>{
       const area=document.querySelector('.message-area');
@@ -142,18 +157,24 @@ try {
       return {same:before===after,visible:Number(getComputedStyle(after,'::after').opacity)};
     });
     assert.ok(stableCard.same,'typing card should survive list refreshes so its glow can transition');
-    await page.waitForTimeout(450);
-    const fadingCard=await page.evaluate(()=>{
+    await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.view-card[data-chat-id="1"]'),'::after').opacity)>.99,null,{timeout:5000});
+    const fadingCard=await page.evaluate(async()=>{
       const before=document.querySelector('.view-card[data-chat-id="1"]');
       window.__typingAudit.stop();
       window.__typingAudit.rerender();
       const after=document.querySelector('.view-card[data-chat-id="1"]');
-      return {same:before===after,opacity:Number(getComputedStyle(after,'::after').opacity)};
+      const result={same:before===after,opacity:Number(getComputedStyle(after,'::after').opacity),progressive:false};
+      const deadline=performance.now()+5000;
+      while(performance.now()<deadline){
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        const opacity=Number(getComputedStyle(after,'::after').opacity);
+        if(opacity>0&&opacity<1){result.progressive=true;break;}
+        if(opacity===0)break;
+      }
+      return result;
     });
     assert.ok(fadingCard.same && fadingCard.opacity>.9,'glow must start its exit fade even across a list refresh');
-    await page.waitForTimeout(200);
-    const halfway=await page.locator('.view-card[data-chat-id="1"]').evaluate(node=>Number(getComputedStyle(node,'::after').opacity));
-    assert.ok(halfway>0 && halfway<1,'glow should fade out progressively after a list refresh');
+    assert.ok(fadingCard.progressive,'glow should fade out progressively after a list refresh');
     await page.locator('[data-message-input]').fill('Черновик остаётся');
     await page.evaluate(()=>{window.__typingAudit.release();document.querySelector('.message-area').scrollTop-=220;});
     const oldTop=await page.locator('.message-area').evaluate(area=>area.scrollTop);
