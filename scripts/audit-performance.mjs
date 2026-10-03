@@ -728,6 +728,10 @@ try {
   assert.ok(report.scenarios.every(scenario=>scenario.performanceBudgetPassed!==false),'Long-task performance budget exceeded; see scenario measurements');
 } catch(error) {
   report.error=error.stack;process.exitCode=1;
+  // Persist the original failure before CDP capture or console output can
+  // stall. Windows PowerShell renders large native stderr dumps very slowly.
+  writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
+  console.log(`P0 audit failed: ${error.stack}`);
   // CI keeps the failed gate closed and exposes only isolated fixture data.
   // Capture before closing pages so a delivery timeout has actionable evidence.
   report.failedPages=[];
@@ -743,8 +747,8 @@ try {
         image:card.querySelector('img')&&{complete:card.querySelector('img').complete,width:card.querySelector('img').naturalWidth,src:card.querySelector('img').getAttribute('src')}})),
     }))); } catch(captureError) { report.failedPages.push({captureError:captureError.message}); }
   }
-  console.error(JSON.stringify({scenarios:report.scenarios,failedPages:report.failedPages},null,2));
-  console.error(readFileSync(resolve(output,'server.log'),'utf8').split('\n').slice(-100).join('\n'));
+  writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
+  console.log(`Failure diagnostics saved to ${output}`);
 }
 finally {
   writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
@@ -758,7 +762,7 @@ finally {
   });
   writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
   console.log(resolve(output,'report.json'));
-  if(report.error)console.error(report.error);
+  if(report.error)console.log(report.error);
 }
 
 // Closing a Chromium transport may stay pending after all assertions and reports.
