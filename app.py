@@ -1485,25 +1485,31 @@ def touch_app_session(connection: sqlite3.Connection, user_id: int, renew: bool 
     if not device_id:
         return None
     token_hash = hashlib.sha256(str(session.get("csrf_token", "")).encode()).hexdigest()
-    connection.execute("INSERT OR IGNORE INTO app_session_bindings(token_hash, user_id, device_id, created_at) VALUES (?, ?, ?, ?)",
-                       (token_hash, user_id, device_id, utc_now()))
     binding = connection.execute("SELECT revoked_at FROM app_session_bindings WHERE token_hash = ?", (token_hash,)).fetchone()
     if binding and binding["revoked_at"]:
         return {"id": device_id, "revoked": True}
+    if binding is None:
+        connection.execute("INSERT OR IGNORE INTO app_session_bindings(token_hash, user_id, device_id, created_at) VALUES (?, ?, ?, ?)",
+                           (token_hash, user_id, device_id, utc_now()))
     existing = connection.execute(
-        "SELECT revoked_at FROM app_sessions WHERE id = ? AND user_id = ?", (device_id, user_id)
+        "SELECT revoked_at, last_seen, label, public_key FROM app_sessions WHERE id = ? AND user_id = ?", (device_id, user_id)
     ).fetchone()
     if existing and existing["revoked_at"]:
         return {"id": device_id, "revoked": True}
     now = utc_now()
-    label = request.headers.get("X-Takt-Device-Label", "Браузер").strip()[:80] or "Браузер"
-    public_key = request.headers.get("X-Takt-Device-Key", "").strip()[:2000]
+    label = request.headers.get("X-Takt-Device-Label", existing["label"] if existing else "Браузер").strip()[:80] or "Браузер"
+    public_key = request.headers.get("X-Takt-Device-Key", existing["public_key"] if existing else "").strip()[:2000]
+    # Revocation is read on every request; only non-security heartbeat writes are coalesced.
+    cutoff = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(timespec="seconds")
+    if existing and existing["last_seen"] >= cutoff and existing["label"] == label and existing["public_key"] == public_key:
+        return {"id": device_id, "revoked": False}
     connection.execute(
         """
         INSERT INTO app_sessions (id, user_id, label, public_key, created_at, last_seen, revoked_at)
         VALUES (?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(id) DO UPDATE SET label = excluded.label, public_key = excluded.public_key,
-            last_seen = excluded.last_seen, revoked_at = NULL
+            last_seen = excluded.last_seen
+        WHERE app_sessions.user_id = excluded.user_id AND app_sessions.revoked_at IS NULL
         """,
         (device_id, user_id, label, public_key, now, now),
     )

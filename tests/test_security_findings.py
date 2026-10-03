@@ -184,3 +184,37 @@ def test_login_cannot_reuse_another_accounts_device_id(tmp_path):
     assert len(rows) == 1 and rows[0]['current'] and rows[0]['id'] != shared['X-Takt-Device-Id']
     own = first.get('/api/sessions').get_json()['sessions']
     assert own[0]['id'] == shared['X-Takt-Device-Id'] and own[0]['current']
+
+
+def test_bound_session_parallel_reads_and_writes_do_not_lock_database(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import traceback
+    application = make_test_app(tmp_path)
+    errors = []
+    original = application.error_handler_spec[None][None][Exception]
+
+    @application.errorhandler(Exception)
+    def capture(error):
+        errors.append(traceback.format_exc())
+        return original(error)
+
+    owner = application.test_client()
+    token = demo_login(owner)
+    cookie = owner.get_cookie('session').value
+    with application.app_context():
+        import app as module
+        module.get_db().execute("UPDATE app_sessions SET last_seen = '2000-01-01T00:00:00+00:00'")
+        module.get_db().commit()
+
+    def requests(worker):
+        client = application.test_client()
+        client.set_cookie('session', cookie)
+        for n in range(20):
+            if worker % 3 == 0:
+                response = client.post('/api/chats/1/messages', json={'body':f'parallel {worker}-{n}'}, headers=auth_headers(token))
+            else:
+                response = client.get('/api/state' if worker % 3 == 1 else '/api/chats/1/messages?read=1', headers=auth_headers(token))
+            assert response.status_code < 500, '\n'.join(errors)
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        list(pool.map(requests, range(9)))
+    assert not errors

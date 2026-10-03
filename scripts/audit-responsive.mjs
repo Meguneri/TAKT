@@ -1,3 +1,4 @@
+import {settleAuditLayout} from './audit-layout-settled.mjs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -50,7 +51,8 @@ if (target?.webSocketDebuggerUrl) {
       : ['/usr/bin/microsoft-edge', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
   const executablePath = process.env.TAKT_BROWSER || browserCandidates.find(existsSync);
   if (!executablePath) throw new Error('Audit browser is unavailable. Install Edge/Chrome/Chromium or set TAKT_BROWSER to its executable.');
-  ownedBrowser = await playwright.chromium.launch({ executablePath, headless: true });
+  ownedBrowser = await playwright.chromium.launch({ executablePath, headless: true,
+    args: ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] });
   const context = await ownedBrowser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const page = await context.newPage();
   const session = await context.newCDPSession(page);
@@ -95,7 +97,9 @@ const applyAuditTextScale = (scale) => evaluate(`(() => {
     element.style.setProperty('font-size', String(computed * auditScale) + 'px', 'important');
   }
 })()`);
-const auditLayout = () => evaluate(`(() => {
+const auditLayout = async () => {
+  await settleAuditLayout(evaluate);
+  return evaluate(`(() => {
   const viewport = { width: innerWidth, height: innerHeight };
   const visible = (element, style, rect) => (element.checkVisibility
     ? element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
@@ -169,6 +173,7 @@ const auditLayout = () => evaluate(`(() => {
   }));
   return { viewport, documentWidth: document.documentElement.scrollWidth, overflow: overflow.slice(0, 40), smallTargets: smallTargets.slice(0, 40), clippedText: clippedText.slice(0, 80), unlabelledControls: unlabelledControls.slice(0, 40), positiveTabIndex: positiveTabIndex.slice(0, 40), metrics, stableGeometry };
 })()`);
+};
 const auditChatCardMenu = async () => {
   const opened = await evaluate(`(() => {
     const trigger = [...document.querySelectorAll('.view-card-menu-button')]
@@ -274,7 +279,7 @@ const report = { appUrl, generatedAt: new Date().toISOString(), auth: {}, list: 
 if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`)) {
   for (const [width, height] of sizes) {
     await setViewport(width, height);
-    await new Promise((done) => setTimeout(done, 450));
+    await settleAuditLayout(evaluate);
     report.auth[`${width}x${height}`] = await auditLayout();
     await capture('auth', width, height);
   }
@@ -286,7 +291,7 @@ if (await evaluate(`document.querySelector('[data-auth-dialog]')?.open === true`
 for (const [width, height] of sizes) {
   await setViewport(width, height);
   await evaluate(`document.querySelector('[data-action="mobile-back"]')?.click(); document.querySelector('[data-settings-dialog]')?.close()`);
-  await new Promise((done) => setTimeout(done, 450));
+  await settleAuditLayout(evaluate);
   report.list[`${width}x${height}`] = await auditLayout();
   await capture('list', width, height);
   report.menus[`list-${width}x${height}`] = await auditChatCardMenu();
@@ -295,7 +300,7 @@ for (const [width, height] of sizes) {
 
   await evaluate(`(document.querySelector('.inbox-card, .view-card[data-chat-id]'))?.click()`);
   await waitFor(`document.querySelector('.messenger-app')?.classList.contains('chat-open') || innerWidth > 820`);
-  await new Promise((done) => setTimeout(done, 450));
+  await settleAuditLayout(evaluate);
   report.chat[`${width}x${height}`] = await auditLayout();
   await capture('chat', width, height);
   await evaluate(`document.querySelector('.view-card[data-chat-id]:not(.is-saved)')?.click()`);
@@ -305,7 +310,7 @@ for (const [width, height] of sizes) {
 
   await evaluate(`document.querySelector('[data-action="settings"]')?.click()`);
   await waitFor(`document.querySelector('[data-settings-dialog]')?.open === true`);
-  await new Promise((done) => setTimeout(done, 450));
+  await settleAuditLayout(evaluate);
   report.settings[`${width}x${height}`] = await auditLayout();
   await capture('settings', width, height);
 }
@@ -324,7 +329,7 @@ for (const [width, height] of [[320, 720], [1280, 800]]) {
   for (const [name, trigger, dialog] of dialogCases) {
     await evaluate(`[...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close()); document.querySelector(${JSON.stringify(trigger)})?.click()`);
     await waitFor(`document.querySelector(${JSON.stringify(dialog)})?.open === true`);
-    await new Promise((done) => setTimeout(done, 450));
+    await settleAuditLayout(evaluate);
     report.dialogs[`${name}-${width}x${height}`] = await auditLayout();
     await capture(`dialog-${name}`, width, height);
   }
@@ -339,7 +344,7 @@ for (const [theme, variant] of [['light', ''], ['dark', ''], ['dark', 'graphite'
   for (const [width, height] of [[390, 844], [1280, 800]]) {
     await setViewport(width, height);
     await evaluate(`[...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close()); document.documentElement.dataset.theme = ${JSON.stringify(theme)}; document.documentElement.dataset.themeVariant = ${JSON.stringify(variant)}`);
-    await new Promise((done) => setTimeout(done, 450));
+    await settleAuditLayout(evaluate);
     report.themes[`${variant || theme}-${width}x${height}`] = await auditLayout();
     await capture(`theme-${variant || theme}`, width, height);
   }
@@ -352,7 +357,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
   await waitFor(`!document.querySelector('.messenger-app')?.classList.contains('is-booting')`, 12000);
   await evaluate(`[...document.querySelectorAll('dialog[open]')].reverse().forEach((item) => item.close()); document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.themeVariant = ''`);
   await applyAuditTextScale(2);
-  await new Promise((done) => setTimeout(done, 450));
+  await settleAuditLayout(evaluate);
   report.textScale[`list-${width}x${height}`] = await auditLayout();
   await capture('text-scale-200-list', width, height);
   report.menus[`text-scale-200-${width}x${height}`] = await auditChatCardMenu();
@@ -362,14 +367,14 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
   await evaluate(`(document.querySelector('.inbox-card, .view-card[data-chat-id]'))?.click()`);
   await waitFor(`document.querySelector('.messenger-app')?.classList.contains('chat-open') || innerWidth > 820`);
   await applyAuditTextScale(2);
-  await new Promise((done) => setTimeout(done, 450));
+  await settleAuditLayout(evaluate);
   report.textScale[`chat-${width}x${height}`] = await auditLayout();
   await capture('text-scale-200-chat', width, height);
 
   await evaluate(`document.querySelector('[data-action="settings"]')?.click()`);
   await waitFor(`document.querySelector('[data-settings-dialog]')?.open === true`);
   await applyAuditTextScale(2);
-  await new Promise((done) => setTimeout(done, 450));
+  await settleAuditLayout(evaluate);
   report.textScale[`settings-${width}x${height}`] = await auditLayout();
   await capture('text-scale-200-settings', width, height);
 }
