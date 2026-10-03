@@ -6,3 +6,4 @@ firebase-admin>=7.5,<8
 tzdata>=2025.2
 Pillow>=11.3,<13
 gevent>=25.9,<27; sys_platform != 'win32'
+cryptography>=46,<51

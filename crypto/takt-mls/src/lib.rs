@@ -8,7 +8,7 @@ use openmls::{
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
-use openmls_traits::{types::Ciphersuite, OpenMlsProvider};
+use openmls_traits::{signatures::Signer, types::Ciphersuite, OpenMlsProvider};
 use std::collections::{HashMap, VecDeque};
 use tls_codec::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -350,6 +350,31 @@ impl PersistentMlsClient {
             credential: BasicCredential::new(self.device_credential.clone()).into(),
             signature_key: self.signer_public.clone().into(),
         }
+    }
+
+    /// Authorize exactly one pending device, never arbitrary application data.
+    pub fn sign_device_approval(
+        &self,
+        user_id: u64,
+        approver_id: &str,
+        target_id: &str,
+        target_identity: &str,
+        challenge: &str,
+    ) -> Result<Vec<u8>, String> {
+        for value in [approver_id, target_id, target_identity, challenge] {
+            if value.is_empty()
+                || value.len() > 200
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                return Err("Invalid device approval field".to_owned());
+            }
+        }
+        let payload = format!("takt-e2ee-approve-v1\n{user_id}\n{approver_id}\n{target_id}\n{target_identity}\n{challenge}");
+        self.signer()?
+            .sign(payload.as_bytes())
+            .map_err(|e| format!("Device approval failed: {e:?}"))
     }
 
     pub fn identity_key(&self) -> &[u8] {
@@ -867,6 +892,48 @@ pub fn verify_persistent_two_member_roundtrip(plaintext: &[u8]) -> Result<Vec<u8
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approval_signature_is_bound_to_target_and_survives_restore() {
+        use super::*;
+        use openmls_traits::crypto::OpenMlsCrypto;
+        let client = PersistentMlsClient::new(b"approval-device-credential").unwrap();
+        let client = PersistentMlsClient::from_snapshot(&client.snapshot().unwrap()).unwrap();
+        let signature = client
+            .sign_device_approval(
+                1,
+                "trusted-device",
+                "pending-device",
+                "target_key",
+                "challenge",
+            )
+            .unwrap();
+        let data =
+            b"takt-e2ee-approve-v1\n1\ntrusted-device\npending-device\ntarget_key\nchallenge";
+        assert!(client
+            .provider
+            .crypto()
+            .verify_signature(
+                SignatureScheme::ED25519,
+                data,
+                client.identity_key(),
+                &signature
+            )
+            .is_ok());
+        assert!(client
+            .provider
+            .crypto()
+            .verify_signature(
+                SignatureScheme::ED25519,
+                b"different target",
+                client.identity_key(),
+                &signature
+            )
+            .is_err());
+        assert!(client
+            .sign_device_approval(1, "trusted\ninjected", "pending", "key", "challenge")
+            .is_err());
+    }
+
     use super::*;
 
     #[test]

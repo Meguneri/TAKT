@@ -312,7 +312,7 @@ test('Sites lets any current chat member pin and unpin a message', async () => {
     } };
     const events = [];
     const context = vm.createContext({
-      json: (data, status = 200) => ({ data, status }), Date,
+      json: (data, status = 200) => ({ data, status }), Date, blockedResponse: async () => null,
       isMember: async (_db, chatId, userId) => Boolean(sqlite.prepare('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?').get(chatId, userId)),
       emitChatEvent: async (...args) => events.push(args),
       pinnedMessagesForChat: async () => sqlite.prepare('SELECT message_id AS id FROM chat_pinned_messages ORDER BY pinned_at DESC').all(),
@@ -361,7 +361,7 @@ test('Worker keeps terminal calls closed and rejects late signaling', async () =
       async run() { const result = statement.run(...this.args); return { meta: { changes: result.changes } }; },
       async first() { return statement.get(...this.args); } }; } };
     const events = [];
-    const context = vm.createContext({ json: (data, status = 200) => ({ data, status }), isMember: async () => true,
+    const context = vm.createContext({ json: (data, status = 200) => ({ data, status }), isMember: async () => true, blockedResponse: async () => null,
       emitChatEvent: async (...args) => events.push(args), Date });
     const start = workerSource.indexOf('async function updateCall('), end = workerSource.indexOf('async function search(', start);
     vm.runInContext(`${workerSource.slice(start, end)}; globalThis.api = { updateCall, callSignals };`, context);

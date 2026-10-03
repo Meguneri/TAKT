@@ -408,11 +408,24 @@ async function vapidAuthorization(env, endpoint) {
   return 'vapid t=' + unsigned + '.' + bytesToBase64Url(signature) + ', k=' + env.VAPID_PUBLIC_KEY;
 }
 
+function validPushEndpoint(value) {
+  try {
+    const url = new URL(value), host = url.hostname.toLowerCase();
+    return value.length <= 2000 && url.protocol === 'https:' && !url.username && !url.password
+      && (!url.port || url.port === '443')
+      && (['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'].includes(host)
+        || host.endsWith('.notify.windows.com') || host.endsWith('.push.apple.com'));
+  } catch { return false; }
+}
+
 async function sendWebPush(env, subscription, payload) {
+  if (!validPushEndpoint(subscription.endpoint)) return new Response(null, {status: 410});
   const body = await encryptWebPushPayload(subscription, payload);
   const authorization = await vapidAuthorization(env, subscription.endpoint);
   return fetch(subscription.endpoint, {
     method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
     headers: {
       authorization,
       'content-encoding': 'aes128gcm',
@@ -843,6 +856,7 @@ async function chatForUser(db, row, userId, summaries = null) {
         .bind(other.id, presenceNow()).first();
       result.online = result.test_companion || Boolean(presence);
       Object.assign(result, summaries ? { blocked_by_me: Boolean(other.blocked_by_me), blocked_me: Boolean(other.blocked_me) } : await blockState(db, userId, other.id));
+      if (result.blocked_by_me || result.blocked_me) { result.online = false; result.last_seen = null; }
     }
   } else {
     const online = summaries ? summaries.online.get(Number(result.id)) : await db.prepare(`SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
@@ -1116,7 +1130,9 @@ async function emitPresenceEvent(db, user, online = true) {
     SELECT other.user_id, other.chat_id FROM chat_members mine
     JOIN chat_members other ON other.chat_id = mine.chat_id AND other.user_id != mine.user_id
     WHERE mine.user_id = ? AND mine.trashed_at IS NULL AND mine.removed_at IS NULL
-      AND other.trashed_at IS NULL AND other.removed_at IS NULL
+      AND other.trashed_at IS NULL AND other.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id = mine.user_id AND b.blocked_id = other.user_id)
+           OR (b.blocked_id = mine.user_id AND b.blocker_id = other.user_id))
   `).bind(user.id).all();
   if (!memberships.results.length) return;
   const now = new Date().toISOString();
@@ -1124,6 +1140,19 @@ async function emitPresenceEvent(db, user, online = true) {
   await db.batch(memberships.results.map((membership) => db.prepare(
     'INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)'
   ).bind(membership.user_id, membership.chat_id, 'presence', payload, now)));
+}
+
+async function boundedRealtimeEvents(db, url, user) {
+  const budget = await consumeRateLimit(db, 'events-start', `user:${user.id}`, 480, 60);
+  if (!budget.allowed) return rateLimitResponse(budget);
+  const now = Date.now(), id = crypto.randomUUID();
+  await db.prepare('DELETE FROM realtime_poll_leases WHERE user_id = ? AND expires_at <= ?').bind(user.id, now).run();
+  const lease = await db.prepare(`INSERT INTO realtime_poll_leases(id, user_id, expires_at)
+    SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM realtime_poll_leases WHERE user_id = ? AND expires_at > ?) < 16`)
+    .bind(id, user.id, now + 30000, user.id, now).run();
+  if (!lease.meta.changes) return json({error: 'Слишком много одновременных подключений', code: 'RATE_LIMITED'}, 429, {'retry-after': '2'});
+  try { return await realtimeEvents(db, url, user); }
+  finally { await db.prepare('DELETE FROM realtime_poll_leases WHERE id = ?').bind(id).run(); }
 }
 
 async function realtimeEvents(db, url, user) {
@@ -1204,6 +1233,8 @@ async function updatePresence(request, db, user) {
 
 async function updateTyping(request, db, chatId, user) {
   if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+  const blocked = await blockedResponse(db, chatId, user.id);
+  if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
   const typing = Boolean(payload.typing);
   const now = new Date();
@@ -2009,12 +2040,14 @@ async function savePushSubscription(request, db, user) {
   const auth = String(subscription.keys?.auth || '').trim();
   let parsedEndpoint;
   try { parsedEndpoint = new URL(endpoint); } catch { return json({ error: 'Некорректная подписка на уведомления' }, 400); }
-  if (parsedEndpoint.protocol !== 'https:' || endpoint.length > 2000 || !validPushKey(p256dh) || !validPushKey(auth, 128)) {
+  if (!validPushEndpoint(endpoint) || !validPushKey(p256dh) || !validPushKey(auth, 128)) {
     return json({ error: 'Некорректная подписка на уведомления' }, 400);
   }
   const requestedDeviceId = request.headers.get('x-takt-device-id') || '';
   const deviceId = validDeviceId(requestedDeviceId) ? requestedDeviceId : crypto.randomUUID();
   const now = new Date().toISOString();
+  const retained = await db.prepare('SELECT COUNT(*) AS total FROM push_subscriptions WHERE user_id = ? AND endpoint != ?').bind(user.id, endpoint).first();
+  if (Number(retained.total) >= 32) return json({error: 'Достигнут лимит устройств для уведомлений', code: 'PUSH_SUBSCRIPTION_LIMIT'}, 409);
   await db.prepare('INSERT INTO push_subscriptions (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, device_id = excluded.device_id, p256dh = excluded.p256dh, auth = excluded.auth, last_used_at = excluded.last_used_at')
     .bind(user.id, deviceId, endpoint, p256dh, auth, now, now).run();
   return json({ ok: true, enabled: true });
@@ -2078,6 +2111,8 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
       LEFT JOIN chat_notification_settings preference
         ON preference.user_id = ps.user_id AND preference.chat_id = ?
       WHERE ps.user_id != ?
+        AND ps.id IN (SELECT bounded.id FROM push_subscriptions bounded WHERE bounded.user_id = ps.user_id
+                      ORDER BY bounded.last_used_at DESC, bounded.id DESC LIMIT 32)
     `).bind(chatId, chatId, senderId).all(),
   ]);
   const media = providerMediaFromBody(message?.body || '');
@@ -2085,7 +2120,8 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
   const body = systemEventLabel(message?.body || '') || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || 'Новое сообщение').slice(0, 240));
   const title = chat?.kind === 'group' ? senderName + ' · ' + chat.title : senderName;
   const unreadCounts = new Map();
-  await Promise.allSettled(subscriptions.results.map(async (subscription) => {
+  let nextSubscription = 0;
+  const deliver = async (subscription) => {
     if (subscription.notification_mode === 'muted' || isQuietHours(subscription)) return;
     if (subscription.notification_mode === 'mentions' && !mentionsUsername(message?.body || '', subscription.username)) return;
     try {
@@ -2106,6 +2142,9 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
     } catch {
       await safelyRecordOperationalMetric(env.DB, 'push_failure', 'network');
     }
+  };
+  await Promise.allSettled(Array.from({length: Math.min(8, subscriptions.results.length)}, async () => {
+    while (nextSubscription < subscriptions.results.length) await deliver(subscriptions.results[nextSubscription++]);
   }));
 }
 
@@ -2324,6 +2363,8 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
       }
     }
   }
+  const priorMessage = messageClientId ? await env.DB.prepare('SELECT chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first() : null;
+  if (priorMessage && Number(priorMessage.chat_id) !== Number(chatId)) return json({error: 'Идентификатор медиагруппы уже используется'}, 409);
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
   const candidateContentType = String(file.type || '').toLowerCase().trim();
@@ -2340,6 +2381,10 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
       .map((byte) => byte.toString(16).padStart(2, '0')).join('')
     : crypto.randomUUID().replaceAll('-', '');
   const key = `${keySeed}${extension}`;
+  await env.DB.prepare('INSERT OR IGNORE INTO attachment_storage_reservations(storage_key, user_id, size, created_at) VALUES (?, ?, ?, ?)')
+    .bind(key, user.id, file.size, new Date().toISOString()).run();
+  const reserved = await env.DB.prepare('SELECT size FROM attachment_storage_reservations WHERE storage_key = ?').bind(key).first();
+  if (!reserved || Number(reserved.size) !== file.size) return json({error: 'Повторная загрузка содержит другой файл', code: 'UPLOAD_RETRY_CONFLICT'}, 409);
   await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
   if (/^(image|video)\//.test(contentType)) {
     for (const [field, variant] of [['preview', 'display'], ['thumbnail', 'thumb']]) {
@@ -2434,7 +2479,7 @@ async function getAttachment(request, env, attachmentId, user) {
     'video/mp4', 'video/webm', 'video/quicktime',
   ]);
   const forceDownload = new URL(request.url).searchParams.get('download') === '1';
-  const inline = !forceDownload && (row.kind === 'voice' || inlineTypes.has(String(row.content_type).toLowerCase()));
+  const inline = !forceDownload && inlineTypes.has(String(row.content_type).toLowerCase());
   const headers = new Headers({
     'content-type': row.content_type,
     'cache-control': 'private, max-age=3600, stale-while-revalidate=60',
@@ -2519,6 +2564,8 @@ async function updateMessage(request, db, messageId, user) {
 async function updatePinnedMessage(request, db, messageId, user) {
   const message = await db.prepare('SELECT id, chat_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
   if (!message || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
+  const blocked = await blockedResponse(db, message.chat_id, user.id);
+  if (blocked) return blocked;
   if (message.deleted_at) return json({ error: 'Удалённое сообщение нельзя закрепить' }, 409);
   let changed = 0;
   const action = request.method === 'PUT' ? 'message-pinned' : 'message-unpinned';
@@ -2595,6 +2642,8 @@ async function reportMessage(request, db, messageId, user) {
 async function toggleReaction(request, db, messageId, user) {
   const message = await db.prepare('SELECT chat_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
   if (!message || message.deleted_at || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
+  const blocked = await blockedResponse(db, message.chat_id, user.id);
+  if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
   const emoji = String(payload.emoji || '');
   if (!ALLOWED_REACTIONS.has(emoji)) return json({ error: 'Эта реакция недоступна' }, 400);
@@ -2863,6 +2912,14 @@ async function registerE2eeDevice(request, db, user) {
     parsedPackages.push({ reference, encoded: encoded.encoded, expiresAt });
   }
 
+  const quotaNow = new Date().toISOString();
+  await db.prepare('DELETE FROM mls_key_packages WHERE user_id = ? AND expires_at <= ?').bind(user.id, quotaNow).run();
+  const retained = await db.prepare('SELECT reference, device_id FROM mls_key_packages WHERE user_id = ?').bind(user.id).all();
+  const known = new Set(retained.results.map(row => row.reference));
+  const added = parsedPackages.filter(item => !known.has(item.reference)).length;
+  if (retained.results.length + added > 500 || retained.results.filter(row => row.device_id === deviceId).length + added > 100) {
+    return json({error: 'Достигнут лимит KeyPackage', code: 'KEY_PACKAGE_QUOTA'}, 409);
+  }
   const existing = await db.prepare('SELECT identity_key, status, approval_challenge FROM e2ee_devices WHERE device_id = ? AND user_id = ?').bind(deviceId, user.id).first();
   if (existing && existing.identity_key !== identity.encoded) return json({ error: 'Ключ устройства изменился. Сначала отзовите прежнее устройство.', code: 'IDENTITY_KEY_CHANGED' }, 409);
   if (existing?.status === 'revoked') return json({ error: 'E2EE-устройство отозвано', code: 'DEVICE_REVOKED' }, 409);
@@ -2871,7 +2928,7 @@ async function registerE2eeDevice(request, db, user) {
   let status = existing?.status;
   let challenge = existing?.approval_challenge;
   if (!existing) {
-    const active = await db.prepare("SELECT COUNT(*) AS total FROM e2ee_devices WHERE user_id = ? AND status = 'active'").bind(user.id).first();
+    const active = await db.prepare("SELECT COUNT(*) AS total FROM e2ee_devices WHERE user_id = ?").bind(user.id).first();
     status = Number(active?.total || 0) ? 'pending' : 'active';
     challenge = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(18)));
     await db.prepare(`
@@ -2901,8 +2958,8 @@ async function registerE2eeDevice(request, db, user) {
 async function approveE2eeDevice(request, db, deviceId, user) {
   const approverId = String(request.headers.get('x-takt-device-id') || '');
   const [approver, target, payload] = await Promise.all([
-    db.prepare("SELECT 1 AS ok FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'").bind(approverId, user.id).first(),
-    db.prepare('SELECT approval_challenge, status FROM e2ee_devices WHERE device_id = ? AND user_id = ?').bind(deviceId, user.id).first(),
+    db.prepare("SELECT identity_key FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'").bind(approverId, user.id).first(),
+    db.prepare('SELECT approval_challenge, status, identity_key FROM e2ee_devices WHERE device_id = ? AND user_id = ?').bind(deviceId, user.id).first(),
     request.json().catch(() => ({})),
   ]);
   if (!approver) return json({ error: 'Подтвердить устройство может только уже доверенное устройство', code: 'TRUSTED_DEVICE_REQUIRED' }, 403);
@@ -2910,9 +2967,18 @@ async function approveE2eeDevice(request, db, deviceId, user) {
   if (deviceId === approverId || String(payload.challenge || '') !== String(target.approval_challenge)) {
     return json({ error: 'Код подтверждения не совпадает', code: 'APPROVAL_CHALLENGE_MISMATCH' }, 403);
   }
+  const signature = canonicalBase64Url(payload.approval_signature, 64, 64);
+  const publicKey = canonicalBase64Url(approver.identity_key, 32, 32);
+  const signed = textEncoder.encode(`takt-e2ee-approve-v1\n${user.id}\n${approverId}\n${deviceId}\n${target.identity_key}\n${payload.challenge}`);
+  try {
+    if (!signature || !publicKey) throw new Error('missing proof');
+    const key = await crypto.subtle.importKey('raw', publicKey.bytes, 'Ed25519', false, ['verify']);
+    if (!await crypto.subtle.verify('Ed25519', key, signature.bytes, signed)) throw new Error('invalid proof');
+  } catch { return json({error: 'Нужна подпись доверенного устройства', code: 'DEVICE_PROOF_REQUIRED'}, 403); }
   const now = new Date().toISOString();
-  await db.prepare("UPDATE e2ee_devices SET status = 'active', approved_at = ?, approved_by_device_id = ? WHERE device_id = ? AND user_id = ? AND status = 'pending'")
-    .bind(now, approverId, deviceId, user.id).run();
+  const approved = await db.prepare("UPDATE e2ee_devices SET status = 'active', approved_at = ?, approved_by_device_id = ? WHERE device_id = ? AND user_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM e2ee_devices trusted WHERE trusted.device_id = ? AND trusted.user_id = ? AND trusted.status = 'active' AND trusted.identity_key = ?)")
+    .bind(now, approverId, deviceId, user.id, approverId, user.id, approver.identity_key).run();
+  if (!approved.meta.changes) return json({error: 'Состояние устройств изменилось', code: 'DEVICE_STATE_CHANGED'}, 409);
   return json({ ok: true, device_id: deviceId, status: 'active', approved_at: now });
 }
 
@@ -2941,7 +3007,7 @@ async function claimE2eeKeyPackages(request, db, user) {
     const sharedChat = await db.prepare(`
       SELECT 1 AS ok FROM chat_members own
       JOIN chat_members peer ON peer.chat_id = own.chat_id
-      WHERE own.user_id = ? AND peer.user_id = ? LIMIT 1
+      WHERE own.user_id = ? AND peer.user_id = ? AND own.removed_at IS NULL AND own.trashed_at IS NULL AND peer.removed_at IS NULL AND peer.trashed_at IS NULL LIMIT 1
     `).bind(user.id, targetUser.id).first();
     if (!sharedChat) return json({ error: 'Сначала создайте общий чат', code: 'SHARED_CHAT_REQUIRED' }, 403);
   }
@@ -2990,14 +3056,14 @@ async function revokeSession(db, sessionId, user) {
 }
 
 async function exportUserData(db, user) {
-  const chats = await db.prepare('SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? ORDER BY chats.id').bind(user.id).all();
-  const messages = await db.prepare(`${messageSql('m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND m.deleted_at IS NULL')} ORDER BY m.id`).bind(user.id).all();
+  const chats = await db.prepare('SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? AND chat_members.removed_at IS NULL AND chat_members.trashed_at IS NULL ORDER BY chats.id').bind(user.id).all();
+  const messages = await db.prepare(`${messageSql('m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND removed_at IS NULL AND trashed_at IS NULL) AND m.deleted_at IS NULL')} ORDER BY m.id`).bind(user.id).all();
   const inbox = await db.prepare('SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id').bind(user.id).all();
   const drafts = await db.prepare('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at').bind(user.id).all();
   const favorites = await db.prepare('SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at').bind(user.id).all();
   const pinnedMessages = await db.prepare(`SELECT pinned.* FROM chat_pinned_messages pinned
     JOIN chat_members membership ON membership.chat_id = pinned.chat_id
-    WHERE membership.user_id = ? ORDER BY pinned.chat_id, pinned.pinned_at`).bind(user.id).all();
+    WHERE membership.user_id = ? AND membership.removed_at IS NULL AND membership.trashed_at IS NULL ORDER BY pinned.chat_id, pinned.pinned_at`).bind(user.id).all();
   return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results, pinned_messages: pinnedMessages.results });
 }
 
@@ -3045,7 +3111,11 @@ async function callState(db, callId, user) {
     SELECT calls.*, users.display_name AS initiator_name FROM calls
     JOIN users ON users.id = calls.initiator_id
     JOIN chat_members ON chat_members.chat_id = calls.chat_id AND chat_members.user_id = ?
-    WHERE calls.id = ?
+    WHERE calls.id = ? AND chat_members.removed_at IS NULL AND chat_members.trashed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b JOIN chat_members peer ON peer.chat_id = calls.chat_id
+                JOIN chats scope ON scope.id = calls.chat_id AND scope.kind = 'direct'
+        WHERE (b.blocker_id = chat_members.user_id AND b.blocked_id = peer.user_id)
+           OR (b.blocked_id = chat_members.user_id AND b.blocker_id = peer.user_id))
   `).bind(user.id, callId).first();
   return call ? json({ call }) : json({ error: 'Звонок не найден' }, 404);
 }
@@ -3053,6 +3123,8 @@ async function callState(db, callId, user) {
 async function updateCall(request, db, callId, user) {
   const call = await db.prepare('SELECT chat_id, initiator_id, mode, status FROM calls WHERE id = ?').bind(callId).first();
   if (!call || !await isMember(db, call.chat_id, user.id)) return json({ error: 'Звонок не найден' }, 404);
+  const blocked = await blockedResponse(db, call.chat_id, user.id);
+  if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
   const status = String(payload.status || '');
   if (!['active', 'declined', 'ended'].includes(status)) return json({ error: 'Неизвестный статус звонка' }, 400);
@@ -3077,6 +3149,8 @@ async function updateCall(request, db, callId, user) {
 async function callSignals(request, db, callId, user, url) {
   const call = await db.prepare('SELECT chat_id, status FROM calls WHERE id = ?').bind(callId).first();
   if (!call || !await isMember(db, call.chat_id, user.id)) return json({ error: 'Звонок не найден' }, 404);
+  const blocked = await blockedResponse(db, call.chat_id, user.id);
+  if (blocked) return blocked;
   if (request.method === 'GET') {
     const after = Math.max(0, Number(url.searchParams.get('after') || 0));
     const rows = await db.prepare('SELECT id, sender_id, payload, created_at FROM call_signals WHERE call_id = ? AND id > ? AND sender_id != ? ORDER BY id LIMIT 100').bind(callId, after, user.id).all();
@@ -3247,7 +3321,7 @@ async function handleRequest(request, env, context) {
       if (request.method === 'DELETE' && url.pathname === '/api/push/subscription') return deletePushSubscription(request, env.DB, user);
       if (request.method === 'POST' && url.pathname === '/api/push/test') return testPushSubscription(request, env, user);
       if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
-      if (request.method === 'GET' && url.pathname === '/api/events') return realtimeEvents(env.DB, url, user);
+      if (request.method === 'GET' && url.pathname === '/api/events') return boundedRealtimeEvents(env.DB, url, user);
       if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(request, env.DB, user);
       if (request.method === 'PATCH' && url.pathname === '/api/profile') return updateProfile(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/profile/avatar') return saveProfileAvatar(request, env, user);
@@ -3366,6 +3440,8 @@ export default {
     try {
       return await finalizeApiResponse(await handleRequest(request, env, context), requestId, request);
     } catch (error) {
+      const quota = ['KEY_PACKAGE_QUOTA', 'PUSH_SUBSCRIPTION_LIMIT', 'STORAGE_QUOTA'].find(code => String(error?.message || '').includes(code));
+      if (quota) return json({error: 'Достигнут лимит хранения', code: quota}, 409);
       const event = safeServerEvent(error, requestId, request);
       console.error(JSON.stringify(event));
       if (context?.waitUntil) context.waitUntil(sendServerAlert(env, event));

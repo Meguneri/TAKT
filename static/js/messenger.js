@@ -2611,7 +2611,7 @@
     if (options.body && !(options.body instanceof FormData) && !headers.has('content-type')) {
       headers.set('content-type', 'application/json');
     }
-    if (!['GET', 'HEAD'].includes(method) && csrfToken) headers.set('X-CSRF-Token', csrfToken);
+    if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
     headers.set('X-Takt-Device-Id', deviceId);
     headers.set('X-Takt-Device-Label', deviceLabel);
     if (devicePublicKey) headers.set('X-Takt-Device-Key', devicePublicKey);
@@ -2626,9 +2626,10 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401 && data.code === 'SESSION_REVOKED') {
-        app.querySelector('[data-renew-session]').hidden = false;
-        app.querySelector('[data-auth-submit]').hidden = true;
-        authError.textContent = tr('Этот сеанс был завершён с другого устройства.', 'This session was ended from another device.');
+        if (!hostedAuth) setAuthMode('login');
+        app.querySelector('[data-renew-session]').hidden = !hostedAuth;
+        app.querySelector('[data-auth-submit]').hidden = hostedAuth;
+        authError.textContent = tr('Этот сеанс завершён. Войдите заново, чтобы продолжить.', 'This session was ended. Sign in again to continue.');
         authError.hidden = false;
         showAuth();
       } else if (response.status === 401 && !url.startsWith('/api/auth/')) showAuth();
@@ -4545,9 +4546,10 @@
     if (!sessionData.authenticated) {
       csrfToken = '';
       if (sessionData.session_revoked) {
-        app.querySelector('[data-renew-session]').hidden = false;
-        app.querySelector('[data-auth-submit]').hidden = true;
-        authError.textContent = tr('Этот сеанс был завершён с другого устройства.', 'This session was ended from another device.');
+        if (!hostedAuth) setAuthMode('login');
+        app.querySelector('[data-renew-session]').hidden = !hostedAuth;
+        app.querySelector('[data-auth-submit]').hidden = hostedAuth;
+        authError.textContent = tr('Этот сеанс завершён. Войдите заново, чтобы продолжить.', 'This session was ended. Sign in again to continue.');
         authError.hidden = false;
       }
       showAuth();

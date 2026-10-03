@@ -36,6 +36,11 @@ def demo_login(client) -> str:
     return response.get_json()["csrf_token"]
 
 
+def read_headers(client):
+    with client.session_transaction() as session:
+        return {"X-CSRF-Token": session["csrf_token"]}
+
+
 def auth_headers(token: str) -> dict[str, str]:
     return {"X-CSRF-Token": token}
 
@@ -86,7 +91,7 @@ def test_reading_large_backlog_aggregates_delivery_metrics_once(tmp_path, monkey
     def per_message_metric_must_not_run(*_args):
         raise AssertionError('opening a chat must not write one metric per backlogged message')
     monkeypatch.setattr(app_module, 'record_delivery_latency', per_message_metric_must_not_run)
-    response = reader.get(f'/api/chats/{chat_id}/messages?read=1&limit=80')
+    response = reader.get(f'/api/chats/{chat_id}/messages?read=1&limit=80', headers=read_headers(reader))
     assert response.status_code == 200
     assert len(response.get_json()['messages']) == 80
     with application.app_context():
@@ -1425,7 +1430,7 @@ def test_create_direct_chat_and_exchange_messages_between_users(tmp_path):
     anton.get(f"/api/chats/{chat_id}/messages")
     passive_state = anton.get("/api/state").get_json()
     assert next(chat for chat in passive_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
-    anton.get(f"/api/chats/{chat_id}/messages?read=1")
+    anton.get(f"/api/chats/{chat_id}/messages?read=1", headers=read_headers(anton))
     read_state = anton.get("/api/state").get_json()
     assert next(chat for chat in read_state["chats"] if chat["id"] == chat_id)["unread_count"] == 0
     assert not any(item["chat_id"] == chat_id for item in read_state["inbox"])
@@ -1448,7 +1453,7 @@ def test_read_receipt_stops_at_last_message_known_to_reader(tmp_path):
                          json={'body': 'Arrived during read', 'client_id': 'bounded-read-second'}).get_json()['message']['id']
     assert second > first
 
-    response = reader.get(f'/api/chats/{chat_id}/messages?read=1&through={first}')
+    response = reader.get(f'/api/chats/{chat_id}/messages?read=1&through={first}', headers=read_headers(reader))
     assert response.status_code == 200
     rows = {message['id']: message for message in sender.get(f'/api/chats/{chat_id}/messages').get_json()['messages']}
     assert rows[first]['read_at'] is not None
@@ -1459,7 +1464,7 @@ def test_read_receipt_stops_at_last_message_known_to_reader(tmp_path):
     events = sender.get(f'/api/events?after={cursor}&wait=0').get_json()['events']
     assert [event['payload']['last_read_message_id'] for event in events if event['kind'] == 'read'] == [first]
 
-    reader.get(f'/api/chats/{chat_id}/messages?read=1&through={second}')
+    reader.get(f'/api/chats/{chat_id}/messages?read=1&through={second}', headers=read_headers(reader))
     rows = {message['id']: message for message in sender.get(f'/api/chats/{chat_id}/messages').get_json()['messages']}
     assert rows[second]['read_at'] is not None
     assert next(chat for chat in reader.get('/api/state').get_json()['chats'] if chat['id'] == chat_id)['unread_count'] == 0
@@ -1527,7 +1532,7 @@ def test_new_messages_after_cached_page_are_complete_and_keep_read_semantics(tmp
     assert client.get(f'/api/chats/1/messages?peek=1&after={expected[-1]}&limit=40').get_json()['messages'] == []
     with sqlite3.connect(app.config['DATABASE']) as connection:
         assert connection.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone() == read_before
-    read_page = client.get(f'/api/chats/1/messages?read=1&after={expected[5]}&limit=40&through={expected[-1]}')
+    read_page = client.get(f'/api/chats/1/messages?read=1&after={expected[5]}&limit=40&through={expected[-1]}', headers=read_headers(client))
     assert read_page.status_code == 200
     with sqlite3.connect(app.config['DATABASE']) as connection:
         assert connection.execute('SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = 1', (user_id,)).fetchone()[0] == expected[-1]
@@ -1587,7 +1592,7 @@ def test_realtime_events_typing_presence_and_read_receipts(tmp_path):
     assert delivery_events[0]["payload"].get("delivered_at")
     alexey_cursor = alexey_events["cursor"]
 
-    anton.get(f"/api/chats/{chat_id}/messages?read=1")
+    anton.get(f"/api/chats/{chat_id}/messages?read=1", headers=read_headers(anton))
     read_events = alexey.get(f"/api/events?after={alexey_cursor}&wait=0").get_json()["events"]
     assert any(
         event["kind"] == "read" and event["payload"]["last_read_message_id"] >= message_id
@@ -1989,6 +1994,8 @@ def test_legacy_broken_event_does_not_pin_the_realtime_cursor(tmp_path, broken):
 
 
 def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    signer = Ed25519PrivateKey.generate()
     app = make_test_app(tmp_path)
     first = app.test_client()
     first_token = demo_login(first)
@@ -1996,7 +2003,7 @@ def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
         "X-Takt-Device-Id": "trusted-device-0001", "X-Takt-Device-Label": "Safari · macOS",
     }
     first_registration = first.put("/api/e2ee/devices/current", headers=first_headers, json={
-        "identity_key": b64url(b"i" * 32), "credential": b64url(b"c" * 64),
+        "identity_key": b64url(signer.public_key().public_bytes_raw()), "credential": b64url(b"c" * 64),
         "key_packages": [{"data": b64url(b"p" * 96)}],
     })
     assert first_registration.status_code == 201
@@ -2029,7 +2036,7 @@ def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
     assert wrong_approval.status_code == 403
     approved = first.patch(
         "/api/e2ee/devices/pending-device-0002/approve", headers=first_headers,
-        json={"challenge": pending["approval_challenge"]},
+        json={"challenge": pending["approval_challenge"], "approval_signature": b64url(signer.sign(f"takt-e2ee-approve-v1\n1\ntrusted-device-0001\npending-device-0002\n{b64url(b'j' * 32)}\n{pending['approval_challenge']}".encode()))},
     )
     assert approved.status_code == 200
     devices = first.get("/api/e2ee/devices", headers=first_headers).get_json()["devices"]
@@ -2120,7 +2127,7 @@ def test_group_important_filter_and_message_replies(tmp_path):
     anton_state = anton.get("/api/state").get_json()
     assert next(chat for chat in anton_state["chats"] if chat["id"] == chat_id)["unread_count"] == 1
     assert not any(item["chat_id"] == chat_id for item in anton_state["inbox"])
-    anton.get(f"/api/chats/{chat_id}/messages?read=1")
+    anton.get(f"/api/chats/{chat_id}/messages?read=1", headers=read_headers(anton))
 
     anton.post(
         f"/api/chats/{chat_id}/messages", headers=auth_headers(anton_token),
@@ -2220,7 +2227,7 @@ def test_inbox_status_is_private_to_current_user(tmp_path):
     assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "active"]) == 1
     assert len([item for item in before_restore if item["chat_id"] == 1 and item["status"] == "later"]) == 1
 
-    client.get("/api/chats/1/messages?read=1")
+    client.get("/api/chats/1/messages?read=1", headers=read_headers(client))
     after_read = client.get("/api/state").get_json()["inbox"]
     assert not any(item["chat_id"] == 1 and item["status"] == "active" for item in after_read)
     assert any(item["id"] == 1 and item["status"] == "later" for item in after_read)
@@ -3254,7 +3261,9 @@ def test_group_management_sessions_invites_and_export(tmp_path):
     device_one = headers | {"X-Takt-Device-Id": "device-session-number-one", "X-Takt-Device-Label": "Chrome · Windows"}
     device_two = headers | {"X-Takt-Device-Id": "device-session-number-two", "X-Takt-Device-Label": "Safari · macOS"}
     client.get("/api/session", headers=device_one)
-    client.get("/api/session", headers=device_two)
+    second_client = app.test_client()
+    demo_login(second_client)
+    second_client.get("/api/session", headers=device_two)
     sessions = client.get("/api/sessions", headers=device_one).get_json()["sessions"]
     assert len(sessions) == 2
     second = next(item for item in sessions if item["id"] == "device-session-number-two")
@@ -3479,7 +3488,9 @@ def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypa
     user_id = state['current_user']['id']
     chat_id = next(chat['id'] for chat in state['chats'] if not chat.get('saved'))
     for label, capable in [('legacy', False), ('modern', True), ('stale', True)]:
-        result = client.put('/api/push/native', headers=auth_headers(csrf) | {'X-Takt-Device-Id': label + '0'*24},
+        device_client = application.test_client()
+        device_csrf = demo_login(device_client)
+        result = device_client.put('/api/push/native', headers=auth_headers(device_csrf) | {'X-Takt-Device-Id': label + '0'*24},
                             json={'token': 'fcm:' + label + 'A'*64, 'read_sync': capable})
         assert result.status_code == 200
     with application.app_context():
@@ -3490,10 +3501,10 @@ def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypa
         db.execute('DELETE FROM chat_read_state WHERE user_id = ? AND chat_id = ?', (user_id,chat_id))
         count = db.execute('SELECT COUNT(*) FROM messages WHERE chat_id=?',(chat_id,)).fetchone()[0]
         db.commit()
-    response = client.get(f'/api/chats/{chat_id}/messages?read=1')
+    response = client.get(f'/api/chats/{chat_id}/messages?read=1', headers=read_headers(client))
     assert response.status_code == 200
     assert len(scheduled) == 1
-    client.get(f'/api/chats/{chat_id}/messages?read=1')
+    client.get(f'/api/chats/{chat_id}/messages?read=1', headers=read_headers(client))
     assert len(scheduled) == 1
     app_module.deliver_notification_read_sync(application.config, *scheduled[0])
     assert {item[0] for item in sent} == {'fcm:modern'+'A'*64, 'fcm:stale'+'A'*64}

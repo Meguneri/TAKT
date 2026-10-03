@@ -7,6 +7,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -49,6 +50,8 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from PIL import Image, ImageDraw, ImageFont
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
@@ -450,6 +453,19 @@ CREATE TABLE IF NOT EXISTS media_favorites (
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, provider, provider_id)
 );
+CREATE TABLE IF NOT EXISTS app_session_bindings (
+    token_hash TEXT PRIMARY KEY,
+    revoked_at TEXT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_session_bindings_device ON app_session_bindings(device_id, user_id);
+CREATE TABLE IF NOT EXISTS realtime_poll_leases (
+    id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_realtime_poll_leases_user ON realtime_poll_leases(user_id, expires_at);
 CREATE TABLE IF NOT EXISTS api_rate_limits (
     scope TEXT NOT NULL,
     subject_hash TEXT NOT NULL,
@@ -498,6 +514,31 @@ CREATE INDEX IF NOT EXISTS idx_users_search ON users(username, display_name);
 CREATE INDEX IF NOT EXISTS idx_attachments_chat ON attachments(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_message_attachments_attachment ON message_attachments(attachment_id, message_id);
 CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id);
+-- Atomic limits also cover concurrent requests and legacy rows.
+CREATE TRIGGER IF NOT EXISTS trg_mls_retained_quota BEFORE INSERT ON mls_key_packages
+WHEN NOT EXISTS (SELECT 1 FROM mls_key_packages WHERE reference = NEW.reference)
+AND ((SELECT COUNT(*) FROM mls_key_packages WHERE user_id = NEW.user_id) >= 500
+  OR (SELECT COUNT(*) FROM mls_key_packages WHERE device_id = NEW.device_id) >= 100)
+BEGIN SELECT RAISE(ABORT, 'KEY_PACKAGE_QUOTA'); END;
+CREATE TRIGGER IF NOT EXISTS trg_push_retained_quota BEFORE INSERT ON push_subscriptions
+WHEN NOT EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = NEW.endpoint AND user_id = NEW.user_id)
+AND (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = NEW.user_id) >= 32
+BEGIN SELECT RAISE(ABORT, 'PUSH_SUBSCRIPTION_LIMIT'); END;
+CREATE TRIGGER IF NOT EXISTS trg_push_transfer_quota BEFORE UPDATE OF user_id ON push_subscriptions
+WHEN NEW.user_id != OLD.user_id AND (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = NEW.user_id) >= 32
+BEGIN SELECT RAISE(ABORT, 'PUSH_SUBSCRIPTION_LIMIT'); END;
+CREATE TABLE IF NOT EXISTS attachment_storage_reservations (
+    storage_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    size INTEGER NOT NULL CHECK(size >= 0), created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachment_storage_reservations_user ON attachment_storage_reservations(user_id);
+INSERT OR IGNORE INTO attachment_storage_reservations(storage_key, user_id, size, created_at)
+SELECT storage_key, uploader_id, size, created_at FROM attachments;
+CREATE TRIGGER IF NOT EXISTS trg_attachment_storage_quota BEFORE INSERT ON attachment_storage_reservations
+WHEN NOT EXISTS (SELECT 1 FROM attachment_storage_reservations WHERE storage_key = NEW.storage_key)
+AND ((SELECT COUNT(*) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) >= 10000
+ OR (SELECT COALESCE(SUM(size), 0) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) + NEW.size > 10737418240)
+BEGIN SELECT RAISE(ABORT, 'STORAGE_QUOTA'); END;
 """
 
 INLINE_ATTACHMENT_TYPES = {
@@ -767,6 +808,26 @@ def env_flag(name: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def client_network_address() -> str:
+    peer = request.remote_addr or "unknown"
+    configured = str(current_app.config.get("TRUSTED_PROXY_CIDRS", "")).split(",")
+    try:
+        networks = [ipaddress.ip_network(value.strip()) for value in configured if value.strip()]
+        address = ipaddress.ip_address(peer)
+        if not any(address in network for network in networks):
+            return peer
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if len(forwarded) > 2048:
+            return peer
+        for value in reversed(forwarded.split(",")):
+            address = ipaddress.ip_address(value.strip())
+            if not any(address in network for network in networks):
+                return str(address)
+    except ValueError:
+        pass
+    return peer
 
 
 def rate_limit_subject(scope: str, value: str) -> str:
@@ -1374,18 +1435,41 @@ def seed_database(connection: sqlite3.Connection) -> None:
 
 def current_user_id() -> int | None:
     value = session.get("user_id")
-    return value if isinstance(value, int) else None
+    return value if isinstance(value, int) and session.get("auth_version") == 1 else None
 
 
 def establish_session(user_id: int) -> str:
+    # Only an actual successful login can reactivate a revoked device. Old cookies stay revoked.
+    device_id = request.headers.get("X-Takt-Device-Id", "")
+    if re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id):
+        connection = get_db()
+        connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
+                           (utc_now(), device_id, user_id))
+        connection.execute("UPDATE app_sessions SET revoked_at = NULL WHERE id = ? AND user_id = ?", (device_id, user_id))
+        connection.commit()
     session.clear()
     session["user_id"] = user_id
+    session["auth_version"] = 1
     session["csrf_token"] = secrets.token_urlsafe(32)
     session.permanent = True
+    touch_app_session(get_db(), user_id)
+    get_db().commit()
     return str(session["csrf_token"])
 
 
 def request_device_id() -> str:
+    if current_user_id() is not None and session.get("csrf_token"):
+        token_hash = hashlib.sha256(str(session["csrf_token"]).encode()).hexdigest()
+        cached = getattr(g, "device_binding", None)
+        if cached is not None and cached[0] == token_hash:
+            bound_id = cached[1]
+        else:
+            bound = get_db().execute("SELECT device_id FROM app_session_bindings WHERE token_hash = ? AND user_id = ?",
+                                     (token_hash, current_user_id())).fetchone()
+            bound_id = str(bound["device_id"]) if bound else ""
+            g.device_binding = (token_hash, bound_id)
+        if bound_id:
+            return bound_id
     value = request.headers.get("X-Takt-Device-Id", "")
     return value if re.fullmatch(r"[A-Za-z0-9_-]{16,80}", value) else ""
 
@@ -1394,10 +1478,16 @@ def touch_app_session(connection: sqlite3.Connection, user_id: int, renew: bool 
     device_id = request_device_id()
     if not device_id:
         return None
+    token_hash = hashlib.sha256(str(session.get("csrf_token", "")).encode()).hexdigest()
+    connection.execute("INSERT OR IGNORE INTO app_session_bindings(token_hash, user_id, device_id, created_at) VALUES (?, ?, ?, ?)",
+                       (token_hash, user_id, device_id, utc_now()))
+    binding = connection.execute("SELECT revoked_at FROM app_session_bindings WHERE token_hash = ?", (token_hash,)).fetchone()
+    if binding and binding["revoked_at"]:
+        return {"id": device_id, "revoked": True}
     existing = connection.execute(
         "SELECT revoked_at FROM app_sessions WHERE id = ? AND user_id = ?", (device_id, user_id)
     ).fetchone()
-    if existing and existing["revoked_at"] and not renew:
+    if existing and existing["revoked_at"]:
         return {"id": device_id, "revoked": True}
     now = utc_now()
     label = request.headers.get("X-Takt-Device-Label", "Браузер").strip()[:80] or "Браузер"
@@ -1476,8 +1566,10 @@ def login_required(view: F) -> F:
             ).fetchone()
             if tracked and tracked["revoked_at"]:
                 return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-            touch_app_session(connection, int(current_user_id()))
+            device = touch_app_session(connection, int(current_user_id()))
             connection.commit()
+            if device and device["revoked"]:
+                return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
         return view(*args, **kwargs)
     return wrapped  # type: ignore[return-value]
 
@@ -1849,6 +1941,8 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
             result["last_seen"] = other["last_seen"]
             result["online"] = result["test_companion"] or (bool(other["online"]) if summaries is not None else user_is_online(connection, int(other["id"])))
             result.update({"blocked_by_me": bool(other["blocked_by_me"]), "blocked_me": bool(other["blocked_me"])} if summaries is not None else block_state(connection, user_id, int(other["id"])))
+            if result["blocked_by_me"] or result["blocked_me"]:
+                result["online"], result["last_seen"] = False, None
     else:
         online = None if summaries is not None else connection.execute(
             """SELECT COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
@@ -1971,7 +2065,9 @@ def emit_presence_event(connection: sqlite3.Connection, user_id: int, online: bo
         SELECT other.user_id, other.chat_id FROM chat_members mine
         JOIN chat_members other ON other.chat_id = mine.chat_id AND other.user_id != mine.user_id
         WHERE mine.user_id = ? AND mine.trashed_at IS NULL AND mine.removed_at IS NULL
-          AND other.trashed_at IS NULL AND other.removed_at IS NULL
+          AND other.trashed_at IS NULL AND other.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b
+            WHERE (b.blocker_id = mine.user_id AND b.blocked_id = other.user_id)
+               OR (b.blocked_id = mine.user_id AND b.blocker_id = other.user_id))
         """, (user_id,),
     ).fetchall()
     now = utc_now()
@@ -2603,6 +2699,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ALERT_THROTTLE_SECONDS=ALERT_THROTTLE_SECONDS,
         PRODUCTION_MODE=production_mode,
         BIND_HOST=bind_host,
+        TRUSTED_PROXY_CIDRS=os.getenv("TAKT_TRUSTED_PROXY_CIDRS", ""),
     )
     if test_config:
         app.config.update(test_config)
@@ -2683,7 +2780,6 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id = current_user_id()
         if user_id is None:
             return None
-        device = request_device_id() or "no-device"
         scope = "mutation"
         limit = int(app.config["RATE_LIMIT_MUTATIONS"])
         window = int(app.config["RATE_LIMIT_MUTATION_WINDOW"])
@@ -2695,7 +2791,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
         elif re.fullmatch(r"/api/messages/\d+/reports", request.path):
             scope, limit, window = "report", 12, 3600
-        return enforce_request_limit(scope, f"user:{user_id}:device:{device}", limit, window)
+        return enforce_request_limit(scope, f"user:{user_id}", limit, window)
 
     @app.after_request
     def secure_response(response: Response) -> Response:
@@ -2732,6 +2828,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.errorhandler(Exception)
     def unexpected_server_error(error: Exception) -> tuple[Response, int]:
+        if isinstance(error, sqlite3.IntegrityError) and str(error) in {"KEY_PACKAGE_QUOTA", "PUSH_SUBSCRIPTION_LIMIT", "STORAGE_QUOTA"}:
+            get_db().rollback()
+            return jsonify({"error": "Достигнут лимит хранения", "code": str(error)}), 409
         request_id = str(getattr(g, "request_id", normalize_request_id(None)))
         route = request.url_rule.rule if request.url_rule else "/api/<unmatched>"
         event = safe_server_event(error, request_id, route, request.method)
@@ -2808,7 +2907,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def authorize_private_downloads() -> Response | tuple[Response, int]:
         if not private_downloads_enabled():
             return jsonify({"error": "Ссылка недоступна"}), 404
-        limited = enforce_request_limit("download-auth", f"ip:{request.remote_addr or 'unknown'}", 12, 600)
+        limited = enforce_request_limit("download-auth", f"ip:{client_network_address()}", 12, 600)
         if limited:
             return limited
         payload = request.get_json(silent=True) or {}
@@ -3718,6 +3817,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return jsonify({"favorite": dict(row)})
 
     @app.post("/api/sessions/renew")
+    @login_required
+    @csrf_required
     def api_renew_session() -> Response | tuple[Response, int]:
         user_id = current_user_id()
         if user_id is None:
@@ -3732,7 +3833,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         payload = request.get_json(silent=True) or {}
         username = normalize_username(str(payload.get("username", "")))
         display_name, password = str(payload.get("display_name", "")).strip(), str(payload.get("password", ""))
-        client_address = request.remote_addr or "unknown"
+        client_address = client_network_address()
         limited = enforce_request_limit("auth-register", client_address, 5, 3600)
         if limited:
             return limited
@@ -3757,7 +3858,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_login() -> Response | tuple[Response, int]:
         payload = request.get_json(silent=True) or {}
         username, password = normalize_username(str(payload.get("username", ""))), str(payload.get("password", ""))
-        client_address = request.remote_addr or "unknown"
+        client_address = client_network_address()
         limited = enforce_request_limit("auth-login-ip", client_address, 30, 300)
         if limited:
             return limited
@@ -3773,7 +3874,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.post("/api/auth/demo")
     def api_demo() -> Response | tuple[Response, int]:
-        limited = enforce_request_limit("auth-demo", request.remote_addr or "unknown", 30, 60)
+        limited = enforce_request_limit("auth-demo", client_network_address(), 30, 60)
         if limited:
             return limited
         if not app.config["DEMO_MODE"]:
@@ -3801,6 +3902,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
             (int(current_user_id()), device_id),
         )
+        connection.commit()
+        connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE token_hash = ? AND user_id = ?",
+                           (utc_now(), hashlib.sha256(str(session.get("csrf_token", "")).encode()).hexdigest(), int(current_user_id())))
         connection.commit()
         session.clear()
         return jsonify({"ok": True})
@@ -4373,6 +4477,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ).fetchone():
             return jsonify({"error": "Сообщение больше недоступно"}), 404
         if request.args.get("read") == "1" and not focus_id and not before_id:
+            expected = str(session.get("csrf_token", ""))
+            received = request.headers.get("X-CSRF-Token", "")
+            legacy_native = bool(request.headers.get("X-Takt-Device-Id")) and request.headers.get("X-Takt-Device-Id") == request_device_id() and request.headers.get("Sec-Fetch-Site", "") not in {"cross-site", "same-site"}
+            if not legacy_native and (not expected or not hmac.compare_digest(expected, received)):
+                return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
             read_at = utc_now()
             previous_read = connection.execute(
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
@@ -4465,6 +4574,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if blocked := blocked_response(connection, chat_id, user_id):
+            return blocked
         typing = bool((request.get_json(silent=True) or {}).get("typing"))
         now = datetime.now(UTC)
         expires_at = (now + timedelta(seconds=6.5)).isoformat(timespec="milliseconds")
@@ -4681,6 +4792,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 ).fetchone()
                 if existing:
                     return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
+        stored_message = connection.execute("SELECT chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)).fetchone() if message_client_id else None
+        if stored_message and int(stored_message["chat_id"]) != chat_id:
+            return jsonify({"error": "Идентификатор медиагруппы уже используется"}), 409
         upload = request.files.get("file")
         if not upload or not upload.filename:
             return jsonify({"error": "Выберите файл"}), 400
@@ -4694,6 +4808,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
         target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
         upload_limit = int(current_app.config["VIDEO_MAX_BYTES"] if content_type.startswith("video/") else current_app.config["ATTACHMENT_MAX_BYTES"])
+        upload.stream.seek(0, 2)
+        reserved_size = upload.stream.tell()
+        upload.stream.seek(0)
+        if reserved_size > upload_limit:
+            return jsonify({"error": "Файл больше 100 МБ"}), 413
+        connection.execute("INSERT OR IGNORE INTO attachment_storage_reservations(storage_key, user_id, size, created_at) VALUES (?, ?, ?, ?)",
+                           (storage_key, user_id, reserved_size, utc_now()))
+        connection.commit()
+        reserved = connection.execute("SELECT size FROM attachment_storage_reservations WHERE storage_key = ?", (storage_key,)).fetchone()
+        if not reserved or int(reserved["size"]) != reserved_size:
+            return jsonify({"error": "Повторная загрузка содержит другой файл", "code": "UPLOAD_RETRY_CONFLICT"}), 409
+        # Failed/uncertain writes remain charged; retries reuse this reservation.
         try:
             stored_size = save_uploaded_file_once(upload, target, upload_limit)
         except OverflowError:
@@ -4829,7 +4955,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             response.headers["Vary"] = "Cookie"
             return response
         display_inline = not force_download and (
-            row["kind"] == "voice" or str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
+            str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
         )
         response = make_response(send_file(
             path,
@@ -4944,6 +5070,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ).fetchone()
         if not message or not require_membership(connection, int(message["chat_id"]), user_id):
             return jsonify({"error": "Сообщение не найдено"}), 404
+        if blocked := blocked_response(connection, int(message["chat_id"]), user_id):
+            return blocked
         if message["deleted_at"]:
             return jsonify({"error": "Удалённое сообщение нельзя закрепить"}), 409
         chat_id = int(message["chat_id"])
@@ -5047,6 +5175,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         message = connection.execute("SELECT chat_id, deleted_at FROM messages WHERE id = ?", (message_id,)).fetchone()
         if not message or message["deleted_at"] or not require_membership(connection, int(message["chat_id"]), user_id):
             return jsonify({"error": "Сообщение не найдено"}), 404
+        if blocked := blocked_response(connection, int(message["chat_id"]), user_id):
+            return blocked
         payload = request.get_json(silent=True) or {}
         emoji = str(payload.get("emoji", ""))
         if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏"}:
@@ -5433,6 +5563,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             parsed_packages.append((reference, encoded[0], expires_at))
 
         connection, now = get_db(), utc_now()
+        connection.execute("DELETE FROM mls_key_packages WHERE user_id = ? AND expires_at <= ?", (user_id, now))
+        retained = connection.execute("SELECT reference, device_id FROM mls_key_packages WHERE user_id = ?", (user_id,)).fetchall()
+        new_count = len(references - {row["reference"] for row in retained})
+        if len(retained) + new_count > 500 or sum(row["device_id"] == device_id for row in retained) + new_count > 100:
+            return jsonify({"error": "Достигнут лимит KeyPackage", "code": "KEY_PACKAGE_QUOTA"}), 409
         existing = connection.execute(
             "SELECT identity_key, status FROM e2ee_devices WHERE device_id = ? AND user_id = ?", (device_id, user_id)
         ).fetchone()
@@ -5443,7 +5578,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         created = existing is None
         if created:
             active_count = connection.execute(
-                "SELECT COUNT(*) AS total FROM e2ee_devices WHERE user_id = ? AND status = 'active'", (user_id,)
+                "SELECT COUNT(*) AS total FROM e2ee_devices WHERE user_id = ?", (user_id,)
             ).fetchone()["total"]
             status = "active" if not active_count else "pending"
             challenge = secrets.token_urlsafe(18)
@@ -5493,10 +5628,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, approver_id = int(current_user_id()), request_device_id()
         connection = get_db()
         approver = connection.execute(
-            "SELECT 1 FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'", (approver_id, user_id)
+            "SELECT identity_key FROM e2ee_devices WHERE device_id = ? AND user_id = ? AND status = 'active'", (approver_id, user_id)
         ).fetchone()
         target = connection.execute(
-            "SELECT approval_challenge, status FROM e2ee_devices WHERE device_id = ? AND user_id = ?", (device_id, user_id)
+            "SELECT approval_challenge, status, identity_key FROM e2ee_devices WHERE device_id = ? AND user_id = ?", (device_id, user_id)
         ).fetchone()
         challenge = str((request.get_json(silent=True) or {}).get("challenge") or "")
         if not approver:
@@ -5505,11 +5640,22 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Ожидающее устройство не найдено", "code": "PENDING_DEVICE_NOT_FOUND"}), 404
         if device_id == approver_id or not hmac.compare_digest(str(target["approval_challenge"]), challenge):
             return jsonify({"error": "Код подтверждения не совпадает", "code": "APPROVAL_CHALLENGE_MISMATCH"}), 403
+        signature = canonical_base64url((request.get_json(silent=True) or {}).get("approval_signature"), 64, 64)
+        public_key = canonical_base64url(approver["identity_key"], 32, 32)
+        signed = f"takt-e2ee-approve-v1\n{user_id}\n{approver_id}\n{device_id}\n{target['identity_key']}\n{challenge}".encode()
+        try:
+            if not signature or not public_key:
+                raise ValueError("missing proof")
+            Ed25519PublicKey.from_public_bytes(public_key[1]).verify(signature[1], signed)
+        except (ValueError, InvalidSignature):
+            return jsonify({"error": "Нужна подпись доверенного устройства", "code": "DEVICE_PROOF_REQUIRED"}), 403
         now = utc_now()
-        connection.execute(
-            "UPDATE e2ee_devices SET status = 'active', approved_at = ?, approved_by_device_id = ? WHERE device_id = ? AND user_id = ? AND status = 'pending'",
-            (now, approver_id, device_id, user_id),
+        approved = connection.execute(
+            "UPDATE e2ee_devices SET status = 'active', approved_at = ?, approved_by_device_id = ? WHERE device_id = ? AND user_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM e2ee_devices trusted WHERE trusted.device_id = ? AND trusted.user_id = ? AND trusted.status = 'active' AND trusted.identity_key = ?)",
+            (now, approver_id, device_id, user_id, approver_id, user_id, approver["identity_key"]),
         )
+        if not approved.rowcount:
+            return jsonify({"error": "Состояние устройств изменилось", "code": "DEVICE_STATE_CHANGED"}), 409
         connection.commit()
         return jsonify({"ok": True, "device_id": device_id, "status": "active", "approved_at": now})
 
@@ -5559,7 +5705,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 """
                 SELECT 1 FROM chat_members own
                 JOIN chat_members peer ON peer.chat_id = own.chat_id
-                WHERE own.user_id = ? AND peer.user_id = ? LIMIT 1
+                WHERE own.user_id = ? AND peer.user_id = ? AND own.removed_at IS NULL AND own.trashed_at IS NULL AND peer.removed_at IS NULL AND peer.trashed_at IS NULL LIMIT 1
                 """,
                 (user_id, int(target_user["id"])),
             ).fetchone()
@@ -5615,6 +5761,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection = get_db()
         now = utc_now()
         cursor = connection.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now, session_id, int(current_user_id())))
+        connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
+                           (now, session_id, int(current_user_id())))
         connection.execute(
             "UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'",
             (now, session_id, int(current_user_id())),
@@ -5632,15 +5780,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_export() -> Response:
         user_id, connection = int(current_user_id()), get_db()
         user = connection.execute("SELECT id, username, display_name, avatar, bio, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
-        chats = connection.execute("SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? ORDER BY chats.id", (user_id,)).fetchall()
-        messages = connection.execute(message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) AND m.deleted_at IS NULL") + " ORDER BY m.id", (user_id,)).fetchall()
+        chats = connection.execute("SELECT chats.* FROM chats JOIN chat_members ON chat_members.chat_id = chats.id WHERE chat_members.user_id = ? AND chat_members.removed_at IS NULL AND chat_members.trashed_at IS NULL ORDER BY chats.id", (user_id,)).fetchall()
+        messages = connection.execute(message_select("m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND removed_at IS NULL AND trashed_at IS NULL) AND m.deleted_at IS NULL") + " ORDER BY m.id", (user_id,)).fetchall()
         inbox = connection.execute("SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
         drafts = connection.execute("SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at", (user_id,)).fetchall()
         favorites = connection.execute("SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at", (user_id,)).fetchall()
         pinned_messages = connection.execute(
             """SELECT pinned.* FROM chat_pinned_messages pinned
                JOIN chat_members membership ON membership.chat_id = pinned.chat_id
-               WHERE membership.user_id = ? ORDER BY pinned.chat_id, pinned.pinned_at""",
+               WHERE membership.user_id = ? AND membership.removed_at IS NULL AND membership.trashed_at IS NULL ORDER BY pinned.chat_id, pinned.pinned_at""",
             (user_id,),
         ).fetchall()
         return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts], "media_favorites": [dict(row) for row in favorites], "pinned_messages": [dict(row) for row in pinned_messages]})
@@ -5690,7 +5838,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             SELECT calls.*, users.display_name AS initiator_name FROM calls
             JOIN users ON users.id = calls.initiator_id
             JOIN chat_members ON chat_members.chat_id = calls.chat_id AND chat_members.user_id = ?
-            WHERE calls.id = ?
+            WHERE calls.id = ? AND chat_members.removed_at IS NULL AND chat_members.trashed_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM user_blocks b JOIN chat_members peer ON peer.chat_id = calls.chat_id
+                JOIN chats scope ON scope.id = calls.chat_id AND scope.kind = 'direct'
+                WHERE (b.blocker_id = chat_members.user_id AND b.blocked_id = peer.user_id)
+                   OR (b.blocked_id = chat_members.user_id AND b.blocker_id = peer.user_id))
             """, (user_id, call_id),
         ).fetchone()
 
