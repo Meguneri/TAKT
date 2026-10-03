@@ -72,6 +72,17 @@ jobs:
         run: |
           npm ci
           python -m pip install -r requirements-dev.txt
+          # The audit fixture serves video previews, just like the VPS image.
+          # Hosted Windows runners do not reliably provide FFmpeg on PATH.
+          python -m pip install imageio-ffmpeg==0.6.0
+          $ffmpegSource = (& python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ffmpegSource -PathType Leaf)) { throw 'FFmpeg is unavailable.' }
+          $mediaTools = Join-Path $env:RUNNER_TEMP 'takt-media-tools'
+          New-Item -ItemType Directory -Path $mediaTools -Force | Out-Null
+          Copy-Item -LiteralPath $ffmpegSource -Destination (Join-Path $mediaTools 'ffmpeg.exe')
+          & (Join-Path $mediaTools 'ffmpeg.exe') -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg cannot run.' }
+          $mediaTools | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build without release secrets
         shell: pwsh
         env:
