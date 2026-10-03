@@ -37,3 +37,17 @@ macOS run 37134877898 остановился на повторной прове�
 ## Android 0.8.119 готов
 
 Сборка с receipt 12f5182 завершилась успешно, 15 Android unit-тестов прошли. APK/AAB сохранены в `artifacts/apps/`. APK: 55 630 096 байт, SHA-256 `47c9a203292759dcb7c5b0a7d5af427692cc29ddc81eb8415213764ea9ef53fe`; AAB: 35 662 406 байт, SHA-256 `3fb7d32f913132da8a731ec63c6f0eb5dab1cc0812f89ac8bdeb4ff7460632ea`. Проверены APK v2, zipalign и JAR-подпись AAB. Идентификатор `chat.meguneri.takt`, versionName 0.8.119, versionCode 8119, minSdk 24, targetSdk 36, ABI arm64-v8a/armeabi-v7a/x86/x86_64. Сертификат `3b1ed0c434afc0f7cdb00c2832fa3d3ef5d5408f4337e98417215aacdca158a7` совпадает с 0.8.117/0.8.118. Frontend включён сборщиком Tauri в нативные библиотеки; отдельные JS-файлы в ZIP APK отсутствуют, побайтное извлечение frontend не проверялось. Физическая установка не проверена. Сохранены Gradle/JNI и 12,56 GiB Android Cargo-кэша.
+
+## macOS 0.8.119 готов к проверке подписи
+
+Run 37136395105 завершился успешно. Локально проверены хеши всех трёх файлов, идентичность четырёх файлов .app в ZIP/TAR, Info.plist 0.8.119, bundle ID и Mach-O arm64; минимум macOS 12.0. На CI прошли 49 Rust-тестов, 182 Python (3 пропуска: два video/FFmpeg окружения и один платформенный), клиентские и browser-gates, WKWebView popup/cookies/opener/suspend/restore/close, codesign verify и hdiutil verify. Motion-аудиту понадобилась предусмотренная в gate повторная попытка: в первой размер retry-кнопки не прошёл порог 44 пикселя; повторная и локальная проверки прошли. Причина первой не подтверждена отдельным воспроизведением. Реальное пользовательское устройство не проверено.
+
+Manifest: `artifacts/review/macos-37136395105/review.json`, SHA-256 `941505dc97f537b86f38f4fc4bb9b9bdcccd20f6015e42b3f33500697d60167c`.
+
+- DMG 7 888 408 байт: `ae5885fbce4a8f080c26809f4a1c01f33fb77104486424e26dc8ab094de69b83`.
+- ZIP 7 767 159 байт: `db824ae800779f0daec231598e71d6ea12216b9ab4a19a9c7162b4c95a815d9c`.
+- TAR.GZ 7 767 317 байт: `4b1daa93718db72a6aae46a5c7408fa4ae7dc6f5b10b44343d5b608a199c62f1`.
+
+Updater-подпись и публикация не выполнялись. Схема ad-hoc OS signing сохранена, Apple notarization не добавлялась.
+
+Windows run 37134875706 завершился по 15-минутному ограничению P0-аудита на обеих попытках. Большой stderr-отчёт в Windows PowerShell сам задерживал вывод и не давал сохранить исходный exception. Исправление 7bc8682 сохраняет report.json до диагностики и выводит короткую ошибку через stdout. Искусственная ошибка запуска браузера подтвердила сохранение полного отчёта и exit 1; 28 проверок release gate прошли. Новый Windows run 37138096203 запущен с этим исправлением; продуктовый frontend/Android/macOS-пакеты от него не меняются.
