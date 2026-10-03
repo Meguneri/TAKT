@@ -160,7 +160,13 @@ test('real worker underlines without changing input, selection, layout or sendin
       await input.fill('превет '.repeat(30) + '<img src=x onerror=alert(1)> ');
       await page.waitForFunction(() => document.querySelectorAll('.spelling-mistake').length >= 30);
       await input.evaluate(el => { el.scrollTop = 80; el.dispatchEvent(new Event('scroll')); });
-      await page.waitForTimeout(60);
+      // The overlay follows scroll on the next animation frame. A loaded CI
+      // browser need not render that frame within a fixed 60 ms wall delay.
+      await page.waitForFunction(() => {
+        const el = document.querySelector('textarea');
+        const mirror = el.parentElement.querySelector('.composer-spelling-overlay').firstElementChild;
+        return el.scrollTop > 0 && mirror.style.transform === `translate(${-el.scrollLeft}px, ${-el.scrollTop}px)`;
+      }, null, {timeout: 3000});
       const mirror = await input.evaluate(el => {
         const overlay = el.parentElement.querySelector('.composer-spelling-overlay'), child = overlay.firstElementChild;
         const inputStyle = getComputedStyle(el), mirrorStyle = getComputedStyle(child);
