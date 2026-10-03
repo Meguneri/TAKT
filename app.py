@@ -1440,20 +1440,26 @@ def current_user_id() -> int | None:
 
 def establish_session(user_id: int) -> str:
     # Only an actual successful login can reactivate a revoked device. Old cookies stay revoked.
+    connection = get_db()
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
     device_id = request.headers.get("X-Takt-Device-Id", "")
-    if re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id):
-        connection = get_db()
-        connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
-                           (utc_now(), device_id, user_id))
-        connection.execute("UPDATE app_sessions SET revoked_at = NULL WHERE id = ? AND user_id = ?", (device_id, user_id))
-        connection.commit()
+    owner = connection.execute("SELECT user_id FROM app_sessions WHERE id = ?", (device_id,)).fetchone()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id) or (owner and owner["user_id"] != user_id):
+        device_id = "session-" + secrets.token_urlsafe(24)
+    connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
+                       (utc_now(), device_id, user_id))
+    connection.execute("UPDATE app_sessions SET revoked_at = NULL WHERE id = ? AND user_id = ?", (device_id, user_id))
     session.clear()
     session["user_id"] = user_id
     session["auth_version"] = 1
     session["csrf_token"] = secrets.token_urlsafe(32)
     session.permanent = True
-    touch_app_session(get_db(), user_id)
-    get_db().commit()
+    token_hash = hashlib.sha256(session["csrf_token"].encode()).hexdigest()
+    connection.execute("INSERT INTO app_session_bindings(token_hash, user_id, device_id, created_at) VALUES (?, ?, ?, ?)",
+                       (token_hash, user_id, device_id, utc_now()))
+    touch_app_session(connection, user_id)
+    connection.commit()
     return str(session["csrf_token"])
 
 

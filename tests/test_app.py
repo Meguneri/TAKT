@@ -30,8 +30,8 @@ def make_test_app(tmp_path: Path, database_name: str = "takt-test.sqlite3", **ov
     return create_app(config)
 
 
-def demo_login(client) -> str:
-    response = client.post("/api/auth/demo")
+def demo_login(client, device_id=None) -> str:
+    response = client.post("/api/auth/demo", headers={"X-Takt-Device-Id": device_id} if device_id else {})
     assert response.status_code == 200
     return response.get_json()["csrf_token"]
 
@@ -806,7 +806,7 @@ def test_native_fcm_registration_rotation_test_and_removal(tmp_path, monkeypatch
     monkeypatch.setattr(app_module, "send_fcm_push", lambda _config, token, payload: sent.append((token, payload)))
     application = make_test_app(tmp_path)
     client = application.test_client()
-    csrf = demo_login(client)
+    csrf = demo_login(client, "androiddevice0123456789abcdef")
     device_id = "androiddevice0123456789abcdef"
     headers = auth_headers(csrf) | {"X-Takt-Device-Id": device_id}
     first_token = "fcm:first-token_" + "A" * 64
@@ -1998,7 +1998,7 @@ def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
     signer = Ed25519PrivateKey.generate()
     app = make_test_app(tmp_path)
     first = app.test_client()
-    first_token = demo_login(first)
+    first_token = demo_login(first, "trusted-device-0001")
     first_headers = auth_headers(first_token) | {
         "X-Takt-Device-Id": "trusted-device-0001", "X-Takt-Device-Label": "Safari · macOS",
     }
@@ -2011,7 +2011,7 @@ def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
     assert first_registration.get_json()["approval_required"] is False
 
     second = app.test_client()
-    second_token = demo_login(second)
+    second_token = demo_login(second, "pending-device-0002")
     second_headers = auth_headers(second_token) | {
         "X-Takt-Device-Id": "pending-device-0002", "X-Takt-Device-Label": "Firefox · Linux",
     }
@@ -2044,7 +2044,7 @@ def test_e2ee_device_approval_key_package_claim_and_revocation(tmp_path):
     assert "approval_challenge" not in devices[1]
 
     anton = app.test_client()
-    anton_login = anton.post("/api/auth/login", json={"username": "anton", "password": "demo12345"}).get_json()
+    anton_login = anton.post("/api/auth/login", headers={"X-Takt-Device-Id": "anton-device-00001"}, json={"username": "anton", "password": "demo12345"}).get_json()
     anton_headers = auth_headers(anton_login["csrf_token"]) | {
         "X-Takt-Device-Id": "anton-device-00001", "X-Takt-Device-Label": "Chrome · Android",
     }
@@ -3241,7 +3241,7 @@ def test_draft_changes_reach_another_session_of_the_same_account(tmp_path):
 def test_group_management_sessions_invites_and_export(tmp_path):
     app = make_test_app(tmp_path)
     client = app.test_client()
-    token = demo_login(client)
+    token = demo_login(client, "device-session-number-one")
     headers = auth_headers(token)
 
     created = client.post("/api/chats", headers=headers, json={"kind": "group", "title": "Новый проект", "usernames": ["anton"]})
@@ -3262,7 +3262,7 @@ def test_group_management_sessions_invites_and_export(tmp_path):
     device_two = headers | {"X-Takt-Device-Id": "device-session-number-two", "X-Takt-Device-Label": "Safari · macOS"}
     client.get("/api/session", headers=device_one)
     second_client = app.test_client()
-    demo_login(second_client)
+    demo_login(second_client, "device-session-number-two")
     second_client.get("/api/session", headers=device_two)
     sessions = client.get("/api/sessions", headers=device_one).get_json()["sessions"]
     assert len(sessions) == 2
@@ -3489,7 +3489,7 @@ def test_read_sync_only_reaches_capable_devices_of_the_reader(tmp_path, monkeypa
     chat_id = next(chat['id'] for chat in state['chats'] if not chat.get('saved'))
     for label, capable in [('legacy', False), ('modern', True), ('stale', True)]:
         device_client = application.test_client()
-        device_csrf = demo_login(device_client)
+        device_csrf = demo_login(device_client, label + "0"*24)
         result = device_client.put('/api/push/native', headers=auth_headers(device_csrf) | {'X-Takt-Device-Id': label + '0'*24},
                             json={'token': 'fcm:' + label + 'A'*64, 'read_sync': capable})
         assert result.status_code == 200

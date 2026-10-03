@@ -60,7 +60,7 @@ def test_revocation_cannot_be_bypassed_by_header_or_renewal(tmp_path):
 
 def test_read_receipts_require_csrf_or_legacy_custom_header(tmp_path):
     client = make_test_app(tmp_path).test_client()
-    token = demo_login(client)
+    token = demo_login(client, 'legacy-device-0001')
     url = '/api/chats/1/messages?read=1'
     assert client.get(url).status_code == 403
     assert client.get(url, headers={'Sec-Fetch-Site':'cross-site', 'Sec-Fetch-Mode':'navigate'}).status_code == 403
@@ -120,8 +120,8 @@ def test_approval_requires_private_key_and_claim_requires_current_membership(tmp
     from test_app import b64url
     application = make_test_app(tmp_path)
     first, second = application.test_client(), application.test_client()
-    first_headers = auth_headers(demo_login(first)) | {'X-Takt-Device-Id':'first-device-0001'}
-    second_headers = auth_headers(demo_login(second)) | {'X-Takt-Device-Id':'second-device-0002'}
+    first_headers = auth_headers(demo_login(first, 'first-device-0001')) | {'X-Takt-Device-Id':'first-device-0001'}
+    second_headers = auth_headers(demo_login(second, 'second-device-0002')) | {'X-Takt-Device-Id':'second-device-0002'}
     def register(client, headers, char):
         return client.put('/api/e2ee/devices/current', headers=headers, json={'identity_key':b64url(char*32),'credential':b64url(b'c'*64),'key_packages':[{'data':b64url(char*96)}]})
     assert register(first, first_headers, b'a').status_code == 201
@@ -143,7 +143,7 @@ def test_approval_requires_private_key_and_claim_requires_current_membership(tmp
         db.execute("UPDATE e2ee_devices SET status='revoked' WHERE user_id=1")
         db.commit()
     third=application.test_client()
-    third_headers=auth_headers(demo_login(third)) | {'X-Takt-Device-Id':'third-device-0003'}
+    third_headers=auth_headers(demo_login(third, 'third-device-0003')) | {'X-Takt-Device-Id':'third-device-0003'}
     assert register(third, third_headers, b'c').get_json()['device']['status'] == 'pending'
 
 
@@ -157,3 +157,30 @@ def test_legacy_cookie_cannot_bootstrap_a_new_device_binding(tmp_path):
     assert client.post('/api/sessions/renew').status_code == 401
     assert client.post('/api/auth/login',json={'username':'alexey','password':'demo12345'}).status_code == 200
     assert client.get('/api/state').status_code == 200
+
+
+def test_login_without_device_header_is_visible_and_revocable(tmp_path):
+    application = make_test_app(tmp_path)
+    browser = application.test_client()
+    demo_login(browser)
+    sessions = browser.get('/api/sessions').get_json()['sessions']
+    assert len(sessions) == 1 and sessions[0]['current']
+    other = application.test_client()
+    token = demo_login(other)
+    assert other.delete('/api/sessions/' + sessions[0]['id'], headers=auth_headers(token)).status_code == 200
+    assert browser.get('/api/state').status_code == 401
+    assert browser.get('/api/state', headers={'X-Takt-Device-Id':'replacement-device-0001'}).status_code == 401
+    assert other.get('/api/state').status_code == 200
+
+
+def test_login_cannot_reuse_another_accounts_device_id(tmp_path):
+    application = make_test_app(tmp_path)
+    first, second = application.test_client(), application.test_client()
+    shared = {'X-Takt-Device-Id':'shared-device-00001'}
+    first.post('/api/auth/demo', headers=shared)
+    response = second.post('/api/auth/login', headers=shared, json={'username':'anton','password':'demo12345'})
+    assert response.status_code == 200
+    rows = second.get('/api/sessions').get_json()['sessions']
+    assert len(rows) == 1 and rows[0]['current'] and rows[0]['id'] != shared['X-Takt-Device-Id']
+    own = first.get('/api/sessions').get_json()['sessions']
+    assert own[0]['id'] == shared['X-Takt-Device-Id'] and own[0]['current']
