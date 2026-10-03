@@ -218,3 +218,52 @@ def test_bound_session_parallel_reads_and_writes_do_not_lock_database(tmp_path):
     with ThreadPoolExecutor(max_workers=9) as pool:
         list(pool.map(requests, range(9)))
     assert not errors
+
+
+@pytest.mark.parametrize('expired_heartbeat', [False, True])
+def test_state_read_stays_available_during_another_device_write(tmp_path, monkeypatch, expired_heartbeat):
+    import sqlite3
+    import traceback
+    application = make_test_app(tmp_path)
+    errors = []
+    original_handler = application.error_handler_spec[None][None][Exception]
+
+    @application.errorhandler(Exception)
+    def capture(error):
+        errors.append(traceback.format_exc())
+        return original_handler(error)
+
+    client = application.test_client()
+    demo_login(client)
+    assert client.get('/api/state').status_code == 200
+    if expired_heartbeat:
+        with application.app_context():
+            db = module.get_db()
+            db.execute("UPDATE app_sessions SET last_seen = '2000-01-01T00:00:00+00:00'")
+            db.commit()
+    original_get_db = module.get_db
+    def short_wait_db():
+        db = original_get_db()
+        db.execute('PRAGMA busy_timeout = 50')
+        return db
+    monkeypatch.setattr(module, 'get_db', short_wait_db)
+    writer = sqlite3.connect(application.config['DATABASE'])
+    try:
+        writer.execute('BEGIN IMMEDIATE')
+        response = client.get('/api/state')
+        assert response.status_code == 200, '\n'.join(errors)
+        assert response.get_json()['chats']
+        writer.rollback()
+        assert client.get('/api/state').status_code == 200
+        with application.app_context():
+            db = module.get_db()
+            assert db.execute('SELECT last_seen FROM app_sessions WHERE user_id = 1').fetchone()[0] > '2000-01-01'
+            db.execute("UPDATE app_session_bindings SET revoked_at = '2026-10-03' WHERE user_id = 1")
+            db.commit()
+        writer.execute('BEGIN IMMEDIATE')
+        revoked = client.get('/api/state')
+        assert revoked.status_code == 401
+        assert revoked.get_json()['code'] == 'SESSION_REVOKED'
+    finally:
+        writer.rollback()
+        writer.close()

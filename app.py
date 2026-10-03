@@ -1503,6 +1503,23 @@ def touch_app_session(connection: sqlite3.Connection, user_id: int, renew: bool 
     cutoff = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(timespec="seconds")
     if existing and existing["last_seen"] >= cutoff and existing["label"] == label and existing["public_key"] == public_key:
         return {"id": device_id, "revoked": False}
+    if (binding is not None and existing and existing["label"] == label and existing["public_key"] == public_key
+            and not connection.in_transaction):
+        # last_seen is advisory. A busy writer must not block message/state
+        # reads just to refresh it. Session revocation was still checked above;
+        # creation, renewal and metadata changes keep the durable write path.
+        wait_ms = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+        try:
+            connection.execute("PRAGMA busy_timeout = 0")
+            connection.execute("UPDATE app_sessions SET last_seen = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+                               (now, device_id, user_id))
+        except sqlite3.OperationalError as error:
+            connection.rollback()
+            if (getattr(error, "sqlite_errorcode", 0) & 0xff) != sqlite3.SQLITE_BUSY:
+                raise
+        finally:
+            connection.execute(f"PRAGMA busy_timeout = {wait_ms}")
+        return {"id": device_id, "revoked": False}
     connection.execute(
         """
         INSERT INTO app_sessions (id, user_id, label, public_key, created_at, last_seen, revoked_at)
@@ -1517,6 +1534,13 @@ def touch_app_session(connection: sqlite3.Connection, user_id: int, renew: bool 
 
 
 def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
+    now = utc_now()
+    if not connection.execute(
+        "SELECT 1 FROM inbox_items WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL "
+        "AND remind_at NOT LIKE ? AND remind_at <= ? LIMIT 1",
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", now),
+    ).fetchone():
+        return 0
     superseded = connection.execute(
         """
         UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
@@ -1528,7 +1552,7 @@ def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
               AND active.status = 'active'
           )
         """,
-        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", utc_now()),
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", now),
     )
     reactivated = connection.execute(
         """
@@ -1536,7 +1560,7 @@ def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
         WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
           AND remind_at NOT LIKE ? AND remind_at <= ?
         """,
-        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", utc_now()),
+        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", now),
     )
     return superseded.rowcount + reactivated.rowcount
 
@@ -2122,6 +2146,11 @@ def ensure_saved_chat(connection: sqlite3.Connection, user_id: int) -> int:
     if not saved:
         raise RuntimeError("Не удалось создать чат «Избранное»")
     chat_id = int(saved["id"])
+    membership = connection.execute(
+        "SELECT role, trashed_at, removed_at FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, user_id),
+    ).fetchone()
+    if membership and membership["role"] == "admin" and membership["trashed_at"] is None and membership["removed_at"] is None:
+        return chat_id
     now = utc_now()
     connection.execute(
         """INSERT INTO chat_members (chat_id, user_id, role, joined_at, trashed_at, removed_at)
