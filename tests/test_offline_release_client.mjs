@@ -81,3 +81,12 @@ test('real Tauri detached signatures verify; tampering and another identity fail
   fs.appendFileSync(path.join(signed, f.name), 'tampered');
   assert.throws(() => verifyDirectory(signed, pub), /Artifact changed/);
 });
+
+test('sign CLI accepts the SHA-256 option and rejects unapproved bytes before loading a key', () => {
+  const f = fixture();
+  const result = spawnSync(process.execPath, ['scripts/release-offline.mjs', 'sign',
+    '--dir', f.dir, '--out', path.join(f.dir, 'signed'), '--approve-sha256', '0'.repeat(64)], {encoding:'utf8'});
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /changed after approval/);
+  assert.equal(fs.existsSync(path.join(f.dir, 'signed')), false);
+});

@@ -153,7 +153,7 @@ function main() {
   const [command, ...args] = process.argv.slice(2);
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    requireThat(/^--[a-z-]+$/.test(args[i]) && args[i + 1] && !args[i + 1].startsWith('--'), 'Expected --option value.');
+    requireThat(/^--[a-z][a-z0-9-]*$/.test(args[i]) && args[i + 1] && !args[i + 1].startsWith('--'), 'Expected --option value.');
     const key = args[i].slice(2);
     requireThat(!Object.hasOwn(options, key) && ['run','commit','platform','version','out','source','dir','file','approve-sha256'].includes(key), 'Unknown or duplicate option.');
     options[key] = args[i + 1];
