@@ -80,6 +80,17 @@ jobs:
           $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'Takt\build-cache\windows-cargo-target'
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
+      - name: Preserve isolated audit diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: takt-windows-checks-${{ inputs.ref }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            output/ui-audit/**/report.json
+            output/ui-audit/**/server.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: takt-windows-${{ inputs.ref }}

@@ -1,4 +1,4 @@
-import { spellingWords, spellingRanges, readSpellingDictionary, spellingDictionaryUrl, SPELLING_TEXT_LIMIT } from './spelling-core.mjs';
+import { spellingWords, spellingRanges, punctuationRanges, readSpellingDictionary, spellingDictionaryUrl, SPELLING_TEXT_LIMIT } from './spelling-core.mjs';
 
 const dictionaries = {}, loads = {};
 let pending = null, running = false;
@@ -24,7 +24,7 @@ self.onmessage = async ({data}) => {
         await Promise.all([...new Set(spellingWords(current.text).map(item => item.language))].map(load));
         // A newer draft supersedes any work queued during dictionary loading.
         if (pending) continue;
-        self.postMessage({id: current.id, ranges: spellingRanges(current.text, dictionaries)});
+        self.postMessage({id: current.id, ranges: [...spellingRanges(current.text, dictionaries), ...punctuationRanges(current.text)].sort((a,b) => a.start - b.start)});
       } catch { self.postMessage({id: current.id, unavailable: true, ranges: []}); }
     }
   } finally { running = false; }

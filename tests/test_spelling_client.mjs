@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
-import {spellingWords, spellingRanges, readSpellingDictionary, spellingDictionaryUrl} from '../static/js/spelling-core.mjs';
+import {spellingWords, spellingRanges, punctuationRanges, readSpellingDictionary, spellingDictionaryUrl} from '../static/js/spelling-core.mjs';
 
 const dictionary = language => {
   const bytes = readFileSync(new URL(`../static/data/spelling/${language}.bin`, import.meta.url));
@@ -42,6 +42,25 @@ test('dictionary routes retain the release version in native, Flask and hosted l
   assert.equal(spellingDictionaryUrl('tauri://localhost/static/js/spelling-worker.js?v=test', 'en').href, 'tauri://localhost/static/data/spelling/en.bin?v=test');
 });
 
+test('punctuation hints mark only conservative comma positions and exclude code, URLs and ambiguous phrases', () => {
+  for (const [text, preceding] of [
+    ['🙂 Я думаю что это работает', 'Я думаю'],
+    ['На мой взгляд это правильно', 'На мой взгляд'],
+    ['Во-первых   нужно проверить', 'Во-первых'],
+    ['Она сказала чтобы мы пришли', 'Она сказала'],
+  ]) {
+    const hints = punctuationRanges(text);
+    assert.equal(hints.length, 1, text);
+    assert.equal(hints[0].kind, 'punctuation');
+    assert.equal(hints[0].start, text.indexOf(preceding) + preceding.length);
+    assert.equal(text.slice(hints[0].start,hints[0].end), ' ');
+  }
+  for (const text of ['Я думаю, что это работает', 'Во-первых, проверим', 'Я знаю что угодно',
+    'Я думаю что-то другое', 'Я думаю что', 'На мой взгляд', 'Привет всем', 'Смотри что происходит',
+    '`Я думаю что это работает`', '```\nВо-первых нужно проверить\n```', 'https://example.test/Я думаю что это',
+    '@я думаю что это', 'abc_я думаю что это']) assert.deepEqual(punctuationRanges(text), [], text);
+});
+
 test('compiled dictionaries keep mobile memory bounded and match a sample of Hunspell forms', async () => {
   const {default: nspell} = await import('nspell');
   for (const language of ['ru', 'en']) {
@@ -70,7 +89,7 @@ test('real worker underlines without changing input, selection, layout or sendin
         const path = new URL(route.request().url()).pathname;
         if (path === '/') {
           const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8').replaceAll('../fonts/', '/static/fonts/').replaceAll('../images/', '/static/images/');
-          return route.fulfill({contentType: 'text/html', body: `<html data-theme="${theme}"><style>${css}</style><div class="composer"><div class="composer-row"><button class="attach-button">+</button><textarea rows="1" spellcheck="true" aria-label="Сообщение"></textarea><button class="send-button">→</button></div></div><script src="/static/js/spelling.js" data-spelling-worker="/static/js/spelling-worker.js?v=test"></script><script>window.checker=TaktSpelling.attach(document.querySelector('textarea'))</script></html>`});
+          return route.fulfill({contentType: 'text/html; charset=utf-8', body: `<html data-theme="${theme}"><meta charset="utf-8"><style>${css}</style><div class="composer"><div class="composer-row"><button class="attach-button">+</button><textarea rows="1" spellcheck="true" aria-label="Сообщение"></textarea><button class="send-button">→</button></div></div><script src="/static/js/spelling.js" data-spelling-worker="/static/js/spelling-worker.js?v=test"></script><script>window.checker=TaktSpelling.attach(document.querySelector('textarea'))</script></html>`});
         }
         return route.fulfill({contentType: path.endsWith('.js') ? 'application/javascript' : 'application/octet-stream', body: readFileSync(new URL(`..${path}`, import.meta.url))});
       });
@@ -90,6 +109,39 @@ test('real worker underlines without changing input, selection, layout or sendin
       assert.equal(await page.locator('.composer-spelling-overlay').evaluate(el => getComputedStyle(el).pointerEvents), 'none');
       assert.equal(await input.evaluate(el => el.spellcheck), true, 'native spelling/suggestions remain enabled');
       await page.screenshot({path: `.build-temp/spelling-${width}-${theme}.png`});
+      // Existing completed errors must survive every keystroke, even before
+      // the asynchronous worker answers and while a mobile IME is composing.
+      const retained = await input.evaluate(el => {
+        const marks = () => [...document.querySelectorAll('.spelling-mistake')].map(n => n.textContent);
+        const states = [];
+        for (const suffix of [' ', 'д', 'а', ' ']) {
+          el.value += suffix; el.setSelectionRange(el.value.length, el.value.length);
+          el.dispatchEvent(new InputEvent('input', {bubbles:true,inputType:'insertText',data:suffix}));
+          states.push(marks());
+        }
+        el.dispatchEvent(new CompositionEvent('compositionstart'));
+        el.value += 'т'; el.setSelectionRange(el.value.length,el.value.length);
+        el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,data:'т'}));
+        states.push(marks());
+        el.dispatchEvent(new CompositionEvent('compositionend'));
+        return states;
+      });
+      assert.ok(retained.every(marks => marks.join('|') === 'превет|helo'), JSON.stringify(retained));
+      await input.fill('Я думаю что превет — ошибка ');
+      await page.waitForFunction(() => document.querySelectorAll('.spelling-punctuation').length === 1 && document.querySelectorAll('.spelling-mistake').length === 1);
+      assert.equal(await page.locator('.spelling-punctuation').textContent(), ' ');
+      assert.equal(await page.locator('.spelling-mistake').evaluate(node=>getComputedStyle(node).textDecorationStyle), 'solid');
+      assert.equal(await page.locator('.spelling-punctuation').evaluate(node=>getComputedStyle(node).textDecorationColor), 'rgb(74, 145, 232)');
+      assert.deepEqual(await geometry(), before, 'punctuation hint must not move the composer');
+      await page.screenshot({path: `.build-temp/spelling-${width}-${theme}.png`});
+      const corrected = await input.evaluate(el => {
+        el.value = el.value.replace('думаю ', 'думаю, ');
+        el.setSelectionRange(el.value.length,el.value.length);
+        el.dispatchEvent(new InputEvent('input',{bubbles:true,data:','}));
+        return {blue:document.querySelectorAll('.spelling-punctuation').length,
+          words:[...document.querySelectorAll('.spelling-mistake')].map(n=>n.textContent)};
+      });
+      assert.deepEqual(corrected,{blue:0,words:['превет']},'inserting the comma removes only its hint');
       // Programmatic clear after send or chat/account switch removes marks synchronously.
       await input.evaluate(el => { el.value = ''; window.checker.sync(); });
       assert.equal(await page.locator('.spelling-mistake').count(), 0);
@@ -141,6 +193,13 @@ test('late worker results and dictionary failures cannot modify or annotate a re
     await page.evaluate(() => {window.checker = TaktSpelling.attach(document.querySelector('textarea'), {workerUrl: '/local-worker.js'});});
     await page.locator('textarea').fill('превет ');
     await page.waitForFunction(() => window.workers[0]?.requests.length === 1);
+    await page.evaluate(() => {
+      const input=document.querySelector('textarea');
+      input.value += 'ещё '; input.setSelectionRange(input.value.length,input.value.length);
+      input.dispatchEvent(new InputEvent('input',{bubbles:true,data:'ещё '}));
+      workers[0].onmessage({data:{id:workers[0].requests[0].id,ranges:[{start:0,end:6}]}});
+    });
+    assert.deepEqual(await page.locator('.spelling-mistake').allTextContents(),['превет'],'an in-flight result still marks unchanged completed words');
     await page.evaluate(() => {
       const input = document.querySelector('textarea');
       input.value = 'hello '; window.checker.sync();

@@ -16,6 +16,10 @@ const run = (label, script, { attempts = 1 } = {}) => {
       cwd: root,
       env: process.env,
       stdio: 'inherit',
+      // A stuck browser transport must fail the gate, not retain CI forever.
+      // Individual UI assertions retain their stricter existing deadlines.
+      timeout: 15 * 60 * 1000,
+      killSignal: 'SIGKILL',
     });
     if (!result.error && result.status === 0) return;
     const detail = result.error ? `: ${result.error.message}` : '';

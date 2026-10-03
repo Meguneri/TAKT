@@ -509,7 +509,10 @@ h1, h2, h3, p { margin-top: 0; }
 .composer textarea::placeholder { color: #a1abb9; }
 .composer-spelling-overlay { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .composer-spelling-overlay > div { box-sizing: border-box; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
-.composer-spelling-overlay .spelling-mistake { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.composer-spelling-overlay .spelling-mistake { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.composer-spelling-overlay .spelling-punctuation { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #4a91e8; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.composer textarea { text-underline-offset: 3px; }
+.composer textarea::spelling-error { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .attach-button, .emoji-button, .send-button { flex: 0 0 auto; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 10px; cursor: pointer; }
 .attach-button, .emoji-button { color: #75839a; background: transparent; font-size: 19px; }
 .send-button { color: white; background: linear-gradient(145deg, #6385f1, #4167df); box-shadow: 0 6px 14px rgba(59,93,200,.2); }

@@ -34,11 +34,12 @@ export function readSpellingDictionary(buffer) {
 }
 
 const known = new Set(['такт', 'aestryon', 'takt', 'gif', 'gifs', 'pinterest', 'discord', 'telegram', 'android', 'windows', 'macos']);
+const proseExclusions = text => [...text.matchAll(/https?:\/\/[^\s]+|www\.[^\s]+|[\p{L}\p{N}_.+-]+@[\p{L}\p{N}_.-]+|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+(?:\/[^\s]*)?|[@#][\p{L}\p{N}_-]+|```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)/gu)].map(m => [m.index, m.index + m[0].length]);
 export function spellingWords(value) {
   const text = String(value || '').slice(0, SPELLING_TEXT_LIMIT);
   // URLs, addresses, handles and code are not prose. Keep UTF-16 offsets so they
   // agree with textarea selections, including emoji before a misspelled word.
-  const excluded = [...text.matchAll(/https?:\/\/[^\s]+|www\.[^\s]+|[\p{L}\p{N}_.+-]+@[\p{L}\p{N}_.-]+|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+(?:\/[^\s]*)?|[@#][\p{L}\p{N}_-]+|```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)/gu)].map(m => [m.index, m.index + m[0].length]);
+  const excluded = proseExclusions(text);
   const result = [];
   let excludedIndex = 0;
   for (const match of text.matchAll(/[\p{L}\p{M}]+(?:['’\-][\p{L}\p{M}]+)*/gu)) {
@@ -55,4 +56,25 @@ export function spellingWords(value) {
 
 export function spellingRanges(text, dictionaries) {
   return spellingWords(text).filter(item => dictionaries[item.language] && !dictionaries[item.language](item.word)).map(({start, end}) => ({start, end}));
+}
+
+// Deliberately small local hints, not a general grammar checker. Mark the
+// existing space where a comma may belong; never insert text or send it out.
+export function punctuationRanges(value) {
+  const text = String(value || '').slice(0, SPELLING_TEXT_LIMIT), excluded = proseExclusions(text), result = [];
+  const add = (match, phrase, leading) => {
+    const contextStart = match.index + leading.length;
+    const start = contextStart + phrase.length, end = start + 1;
+    const contextEnd = match.index + match[0].length;
+    if (excluded.some(([a,b]) => a < contextEnd && b > contextStart)) return;
+    result.push({start,end,kind:'punctuation',contextStart,contextEnd});
+  };
+  for (const match of text.matchAll(/(^|[.!?\n][ \t]*)(во-первых|во-вторых|в-третьих|на мой взгляд|по моему мнению)([ \t]+)([\p{L}\p{M}]+)/gimu)) {
+    add(match, match[2], match[1]);
+  }
+  for (const match of text.matchAll(/(^|[^\p{L}\p{M}\p{N}_@#])((?:я|ты|мы|вы|он|она|они)[ \t]+(?:думаю|думаешь|думает|думаем|думаете|думают|знаю|знаешь|знает|знаем|знаете|знают|надеюсь|надеемся|сказал|сказала|сказали|считаю|считаем))([ \t]+)(?:что|чтобы)[ \t]+([\p{L}\p{M}]+)/giu)) {
+    if (['угодно','попало'].includes(match[4].toLowerCase())) continue;
+    add(match, match[2], match[1]);
+  }
+  return result.sort((a,b) => a.start - b.start).filter((mark,index,all) => !index || all[index-1].end <= mark.start);
 }
