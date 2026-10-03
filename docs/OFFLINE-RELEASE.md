@@ -45,6 +45,8 @@ Publisher проверяет подписанный manifest, если он пр
 
 ## Отключение старого доступа
 
-После публикации новых workflow удалить репозиторный секрет `TAKT_RELEASE_VPS_SSH_KEY` и отозвать только SSH-ключ `takt-github-windows-builder` с fingerprint `SHA256:yWP++Y8PCuRpu5emIOrUpWFzHqQeMIyh/+2Vwi/IJ18`, который ранее возвращал signing bundle. Административные SSH-ключи и сама постоянная подпись сохраняются. Environment `release-signing` больше не нужен для сборок. Старые workflow из истории после отзыва не смогут получать ключ; запускайте обновлённые workflow из development.
+3 октября новые workflow опубликованы в `development`, коммит `c8a65525d74e4e07d9a2bfca3296c986972965a2`. Репозиторный секрет `TAKT_RELEASE_VPS_SSH_KEY` удалён; повторный список репозиторных секретов пуст. На VPS отозван только SSH-ключ `takt-github-windows-builder` с fingerprint `SHA256:yWP++Y8PCuRpu5emIOrUpWFzHqQeMIyh/+2Vwi/IJ18`, который ранее возвращал signing bundle. Резервная копия: `/root/.ssh/authorized_keys.before-offline-signing-20261003T131910Z`, права 600. Новый административный SSH-вход после изменения проверен. Постоянная подпись не менялась. Environment `release-signing` остаётся пустым и больше не нужен для сборок. Старые workflow из истории после отзыва не смогут получать ключ; запускайте обновлённые workflow из development.
+
+Проверки: 45 passed, 2 платформенных skip; полный prepare/sign/verify на тестовой подписи Tauri, изменение байтов и manifest, неверная идентичность, неуспешный/чужой run, повторный выходной каталог. Проверены PowerShell/shell-синтаксис и YAML обоих workflow. Production-ключ для тестирования не использовался.
 
 Нативную сборку и реальное обновление установленного приложения нужно проверить при следующем отдельно разрешённом выпуске; тестовые подписи не заменяют эту проверку.
