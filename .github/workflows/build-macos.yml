@@ -13,23 +13,52 @@ permissions:
   contents: write
 
 jobs:
+  validate:
+    if: github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: development
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release commit before executing its code
+        id: commit
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'A full lowercase commit SHA is required.' >&2; exit 1; }
+          git cat-file -e "$REQUESTED_SHA^{commit}"
+          git merge-base --is-ancestor "$REQUESTED_SHA" HEAD
+          [ "$REQUESTED_SHA" = "$(git rev-parse HEAD)" ] || { echo "Build the current development commit." >&2; exit 1; }
+          printf 'sha=%s\n' "$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
   macos:
+    needs: validate
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v4
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable action, pinned toolchain below
+        with:
+          toolchain: 1.98.1
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -42,63 +71,40 @@ jobs:
         run: |
           npm ci
           python -m pip install -r requirements-dev.txt
-      - name: Configure restricted signing access and build
+      - name: Build without release secrets
         env:
-          TAKT_RELEASE_VPS_SSH_KEY: ${{ secrets.TAKT_RELEASE_VPS_SSH_KEY }}
+          TAKT_UNSIGNED_RELEASE: '1'
         run: |
           set -euo pipefail
-          [ -n "$TAKT_RELEASE_VPS_SSH_KEY" ] || { echo 'TAKT_RELEASE_VPS_SSH_KEY is not configured.' >&2; exit 1; }
-          install -d -m 700 "$HOME/.ssh"
-          key_path="$HOME/.ssh/takt-release-vps"
-          signing_file="$(mktemp "${TMPDIR:-/tmp}/takt-desktop-signing.XXXXXX")"
-          cleanup() { rm -f -- "$key_path" "$signing_file"; }
-          trap cleanup EXIT
-          printf '%s\n' "$TAKT_RELEASE_VPS_SSH_KEY" | tr -d '\r' > "$key_path"
-          chmod 600 "$key_path"
-          printf '%s\n' '151.243.181.177 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINKlKgCxpFXcH0iY1yk26pxETlzNNrkOP4VevcBo83CZ' > "$HOME/.ssh/known_hosts"
-          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i "$key_path" root@151.243.181.177 ignored > "$signing_file"
-          export TAKT_DESKTOP_SIGNING_FILE="$signing_file"
-          export TAKT_EXPECTED_UPDATER_PUBLIC_KEY_FILE="$PWD/scripts/takt-updater.pub"
-          node -e '
-            const fs = require("fs");
-            const value = JSON.parse(fs.readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE, "utf8"));
-            const expected = fs.readFileSync(process.env.TAKT_EXPECTED_UPDATER_PUBLIC_KEY_FILE, "utf8").trim();
-            if (value.schema !== 1 || !value.privateKey || !value.password || value.publicKey?.trim() !== expected) process.exit(1);
-          '
-          TAURI_SIGNING_PRIVATE_KEY="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE,"utf8")).privateKey')"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE,"utf8")).password')"
-          TAKT_UPDATER_PUBLIC_KEY="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.TAKT_DESKTOP_SIGNING_FILE,"utf8")).publicKey')"
-          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAKT_UPDATER_PUBLIC_KEY
           export CARGO_TARGET_DIR="$HOME/Library/Caches/Takt/build-cache/macos-cargo-target-aarch64"
           sh scripts/build-macos.sh
       - id: upload-artifact
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: takt-macos-${{ inputs.ref }}
           if-no-files-found: error
           retention-days: 14
           path: |
-            artifacts/apps/Takt-*-macos-arm64.dmg
-            artifacts/apps/Takt-*-macos-arm64.app.zip
-            artifacts/apps/Takt-*-macos-arm64.app.tar.gz
-            artifacts/apps/Takt-*-macos-arm64.app.tar.gz.sig
+            artifacts/unsigned/Takt-*-macos-arm64.dmg
+            artifacts/unsigned/Takt-*-macos-arm64.app.zip
+            artifacts/unsigned/Takt-*-macos-arm64.app.tar.gz
       - name: Preserve packages in a private draft release when Actions storage is full
         if: steps.upload-artifact.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: takt-macos-ci-${{ inputs.ref }}
+          RELEASE_TAG: takt-macos-ci-${{ needs.validate.outputs.sha }}
+          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
         run: |
           set -euo pipefail
           files=(
-            artifacts/apps/Takt-*-macos-arm64.dmg
-            artifacts/apps/Takt-*-macos-arm64.app.zip
-            artifacts/apps/Takt-*-macos-arm64.app.tar.gz
-            artifacts/apps/Takt-*-macos-arm64.app.tar.gz.sig
+            artifacts/unsigned/Takt-*-macos-arm64.dmg
+            artifacts/unsigned/Takt-*-macos-arm64.app.zip
+            artifacts/unsigned/Takt-*-macos-arm64.app.tar.gz
           )
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" --draft --target "${{ inputs.ref }}" \
-              --title "Takt macOS CI ${{ inputs.ref }}" "${files[@]}"
+            gh release create "$RELEASE_TAG" --draft --target "$RELEASE_SHA" \
+              --title "Takt macOS CI $RELEASE_SHA" "${files[@]}"
           fi

@@ -91,18 +91,18 @@ test('Mac Android release builds and verifies four signed ABIs without cache cle
   assert.match(gradle, /signingConfig = signingConfigs\.getByName\("taktRelease"\)/);
 });
 
-test('Mac can dispatch an exact commit to a cached Windows runner with restricted signing access', () => {
+test('Mac can dispatch an exact commit to a cached Windows runner without signing secrets', () => {
   const launcher = read('../scripts/build-windows-from-macos.sh');
   const workflow = read('../.github/workflows/build-windows.yml');
   const windows = read('../scripts/build-windows.ps1');
   assert.match(launcher, /git rev-parse origin\/development/);
   assert.match(launcher, /gh workflow run build-windows\.yml/);
   assert.match(launcher, /gh run watch/);
-  assert.match(launcher, /gh run download/);
+  assert.match(launcher, /release-offline\.mjs prepare/);
   assert.match(workflow, /runs-on: windows-2025/);
-  assert.match(workflow, /TAKT_RELEASE_VPS_SSH_KEY/);
-  assert.match(workflow, /151\.243\.181\.177 ssh-ed25519/);
-  assert.match(workflow, /actions\/cache@v4/);
+  assert.doesNotMatch(workflow, /TAKT_RELEASE_VPS_SSH_KEY|secrets\./);
+  assert.match(workflow, /TAKT_UNSIGNED_RELEASE/);
+  assert.match(workflow, /actions\/cache@[0-9a-f]{40} # v4/);
   assert.match(workflow, /python -m pip install -r requirements-dev\.txt/);
   assert.doesNotMatch(workflow, /python -m pip install -r requirements\.txt/);
   assert.doesNotMatch(workflow, /cargo install tauri-cli/);
@@ -112,17 +112,31 @@ test('Mac can dispatch an exact commit to a cached Windows runner with restricte
   assert.match(windows, /Provide all three desktop updater signing variables or none/);
 });
 
-test('GitHub can build a signed macOS arm64 update without exposing VPS shell access', () => {
+test('GitHub can build a macOS arm64 package without release secrets', () => {
   const workflow = read('../.github/workflows/build-macos.yml');
   const builder = read('../scripts/build-macos.sh');
   assert.match(workflow, /runs-on: macos-15/);
-  assert.match(workflow, /TAKT_RELEASE_VPS_SSH_KEY/);
-  assert.match(workflow, /BatchMode=yes -o IdentitiesOnly=yes/);
-  assert.match(workflow, /151\.243\.181\.177 ssh-ed25519/);
+  assert.doesNotMatch(workflow, /TAKT_RELEASE_VPS_SSH_KEY|secrets\./);
+  assert.doesNotMatch(workflow, /ssh -T/);
+  assert.match(workflow, /TAKT_UNSIGNED_RELEASE/);
   assert.match(workflow, /python -m pip install -r requirements-dev\.txt/);
-  assert.match(workflow, /Takt-\*-macos-arm64\.app\.tar\.gz\.sig/);
+  assert.match(workflow, /Takt-\*-macos-arm64\.app\.tar\.gz/);
   assert.doesNotMatch(workflow, /cargo install tauri-cli/);
   assert.match(builder, /node_modules\/\.bin\/tauri/);
   assert.match(builder, /Preserved Cargo and native compilation caches/);
   assert.doesNotMatch(builder, /clean-native-build-caches/);
+});
+
+
+test('release code is validated before signing access and every action is pinned', () => {
+  for (const platform of ['windows', 'macos']) {
+    const workflow = read(`../.github/workflows/build-${platform}.yml`);
+    assert.match(workflow, /if: github.ref == 'refs\/heads\/development'/);
+    assert.match(workflow, /git merge-base --is-ancestor "\$REQUESTED_SHA" HEAD/);
+    assert.match(workflow, /needs: validate/);
+    assert.doesNotMatch(workflow, /environment: release-signing|secrets\./);
+    assert.match(workflow, /ref: \$\{\{ needs.validate.outputs.sha \}\}/);
+    for (const [, action] of workflow.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
+    assert.doesNotMatch(workflow, /--target "\$\{\{ inputs.ref/);
+  }
 });

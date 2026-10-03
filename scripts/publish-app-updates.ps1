@@ -31,10 +31,17 @@ $allowed = @(
 $files = $allowed | ForEach-Object { Join-Path $AppsDirectory $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
 if (-not $files) { throw "No publishable $version packages exist in $AppsDirectory." }
 
+if (Test-Path -LiteralPath (Join-Path $AppsDirectory 'review.json')) {
+    & node (Join-Path $repoRoot 'scripts/release-offline.mjs') verify --dir $AppsDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'Approved release manifest or artifacts failed verification.' }
+}
+
 foreach ($package in $files | Where-Object { $_ -match '\.(?:exe|app\.tar\.gz)$' }) {
     if (-not (Test-Path -LiteralPath "$package.sig" -PathType Leaf)) {
         throw "Signed desktop package is missing its detached signature: $package.sig"
     }
+    & node (Join-Path $repoRoot 'scripts/release-offline.mjs') verify-file --file $package
+    if ($LASTEXITCODE -ne 0) { throw "Updater signature verification failed: $package" }
 }
 foreach ($signature in $files | Where-Object { $_.EndsWith('.sig') }) {
     if (-not (Test-Path -LiteralPath $signature.Substring(0, $signature.Length - 4) -PathType Leaf)) {

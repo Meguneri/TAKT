@@ -72,32 +72,39 @@ if (-not $vcvars) {
     throw "Microsoft Visual C++ x64 build tools are not installed."
 }
 
-$signingDirectory = Join-Path $env:LOCALAPPDATA 'Takt\signing'
-$privateKeyPath = Join-Path $signingDirectory 'takt-updater.key'
-$publicKeyPath = "$privateKeyPath.pub"
-$credentialPath = Join-Path $signingDirectory 'takt-updater-signing.xml'
-$providedPrivateKey = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY', 'Process')
-$providedPassword = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'Process')
-$providedPublicKey = [Environment]::GetEnvironmentVariable('TAKT_UPDATER_PUBLIC_KEY', 'Process')
-$providedSigning = @($providedPrivateKey, $providedPassword, $providedPublicKey) | Where-Object { $_ }
-if ($providedSigning.Count -gt 0 -and $providedSigning.Count -ne 3) {
-    throw 'Provide all three desktop updater signing variables or none of them.'
-}
-if ($providedSigning.Count -eq 3) {
-    $privateKey = $providedPrivateKey
-    $signingPassword = $providedPassword
-    $publicKey = $providedPublicKey.Trim()
+$unsignedRelease = $env:TAKT_UNSIGNED_RELEASE -eq '1'
+if ($unsignedRelease) {
+    if ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw 'Unsigned build must not receive signing secrets.' }
+    $publicKey = (Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'scripts/takt-updater.pub')).Trim()
 }
 else {
-    foreach ($required in @($privateKeyPath, $publicKeyPath, $credentialPath)) {
-        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
-            throw "Missing desktop updater signing material: $required. Run npm run app:updater:signing:init once."
-        }
+    $signingDirectory = Join-Path $env:LOCALAPPDATA 'Takt\signing'
+    $privateKeyPath = Join-Path $signingDirectory 'takt-updater.key'
+    $publicKeyPath = "$privateKeyPath.pub"
+    $credentialPath = Join-Path $signingDirectory 'takt-updater-signing.xml'
+    $providedPrivateKey = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY', 'Process')
+    $providedPassword = [Environment]::GetEnvironmentVariable('TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'Process')
+    $providedPublicKey = [Environment]::GetEnvironmentVariable('TAKT_UPDATER_PUBLIC_KEY', 'Process')
+    $providedSigning = @($providedPrivateKey, $providedPassword, $providedPublicKey) | Where-Object { $_ }
+    if ($providedSigning.Count -gt 0 -and $providedSigning.Count -ne 3) {
+        throw 'Provide all three desktop updater signing variables or none of them.'
     }
-    $credential = Import-Clixml -LiteralPath $credentialPath
-    $signingPassword = $credential.GetNetworkCredential().Password
-    $privateKey = $privateKeyPath
-    $publicKey = (Get-Content -LiteralPath $publicKeyPath -Raw -Encoding UTF8).Trim()
+    if ($providedSigning.Count -eq 3) {
+        $privateKey = $providedPrivateKey
+        $signingPassword = $providedPassword
+        $publicKey = $providedPublicKey.Trim()
+    }
+    else {
+        foreach ($required in @($privateKeyPath, $publicKeyPath, $credentialPath)) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+                throw "Missing desktop updater signing material: $required. Run npm run app:updater:signing:init once."
+            }
+        }
+        $credential = Import-Clixml -LiteralPath $credentialPath
+        $signingPassword = $credential.GetNetworkCredential().Password
+        $privateKey = $privateKeyPath
+        $publicKey = (Get-Content -LiteralPath $publicKeyPath -Raw -Encoding UTF8).Trim()
+    }
 }
 try {
     $decodedPublicKey = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($publicKey))
@@ -108,13 +115,16 @@ catch {
 if ($decodedPublicKey -notmatch '^untrusted comment: minisign public key:') {
     throw 'The updater public key has an unexpected Minisign payload.'
 }
-$env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $signingPassword
+if (-not $unsignedRelease) {
+    $env:TAURI_SIGNING_PRIVATE_KEY = $privateKey
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $signingPassword
+}
 $env:TAKT_UPDATER_PUBLIC_KEY = $publicKey
 $buildTempDirectory = Join-Path $repoRoot '.build-temp'
 $updaterConfigPath = Join-Path $buildTempDirectory "tauri-updater-$PID.json"
 New-Item -ItemType Directory -Path $buildTempDirectory -Force | Out-Null
 [ordered]@{
+    bundle = @{ createUpdaterArtifacts = (-not $unsignedRelease) }
     plugins = [ordered]@{
         updater = [ordered]@{
             pubkey = $publicKey
@@ -159,18 +169,18 @@ $cargoTargetRoot = if ($env:CARGO_TARGET_DIR) {
 $installerPath = Join-Path $cargoTargetRoot "release\bundle\nsis\$($config.productName)_$($version)_x64-setup.exe"
 $installer = Get-Item -LiteralPath $installerPath -ErrorAction Stop
 $installerSignaturePath = "$installerPath.sig"
-if (-not (Test-Path -LiteralPath $installerSignaturePath -PathType Leaf)) {
+if (-not $unsignedRelease -and -not (Test-Path -LiteralPath $installerSignaturePath -PathType Leaf)) {
     throw "Tauri did not produce the signed updater artifact $installerSignaturePath."
 }
 if ($installer.VersionInfo.FileVersion -ne $version) {
     throw "Installer metadata does not match requested version $version."
 }
-$appsDirectory = Join-Path $repoRoot "artifacts\apps"
+$appsDirectory = Join-Path $repoRoot $(if ($unsignedRelease) { "artifacts\unsigned" } else { "artifacts\apps" })
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $output = Join-Path $appsDirectory "Takt-$version-windows-x64-setup.exe"
 Copy-Item -LiteralPath $installer.FullName -Destination $output -Force
 $signatureOutput = "$output.sig"
-Copy-Item -LiteralPath $installerSignaturePath -Destination $signatureOutput -Force
+if (-not $unsignedRelease) { Copy-Item -LiteralPath $installerSignaturePath -Destination $signatureOutput -Force }
 
 $sha256 = [System.Security.Cryptography.SHA256]::Create()
 $stream = [System.IO.File]::OpenRead($output)
@@ -182,6 +192,6 @@ finally {
     $sha256.Dispose()
 }
 Write-Host "Installer: $output"
-Write-Host "Updater signature: $signatureOutput"
+if (-not $unsignedRelease) { Write-Host "Updater signature: $signatureOutput" }
 Write-Host "SHA256: $hash"
 Write-Host 'Preserved native compilation caches for the next Windows build.'

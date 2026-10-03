@@ -301,9 +301,9 @@ test('Android receipt timestamps survive both Windows PowerShell and PowerShell 
 test('macOS packages survive exhausted Actions artifact storage', () => {
   const workflow = read('../.github/workflows/build-macos.yml');
   assert.match(workflow, /permissions:\s*\n\s*contents: write/);
-  assert.match(workflow, /continue-on-error: true[\s\S]*actions\/upload-artifact@v4/);
+  assert.match(workflow, /continue-on-error: true[\s\S]*actions\/upload-artifact@[0-9a-f]{40} # v4/);
   assert.match(workflow, /if: steps\.upload-artifact\.outcome == 'failure'/);
-  assert.match(workflow, /Takt-\*-macos-arm64\.app\.tar\.gz\.sig/);
+  assert.match(workflow, /Takt-\*-macos-arm64\.app\.tar\.gz/);
   assert.match(workflow, /gh release create "\$RELEASE_TAG" --draft/);
 });
 

@@ -4,7 +4,11 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 tauri_root="$repo_root/src-tauri"
 
-if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || [ -z "${TAKT_UPDATER_PUBLIC_KEY:-}" ]; then
+if [ "${TAKT_UNSIGNED_RELEASE:-}" = 1 ]; then
+  [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || { echo 'Unsigned build must not receive signing secrets.' >&2; exit 1; }
+  TAKT_UPDATER_PUBLIC_KEY=$(cat "$repo_root/scripts/takt-updater.pub")
+  export TAKT_UPDATER_PUBLIC_KEY
+elif [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || [ -z "${TAKT_UPDATER_PUBLIC_KEY:-}" ]; then
   exec node "$repo_root/scripts/with-updater-signing.mjs" sh "$0" "$@"
 fi
 decoded_updater_key=$(printf '%s' "$TAKT_UPDATER_PUBLIC_KEY" | base64 -D 2>/dev/null) || {
@@ -27,7 +31,7 @@ TAKT_UPDATER_CONFIG_PATH="$updater_config" node -e '
   const fs = require("fs");
   fs.writeFileSync(
     process.env.TAKT_UPDATER_CONFIG_PATH,
-    JSON.stringify({ plugins: { updater: { pubkey: process.env.TAKT_UPDATER_PUBLIC_KEY } } })
+    JSON.stringify({ bundle: { createUpdaterArtifacts: process.env.TAKT_UNSIGNED_RELEASE !== "1" }, plugins: { updater: { pubkey: process.env.TAKT_UPDATER_PUBLIC_KEY } } })
   );
 '
 
@@ -100,6 +104,11 @@ version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.j
 app_path="$CARGO_TARGET_DIR/release/bundle/macos/Такт.app"
 updater_path="$app_path.tar.gz"
 updater_signature_path="$updater_path.sig"
+if [ "${TAKT_UNSIGNED_RELEASE:-}" = 1 ]; then
+  # Preserve the ad-hoc Apple code signature; only updater signing is deferred.
+  codesign --verify --deep --strict "$app_path"
+  COPYFILE_DISABLE=1 tar -czf "$updater_path" -C "$(dirname "$app_path")" "$(basename "$app_path")"
+fi
 dmg_dir="$CARGO_TARGET_DIR/release/bundle/dmg"
 dmg_path=''
 if [ -d "$dmg_dir" ]; then
@@ -117,13 +126,17 @@ if [ -d "$dmg_dir" ]; then
     dmg_path="$candidate"
   done
 fi
-if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$updater_path" ] || [ ! -f "$updater_signature_path" ] ||
-   [ "$updater_path" -ot "$updater_config" ] || [ "$updater_signature_path" -ot "$updater_config" ]; then
+if [ ! -d "$app_path" ] || [ -z "$dmg_path" ] || [ ! -f "$updater_path" ] ||
+   [ "$updater_path" -ot "$updater_config" ]; then
   echo "Tauri did not produce the expected macOS bundles." >&2
   exit 1
 fi
 
+if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ] && { [ ! -f "$updater_signature_path" ] || [ "$updater_signature_path" -ot "$updater_config" ]; }; then
+  echo 'Fresh updater signature is missing.' >&2; exit 1
+fi
 artifacts="$repo_root/artifacts/apps"
+if [ "${TAKT_UNSIGNED_RELEASE:-}" = 1 ]; then artifacts="$repo_root/artifacts/unsigned"; fi
 mkdir -p "$artifacts"
 dmg_output="$artifacts/Takt-$version-macos-$artifact_arch.dmg"
 zip_output="$artifacts/Takt-$version-macos-$artifact_arch.app.zip"
@@ -131,11 +144,13 @@ updater_output="$artifacts/Takt-$version-macos-$artifact_arch.app.tar.gz"
 updater_signature_output="$updater_output.sig"
 cp "$dmg_path" "$dmg_output"
 cp "$updater_path" "$updater_output"
-cp "$updater_signature_path" "$updater_signature_output"
+if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then cp "$updater_signature_path" "$updater_signature_output"; fi
 ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_output"
 
 codesign --verify --deep --strict "$app_path"
 hdiutil verify "$dmg_output" >/dev/null
-shasum -a 256 "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
-printf 'Application: %s\nDisk image: %s\nArchive: %s\nUpdater: %s\nUpdater signature: %s\n' "$app_path" "$dmg_output" "$zip_output" "$updater_output" "$updater_signature_output"
+shasum -a 256 "$dmg_output" "$zip_output" "$updater_output"
+if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then shasum -a 256 "$updater_signature_output"; fi
+printf 'Application: %s\nDisk image: %s\nArchive: %s\nUpdater: %s\n' "$app_path" "$dmg_output" "$zip_output" "$updater_output"
+if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then printf 'Updater signature: %s\n' "$updater_signature_output"; fi
 printf 'Preserved Cargo and native compilation caches for the next macOS build.\n'

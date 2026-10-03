@@ -22,15 +22,7 @@ done
 [ -n "$run_id" ] || { echo 'GitHub Windows build did not appear in time.' >&2; exit 1; }
 gh run watch "$run_id" --exit-status
 
-temporary=$(mktemp -d "${TMPDIR:-/tmp}/takt-windows-artifact.XXXXXX")
-trap 'rm -rf -- "$temporary"' EXIT
-gh run download "$run_id" --name "takt-windows-$commit" --dir "$temporary"
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")
-mkdir -p artifacts/apps
-for suffix in windows-x64-setup.exe windows-x64-setup.exe.sig; do
-  source_file="$temporary/Takt-$version-$suffix"
-  [ -f "$source_file" ] || { echo "Windows artifact is missing: $source_file" >&2; exit 1; }
-  cp "$source_file" "artifacts/apps/Takt-$version-$suffix"
-done
-shasum -a 256 "artifacts/apps/Takt-$version-windows-x64-setup.exe" "artifacts/apps/Takt-$version-windows-x64-setup.exe.sig"
-printf 'Windows %s was compiled on a Windows runner and downloaded to artifacts/apps/.\n' "$version"
+review_dir="artifacts/review/windows-$run_id"
+node scripts/release-offline.mjs prepare --run "$run_id" --commit "$commit" --platform windows --version "$version" --out "$review_dir"
+printf 'Unsigned Windows build prepared in %s. Review it before the separate signing step.\n' "$review_dir"
