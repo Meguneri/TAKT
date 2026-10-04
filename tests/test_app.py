@@ -2799,7 +2799,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncMessageRowState" in script
     assert "downloadViewerMedia" in script
     assert "event.target === mediaViewerImage" in script
-    assert "mediaViewerVideo.requestFullscreen" in script
+    assert "const shell = mediaViewer.querySelector('.media-viewer-shell')" in script
+    assert "shell.requestFullscreen || shell.webkitRequestFullscreen" in script
+    assert "mediaViewerVideo.requestFullscreen" not in script
     assert "attachment-video" in script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
