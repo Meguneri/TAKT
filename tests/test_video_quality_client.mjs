@@ -5,20 +5,74 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const code = source.slice(source.indexOf('  const viewerVideoQualities ='), source.indexOf('  let viewerVideoPlayback ='));
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('Android system fullscreen exit restores orientation while app fallback stays expanded', () => {
+  const start = source.indexOf('  const syncViewerFullscreen =');
+  const section = source.slice(start, source.indexOf("  document.addEventListener('fullscreenchange'", start));
+  const mediaViewer = {dataset:{videoFullscreen:'true'}, open:false, querySelector: selector => selector === '.media-viewer-shell' ? shell : button};
+  const shell = {};
+  const button = {setAttribute(){}, querySelector:()=>({setAttribute(){}})};
+  const calls = [];
+  const document = {fullscreenElement:null};
+  const context = vm.createContext({mediaViewer,document,packagedAndroid:true,mediaViewerVideo:{},setVideoFullscreenOrientation:(_,expanded)=>calls.push(expanded),tr:text=>text,showViewerVideoControls(){}});
+  vm.runInContext(`${section}; globalThis.sync = syncViewerFullscreen;`, context);
+  context.sync();
+  assert.equal(mediaViewer.dataset.videoFullscreen,'true');
+  document.fullscreenElement = shell;
+  context.sync();
+  document.fullscreenElement = null;
+  context.sync();
+  assert.equal(mediaViewer.dataset.videoFullscreen,undefined);
+  assert.deepEqual(calls,[false]);
+});
+
+test('Android original uses bounded streaming without selecting a converted rendition', () => {
+  const section = source.slice(source.indexOf('  const streamNativeVideoSource ='), source.indexOf('  const fetchMacVideoBlobSource ='));
+  const context = vm.createContext({URL, packagedAndroid: true, isNativeApiResource: url => url.includes('/api/attachments/'), location: {href:'https://takt.test/'}});
+  vm.runInContext(`${section}; globalThis.stream = streamNativeVideoSource;`, context);
+  assert.equal(new URL(context.stream('/api/attachments/7')).searchParams.get('playback'), 'original');
+  assert.equal(new URL(context.stream('/api/attachments/7?playback=compat')).searchParams.get('playback'), 'compat');
+  assert.equal(context.stream('https://external.test/video.mp4'), 'https://external.test/video.mp4');
+});
+
+test('expanded landscape video rotates on Android and exit restores orientation', async () => {
+  const section = source.slice(source.indexOf('  let videoOrientationGeneration ='), source.indexOf('  const openViewerVideoFullscreen ='));
+  const calls = [];
+  const context = vm.createContext({packagedAndroid:true, window:{TaktVideoLayout:{setFullscreen:(...args)=>calls.push(args)}}});
+  vm.runInContext(`${section}; globalThis.orient = setVideoFullscreenOrientation;`, context);
+  await context.orient({videoWidth:1920,videoHeight:1080}, true);
+  await context.orient({videoWidth:1080,videoHeight:1920}, true);
+  await context.orient(null, false);
+  assert.deepEqual(calls, [[true,true],[true,false],[false,false]]);
+  const bridge = readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/VideoLayoutBridge.kt', import.meta.url), 'utf8');
+  assert.match(bridge, /previousOrientation = activity.requestedOrientation/);
+  assert.match(bridge, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+  assert.match(bridge, /previousOrientation\?\.let \{ activity.requestedOrientation = it \}/);
+});
+
+test('a browser orientation lock completing after close is immediately released', async () => {
+  const section = source.slice(source.indexOf('  let videoOrientationGeneration ='), source.indexOf('  const openViewerVideoFullscreen ='));
+  let complete, unlocked = 0;
+  const context = vm.createContext({packagedAndroid:false, window:{matchMedia:()=>({matches:true}), screen:{orientation:{lock:()=>new Promise(resolve=>{complete=resolve;}),unlock:()=>unlocked++}}}});
+  vm.runInContext(`${section}; globalThis.orient = setVideoFullscreenOrientation;`, context);
+  const opening = context.orient({videoWidth:1920,videoHeight:1080}, true);
+  await context.orient(null, false); complete(); await opening;
+  assert.equal(unlocked, 1);
+});
 function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null, initialState) {
   const video = { playbackRate: 1, currentTime: 0, duration: 90, readyState: 0, paused: false, error: null,
-    pause() { this.paused = true; }, removeAttribute() {}, load() { this.error = null; },
+    pause() { this.paused = true; }, removeAttribute() {}, load() { this.error = null; this.currentTime = 0; },
     play() { this.paused = false; return Promise.resolve(); } };
-  const changes = [], errors = [], ready = [], options = [], blocked = [], waiting = [], timers = new Map();
+  const changes = [], errors = [], ready = [], options = [], labels = [], blocked = [], waiting = [], timers = new Map();
   let timerId = 0;
   const context = vm.createContext({ URL, AbortController, loadVideoQualities: async () => null, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru,
     window: { setTimeout: fn => { const id = ++timerId; timers.set(id, () => { timers.delete(id); fn(); }); return id; }, clearTimeout: id => timers.delete(id) } });
   vm.runInContext(`${code} globalThis.create = createViewerVideoPlayback;`, context);
   const player = context.create({ item: { originalUrl: '/api/attachments/7', url: '/api/attachments/7?playback=1' }, video,
-    prepare, checkPrepared, discoverQualities, initialState, onOptions: qualities => options.push(qualities.map(q=>q.id)), isCurrent: () => true, onReady: () => ready.push(true), onError: error => errors.push(error),
+    prepare, checkPrepared, discoverQualities, initialState, onOptions: qualities => {options.push(qualities.map(q=>q.id)); labels.push(qualities.map(q=>q.label));}, isCurrent: () => true, onReady: () => ready.push(true), onError: error => errors.push(error),
     onBlocked: error => blocked.push(error), onWaiting: value => waiting.push(value),
     onQuality: (_, selected, fallback) => changes.push([selected.id, fallback]) });
-  return { player, video, changes, errors, ready, options, blocked, waiting, timers };
+  return { player, video, changes, errors, ready, options, labels, blocked, waiting, timers };
 }
 
 test('explicit playback requests data and accepts canplay when a WebView omits loadeddata', async () => {
@@ -136,6 +190,46 @@ test('original is untouched; manual quality switching preserves time, pause and 
   assert.equal(new URL(video.src).searchParams.get('playback'),'1');
   assert.equal(video.currentTime,32); assert.equal(video.paused,true); assert.equal(video.playbackRate,1.5);
   assert.deepEqual(changes,[['original',false],['hd',false]]);
+});
+
+test('seek completion resumes a playing selection but never starts a paused selection', async () => {
+  const h = harness(); await h.player.select('original');
+  let plays = 0; h.video.play = () => { plays++; return Promise.resolve(); };
+  h.video.onseeking(); h.video.onseeked(); await tick();
+  assert.equal(plays, 1);
+  const paused = harness(undefined, undefined, undefined, {paused:true,time:15});
+  await paused.player.select('hd');
+  paused.video.play = () => { throw new Error('Paused video must not autoplay'); };
+  paused.video.onseeked();
+  assert.equal(paused.ready.length, 1);
+});
+
+test('switching again during restoration retains the last confirmed playback position', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.currentTime = 32; h.video.readyState = 3; h.video.ontimeupdate();
+  await h.player.select('hd'); h.video.onloadedmetadata();
+  h.video.seeking = true; h.video.currentTime = 0; h.video.onloadeddata();
+  await h.player.select('low'); h.video.seeking = false; h.video.onloadedmetadata();
+  assert.equal(h.video.currentTime, 32);
+});
+
+test('quality labels omit ceilings and use the decoded height when it is known', async () => {
+  const h = harness(); await h.player.select('hd');
+  h.video.videoHeight = 360; h.video.onloadedmetadata();
+  assert.equal(h.changes.at(-1)[0], 'hd');
+  assert.doesNotMatch(code, /До 720|до 480|Up to 720|up to 480/);
+  assert.equal(h.options.length, 1);
+  assert.equal(h.labels.at(-1)[1], '360p');
+});
+
+test('manual paused scrub immediately before a quality change preserves the requested time and rate', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onloadeddata();
+  h.video.pause(); h.video.onpause();
+  h.video.currentTime = 20; h.video.playbackRate = 1.5; h.video.seeking = true;
+  await h.player.select('hd'); h.video.seeking = false; h.video.onloadedmetadata();
+  assert.equal(h.video.currentTime, 20); assert.equal(h.video.playbackRate, 1.5);
+  assert.equal(h.video.paused, true);
 });
 test('decode failures downgrade once per source through HD and low on any device', async () => {
   const {player,video,changes,errors}=harness();

@@ -208,6 +208,18 @@ try {
     assert.ok(Math.abs(retained.time - 2) < .2 && retained.rate === 1.5 && retained.paused, JSON.stringify(retained));
     result.qualityRetainedState = retained;
     await showControls(page);
+    const roundControl = page.locator('[data-media-viewer-video-controls] [data-action="viewer-toggle-play"]');
+    await page.keyboard.press('Tab');
+    await roundControl.focus();
+    const focusShape = await roundControl.evaluate(button => {
+      const style = getComputedStyle(button);
+      return {radius:style.borderRadius, outline:style.outlineStyle, shadow:style.boxShadow, tap:style.webkitTapHighlightColor};
+    });
+    assert.equal(focusShape.radius, '50%');
+    assert.equal(focusShape.outline, 'none');
+    assert.match(focusShape.shadow, /inset/);
+    assert.equal(focusShape.tap, 'rgba(0, 0, 0, 0)');
+    result.roundControlFocus = focusShape;
     result.responsive.push(await assertControlsFit(page, name));
     if (!mobile) result.galleryArrows = [{ mode: 'viewer', arrows: await assertGalleryArrowsFit(page, 'windows-gallery') }];
     await page.screenshot({ path: resolve(output, `${name}-video.png`) });

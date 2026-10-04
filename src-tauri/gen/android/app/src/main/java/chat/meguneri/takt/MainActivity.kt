@@ -18,6 +18,7 @@ class MainActivity : TauriActivity() {
   private val nativePushBridge = NativePushBridge(this)
   private val appUpdateBridge = AppUpdateBridge(this)
   private val downloadBridge = DownloadBridge(this)
+  private val videoLayoutBridge = VideoLayoutBridge(this)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -84,6 +85,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    videoLayoutBridge.setFullscreen(false, false)
     downloadBridge.close()
     appUpdateBridge.close()
     super.onDestroy()
@@ -129,6 +131,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(appStateBridge, "TaktNativeAppState")
     webView.addJavascriptInterface(LauncherIconBridge(this), "TaktLauncherIcons")
     webView.addJavascriptInterface(downloadBridge, "TaktDownloads")
+    webView.addJavascriptInterface(videoLayoutBridge, "TaktVideoLayout")
     nativePushBridge.attach(webView)
     webView.addJavascriptInterface(nativePushBridge, "TaktFirebasePush")
     appUpdateBridge.attach(webView)

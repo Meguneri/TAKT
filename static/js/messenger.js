@@ -5224,7 +5224,7 @@
   // downgrade a newer selection, and transport errors never diagnose hardware.
   const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, onBlocked, onWaiting, initialState, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
     let qualities = viewerVideoQualities(item);
-    let generation = 0, index = 0, disposed = false, ready = false;
+    let generation = 0, index = 0, disposed = false, ready = false, restoring = false;
     let preparationController, playbackTimer, detachEvents = () => {};
     let playCurrent = () => Promise.resolve();
     let resume = {
@@ -5236,15 +5236,16 @@
     if (Number.isFinite(initialState?.volume)) video.volume = Math.max(0, Math.min(1, initialState.volume));
     const clearPlaybackTimer = () => { window.clearTimeout(playbackTimer); playbackTimer = null; };
     const capture = () => {
-      if (ready) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
+      if (ready && !restoring) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
     };
     const select = async (id, fallback = false) => {
       const next = qualities.findIndex((quality) => quality.id === id);
       if (next < 0 || disposed) return;
+      if (!fallback && ready && next === index && !video.error) return;
       preparationController?.abort();
       preparationController = new AbortController();
       const preparation = preparationController;
-      capture(); ready = false; index = next;
+      capture(); ready = false; restoring = false; index = next;
       const selected = qualities[index];
       const attempt = ++generation;
       const current = () => !disposed && isCurrent() && attempt === generation;
@@ -5297,8 +5298,16 @@
           onloadedmetadata: () => {
             if (!current() || failed) return;
             video.playbackRate = resume.rate;
-            if (resume.time > 0) video.currentTime = Number.isFinite(video.duration)
-              ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
+            if (resume.time > 0) {
+              const time = Number.isFinite(video.duration) ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
+              restoring = Math.abs(video.currentTime - time) > .01;
+              video.currentTime = time;
+            }
+            if (Number.isFinite(video.videoHeight) && video.videoHeight > 0) {
+              selected.height = video.videoHeight;
+              selected.label = `${selected.id === 'original' ? tr('Оригинал · ', 'Original · ') : ''}${video.videoHeight}p`;
+              onOptions?.(qualities, selected);
+            }
             if (resume.paused || blocked) { clearPlaybackTimer(); reveal(); }
           },
           onloadeddata: () => { if (current()) { reveal(); if (resume.paused || blocked) clearPlaybackTimer(); } },
@@ -5311,8 +5320,16 @@
             if (!current() || failed || video.currentTime === lastTime) return;
             lastTime = video.currentTime;
             clearPlaybackTimer(); onWaiting?.(false); reveal();
+            capture();
           },
-          onpause: () => { if (current() && ready) { clearPlaybackTimer(); onWaiting?.(false); } },
+          onpause: () => { if (current() && ready && !restoring) { capture(); clearPlaybackTimer(); onWaiting?.(false); } },
+          onseeking: () => { if (current() && !failed && !resume.paused) { onWaiting?.(true); watchPlayback(); } },
+          onseeked: () => {
+            if (!current() || failed) return;
+            restoring = false;
+            if (resume.paused || blocked) { clearPlaybackTimer(); onWaiting?.(false); reveal(); }
+            else void playCurrent();
+          },
           onwaiting: () => {
             if (!current() || failed || video.paused) return;
             onWaiting?.(true); watchPlayback();
@@ -5334,6 +5351,7 @@
         playCurrent = async () => {
           if (!current() || failed) return;
           blocked = false;
+          resume.paused = false;
           watchPlayback();
           try { await video.play(); } catch (error) { fail(error); }
         };
@@ -5347,8 +5365,8 @@
       const selectedId = qualities[index]?.id;
       qualities = qualities.filter(quality => available.some(option => option.id === quality.id)).map(quality => {
         const option = available.find(candidate => candidate.id === quality.id);
-        const label = quality.id === 'hd' ? tr('До 720p', 'Up to 720p')
-          : quality.id === 'low' ? tr('Совместимое · до 480p', 'Compatible · up to 480p') : quality.label;
+        const label = quality.height ? quality.label : quality.id === 'hd' ? 'HD'
+          : quality.id === 'low' ? tr('Совместимое', 'Compatible') : quality.label;
         return { ...quality, label };
       });
       index = qualities.findIndex(quality => quality.id === selectedId);
@@ -5364,6 +5382,14 @@
 
   let viewerVideoBlobUrl = '';
   let viewerVideoAbortController = null;
+  const streamNativeVideoSource = (source) => {
+    if (!packagedAndroid || !isNativeApiResource(source)) return source;
+    const url = new URL(source, location.href);
+    // Same original bytes, but bound the first native read even when Android's
+    // media loader omits Range. Never wait for the entire original in memory.
+    if (!url.searchParams.has('playback')) url.searchParams.set('playback', 'original');
+    return url.href;
+  };
   const fetchMacVideoBlobSource = async (source, signal) => {
     const url = new URL(source, location.href);
     url.searchParams.set('__takt_native_complete', '1');
@@ -5379,15 +5405,20 @@
     if (viewerVideoBlobUrl) URL.revokeObjectURL(viewerVideoBlobUrl);
     viewerVideoBlobUrl = '';
   };
-  const prepareViewerVideoSource = async (item, token) => {
+  const prepareViewerVideoSource = async (item, token, signal) => {
     releaseViewerVideoSource();
-    if (!packagedMac || !isNativeApiResource(item.url)) return item.url;
+    if (!packagedMac || !isNativeApiResource(item.url)) return streamNativeVideoSource(item.url);
     const controller = new AbortController();
     viewerVideoAbortController = controller;
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) cancel();
     // WKWebView does not reliably hand a custom URI scheme to AVFoundation.
     // Fetch the server-normalized MP4 through the authenticated native bridge,
     // then give WebKit a local blob it can seek and decode normally.
-    const objectUrl = await fetchMacVideoBlobSource(item.url, controller.signal);
+    let objectUrl;
+    try { objectUrl = await fetchMacVideoBlobSource(item.url, controller.signal); }
+    finally { signal?.removeEventListener('abort', cancel); }
     if (token !== viewerRenderToken || controller.signal.aborted) {
       URL.revokeObjectURL(objectUrl);
       return '';
@@ -5444,21 +5475,46 @@
     showViewerVideoControls(mediaViewerVideo.paused);
   };
 
+  let videoOrientationGeneration = 0, videoOrientationOwned = false;
+  const setVideoFullscreenOrientation = async (video, expanded) => {
+    const generation = ++videoOrientationGeneration;
+    const landscape = Number(video?.videoWidth) > Number(video?.videoHeight);
+    if (packagedAndroid && window.TaktVideoLayout?.setFullscreen) {
+      window.TaktVideoLayout.setFullscreen(expanded, landscape);
+      return;
+    }
+    if (!expanded || !landscape) {
+      if (videoOrientationOwned) window.screen?.orientation?.unlock?.();
+      videoOrientationOwned = false;
+      return;
+    }
+    if (!window.matchMedia('(pointer: coarse)').matches || !window.screen?.orientation?.lock) return;
+    try {
+      await window.screen.orientation.lock('landscape');
+      if (generation !== videoOrientationGeneration) { if (!videoOrientationOwned) window.screen.orientation.unlock(); return; }
+      videoOrientationOwned = true;
+    } catch { /* Browser/device policy may forbid orientation locking. */ }
+  };
   const openViewerVideoFullscreen = async () => {
     const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
     const shell = mediaViewer.querySelector('.media-viewer-shell');
-    if (fullscreen === shell) {
+    if (fullscreen === shell || mediaViewer.dataset.videoFullscreen === 'true') {
+      delete mediaViewer.dataset.videoFullscreen;
+      void setVideoFullscreenOrientation(mediaViewerVideo, false);
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
       if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
     } else {
+      mediaViewer.dataset.videoFullscreen = 'true';
       // Request the complete player: video-only fullscreen loses our quality menu.
       const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
       if (request) await Promise.resolve(request.call(shell)).catch(() => {
         showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
       });
       else showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
+      void setVideoFullscreenOrientation(mediaViewerVideo, true);
     }
     showViewerVideoControls();
+    syncViewerFullscreen();
   };
 
   const renderMediaViewer = (direction = 0, animateFromSource = false) => {
@@ -5582,7 +5638,7 @@
         mediaViewerVideoQuality.disabled = qualities.length < 2;
       };
       viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo, initialState: item.playbackState,
-        prepare: (url) => prepareViewerVideoSource({ ...item, url }, token),
+        prepare: (url, signal) => prepareViewerVideoSource({ ...item, url }, token, signal),
         isCurrent: () => token === viewerRenderToken && mediaViewer.open,
         onReady: () => {
           mediaViewerVideoNotice.textContent = fallbackNotice;
@@ -5775,6 +5831,8 @@
   const closeMediaViewer = () => {
     if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     mediaViewer.dataset.closing = 'true';
+    delete mediaViewer.dataset.videoFullscreen;
+    void setVideoFullscreenOrientation(mediaViewerVideo, false);
     if ((document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell')) {
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
       if (exit) void Promise.resolve(exit.call(document)).catch(() => {});
@@ -6141,6 +6199,7 @@
       if (nativeVideo && mediaTrigger) {
         openMediaViewer(mediaTrigger, { time: frame.currentTime, paused: frame.paused, rate: frame.playbackRate,
           quality: selectedQuality, muted: frame.muted, volume: frame.volume });
+        void openViewerVideoFullscreen();
         return;
       }
       if (player.classList.contains('is-app-fullscreen')) { leaveAppFullscreen(); return; }
@@ -6231,11 +6290,16 @@
       inlinePlayback = createViewerVideoPlayback({
         item: { originalUrl: originalUrl.href, url: url.href }, video: frame,
         isCurrent: () => !disposed && player.isConnected,
-        prepare: async (sourceUrl) => {
+        prepare: async (sourceUrl, signal) => {
           releaseInlineVideoSource();
-          if (!requiresMacVideoBlob) return sourceUrl;
+          if (!requiresMacVideoBlob) return streamNativeVideoSource(sourceUrl);
           const controller = new AbortController(); inlineVideoAbortController = controller;
-          const source = await fetchMacVideoBlobSource(sourceUrl, controller.signal);
+          const cancel = () => controller.abort();
+          signal?.addEventListener('abort', cancel, { once: true });
+          if (signal?.aborted) cancel();
+          let source;
+          try { source = await fetchMacVideoBlobSource(sourceUrl, controller.signal); }
+          finally { signal?.removeEventListener('abort', cancel); }
           if (disposed || controller.signal.aborted) { URL.revokeObjectURL(source); return ''; }
           inlineVideoAbortController = null; inlineVideoBlobUrl = source;
           return source;
@@ -12776,14 +12840,24 @@
   mediaViewerVideoControls.addEventListener('focusout', () => { delete mediaViewerVideoControls.dataset.selecting; });
   const syncViewerFullscreen = () => {
     const expanded = (document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell');
+    const hadDomFullscreen = mediaViewer.dataset.domVideoFullscreen === 'true';
+    if (expanded) mediaViewer.dataset.domVideoFullscreen = 'true';
+    else delete mediaViewer.dataset.domVideoFullscreen;
+    if (!expanded && (!packagedAndroid || hadDomFullscreen)) {
+      delete mediaViewer.dataset.videoFullscreen;
+      void setVideoFullscreenOrientation(mediaViewerVideo, false);
+    }
     const button = mediaViewer.querySelector('[data-action="viewer-video-fullscreen"]');
-    const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
+    const label = expanded || mediaViewer.dataset.videoFullscreen === 'true' ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
     button.setAttribute('aria-label', label); button.title = label;
-    button.querySelector('use').setAttribute('href', expanded ? '#icon-close' : '#icon-expand');
+    button.querySelector('use').setAttribute('href', expanded || mediaViewer.dataset.videoFullscreen === 'true' ? '#icon-close' : '#icon-expand');
     if (mediaViewer.open) showViewerVideoControls();
   };
   document.addEventListener('fullscreenchange', syncViewerFullscreen);
   document.addEventListener('webkitfullscreenchange', syncViewerFullscreen);
+  mediaViewerVideo.addEventListener('loadedmetadata', () => {
+    if (mediaViewer.open && mediaViewer.dataset.videoFullscreen === 'true') void setVideoFullscreenOrientation(mediaViewerVideo, true);
+  });
   mediaViewer.addEventListener('pointermove', (event) => {
     // A touch tap can emit a tiny pointermove before click. Treating that as
     // mouse activity reveals the controls first, so the following click hides

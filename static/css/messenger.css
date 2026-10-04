@@ -3651,6 +3651,14 @@ html .toast:is([popover], .is-dialog-toast).is-visible { visibility: visible; op
 .media-viewer.is-video-viewer .media-viewer-video-controls [data-action="viewer-toggle-mute"],
 .media-viewer.is-video-viewer .media-viewer-video-controls [data-action="viewer-video-fullscreen"] { display: grid; grid-column: auto; grid-row: auto; }
 .media-viewer.is-video-viewer :is(button, select, input):focus-visible { outline: 2px solid #c8bbff; outline-offset: 3px; }
+.media-viewer.is-video-viewer :is(.media-viewer-video-controls button, .media-viewer-actions button, .media-viewer-actions a, .media-viewer-nav, .media-viewer-video-play) {
+  appearance: none; -webkit-appearance: none; -webkit-tap-highlight-color: transparent;
+  overflow: hidden; isolation: isolate; outline: none;
+}
+.media-viewer.is-video-viewer :is(.media-viewer-video-controls button, .media-viewer-actions button, .media-viewer-actions a, .media-viewer-nav, .media-viewer-video-play):focus-visible {
+  outline: none; box-shadow: inset 0 0 0 2px #c8bbff;
+}
+.media-viewer.is-video-viewer :is(.media-viewer-video-controls button, .media-viewer-actions button, .media-viewer-nav, .media-viewer-video-play):active { background-color: #ffffff26; }
 .media-viewer.is-video-viewer .media-viewer-video-play { width: 68px; height: 68px; border: 1px solid #ffffff40; background: #1c1c2d85; box-shadow: 0 8px 40px #0004; }
 .media-viewer.is-video-viewer .media-viewer-video-play:not(.shows-play) { opacity: 0; pointer-events: none; }
 .media-viewer.is-video-viewer .media-viewer-stage.is-loading::after { z-index: 3; width: 30px; height: 30px; border-color: #ffffff26; border-top-color: #d7cdff; box-shadow: 0 0 0 12px #08090e70; }

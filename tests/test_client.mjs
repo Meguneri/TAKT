@@ -743,11 +743,11 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
 
 test('macOS native video uses a complete authenticated blob while other clients keep streaming', () => {
   const source = section('  const fetchMacVideoBlobSource =', '  const syncViewerVideoControls =');
-  assert.match(source, /if \(!packagedMac \|\| !isNativeApiResource\(item\.url\)\) return item\.url/);
+  assert.match(source, /if \(!packagedMac \|\| !isNativeApiResource\(item\.url\)\) return streamNativeVideoSource\(item\.url\)/);
   assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
   assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
   assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
-  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token\)/);
+  assert.match(section('  const renderMediaViewer =', '  const downloadViewerMedia ='), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token, signal\)/);
   assert.match(readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8'),
     /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
 });
@@ -759,7 +759,7 @@ test('macOS desktop video replaces its preview in place without an intermediate 
   assert.doesNotMatch(click, /!mobileLayoutPreference\.matches && !packagedMac/);
   assert.match(player, /requiresMacVideoBlob = nativeVideo && packagedMac && isNativeApiResource\(url\.href\)/);
   assert.match(player, /if \(!nativeVideo\) frame\.src = youtubeEmbedUrl\(url\)/);
-  assert.match(player, /const source = await fetchMacVideoBlobSource\(sourceUrl, controller\.signal\)/);
+  assert.match(player, /source = await fetchMacVideoBlobSource\(sourceUrl, controller\.signal\)/);
   assert.match(player, /inlineVideoAbortController\?\.abort\(\)/);
   assert.match(player, /URL\.revokeObjectURL\(inlineVideoBlobUrl\)/);
   assert.match(click, /const url = safeInlineVideoUrl\(new URL\(mediaTrigger\.dataset\.mediaUrl, window\.location\.href\)\.href\)/);
@@ -3267,7 +3267,7 @@ test('inline video actions live in an overlay menu and the player expands its me
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-width'/);
   assert.match(playerSource, /player\.style\.setProperty\('--inline-player-height'/);
   assert.match(playerSource, /const requiresMacVideoBlob = nativeVideo && packagedMac/);
-  assert.match(playerSource, /if \(!requiresMacVideoBlob\) return sourceUrl/);
+  assert.match(playerSource, /if \(!requiresMacVideoBlob\) return streamNativeVideoSource\(sourceUrl\)/);
   assert.match(playerSource, /fetchMacVideoBlobSource\(sourceUrl, controller.signal\)/);
   assert.match(playerSource, /bubble\?\.classList\.toggle\('has-native-video-player', nativeVideo\)/);
   assert.match(playerSource, /const enterAppFullscreen = \(\) =>/);

@@ -474,7 +474,7 @@ impl NativeApi {
             || target.query_pairs().any(|(key, value)| key == "download" && value == "1") { return None; }
         let range = match request.headers().get("range") {
             Some(value) => value.to_str().ok()?,
-            None if target.query_pairs().any(|(key, value)| key == "playback" && value == "1") => "bytes=0-",
+            None if target.query_pairs().any(|(key, value)| key == "playback" && matches!(value.as_ref(), "1" | "compat" | "original")) => "bytes=0-",
             None => return None,
         };
         let start: u64 = range.strip_prefix("bytes=")?.strip_suffix('-')?.parse().ok()?;
@@ -1590,6 +1590,11 @@ mod tests {
         let initial = Request::builder().body(Vec::new()).unwrap();
         assert_eq!(NativeApi::bounded_media_range(&initial, &playback, false).as_deref(), Some("bytes=0-2097151"));
         assert!(NativeApi::bounded_media_range(&initial, &playback, true).is_none());
+        for mode in ["original", "compat"] {
+            let video = Url::parse(&format!("https://151.243.181.177/api/attachments/7?playback={mode}")).unwrap();
+            assert_eq!(NativeApi::bounded_media_range(&initial, &video, false).as_deref(), Some("bytes=0-2097151"));
+            assert!(NativeApi::bounded_media_range(&initial, &video, true).is_none());
+        }
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store".to_vec())]), 0);
     }
