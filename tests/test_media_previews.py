@@ -11,6 +11,18 @@ import app as app_module
 from test_app import make_test_app, demo_login, auth_headers
 
 
+def test_decoder_on_http_hub_uses_cooperative_subprocess_without_waiting_on_its_own_queue(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import takt_media
+    hub = object()
+    monkeypatch.setattr(takt_media, '_subprocess_hub', hub)
+    monkeypatch.setitem(sys.modules, 'gevent', SimpleNamespace(get_hub=lambda: hub, spawn=lambda *_: pytest.fail('HTTP hub must not enqueue its own decoder')))
+    completed = subprocess.CompletedProcess(['ffprobe'], 0, stdout=b'{}')
+    monkeypatch.setattr(takt_media.subprocess, 'run', lambda *_args, **_kwargs: completed)
+    assert takt_media._run_video_decoder(['ffprobe'], timeout=3) is completed
+
+
 def test_failed_gevent_future_is_removed_and_negatively_cached():
     import takt_media
     class FailedFuture:

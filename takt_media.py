@@ -99,7 +99,11 @@ def _run_video_decoder(command, timeout: float = 8):
     # decoding/encoding stays in the real worker thread. The native queue blocks
     # that worker, never the HTTP loop; no global monkey patches are reverted.
     from _queue import SimpleQueue, Empty
-    from gevent import spawn
+    from gevent import spawn, get_hub
+    # Metadata requests also call this helper from the HTTP greenlet. Waiting
+    # on a native queue there blocks the very loop that must run the callback.
+    if get_hub() is _subprocess_hub:
+        return run()
     result = SimpleQueue()
     def complete():
         try:
