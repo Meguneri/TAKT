@@ -172,6 +172,7 @@
     ['Сохранить настройки', 'Save settings'],
     ['Экспортировать данные', 'Export data'], ['Сменить аккаунт', 'Switch account'], ['Остаться в текущем аккаунте', 'Stay in current account'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
+    ['Сводка разговора', 'Conversation excerpts'], ['Фото', 'Photos'],
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Закрепить', 'Pin'], ['Открепить', 'Unpin'], ['Закреплённое сообщение', 'Pinned message'], ['Открепить сообщение', 'Unpin message'],
     ['Кэш сейчас', 'Cache now'], ['Считаем…', 'Calculating…'], ['Недоступно', 'Unavailable'],
@@ -5175,15 +5176,15 @@
 
   const waitForVideoPlayback = async (source, signal, onPreparing) => {
     const url = new URL(source, location.href);
-    if (!['1', 'compat'].includes(url.searchParams.get('playback'))) return;
+    if (!['1', 'compat', 'full'].includes(url.searchParams.get('playback'))) return;
     url.searchParams.set('playback_status', '1');
     for (let attempt = 0; attempt < 40; attempt += 1) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       const state = await requestJson(url.href, { signal });
       if (state.state === 'ready') return;
       if (!['preparing', 'queued'].includes(state.state)) {
-        throw new Error(tr('Не удалось подготовить выбранное качество. Можно повторить позже или выбрать оригинал.',
-          'This quality could not be prepared. Try again later or select the original.'));
+        throw new Error(tr('Не удалось подготовить выбранное качество. Повторите позже или выберите другое разрешение.',
+          'This quality could not be prepared. Try again later or choose another resolution.'));
       }
       onPreparing?.();
       await new Promise((resolve, reject) => {
@@ -5193,8 +5194,8 @@
         if (signal.aborted) cancel();
       });
     }
-    throw new Error(tr('Подготовка занимает больше времени. Повторите позже или выберите оригинал.',
-      'Preparation is taking longer. Retry later or select the original.'));
+    throw new Error(tr('Подготовка занимает больше времени. Повторите позже или выберите другое разрешение.',
+      'Preparation is taking longer. Retry later or choose another resolution.'));
   };
 
   const loadVideoQualities = async (item, signal) => {
@@ -5208,9 +5209,14 @@
 
   const viewerVideoQualities = (item) => {
     const original = item.originalUrl || item.url;
-    const qualities = [{ id: 'original', url: original, label: tr('Оригинал', 'Original') }];
+    const qualities = [{ id: 'original', url: original, label: item.height > 0 ? `${item.height}p` : tr('Авто', 'Auto') }];
     if (/\/api\/attachments\/\d+(?:\?|$)/.test(original)) {
-      for (const [id, playback, label] of [['hd', '1', 'HD'], ['low', 'compat', tr('Низкое', 'Low')]]) {
+      if (item.preferCompatibleSource) {
+        const url = new URL(original, location.href);
+        url.searchParams.set('playback', 'full'); url.searchParams.set('playback_ready', '1');
+        qualities[0].url = url.href;
+      }
+      for (const [id, playback, label] of [['hd', '1', '720p'], ['low', 'compat', '480p']]) {
         const url = new URL(original, location.href);
         url.searchParams.set('playback', playback);
         url.searchParams.set('playback_ready', '1');
@@ -5220,10 +5226,22 @@
     return qualities;
   };
 
+  const syncVideoQualitySelect = (select, qualities, selected) => {
+    // Keep existing options alive while Android's native select popup is open.
+    const choices = qualities.filter(quality => !qualities.some(other => other.label === quality.label
+      && other !== quality && (other.id === selected.id || (quality.id !== selected.id && qualities.indexOf(other) < qualities.indexOf(quality)))));
+    if (select.options.length !== choices.length || choices.some((quality, index) => select.options[index]?.value !== quality.id)) {
+      select.replaceChildren(...choices.map(quality => { const option = make('option', '', quality.label); option.value = quality.id; return option; }));
+    }
+    choices.forEach((quality, index) => { select.options[index].textContent = quality.label; select.options[index].title = quality.label; });
+    if (select.value !== selected.id) select.value = selected.id;
+    select.disabled = choices.length < 2;
+  };
+
   // Each source attempt owns its callbacks. Late play/fetch failures cannot
   // downgrade a newer selection, and transport errors never diagnose hardware.
-  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, onBlocked, onWaiting, initialState, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
-    let qualities = viewerVideoQualities(item);
+  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, onBlocked, onWaiting, initialState, preferCompatibleSource = false, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
+    let qualities = viewerVideoQualities({ ...item, preferCompatibleSource });
     let generation = 0, index = 0, disposed = false, ready = false, restoring = false;
     let preparationController, playbackTimer, detachEvents = () => {};
     let playCurrent = () => Promise.resolve();
@@ -5304,9 +5322,10 @@
               video.currentTime = time;
             }
             if (Number.isFinite(video.videoHeight) && video.videoHeight > 0) {
-              selected.height = video.videoHeight;
-              selected.label = `${selected.id === 'original' ? tr('Оригинал · ', 'Original · ') : ''}${video.videoHeight}p`;
-              onOptions?.(qualities, selected);
+              const option = qualities.find(quality => quality.id === selected.id) || selected;
+              option.height = video.videoHeight;
+              option.label = `${video.videoHeight}p`;
+              onOptions?.(qualities, option);
             }
             if (resume.paused || blocked) { clearPlaybackTimer(); reveal(); }
           },
@@ -5365,15 +5384,17 @@
       const selectedId = qualities[index]?.id;
       qualities = qualities.filter(quality => available.some(option => option.id === quality.id)).map(quality => {
         const option = available.find(candidate => candidate.id === quality.id);
-        const label = quality.height ? quality.label : quality.id === 'hd' ? 'HD'
-          : quality.id === 'low' ? tr('Совместимое', 'Compatible') : quality.label;
-        return { ...quality, label };
+        const height = quality.height || Number(option.height);
+        return { ...quality, height, label: height > 0 ? `${height}p` : quality.label };
       });
       index = qualities.findIndex(quality => quality.id === selectedId);
       if (index < 0) { index = 0; void select('original'); }
       else onOptions?.(qualities, qualities[index]);
     }).catch(() => { /* Older servers keep the established quality menu. */ });
-    return { select, play: () => playCurrent(), dispose() {
+    return { select, play: () => playCurrent(), pause() {
+      // User intent must survive metadata loading and an outstanding seek.
+      resume.paused = true; video.pause(); clearPlaybackTimer(); onWaiting?.(false);
+    }, dispose() {
       disposed = true; generation += 1;
       clearPlaybackTimer(); detachEvents(); preparationController?.abort(); discovery.abort();
     } };
@@ -5471,7 +5492,7 @@
       void viewerVideoPlayback?.select(mediaViewerVideoQuality.value); return;
     }
     if (mediaViewerVideo.paused) viewerVideoPlayback?.play();
-    else mediaViewerVideo.pause();
+    else viewerVideoPlayback?.pause();
     showViewerVideoControls(mediaViewerVideo.paused);
   };
 
@@ -5630,13 +5651,10 @@
     if (isVideo) {
       let fallbackNotice = '';
       const syncQualityOptions = (qualities, selected) => {
-        mediaViewerVideoQuality.replaceChildren(...qualities.map(quality => {
-          const option = make('option', '', quality.label); option.value = quality.id; option.title = quality.label; return option;
-        }));
-        mediaViewerVideoQuality.value = selected.id;
-        mediaViewerVideoQuality.disabled = qualities.length < 2;
+        syncVideoQualitySelect(mediaViewerVideoQuality, qualities, selected);
       };
       viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo, initialState: item.playbackState,
+        preferCompatibleSource: packagedAndroid,
         prepare: (url, signal) => prepareViewerVideoSource({ ...item, url }, token, signal),
         isCurrent: () => token === viewerRenderToken && mediaViewer.open,
         onReady: () => {
@@ -5664,7 +5682,7 @@
         },
         onOptions: syncQualityOptions,
         onPreparing: () => {
-          mediaViewerVideoNotice.textContent = tr('Готовим выбранное качество… Оригинал доступен в меню качества.', 'Preparing this quality… The original is available in the quality menu.');
+          mediaViewerVideoNotice.textContent = tr('Готовим выбранное разрешение…', 'Preparing this resolution…');
           mediaViewerVideoNotice.hidden = false;
         },
         onQuality: (qualities, selected, fallback) => {
@@ -6281,13 +6299,11 @@
       const qualitySelect = make('select'); qualitySelect.setAttribute('aria-label', tr('Качество видео', 'Video quality'));
       qualityLabel.append(qualitySelect); actions.prepend(qualityLabel);
       const syncQualityOptions = (qualities, selected) => {
-        qualitySelect.replaceChildren(...qualities.map(quality => {
-          const option = make('option', '', quality.label); option.value = quality.id; return option;
-        }));
-        qualitySelect.value = selected.id; qualitySelect.disabled = qualities.length < 2;
+        syncVideoQualitySelect(qualitySelect, qualities, selected);
       };
       inlinePlayback = createViewerVideoPlayback({
         item: { originalUrl: originalUrl.href, url: url.href }, video: frame,
+        preferCompatibleSource: packagedAndroid,
         isCurrent: () => !disposed && player.isConnected,
         prepare: async (sourceUrl, signal) => {
           releaseInlineVideoSource();
@@ -10081,19 +10097,26 @@
   };
 
   const sharedAttachments = (message, kind) => (message.attachments || (message.attachment ? [message.attachment] : []))
-    .filter((attachment) => /^(image|video)\//i.test(attachment.content_type || '') === (kind === 'media'));
+    .filter((attachment) => {
+      const mime = String(attachment.content_type || '').toLowerCase();
+      if (kind === 'photos') return mime.startsWith('image/') && mime !== 'image/gif';
+      if (kind === 'videos') return mime.startsWith('video/');
+      if (kind === 'gifs') return mime === 'image/gif';
+      if (kind === 'stickers' || kind === 'links') return false;
+      return /^(image|video)\//.test(mime) === (kind === 'media');
+    });
 
   const renderSharedMessage = (message, kind, chatId) => {
     const card = make('article', 'shared-card');
     const attachments = sharedAttachments(message, kind);
-    if (kind === 'media') {
+    if (!['files', 'links'].includes(kind)) {
       const mediaItems = attachments.length ? attachments.map((attachment) => ({
         attachment, url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
-        kind: previewableAttachmentKind(attachment.content_type) || 'image',
+        kind: String(attachment.content_type || '').toLowerCase() === 'image/gif' ? 'gif' : previewableAttachmentKind(attachment.content_type) || 'image',
         title: attachment.name || attachmentPreviewLabel(attachment), download: attachment.name || '', mime: attachment.content_type || '',
       })) : message.media ? [{
         url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
-        kind: message.media.kind === 'sticker' ? 'sticker' : 'gif', title: message.media.title || message.body || tr('Медиа', 'Media'),
+        kind: message.media.kind === 'sticker' ? 'sticker' : 'gif', title: message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF'),
         providerId: message.media.provider_id || message.media.id || '', width: message.media.width, height: message.media.height,
       }] : [];
       const gallery = make('div', `shared-preview-grid count-${Math.min(mediaItems.length, 4)}`);
@@ -10112,6 +10135,8 @@
         } else if (item.previewUrl || item.url) {
           const image = make('img'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
         } else preview.innerHTML = iconMarkup('file');
+        const typeLabel = item.kind === 'video' ? tr('Видео', 'Video') : item.kind === 'gif' ? 'GIF' : item.kind === 'sticker' ? tr('Стикер', 'Sticker') : tr('Фото', 'Photo');
+        preview.append(make('span', 'shared-media-type', typeLabel));
         if (index === 3 && mediaItems.length > 4) preview.append(make('span', 'shared-preview-more', `+${mediaItems.length - 3}`));
         if (item.attachment?.spoiler) {
           const frame = make('div', 'shared-spoiler-frame'); frame.append(preview);
@@ -10120,7 +10145,7 @@
       });
       card.append(gallery);
     }
-    const label = kind === 'links' ? message.body : (attachments.map((item) => item.name).join(', ') || message.body);
+    const label = kind === 'links' ? message.body : (attachments.map((item) => item.name).join(', ') || message.media?.title || (message.media ? (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF') : message.body) || '');
     card.append(make('strong', '', label.length > 180 ? `${label.slice(0, 180)}…` : label));
     const date = new Date(message.created_at).toLocaleString(currentLocale === 'en' ? 'en-GB' : 'ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
     card.append(make('small', '', `${message.sender} · ${date}${attachments.length > 1 ? ` · ${attachments.length} ${tr('вложения', 'attachments')}` : ''}`));
@@ -10161,7 +10186,7 @@
     const kind = sharedKind;
     const before = append ? sharedBefore : null;
     if (!append) { sharedResults.replaceChildren(); sharedBefore = null; }
-    sharedResults.classList.toggle('is-media', kind === 'media');
+    sharedResults.classList.toggle('is-media', !['files', 'links'].includes(kind));
     sharedResults.setAttribute('aria-busy', 'true');
     sharedMore.hidden = true; sharedMore.disabled = true;
     sharedStatus.textContent = tr('Загружаем материалы…', 'Loading shared items…');
@@ -10832,27 +10857,33 @@
     catch (error) { moderationList.replaceChildren(make('p', 'form-error', error.message)); }
   };
 
+  let summaryRequestToken = 0;
   const openSummary = async () => {
     if (!activeChatId) return;
-    summaryResults.innerHTML = `<p class="summary-muted">${tr('Собираем только факты из сообщений…', 'Collecting facts from the messages only…')}</p>`;
+    const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id), token = ++summaryRequestToken;
+    const isCurrent = () => token === summaryRequestToken && summaryDialog.open && Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId;
+    summaryResults.replaceChildren(make('p', 'summary-muted', tr('Собираем выдержки из сообщений…', 'Collecting message excerpts…')));
     openAppDialog(summaryDialog); closeFloatingMenus();
     try {
-      const data = await requestJson(`/api/chats/${activeChatId}/summary`);
+      const data = await requestJson(`/api/chats/${chatId}/summary`);
+      if (!isCurrent()) return;
       summaryResults.replaceChildren();
-      const groups = [[tr('Решили', 'Decisions'), data.decisions], [tr('Нужно внимания', 'Needs attention'), data.actions], [tr('Файлы', 'Files'), data.files]];
+      summaryResults.append(make('p', 'summary-muted', tr('Выдержки из последних сообщений по ключевым словам. Это не список непрочитанных и не автоматический пересказ.',
+        'Keyword-based excerpts from recent messages. Not an unread list or an automatic recap.')));
+      const groups = [[tr('Возможные решения', 'Possible decisions'), data.decisions], [tr('Вопросы и просьбы', 'Questions and requests'), data.actions], [tr('Файлы', 'Files'), data.files]];
       groups.forEach(([label, items]) => {
         if (!items.length) return;
         const group = make('section', 'summary-group'); group.append(make('strong', '', label));
         items.forEach((item) => {
           const source = make('button', 'summary-source'); source.type = 'button';
-          source.dataset.summaryMessageId = item.message_id; source.dataset.chatId = activeChatId;
+          source.dataset.summaryMessageId = item.message_id; source.dataset.chatId = chatId;
           source.append(make('span', '', item.text), make('small', '', `${item.sender} · ${formatTime(item.created_at)}`)); group.append(source);
         });
         summaryResults.append(group);
       });
       if (data.other_count) summaryResults.append(make('p', 'summary-muted', currentLocale === 'en' ? `${data.other_count} more messages without explicit decisions or requests.` : `Ещё ${data.other_count} сообщений без явных решений или просьб.`));
-      if (!summaryResults.children.length) summaryResults.append(make('p', 'summary-muted', tr('В этом разговоре пока недостаточно сообщений для краткой сводки.', 'There are not enough messages for a short summary yet.')));
-    } catch (error) { summaryResults.replaceChildren(make('p', 'summary-muted', error.message)); }
+      if (!groups.some(([, items]) => items.length) && !data.other_count) summaryResults.append(make('p', 'summary-muted', tr('В этом разговоре пока недостаточно сообщений для краткой сводки.', 'There are not enough messages for a short summary yet.')));
+    } catch (error) { if (isCurrent()) summaryResults.replaceChildren(make('p', 'summary-muted', error.message)); }
   };
 
   const renderMembers = (payload) => {
@@ -11950,9 +11981,11 @@
     }
     const summarySource = event.target.closest('[data-summary-message-id]');
     if (summarySource) {
-      const chatId = Number(summarySource.dataset.chatId); const messageId = summarySource.dataset.summaryMessageId;
+      const chatId = Number(summarySource.dataset.chatId); const messageId = Number(summarySource.dataset.summaryMessageId);
+      if (!Number.isSafeInteger(chatId) || chatId <= 0 || !Number.isSafeInteger(messageId) || messageId <= 0) return;
       summaryDialog.close();
-      void navigateToChat(chatId).then(() => {
+      void openChat(chatId, false, true, true, messageId).then((payload) => {
+        if (!payload || Number(activeChatId) !== chatId) return;
         const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
         if (row) releaseConversationEnd();
         row?.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
@@ -12805,7 +12838,7 @@
     }
     if ((event.target === mediaViewerVideo || pressedMedia === mediaViewerVideo) && viewerPointHitsMedia(event, mediaViewerVideo)) {
       if (mobileLayoutPreference.matches) {
-        if (mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls();
+        if (mediaViewerVideo.paused || mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls();
         else mediaViewer.classList.add('video-controls-hidden');
       }
       else toggleViewerVideoPlayback();

@@ -419,6 +419,20 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       assert.deepEqual(Array.from(result.data.messages, (item) => item.id), [620]);
       assert.equal(result.data.messages[0].attachments.length, 2);
     }
+    const photos = await context.api.sharedMessages(db, 1, {id: 1}, new URLSearchParams('kind=photos'));
+    assert.deepEqual(Array.from(photos.data.messages, item => item.id), [620]);
+    for (const kind of ['videos', 'gifs', 'stickers']) {
+      const empty = await context.api.sharedMessages(db, 1, {id: 1}, new URLSearchParams(`kind=${kind}`));
+      assert.equal(empty.data.messages.length, 0);
+    }
+    insert.run(621, '__TAKT_GIPHY__:2:{"kind":"gif"}');
+    insert.run(622, '__TAKT_GIPHY__:1:sticker:abc:https://media.giphy.com/media/abc/giphy.gif');
+    insert.run(623, '__TAKT_GIPHY__:2:{malformed');
+    const gifs = await context.api.sharedMessages(db, 1, {id: 1}, new URLSearchParams('kind=gifs'));
+    const stickers = await context.api.sharedMessages(db, 1, {id: 1}, new URLSearchParams('kind=stickers'));
+    assert.deepEqual(Array.from(gifs.data.messages, item => item.id), [621]);
+    assert.deepEqual(Array.from(stickers.data.messages, item => item.id), [622]);
+    sqlite.exec('DELETE FROM messages WHERE id > 620');
     const latest = await context.api.messages(db, 1, { id: 1 });
     assert.equal(latest.data.messages.length, 500);
     assert.equal(latest.data.messages.at(-1).id, 620);

@@ -95,6 +95,11 @@ test('mixed albums classify by MIME type including legacy attachment and audio',
   const message = { attachments: [{ id: 1, content_type: 'text/plain' }, { id: 2, content_type: 'image/png' }, { id: 3, content_type: 'video/mp4' }, { id: 4, content_type: 'audio/ogg' }] };
   assert.deepEqual(Array.from(context.select(message, 'media'), (item) => item.id), [2, 3]);
   assert.deepEqual(Array.from(context.select(message, 'files'), (item) => item.id), [1, 4]);
+  assert.deepEqual(Array.from(context.select(message, 'photos'), (item) => item.id), [2]);
+  assert.deepEqual(Array.from(context.select(message, 'videos'), (item) => item.id), [3]);
+  const animated = { attachments: [...message.attachments, {id: 5, content_type: 'image/gif'}] };
+  assert.deepEqual(Array.from(context.select(animated, 'photos'), item => item.id), [2]);
+  assert.deepEqual(Array.from(context.select(animated, 'gifs'), item => item.id), [5]);
   assert.equal(context.select({ attachment: message.attachments[0] }, 'files').length, 1);
 });
 
@@ -145,6 +150,53 @@ test('a focused source near the temporary end starts loading newer messages even
   requests[0].resolve({ chat: { id: 7 }, messages: [{ id: 20 }], focus_message_id: 20, next_after: 20 });
   await jump;
   assert.deepEqual(laterLoads, [7]);
+});
+
+test('summary excerpts retain the source chat and ignore navigation, account changes and stale responses', async () => {
+  const requests = [];
+  const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}});
+  const results = make('div'); results.replaceChildren = (...items) => {results.children = items;};
+  const context = vm.createContext({activeChatId: 7, serverState: {current_user: {id: 1}}, summaryDialog: {open: true}, summaryResults: results,
+    make, tr: ru => ru, currentLocale: 'ru', formatTime: () => '12:00', openAppDialog() {}, closeFloatingMenus() {},
+    requestJson: url => new Promise(resolve => requests.push({url, resolve}))});
+  vm.runInContext(`${section('  let summaryRequestToken =', '  const renderMembers =')} globalThis.open = openSummary;`, context);
+  const payload = {decisions: [{message_id: 42, text: 'Решили проверить', sender: 'Анна', created_at: ''}], actions: [], files: [], other_count: 0};
+  const old = context.open(); context.activeChatId = 8; const next = context.open();
+  requests[1].resolve(payload); await next; requests[0].resolve(payload); await old;
+  assert.equal(requests[1].url, '/api/chats/8/summary');
+  const button = results.children[1].children[1];
+  assert.equal(button.dataset.chatId, 8); assert.equal(button.dataset.summaryMessageId, 42);
+  assert.match(results.children[0].textContent, /не список непрочитанных/);
+  const changedAccount = context.open(); context.serverState.current_user.id = 2;
+  requests[2].resolve({...payload, decisions: [{...payload.decisions[0], message_id: 99}]}); await changedAccount;
+  assert.equal(results.children.length, 1, 'a previous account response must not paint excerpts');
+  const empty = context.open(); requests[3].resolve({...payload, decisions: []}); await empty;
+  assert.match(results.children.at(-1).textContent, /недостаточно сообщений/);
+});
+
+test('compact media distinguish every preview type without exposing provider wire text', () => {
+  const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}, setAttribute() {}});
+  const context = vm.createContext({make, tr: ru => ru, currentLocale: 'ru',
+    attachmentPreviewUrl: item => item.url, attachmentPlaybackUrl: item => item.url + '?playback=1',
+    previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
+  vm.runInContext(`${section('  const sharedAttachments =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
+  const message = {id: 1, body: '', sender: 'Анна', created_at: '2026-09-05', attachments: [{name: 'a.png', content_type: 'image/png', url: '/1'}, {name: 'b.mp4', content_type: 'video/mp4', url: '/2'}, {name: 'c.gif', content_type: 'image/gif', url: '/3'}]};
+  const card = context.render(message, 'media', 7);
+  assert.deepEqual(card.children[0].children.map(preview => preview.children.at(-1).textContent), ['Фото', 'Видео', 'GIF']);
+  const gif = context.render({...message, attachments: [], body: '__TAKT_GIPHY__:2:secret', media: {kind: 'gif', url: '/gif'}}, 'gifs', 7);
+  assert.equal(gif.children[1].textContent, 'GIF');
+  assert.equal(gif.children[0].children[0].dataset.mediaTitle, 'GIF');
+});
+
+test('summary source navigation loads exact historical context instead of searching only the latest page', async () => {
+  const calls = []; let closed = false;
+  const context = vm.createContext({event: {target: {closest: () => ({dataset: {chatId: '7', summaryMessageId: '42'}})}},
+    summaryDialog: {close() {closed = true;}}, activeChatId: 7,
+    openChat: async (...args) => {calls.push(args); return null;}});
+  vm.runInContext(`globalThis.click = () => { ${section('    const summarySource =', '    const reaction =')} };`, context);
+  context.click(); await new Promise(setImmediate);
+  assert.equal(closed, true);
+  assert.deepEqual(calls, [[7, false, true, true, 42]]);
 });
 
 test('source jump requests context without marking read and refresh preserves that context', async () => {

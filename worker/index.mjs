@@ -1572,16 +1572,28 @@ async function sharedMessages(db, chatId, user, params) {
   const kind = params.get('kind') || 'media';
   const before = Number(params.get('before') || 0);
   const limit = Number(params.get('limit') || 30);
-  if (!['media', 'files', 'links'].includes(kind) || !Number.isSafeInteger(before) || before < 0
+  if (!['media', 'photos', 'videos', 'gifs', 'stickers', 'files', 'links'].includes(kind) || !Number.isSafeInteger(before) || before < 0
       || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) return json({ error: 'Некорректные параметры раздела' }, 400);
   let category;
   if (kind === 'links') {
     category = "(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'";
   } else {
+    const visual = ({photos:"(shared.content_type LIKE 'image/%' AND shared.content_type != 'image/gif')",
+      videos:"shared.content_type LIKE 'video/%'", gifs:"shared.content_type = 'image/gif'", stickers:'0'})[kind]
+      || "(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%')";
     category = `EXISTS (SELECT 1 FROM attachments shared WHERE
       (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id))
-      AND ${kind === 'files' ? 'NOT ' : ''}(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%'))`;
+      AND ${kind === 'files' ? 'NOT ' : ''}${visual})`;
     if (kind === 'media') category = `(${category} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')`;
+    else if (kind === 'gifs' || kind === 'stickers') {
+      const providerKind = `CASE
+        WHEN substr(m.body, 1, 17) = '__TAKT_GIPHY__:2:' AND json_valid(substr(m.body, 18))
+          THEN json_extract(substr(m.body, 18), '$.kind')
+        WHEN substr(m.body, 1, 21) = '__TAKT_GIPHY__:1:gif:' THEN 'gif'
+        WHEN substr(m.body, 1, 25) = '__TAKT_GIPHY__:1:sticker:' THEN 'sticker'
+        ELSE '' END`;
+      category = `(${category} OR (substr(m.body, 1, 15) = '__TAKT_GIPHY__:' AND (${providerKind}) = '${kind === 'gifs' ? 'gif' : 'sticker'}'))`;
+    }
   }
   const rows = await db.prepare(`${messageSql(`m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND ${category}`)} ORDER BY m.id DESC LIMIT ?`)
     .bind(chatId, before, before, kind === 'links' ? 501 : limit + 1).all();

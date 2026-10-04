@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from io import BytesIO
 from pathlib import Path
 import hashlib
+import json
+from functools import lru_cache
 import os
 import shutil
 import subprocess
@@ -167,14 +169,45 @@ def _generate(source: Path, content_type: str, directory: Path) -> None:
         raise ValueError('This file does not have a visual preview')
 
 
-def _generate_video_playback(source: Path, content_type: str, directory: Path, compat: bool = False) -> None:
+@lru_cache(maxsize=256)
+def _video_metadata_cached(path: str, size: int, modified: int) -> dict:
+    probe = shutil.which('ffprobe')
+    if not probe:
+        return {}
+    try:
+        result = _run_video_decoder([probe, '-v', 'error', '-protocol_whitelist', 'file,pipe',
+            '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt:stream_side_data=rotation',
+            '-of', 'json', path], timeout=3)
+        if len(result.stdout) > 65536:
+            return {}
+        streams = json.loads(result.stdout).get('streams', [])
+        video = next((stream for stream in streams if stream.get('codec_type') == 'video'), {})
+        width, height = int(video.get('width', 0)), int(video.get('height', 0))
+        if not 0 < width <= 16384 or not 0 < height <= 16384:
+            return {}
+        rotation = next((side.get('rotation', 0) for side in video.get('side_data_list', []) if 'rotation' in side), 0)
+        if abs(int(rotation)) % 180 == 90:
+            width, height = height, width
+        return {'width': width, 'height': height, 'remux': video.get('codec_name') == 'h264'
+            and video.get('pix_fmt') == 'yuv420p'
+            and all(stream.get('codec_name') == 'aac' for stream in streams if stream.get('codec_type') == 'audio')}
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return {}
+
+
+def video_metadata(source: Path) -> dict:
+    stat = source.stat()
+    return _video_metadata_cached(str(source.resolve()), stat.st_size, stat.st_mtime_ns)
+
+
+def _generate_video_playback(source: Path, content_type: str, directory: Path, compat: bool = False, full: bool = False) -> None:
     if not content_type.startswith('video/'):
         raise ValueError('This file is not a video')
     ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg:
         raise ValueError('Video converter is unavailable')
     directory.mkdir(parents=True, exist_ok=True)
-    variant = 'playback-compat' if compat else 'playback'
+    variant = 'playback-full' if full else 'playback-compat' if compat else 'playback'
     target = directory / f'{variant}.mp4'
     temporary = directory / f'{variant}.{uuid.uuid4().hex}.next.mp4'
     size = r'scale=w=min(720\,iw):h=min(480\,ih):force_original_aspect_ratio=decrease' if compat \
@@ -185,6 +218,15 @@ def _generate_video_playback(source: Path, content_type: str, directory: Path, c
                '-vf', size + ',scale=trunc(iw/2)*2:trunc(ih/2)*2',
                '-c:v', 'libx264', '-threads:v', '2', '-preset', 'veryfast', '-crf', '25', '-pix_fmt', 'yuv420p',
                '-c:a', 'aac', '-b:a', '128k']
+    if full:
+        if video_metadata(source).get('remux'):
+            # Move MP4 metadata to the beginning without recompressing supported streams.
+            command = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file,pipe',
+                       '-i', str(source.resolve()), '-map', '0:v:0', '-map', '0:a:0?',
+                       '-sn', '-dn', '-c', 'copy']
+        else:
+            command[command.index('-vf') + 1] = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
+            command[command.index('-crf') + 1] = '20'
     if compat:
         # Baseline Level 3.0 / SD / AAC-LC is the conservative Android path;
         # the existing HD rendition and original download remain unchanged.
@@ -318,9 +360,9 @@ def attachment_preview(source: Path, content_type: str, variant: str) -> Path | 
         return None
 
 
-def _video_playback_future(source: Path, content_type: str, compat: bool = False):
+def _video_playback_future(source: Path, content_type: str, compat: bool = False, full: bool = False):
     directory = preview_directory(source)
-    target = directory / ('playback-compat.mp4' if compat else 'playback.mp4')
+    target = directory / ('playback-full.mp4' if full else 'playback-compat.mp4' if compat else 'playback.mp4')
     if target.is_file():
         return target, None
     key = str(target)
@@ -333,7 +375,8 @@ def _video_playback_future(source: Path, content_type: str, compat: bool = False
                 return target, None
             # Full conversions can take minutes. Keep their bounded queue and
             # workers separate so opening another chat still gets its posters.
-            future = _executor(playback=True).submit(_generate_video_playback, source, content_type, directory, compat)
+            arguments = (source, content_type, directory, compat, True) if full else (source, content_type, directory, compat)
+            future = _executor(playback=True).submit(_generate_video_playback, *arguments)
             _playback_jobs[key] = future
     future.add_done_callback(lambda done: _completed(key, done, playback=True))
     return target, future
@@ -343,11 +386,12 @@ def warm_video_playback(source: Path, content_type: str) -> None:
     """Start a bounded conversion without delaying message delivery."""
     if content_type.startswith('video/'):
         _video_playback_future(source, content_type)
+        _video_playback_future(source, content_type, full=True)
 
 
-def video_playback_status(source: Path, content_type: str, compat: bool = False) -> str:
+def video_playback_status(source: Path, content_type: str, compat: bool = False, full: bool = False) -> str:
     """Schedule once and inspect readiness; never wait for encoding in HTTP."""
-    target, future = _video_playback_future(source, content_type, compat)
+    target, future = _video_playback_future(source, content_type, compat, full)
     if target.is_file():
         return 'ready'
     if future is not None:
@@ -356,9 +400,9 @@ def video_playback_status(source: Path, content_type: str, compat: bool = False)
         return 'failed' if _failures.get(str(target), 0) > time.monotonic() else 'queued'
 
 
-def attachment_playback(source: Path, content_type: str, compat: bool = False, wait: bool = False) -> Path | None:
+def attachment_playback(source: Path, content_type: str, compat: bool = False, wait: bool = False, full: bool = False) -> Path | None:
     """New clients never wait; legacy installed clients retain their old contract."""
-    target, future = _video_playback_future(source, content_type, compat)
+    target, future = _video_playback_future(source, content_type, compat, full)
     if wait and not target.is_file() and future is not None:
         try:
             future.result(timeout=106)
@@ -371,9 +415,14 @@ def video_playback_options(source: Path) -> list[dict]:
     """Report existing renditions or ones this server can prepare; never encode here."""
     directory = preview_directory(source)
     converter = bool(shutil.which('ffmpeg'))
-    options = [{"id": "original", "state": "ready"}]
+    metadata = video_metadata(source)
+    options = [{"id": "original", "state": "ready", 'width': metadata.get('width'), 'height': metadata.get('height'),
+                'compatible_playback': 'full' if converter or (directory / 'playback-full.mp4').is_file() else None}]
     for quality, filename, height in [('hd', 'playback.mp4', 720), ('low', 'playback-compat.mp4', 480)]:
         ready = (directory / filename).is_file()
         if ready or converter:
-            options.append({"id": quality, "max_height": height, "state": "ready" if ready else "preparable"})
+            width, source_height = metadata.get('width', 0), metadata.get('height', 0)
+            scale = min(1, (1280 if quality == 'hd' else 720) / width, height / source_height) if width and source_height else 0
+            options.append({"id": quality, "max_height": height, "height": int(source_height * scale) // 2 * 2 or None,
+                            "state": "ready" if ready else "preparable"})
     return options

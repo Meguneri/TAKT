@@ -140,7 +140,11 @@ try {
       const image = document.querySelector(`.message-row[data-message-id="${id}"] img.video-thumbnail`);
       return image?.complete && image.naturalWidth > 0;
     }, videoMessage.id, { timeout: 30000 });
-    await imageTrigger(videoMessage.id).screenshot({ path: resolve(output, `${name}-preview.png`) });
+    // A read-state refresh may legitimately replace this row while fonts settle.
+    // Capture the page region rather than holding a stale element handle.
+    const previewBounds = await imageTrigger(videoMessage.id).boundingBox();
+    assert.ok(previewBounds, 'Video preview has no visible bounds');
+    await page.screenshot({ path: resolve(output, `${name}-preview.png`), clip: previewBounds });
     await imageTrigger(firstImage.id).click();
     await page.waitForFunction(() => {
       const image = document.querySelector('[data-media-viewer-image]');
@@ -210,6 +214,16 @@ try {
     const qualityLabel = await page.locator('[data-viewer-video-quality] option:checked').textContent();
     assert.equal(qualityLabel, '720p', 'Visible quality must match the decoded height without a ceiling prefix');
     result.qualityLabel = qualityLabel;
+    if (mobile) {
+      await page.locator('[data-viewer-video-play]').tap();
+      await page.waitForFunction(() => !document.querySelector('[data-media-viewer-video]').paused);
+      await page.locator('[data-viewer-video-play]').tap();
+      await page.waitForFunction(() => document.querySelector('[data-media-viewer-video]').paused);
+      await page.waitForTimeout(2600);
+      assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), true, 'Pause removed the central control');
+      assert.equal(await page.locator('[data-media-viewer]').evaluate(viewer => viewer.classList.contains('video-controls-hidden')), false);
+      result.touchPauseRetained = true;
+    }
     await showControls(page);
     const roundControl = page.locator('[data-media-viewer-video-controls] [data-action="viewer-toggle-play"]');
     await page.keyboard.press('Tab');
@@ -327,6 +341,43 @@ try {
     }
     await page.locator('[data-action="close-media-viewer"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
+    await page.locator('[data-action="chat-menu"]').click();
+    await page.locator('[data-action="shared-materials"]').click();
+    await page.locator('.shared-card').first().waitFor();
+    await page.waitForTimeout(450);
+    assert.equal(await page.locator('[data-shared-kind]').count(), 7);
+    const mediaBounds = await page.locator('[data-shared-dialog] .dialog-shell').evaluate(shell => ({
+      width: shell.getBoundingClientRect().width, overflow: shell.scrollWidth > shell.clientWidth + 1,
+      previews: [...shell.querySelectorAll('.shared-preview')].map(item => item.getBoundingClientRect().width),
+      types: [...shell.querySelectorAll('.shared-media-type')].map(item => item.textContent),
+    }));
+    assert.equal(mediaBounds.overflow, false);
+    assert.ok(mediaBounds.types.includes('Фото') && mediaBounds.types.includes('Видео'), JSON.stringify(mediaBounds));
+    assert.ok(mediaBounds.previews.every(width => width < 210), JSON.stringify(mediaBounds));
+    await page.screenshot({path: resolve(output, `${name}-shared-media.png`)});
+    await page.locator('[data-shared-kind="videos"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.shared-card').length === 1 && document.querySelector('.shared-media-type')?.textContent === 'Видео');
+    await page.locator('[data-shared-dialog] button[type="submit"]').click();
+    await page.locator('[data-action="chat-menu"]').click();
+    await page.locator('[data-action="summary"]').click();
+    const summarySource = page.locator(`[data-summary-dialog] [data-summary-message-id="${videoMessage.id}"]`);
+    await summarySource.waitFor();
+    const focusedRequest = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/chats/1/messages' && url.searchParams.get('focus') === String(videoMessage.id);
+    });
+    await summarySource.click();
+    const focusedUrl = new URL((await focusedRequest).url());
+    assert.equal(focusedUrl.searchParams.get('peek'), '1', 'A summary source jump must not mark later unseen messages read');
+    await page.waitForFunction(id => {
+      const row = document.querySelector(`.message-row[data-message-id="${id}"]`);
+      const area = document.querySelector('[data-message-area]') || document.querySelector('.message-area');
+      if (!row || !area) return false;
+      const r = row.getBoundingClientRect(), bounds = area.getBoundingClientRect();
+      return r.top < bounds.bottom && r.bottom > bounds.top;
+    }, videoMessage.id);
+    result.summarySourceFocus = true;
+    result.sharedMedia = mediaBounds;
     report.scenarios.push(result);
     await context.close();
     page = null;

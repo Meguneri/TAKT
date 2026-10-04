@@ -65,6 +65,16 @@ def test_shared_classifies_mixed_albums_legacy_files_and_provider_media(tmp_path
     assert ids[-3] not in {item['id'] for item in links}
     assert len(media[0]['attachments']) == 3
     assert next(item for item in files if item['id'] == ids[-2])['attachment']['content_type'] == 'audio/ogg'
+    assert {item['id'] for item in client.get('/api/chats/1/shared?kind=photos').get_json()['messages']} == {ids[-1]}
+    assert {item['id'] for item in client.get('/api/chats/1/shared?kind=videos').get_json()['messages']} == {ids[-1]}
+    assert {item['id'] for item in client.get('/api/chats/1/shared?kind=gifs').get_json()['messages']} == {ids[-3]}
+    assert client.get('/api/chats/1/shared?kind=stickers').get_json()['messages'] == []
+    db.execute('UPDATE messages SET body = ? WHERE id = ?', ('__TAKT_GIPHY__:1:sticker:abc:https://media.giphy.com/media/abc/giphy.gif', ids[-4]))
+    db.execute('UPDATE messages SET body = ? WHERE id = ?', ('__TAKT_GIPHY__:1:gif:abc:https://media.giphy.com/media/abc/giphy.gif', ids[-5]))
+    db.execute('UPDATE messages SET body = ? WHERE id = ?', ('__TAKT_GIPHY__:2:{invalid-json', ids[-6]))
+    db.commit()
+    assert {item['id'] for item in client.get('/api/chats/1/shared?kind=stickers').get_json()['messages']} == {ids[-4]}
+    assert {item['id'] for item in client.get('/api/chats/1/shared?kind=gifs').get_json()['messages']} == {ids[-3], ids[-5]}
     db.close()
 
 

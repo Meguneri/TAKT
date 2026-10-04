@@ -64,6 +64,7 @@ run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', {
 run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });
 run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs', { attempts: 2 });
 run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { attempts: 2 });
+run('Video playback, compact shared media and summary source navigation audit', 'audit-video-player.mjs', { attempts: 2 });
 
 if (process.env.TAKT_RELEASE_RECEIPT) {
   const receiptRoot = resolve(root, '.build-temp');

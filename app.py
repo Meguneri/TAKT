@@ -4446,7 +4446,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         try:
             before = int(request.args.get("before", "0"))
             limit = int(request.args.get("limit", "30"))
-            if not 0 <= before <= 9007199254740991 or not 1 <= limit <= 50 or kind not in ("media", "files", "links"):
+            if not 0 <= before <= 9007199254740991 or not 1 <= limit <= 50 or kind not in ("media", "photos", "videos", "gifs", "stickers", "files", "links"):
                 raise ValueError
         except ValueError:
             return jsonify({"error": "Некорректные параметры раздела"}), 400
@@ -4454,6 +4454,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             category = "(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%')"
         else:
             visual = "(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%')"
+            visual = {'photos': "(shared.content_type LIKE 'image/%' AND shared.content_type != 'image/gif')",
+                      'videos': "shared.content_type LIKE 'video/%'", 'gifs': "shared.content_type = 'image/gif'",
+                      'stickers': '0'}.get(kind, visual)
             category = f"""EXISTS (SELECT 1 FROM attachments shared WHERE
                 (shared.id = m.attachment_id OR shared.id IN
                     (SELECT attachment_id FROM message_attachments WHERE message_id = m.id))
@@ -4461,6 +4464,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         # Provider GIF/sticker bodies contain URLs, but are not ordinary shared links.
         if kind == "media":
             category = f"({category} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')"
+        elif kind in ('gifs', 'stickers'):
+            provider_kind = """CASE
+                WHEN substr(m.body, 1, 17) = '__TAKT_GIPHY__:2:' AND json_valid(substr(m.body, 18))
+                    THEN json_extract(substr(m.body, 18), '$.kind')
+                WHEN substr(m.body, 1, 21) = '__TAKT_GIPHY__:1:gif:' THEN 'gif'
+                WHEN substr(m.body, 1, 25) = '__TAKT_GIPHY__:1:sticker:' THEN 'sticker'
+                ELSE '' END"""
+            category = f"({category} OR (substr(m.body, 1, 15) = '__TAKT_GIPHY__:' AND ({provider_kind}) = '{'gif' if kind == 'gifs' else 'sticker'}'))"
         elif kind == "links":
             category += " AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'"
         rows = connection.execute(
@@ -4954,21 +4965,21 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if not str(row["content_type"]).lower().startswith("video/"):
                 return jsonify({"error": "Файл не является видео"}), 400
             qualities = video_playback_options(path)
-            qualities[0].update({"width": row["width"], "height": row["height"]})
+            qualities[0].update({key: qualities[0].get(key) or row[key] for key in ('width', 'height')})
             response = jsonify({"qualities": qualities})
             response.headers["Cache-Control"] = "no-store"
             response.headers["Vary"] = "Cookie"
             return response
-        if playback_variant in {"1", "compat"} and not force_download:
+        if playback_variant in {"1", "compat", "full"} and not force_download:
             if not str(row["content_type"]).lower().startswith("video/"):
                 return jsonify({"error": "Файл не является видео"}), 400
             if request.args.get("playback_status") == "1":
-                state = video_playback_status(path, str(row["content_type"]), compat=playback_variant == "compat")
+                state = video_playback_status(path, str(row["content_type"]), compat=playback_variant == "compat", full=playback_variant == "full")
                 response = jsonify({"state": state, "retry_after": 3 if state != "failed" else 60})
                 response.headers["Cache-Control"] = "no-store"
                 response.headers["Vary"] = "Cookie"
                 return response
-            playable = attachment_playback(path, str(row["content_type"]), compat=playback_variant == "compat", wait=request.args.get("playback_ready") != "1")
+            playable = attachment_playback(path, str(row["content_type"]), compat=playback_variant == "compat", wait=request.args.get("playback_ready") != "1", full=playback_variant == "full")
             if playable is None:
                 response = jsonify({"error": "Видео подготавливается", "code": "PLAYBACK_PREPARING"})
                 response.status_code = 503

@@ -379,6 +379,11 @@ def test_playback_status_never_waits_for_conversion_and_preserves_original(tmp_p
     assert client.get(url + '?playback=compat&playback_status=1').get_json()['state'] == 'ready'
     response = client.get(url + '?playback=compat', headers={'Range': 'bytes=0-4'})
     assert response.status_code == 206 and response.data == b'ready'
+    assert client.get(url + '?playback=full&playback_status=1').get_json()['state'] == 'ready'
+    response = client.get(url + '?playback=full&playback_ready=1', headers={'Range': 'bytes=0-4'})
+    assert response.status_code == 206 and response.data == b'ready'
+    assert client.get(url + '?download=1&playback=full').data == raw
+    assert anonymous.get(url + '?playback=full&playback_status=1').status_code == 401
 
 
 def test_playback_failure_and_full_queue_are_distinct(tmp_path, monkeypatch):
@@ -420,3 +425,30 @@ def test_quality_capabilities_keep_cached_renditions_without_a_converter(tmp_pat
     options = takt_media.video_playback_options(source)
     assert [option['id'] for option in options] == ['original', 'hd', 'low']
     assert options[1]['state'] == 'preparable'
+
+
+@pytest.mark.parametrize('codec,extension', [('libx264', 'mp4'), ('mpeg4', 'avi')])
+def test_full_resolution_android_playback_keeps_dimensions_and_faststart_without_touching_source(tmp_path, codec, extension):
+    import takt_media
+    ffmpeg, probe = shutil.which('ffmpeg'), shutil.which('ffprobe')
+    if not ffmpeg or not probe:
+        pytest.skip('real video toolchain unavailable')
+    source = tmp_path / f'full-source.{extension}'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:size=1280x800:rate=12',
+                    '-t', '0.4', '-c:v', codec, '-pix_fmt', 'yuv420p', str(source)], check=True, capture_output=True)
+    original = source.read_bytes()
+    directory = takt_media.preview_directory(source)
+    takt_media._generate_video_playback(source, 'video/mp4', directory, full=True)
+    playback = directory / 'playback-full.mp4'
+    metadata = takt_media.video_metadata(playback)
+    assert (metadata['width'], metadata['height']) == (1280, 800)
+    assert metadata['remux'] is True
+    raw = playback.read_bytes()
+    assert raw.index(b'moov') < raw.index(b'mdat'), 'metadata must precede streaming data'
+    assert source.read_bytes() == original
+    if codec == 'libx264':
+        def stream_hash(path):
+            return subprocess.run([ffmpeg, '-v', 'error', '-i', str(path), '-map', '0:v:0',
+                                   '-c', 'copy', '-f', 'md5', '-'], check=True, capture_output=True).stdout
+        assert stream_hash(source) == stream_hash(playback), 'supported source should be remuxed, not recompressed'
+    assert [item['height'] for item in takt_media.video_playback_options(source)] == [800, 720, 450]

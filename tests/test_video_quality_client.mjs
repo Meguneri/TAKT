@@ -59,7 +59,7 @@ test('a browser orientation lock completing after close is immediately released'
   await context.orient(null, false); complete(); await opening;
   assert.equal(unlocked, 1);
 });
-function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null, initialState) {
+function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null, initialState, preferCompatibleSource = false) {
   const video = { playbackRate: 1, currentTime: 0, duration: 90, readyState: 0, paused: false, error: null,
     pause() { this.paused = true; }, removeAttribute() {}, load() { this.error = null; this.currentTime = 0; },
     play() { this.paused = false; return Promise.resolve(); } };
@@ -69,11 +69,45 @@ function harness(prepare = async url => url, checkPrepared = async () => {}, dis
     window: { setTimeout: fn => { const id = ++timerId; timers.set(id, () => { timers.delete(id); fn(); }); return id; }, clearTimeout: id => timers.delete(id) } });
   vm.runInContext(`${code} globalThis.create = createViewerVideoPlayback;`, context);
   const player = context.create({ item: { originalUrl: '/api/attachments/7', url: '/api/attachments/7?playback=1' }, video,
-    prepare, checkPrepared, discoverQualities, initialState, onOptions: qualities => {options.push(qualities.map(q=>q.id)); labels.push(qualities.map(q=>q.label));}, isCurrent: () => true, onReady: () => ready.push(true), onError: error => errors.push(error),
+    prepare, checkPrepared, discoverQualities, initialState, preferCompatibleSource, onOptions: qualities => {options.push(qualities.map(q=>q.id)); labels.push(qualities.map(q=>q.label));}, isCurrent: () => true, onReady: () => ready.push(true), onError: error => errors.push(error),
     onBlocked: error => blocked.push(error), onWaiting: value => waiting.push(value),
     onQuality: (_, selected, fallback) => changes.push([selected.id, fallback]) });
   return { player, video, changes, errors, ready, options, labels, blocked, waiting, timers };
 }
+
+test('Android full resolution prepares a compatible faststart source, while desktop original stays untouched', async () => {
+  const checked = [];
+  const android = harness(undefined, async url => checked.push(url), undefined, undefined, true);
+  await android.player.select('original');
+  assert.equal(new URL(android.video.src).searchParams.get('playback'), 'full');
+  assert.equal(checked.length, 1);
+  android.video.videoHeight = 1080; android.video.readyState = 1; android.video.onloadedmetadata();
+  assert.equal(android.labels.at(-1)[0], '1080p');
+  const desktop = harness(); await desktop.player.select('original');
+  assert.equal(desktop.video.src, '/api/attachments/7');
+});
+
+test('pausing during quality restoration cannot restart on a late seek completion', async () => {
+  const h = harness(undefined, undefined, undefined, {time: 12, paused: false});
+  await h.player.select('hd'); h.player.pause();
+  h.video.readyState = 1; h.video.onloadedmetadata();
+  h.video.onseeked?.(); await tick();
+  assert.equal(h.video.paused, true);
+  assert.equal(h.timers.size, 0);
+});
+
+test('quality labels update in place and duplicate resolutions retain the selected rendition', () => {
+  const context = vm.createContext({make: (tag, className, text) => ({textContent: text})});
+  vm.runInContext(`${code} globalThis.sync = syncVideoQualitySelect;`, context);
+  const select = {options: [], replaceChildren(...options) {this.options = options;}, value: ''};
+  const qualities = [{id:'original', label:'1080p'}, {id:'hd', label:'720p'}, {id:'low', label:'480p'}];
+  context.sync(select, qualities, qualities[0]); const initial = [...select.options];
+  context.sync(select, qualities, qualities[0]); assert.deepEqual(select.options, initial);
+  assert.ok(select.options.every((option, index) => option === initial[index]));
+  qualities[0].label = '720p'; context.sync(select, qualities, qualities[1]);
+  assert.deepEqual(select.options.map(option => option.value), ['hd', 'low']);
+  assert.equal(select.value, 'hd'); assert.equal(select.disabled, false);
+});
 
 test('explicit playback requests data and accepts canplay when a WebView omits loadeddata', async () => {
   const h = harness();
