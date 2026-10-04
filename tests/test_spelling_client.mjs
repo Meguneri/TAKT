@@ -37,6 +37,13 @@ test('URLs, emails, handles, code, mixed scripts, numbered identifiers and unsup
   assert.ok(spellingWords('превет '.repeat(3000)).every(r => r.end <= 12000));
 });
 
+test('Russian hyphenated words and declined indefinite pronouns remain valid without hiding typos', () => {
+  const correct = 'что-то где-то кто-нибудь когда-либо почему-то кого-то кому-нибудь чем-либо какой-то какую-нибудь чьими-либо кое-кто кое-кого кое-где из-за из-под по-русски во-первых всё-таки кто‑то где‐то';
+  assert.deepEqual(spellingRanges(correct, dictionaries), []);
+  const wrong = 'што-то што‑то гдето где-нибуть кое-котро из-зза по-руски';
+  assert.deepEqual(spellingRanges(wrong, dictionaries).map(r => wrong.slice(r.start, r.end)), wrong.split(' '));
+});
+
 test('dictionary routes retain the release version in native, Flask and hosted layouts', () => {
   for (const path of ['static/js/', 'assets/']) assert.equal(spellingDictionaryUrl(`https://takt.test/${path}spelling-worker.js?v=0.8.116`, 'ru').href, `https://takt.test/${path === 'assets/' ? 'assets/' : 'static/'}data/spelling/ru.bin?v=0.8.116`);
   assert.equal(spellingDictionaryUrl('tauri://localhost/static/js/spelling-worker.js?v=test', 'en').href, 'tauri://localhost/static/data/spelling/en.bin?v=test');
@@ -98,6 +105,12 @@ test('real worker underlines without changing input, selection, layout or sendin
       const geometry = () => input.evaluate(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
       const before = await geometry();
       assert.equal(requests.some(r => r[1].includes('worker') || r[1].endsWith('.bin')), false, 'no startup dictionary load');
+      const hyphenated = 'что-то где-то кому-нибудь кое-кого по-русски всё-таки што‑то ';
+      await input.fill(hyphenated);
+      await input.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+      await page.waitForFunction(() => [...document.querySelectorAll('.spelling-mistake')].map(el => el.textContent).join('|') === 'што‑то');
+      assert.equal(await input.inputValue(), hyphenated);
+      assert.deepEqual(await geometry(), before);
       await input.fill('Привет превет hello helo ');
       await input.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
       await page.waitForFunction(() => document.querySelectorAll('.spelling-mistake').length === 2);

@@ -54,7 +54,8 @@ const manifest = {};
 for (const language of ['ru', 'en']) {
   const base = resolve(root, 'node_modules', `dictionary-${language}`);
   const [aff, dic, compiler] = await Promise.all([readFile(resolve(base, 'index.aff')), readFile(resolve(base, 'index.dic')), readFile(fileURLToPath(import.meta.url))]);
-  const fingerprint = createHash('sha256').update(aff).update(dic).update(compiler).update('nspell-2.1.5').digest('hex');
+  const supplementBytes = language === 'ru' ? await readFile(resolve(destination, 'ru-supplement.json')) : Buffer.alloc(0);
+  const fingerprint = createHash('sha256').update(aff).update(dic).update(compiler).update(supplementBytes).update('nspell-2.1.5').digest('hex');
   const target = resolve(destination, `${language}.bin`);
   let previous;
   try { previous = JSON.parse(await readFile(resolve(destination, 'manifest.json'), 'utf8'))[language]; } catch {}
@@ -64,7 +65,13 @@ for (const language of ['ru', 'en']) {
     manifest[language] = previous;
   } else {
     const spell = nspell({aff, dic});
-    const words = [...new Set(Object.keys(spell.data).filter(word => spell.correct(word)).map(word => word.normalize('NFC').toLowerCase()))].sort();
+    const supplement = language === 'ru' ? JSON.parse(supplementBytes.toString('utf8')) : null;
+    const extraWords = supplement ? [
+      ...supplement.words,
+      ...supplement.particleBases.flatMap(base => ['то', 'нибудь', 'либо'].map(particle => `${base}-${particle}`)),
+      ...supplement.koeBases.map(base => `кое-${base}`),
+    ] : [];
+    const words = [...new Set([...Object.keys(spell.data).filter(word => spell.correct(word)), ...extraWords].map(word => word.normalize('NFC').toLowerCase()))].sort();
     const output = compile(words);
     await writeFile(target, output);
     manifest[language] = {fingerprint, words: words.length, bytes: output.length, sha256: createHash('sha256').update(output).digest('hex')};

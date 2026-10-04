@@ -820,6 +820,9 @@ function viewerHarness({ mobile = false } = {}) {
     mediaViewerVideoProgress: node('progress'),
     mediaViewerVideoSpeed: node('speed'),
     mediaViewerVideoQuality: node('quality'),
+    mediaViewerVideoControls: { ...node('controls'), dataset: {} },
+    mediaViewerVideoNotice: { ...node('notice'), hidden: true },
+    document: { addEventListener: (event, callback) => listeners.set(`document:${event}`, callback) },
     closeMediaViewer: () => { counts.closed += 1; },
     toggleViewerVideoPlayback: () => { counts.played += 1; }, navigateMediaViewer: () => { counts.navigated += 1; },
     openViewerVideoFullscreen: () => {}, syncViewerVideoControls: () => {},
@@ -3283,13 +3286,14 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   const clickSource = section("    const mediaTrigger = event.target.closest('[data-open-media]');", "    const summarySource = event.target.closest('[data-summary-message-id]');");
   assert.match(clickSource, /mediaKind === 'video'[\s\S]*?!mobileLayoutPreference\.matches/);
   assert.match(clickSource, /else openMediaViewer\(mediaTrigger\)/);
-  assert.match(script, /void mediaViewerVideo\.play\(\)\.catch/);
+  assert.match(script, /if \(mediaViewerVideo\.paused\) viewerVideoPlayback\?\.play\(\)/);
   assert.match(script, /viewerVideoControlsTimer = window\.setTimeout/);
   assert.match(html, /data-viewer-video-speed/);
   assert.match(html, /data-viewer-video-download/);
   assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-shell \{[\s\S]*?grid-template: minmax\(0, 1fr\) \/ minmax\(0, 1fr\)/);
   assert.match(script, /posterUrl: trigger\.querySelector\('img\.video-thumbnail'\)\?\.currentSrc/);
-  assert.match(script, /mediaViewerVideo\.hidden = true;\s*mediaViewerVideoControls\.hidden = true;\s*mediaViewerVideoPlay\.hidden = true;/);
+  assert.match(script, /mediaViewerVideo\.poster = item\.posterUrl \|\| ''/);
+  assert.match(script, /mediaViewerVideo\.hidden = !isVideo;\s*mediaViewerVideoControls\.hidden = true;\s*mediaViewerVideoPlay\.hidden = true;/);
   assert.match(script, /if \(isVideo\) \{\s*mediaViewerVideo\.hidden = false;\s*mediaViewerImage\.hidden = true;\s*mediaViewerVideoControls\.hidden = false;/);
   assert.match(css, /\.media-viewer\.is-video-viewer\[open\] > \.media-viewer-shell \{ animation: none; \}/);
   assert.match(css, /\.media-viewer\.video-controls-hidden \.media-viewer-video-controls \{ opacity: 0; pointer-events: none;/);
@@ -3738,7 +3742,7 @@ test('uploaded videos use a compatible playback stream while downloads keep the 
   assert.match(script, /const mediaTrigger = card\.matches\?\.\('\[data-open-media\]'\) \? card : card\.querySelector\?\.\('\[data-open-media\]'\)/);
   assert.match(script, /safeMessageUrl\(new URL\(mediaTrigger\.dataset\.mediaOriginalUrl, window\.location\.href\)\.href\) \|\| url/);
   assert.match(script, /void inlinePlayback.select\('original'\)/);
-  assert.match(script, /void viewerVideoPlayback.select\('original'\)/);
+  assert.match(script, /void viewerVideoPlayback.select\(item\.playbackState\?\.quality \|\| 'original'\)/);
 });
 
 test('short native update dialog does not create a transient mobile scroll container', () => {

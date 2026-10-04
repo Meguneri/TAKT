@@ -1,12 +1,12 @@
 {
   "ru": {
-    "fingerprint": "9b93173aaf2c49864acacd4a165a867f130fe021d3780c74f464c342add23fb4",
-    "words": 1436553,
-    "bytes": 1486792,
-    "sha256": "fe16cb23539dc66a380774e295b5564764171bb9cb2d518872580f50ac99cca7"
+    "fingerprint": "695a3fd06da4878101076b06cb9343bedb5e60a7e6020b761f8bd6d562cf3acd",
+    "words": 1436779,
+    "bytes": 1489212,
+    "sha256": "6a6bb211366f52c46fa1ecfc1a861ddd5a30a820006c84b8ce8c241e150a3848"
   },
   "en": {
-    "fingerprint": "d3a01e775bbb2661ae97f2498efe5283be4ebcea5a40016ccee6e3296702bb05",
+    "fingerprint": "9d774b3e1b249b2ddbbaba4df00a8cbb7d5719403eb24434255280325d7556cf",
     "words": 121272,
     "bytes": 654240,
     "sha256": "f0420fdcd41695907e59fd829e17ed286218323f667e9ec4a22695652c2aae43"

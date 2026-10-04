@@ -5,18 +5,128 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const code = source.slice(source.indexOf('  const viewerVideoQualities ='), source.indexOf('  let viewerVideoPlayback ='));
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null) {
-  const video = { playbackRate: 1, currentTime: 0, duration: 90, paused: false, error: null,
+function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null, initialState) {
+  const video = { playbackRate: 1, currentTime: 0, duration: 90, readyState: 0, paused: false, error: null,
     pause() { this.paused = true; }, removeAttribute() {}, load() { this.error = null; },
     play() { this.paused = false; return Promise.resolve(); } };
-  const changes = [], errors = [], ready = [], options = [];
-  const context = vm.createContext({ URL, AbortController, loadVideoQualities: async () => null, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru });
+  const changes = [], errors = [], ready = [], options = [], blocked = [], waiting = [], timers = new Map();
+  let timerId = 0;
+  const context = vm.createContext({ URL, AbortController, loadVideoQualities: async () => null, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru,
+    window: { setTimeout: fn => { const id = ++timerId; timers.set(id, () => { timers.delete(id); fn(); }); return id; }, clearTimeout: id => timers.delete(id) } });
   vm.runInContext(`${code} globalThis.create = createViewerVideoPlayback;`, context);
   const player = context.create({ item: { originalUrl: '/api/attachments/7', url: '/api/attachments/7?playback=1' }, video,
-    prepare, checkPrepared, discoverQualities, onOptions: qualities => options.push(qualities.map(q=>q.id)), isCurrent: () => true, onReady: () => ready.push(true), onError: () => errors.push(true),
+    prepare, checkPrepared, discoverQualities, initialState, onOptions: qualities => options.push(qualities.map(q=>q.id)), isCurrent: () => true, onReady: () => ready.push(true), onError: error => errors.push(error),
+    onBlocked: error => blocked.push(error), onWaiting: value => waiting.push(value),
     onQuality: (_, selected, fallback) => changes.push([selected.id, fallback]) });
-  return { player, video, changes, errors, ready, options };
+  return { player, video, changes, errors, ready, options, blocked, waiting, timers };
 }
+
+test('explicit playback requests data and accepts canplay when a WebView omits loadeddata', async () => {
+  const h = harness();
+  await h.player.select('original');
+  assert.equal(h.video.preload, 'auto');
+  h.video.readyState = 3;
+  h.video.oncanplay();
+  assert.equal(h.ready.length, 1);
+  h.video.onloadeddata();
+  assert.equal(h.ready.length, 1, 'readiness is announced once per source');
+});
+
+test('autoplay rejection exposes a paused player after metadata instead of an endless loader', async () => {
+  const h = harness();
+  h.video.play = () => { h.video.paused = true; return Promise.reject({name:'NotAllowedError'}); };
+  await h.player.select('original'); await tick();
+  assert.equal(h.blocked.length, 1);
+  assert.equal(h.errors.length, 0);
+  h.video.readyState = 1;
+  h.video.onloadedmetadata();
+  assert.equal(h.ready.length, 1);
+  assert.equal(h.timers.size, 0, 'a user gesture is required, not a network timeout');
+});
+
+test('autoplay denial without metadata still has a bounded load error', async () => {
+  const h = harness();
+  h.video.play = () => { h.video.paused = true; return Promise.reject({name:'NotAllowedError'}); };
+  await h.player.select('original'); await tick();
+  assert.equal(h.timers.size, 1, 'denial must not conceal a stalled metadata request');
+  [...h.timers.values()][0]();
+  assert.equal(h.errors.length, 1);
+});
+
+test('repeated waiting and stalled events cannot extend one buffering deadline indefinitely', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying();
+  h.video.readyState = 2; h.video.onwaiting();
+  const firstDeadline = [...h.timers.keys()][0];
+  h.video.onwaiting(); h.video.onstalled(); h.video.onwaiting();
+  assert.deepEqual([...h.timers.keys()], [firstDeadline]);
+  [...h.timers.values()][0](); assert.equal(h.errors.length, 1);
+});
+
+test('explicit play uses the same decode fallback and autoplay feedback as initial playback', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 2; h.video.onloadeddata();
+  h.video.play = () => Promise.reject({name:'NotAllowedError'});
+  await h.player.play();
+  assert.equal(h.blocked.length, 1); assert.equal(h.errors.length, 0);
+  let calls = 0;
+  h.video.play = () => ++calls === 1 ? Promise.reject({name:'NotSupportedError'}) : Promise.resolve();
+  await h.player.play(); await tick();
+  assert.equal(new URL(h.video.src).searchParams.get('playback'), '1');
+  assert.deepEqual(h.changes.at(-1), ['hd', true]);
+});
+
+test('a late user-initiated play rejection cannot alter a newer quality', async () => {
+  const h = harness(); await h.player.select('original');
+  let reject;
+  h.video.play = () => new Promise((_, fail) => { reject = fail; });
+  const pending = h.player.play();
+  h.video.play = () => Promise.resolve();
+  await h.player.select('low');
+  reject({name:'NotSupportedError'}); await pending;
+  assert.equal(h.changes.length, 2); assert.equal(h.errors.length, 0);
+});
+
+test('inline to viewer handoff restores position, pause, speed and sound before drawing', async () => {
+  const h = harness(undefined, undefined, undefined, {time:28, paused:true, rate:1.75, muted:true, volume:.35});
+  assert.equal(h.video.muted, true); assert.equal(h.video.volume, .35);
+  await h.player.select('low');
+  h.video.readyState = 1; h.video.onloadedmetadata();
+  assert.equal(h.video.currentTime, 28); assert.equal(h.video.playbackRate, 1.75);
+  assert.equal(h.video.paused, true); assert.equal(h.ready.length, 1);
+  assert.equal(h.timers.size, 0);
+});
+
+test('a stalled first frame has a bounded retryable error without a misleading codec downgrade', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 2; h.video.onloadeddata();
+  assert.equal(h.timers.size, 1, 'loadeddata alone does not prove playback advances');
+  [...h.timers.values()][0]();
+  assert.equal(h.errors.length, 1); assert.match(h.errors[0].message, /ответ|загруз|видео/i);
+  assert.equal(h.changes.length, 1);
+  assert.equal(h.video.paused, true, 'failed playback cannot continue behind the error surface');
+  await h.player.select('original');
+  assert.equal(h.video.paused, false, 'retry restores playback intent before the error paused it');
+});
+
+test('empty current source is reported instead of leaving a permanent loading surface', async () => {
+  const h = harness(async () => '');
+  await h.player.select('original');
+  assert.equal(h.errors.length, 1);
+  assert.equal(h.changes.length, 1);
+});
+
+test('buffering is observable, recovery clears timeout, and disposal cancels all stale callbacks', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying();
+  assert.equal(h.timers.size, 0);
+  h.video.onwaiting(); assert.equal(h.waiting.at(-1), true); assert.equal(h.timers.size, 1);
+  h.video.currentTime = 2; h.video.ontimeupdate();
+  assert.equal(h.waiting.at(-1), false); assert.equal(h.timers.size, 0);
+  h.video.onwaiting(); const stale = h.video.onwaiting;
+  h.player.dispose(); stale();
+  assert.equal(h.timers.size, 0); assert.equal(h.video.onwaiting, null); assert.equal(h.errors.length, 0);
+});
 test('original is untouched; manual quality switching preserves time, pause and speed', async () => {
   const {player,video,changes}=harness();
   await player.select('original');

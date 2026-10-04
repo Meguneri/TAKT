@@ -1,7 +1,9 @@
 import io
+import os
 import shutil
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pytest
 from PIL import Image
@@ -26,6 +28,26 @@ def test_failed_gevent_future_is_removed_and_negatively_cached():
     finally:
         takt_media._jobs.pop(key, None)
         takt_media._failures.pop(key, None)
+
+
+def test_cache_pruning_preserves_active_conversion_and_its_poster(tmp_path, monkeypatch):
+    import takt_media
+    active = tmp_path / 'media-previews' / 'active'
+    idle = tmp_path / 'media-previews' / 'idle'
+    active.mkdir(parents=True)
+    idle.mkdir()
+    partial = active / 'playback.random.next.mp4'
+    poster = active / 'display.webp'
+    stale = idle / 'display.webp'
+    for path in [partial, poster, stale]:
+        path.write_bytes(b'cached')
+        os.utime(path, (10 if path.parent == active else 20,) * 2)
+    monkeypatch.setattr(takt_media, '_jobs', {})
+    monkeypatch.setattr(takt_media, '_playback_jobs', {str(active / 'playback.mp4'): object()})
+    monkeypatch.setattr(takt_media, 'MAX_CACHED_PREVIEW_FILES', 1)
+    takt_media._prune(active.parent, force=True)
+    assert partial.read_bytes() == poster.read_bytes() == b'cached'
+    assert not stale.exists()
 
 
 def test_private_previews_keep_original_and_download_bytes(tmp_path):
@@ -88,6 +110,60 @@ def test_upload_prepares_previews_without_waiting_or_repeating_decode(tmp_path, 
     assert client.get(url).data == raw.getvalue()
 
 
+def test_queued_video_conversions_do_not_block_new_image_or_video_posters(tmp_path, monkeypatch):
+    import takt_media
+    release = threading.Event()
+    started = [threading.Event(), threading.Event()]
+    source = tmp_path / 'uploads' / 'photo.png'
+    source.parent.mkdir()
+    Image.new('RGB', (64, 48), 'blue').save(source)
+    original_image = source.read_bytes()
+    videos = []
+    for index in range(9):
+        video = source.with_name(f'video-{index}.mp4')
+        video.write_bytes(b'original video')
+        videos.append(video)
+
+    def encode(video, content_type, directory, compat=False):
+        index = videos.index(video)
+        if index < 2:
+            started[index].set()
+        assert release.wait(10), 'Test did not release playback workers'
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / 'playback.mp4').write_bytes(b'converted video')
+
+    def preview(video, content_type, directory):
+        # Both real image decoding and the poster output must remain available
+        # while all playback slots and all playback queue entries are occupied.
+        with Image.open(source) as image:
+            takt_media._write_previews(image, directory)
+
+    monkeypatch.setattr(takt_media, '_generate_video_playback', encode)
+    monkeypatch.setattr(takt_media, '_generate', preview)
+    monkeypatch.setattr(takt_media, '_jobs', {})
+    monkeypatch.setattr(takt_media, '_playback_jobs', {}, raising=False)
+    with ThreadPoolExecutor(max_workers=2) as preview_pool, ThreadPoolExecutor(max_workers=2) as playback_pool:
+        monkeypatch.setattr(takt_media, '_pool', preview_pool)
+        monkeypatch.setattr(takt_media, '_playback_pool', playback_pool, raising=False)
+        try:
+            jobs = [takt_media._video_playback_future(video, 'video/mp4')[1] for video in videos[:8]]
+            assert all(job is not None for job in jobs)
+            assert all(event.wait(1) for event in started)
+            assert takt_media._video_playback_future(videos[-1], 'video/mp4')[1] is None
+            for visual, content_type in [(source, 'image/png'), (videos[0], 'video/mp4')]:
+                directory, future = takt_media._preview_future(visual, content_type)
+                assert future is not None, 'Playback queue must not consume poster admission slots'
+                future.result(timeout=2)
+                assert (directory / 'thumb.webp').is_file()
+                assert (directory / 'display.webp').is_file()
+            assert source.read_bytes() == original_image
+            assert all(video.read_bytes() == b'original video' for video in videos)
+        finally:
+            release.set()
+            for job in jobs:
+                job.result(timeout=5)
+
+
 def test_uploaded_video_poster_is_used_without_decoding_original(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, 'warm_video_playback', lambda *_: None)
     app = make_test_app(tmp_path)
@@ -126,6 +202,66 @@ def test_legacy_video_poster_is_generated_once_and_original_is_preserved(tmp_pat
     assert takt_media.attachment_preview(source, 'video/mp4', 'thumb') is not None
     assert display.stat().st_mtime_ns == timestamp
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize('clip, expected', [('fade-in', 'orange'), ('black', 'black'), ('very-short', 'orange')])
+def test_video_poster_skips_black_intro_without_losing_black_or_short_clips(tmp_path, monkeypatch, clip, expected):
+    import takt_media
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        ffmpeg = pytest.importorskip('imageio_ffmpeg').get_ffmpeg_exe()
+    monkeypatch.setattr(takt_media.shutil, 'which', lambda name: ffmpeg if name == 'ffmpeg' else None)
+    source = tmp_path / 'uploads' / f'{clip}.mp4'
+    source.parent.mkdir()
+    command = [ffmpeg, '-v', 'error', '-f', 'lavfi']
+    if clip == 'fade-in':
+        command += ['-i', 'color=c=black:s=320x180:r=10:d=0.3', '-f', 'lavfi',
+                    '-i', 'color=c=orange:s=320x180:r=10:d=0.8',
+                    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0']
+    else:
+        command += ['-i', f'color=c={expected}:s=320x180:r=100:d={"0.01" if clip == "very-short" else "1"}']
+    command += ['-c:v', 'mpeg4', str(source)]
+    subprocess.run(command, check=True, capture_output=True,
+                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    original = source.read_bytes()
+    display = takt_media.attachment_preview(source, 'video/mp4', 'display')
+    assert display is not None, 'Even a one-frame video must retain its poster'
+    with Image.open(display) as poster:
+        red, green, blue = poster.convert('RGB').getpixel((poster.width // 2, poster.height // 2))
+        if expected == 'orange':
+            assert red > 200 and green > 100 and blue < 30, 'The poster must show content after the black intro'
+        else:
+            assert max(red, green, blue) < 15
+    assert source.read_bytes() == original
+
+
+def test_failed_black_poster_retry_keeps_first_frame_and_deadline(tmp_path, monkeypatch):
+    import takt_media
+    source = tmp_path / 'uploads' / 'black-intro.mp4'
+    source.parent.mkdir()
+    source.write_bytes(b'original')
+    black = io.BytesIO()
+    Image.new('RGB', (320, 180), 'black').save(black, format='PNG')
+    attempts = []
+    monkeypatch.setattr(takt_media.shutil, 'which', lambda _: '/ffmpeg')
+
+    def decode(command, timeout=8):
+        attempts.append((command, timeout))
+        if len(attempts) == 2:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return subprocess.CompletedProcess(command, 0, stdout=black.getvalue())
+
+    monkeypatch.setattr(takt_media, '_run_video_decoder', decode)
+    display = takt_media.attachment_preview(source, 'video/mp4', 'display')
+    assert display is not None
+    assert len(attempts) == 2
+    assert 0 < attempts[1][1] <= 2
+    for command, timeout in attempts:
+        assert 0 < timeout <= 8
+        assert command[command.index('-filter_threads') + 1] == '1'
+        assert command[command.index('-threads:v') + 1] == '1'
+    with Image.open(display) as poster:
+        assert max(poster.convert('RGB').getpixel((0, 0))) < 15
 
 
 def test_every_video_is_served_as_browser_compatible_mp4_without_rewriting_original(tmp_path, monkeypatch):
@@ -197,6 +333,11 @@ def test_old_android_playback_caps_profile_size_and_frame_rate_without_changing_
     takt_media._generate_video_playback(source, 'video/quicktime', directory)
     takt_media._generate_video_playback(source, 'video/quicktime', directory, compat=True)
     normal, compatible = commands
+    for command in commands:
+        # An input-side -threads does not constrain libx264's output workers.
+        assert command.index('-threads:v') > command.index('-i')
+        assert command[command.index('-threads:v') + 1] == '2'
+        assert command[command.index('-filter_threads') + 1] == '1'
     assert '-profile:v' not in normal and '1280' in normal[normal.index('-vf') + 1]
     assert compatible[compatible.index('-profile:v') + 1] == 'baseline'
     assert compatible[compatible.index('-level:v') + 1] == '3.0'

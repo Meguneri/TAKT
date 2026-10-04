@@ -12,16 +12,19 @@ import threading
 import time
 import uuid
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 
 _lock = threading.Lock()
 _jobs: dict[str, object] = {}
+_playback_jobs: dict[str, object] = {}
 _pool = None
+_playback_pool = None
 _subprocess_hub = None
 _failures: dict[str, float] = {}
 _last_prune = 0.0
 MAX_PREVIEW_BYTES = 512 * 1024
 MAX_PREVIEW_PIXELS = 1600 * 1600
+MAX_CACHED_PREVIEW_FILES = 4096
 
 
 def preview_directory(source: Path) -> Path:
@@ -54,7 +57,8 @@ def _prune(root: Path, force: bool = False) -> None:
         if not force and time.monotonic() - _last_prune < 60:
             return
         _last_prune = time.monotonic()
-        active = set(_jobs)
+        # A conversion also owns its temporary output and existing posters.
+        active = set(_jobs) | {str(Path(key).parent) for key in _playback_jobs}
     files = []
     for path in root.glob('*/*'):
         if path.suffix.lower() not in {'.webp', '.mp4'} or not path.is_file():
@@ -67,7 +71,7 @@ def _prune(root: Path, force: bool = False) -> None:
     total = sum(item[1] for item in files)
     remaining = len(files)
     for _, size, path in sorted(files):
-        if total <= 512 * 1024 * 1024 and remaining <= 4096:
+        if total <= 512 * 1024 * 1024 and remaining <= MAX_CACHED_PREVIEW_FILES:
             break
         if str(path.parent) in active or str(path) in active:
             continue
@@ -83,7 +87,7 @@ def _prune(root: Path, force: bool = False) -> None:
             continue
 
 
-def _run_video_decoder(command, timeout: int = 8):
+def _run_video_decoder(command, timeout: float = 8):
     def run():
         return subprocess.run(command, capture_output=True, timeout=timeout, check=True,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -110,6 +114,13 @@ def _run_video_decoder(command, timeout: int = 8):
     return value
 
 
+def _nearly_black_poster(image: Image.Image) -> bool:
+    with image.convert('L') as sample:
+        sample.thumbnail((32, 32))
+        statistics = ImageStat.Stat(sample)
+        return statistics.mean[0] < 12 and statistics.stddev[0] < 4
+
+
 def _generate(source: Path, content_type: str, directory: Path) -> None:
     if content_type.startswith('image/'):
         with Image.open(source) as image:
@@ -121,13 +132,36 @@ def _generate(source: Path, content_type: str, directory: Path) -> None:
         ffmpeg = shutil.which('ffmpeg')
         if not ffmpeg:
             raise ValueError('Video preview decoder is unavailable')
-        command = [ffmpeg, '-v', 'error', '-nostdin', '-threads', '1',
-                   '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,webm,avi,ogg',
-                   '-ss', '0.08', '-i', str(source.resolve()), '-frames:v', '1',
-                   '-vf', 'scale=960:960:force_original_aspect_ratio=decrease',
-                   '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1']
-        completed = _run_video_decoder(command)
-        with Image.open(BytesIO(completed.stdout)) as image:
+        deadline = time.monotonic() + 8
+        def frame_at(position, limit=8):
+            budget = min(limit, deadline - time.monotonic())
+            if budget <= .05:
+                return b''
+            command = [ffmpeg, '-v', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1',
+                       '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,webm,avi,ogg',
+                       '-ss', str(position), '-i', str(source.resolve()), '-frames:v', '1',
+                       '-vf', 'scale=960:960:force_original_aspect_ratio=decrease',
+                       '-f', 'image2pipe', '-vcodec', 'png', '-threads:v', '1', 'pipe:1']
+            return _run_video_decoder(command, timeout=budget).stdout
+        first = frame_at(.08)
+        retried = not first
+        if retried:
+            # A one-frame clip can end before 80 ms. Its actual first frame is
+            # still a useful poster and must not be treated as a broken video.
+            first = frame_at(0, limit=2)
+        with Image.open(BytesIO(first)) as image:
+            if not retried and _nearly_black_poster(image):
+                # Skip a short fade-in, at most once and inside the same decoder
+                # deadline. Intentionally black clips retain their first frame.
+                try:
+                    later = frame_at(.75, limit=2)
+                    if later:
+                        with Image.open(BytesIO(later)) as candidate:
+                            if not _nearly_black_poster(candidate):
+                                _write_previews(candidate, directory)
+                                return
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
             _write_previews(image, directory)
     else:
         raise ValueError('This file does not have a visual preview')
@@ -145,11 +179,11 @@ def _generate_video_playback(source: Path, content_type: str, directory: Path, c
     temporary = directory / f'{variant}.{uuid.uuid4().hex}.next.mp4'
     size = r'scale=w=min(720\,iw):h=min(480\,ih):force_original_aspect_ratio=decrease' if compat \
         else r'scale=w=min(1280\,iw):h=min(720\,ih):force_original_aspect_ratio=decrease'
-    command = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-threads', '2',
+    command = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-threads', '2', '-filter_threads', '1',
                '-protocol_whitelist', 'file,pipe', '-i', str(source.resolve()),
                '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-map_metadata', '-1',
                '-vf', size + ',scale=trunc(iw/2)*2:trunc(ih/2)*2',
-               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-pix_fmt', 'yuv420p',
+               '-c:v', 'libx264', '-threads:v', '2', '-preset', 'veryfast', '-crf', '25', '-pix_fmt', 'yuv420p',
                '-c:a', 'aac', '-b:a', '128k']
     if compat:
         # Baseline Level 3.0 / SD / AAC-LC is the conservative Android path;
@@ -184,9 +218,10 @@ def _normalize_uploaded_preview(source: Path, data: bytes) -> bool:
         return False
 
 
-def _executor():
-    global _pool, _subprocess_hub
-    if _pool is None:
+def _executor(playback: bool = False):
+    global _pool, _playback_pool, _subprocess_hub
+    pool = _playback_pool if playback else _pool
+    if pool is None:
         executor = ThreadPoolExecutor
         try:
             from gevent import monkey
@@ -197,11 +232,15 @@ def _executor():
                     _subprocess_hub = get_hub()
         except ImportError:
             pass
-        _pool = executor(max_workers=2)
-    return _pool
+        pool = executor(max_workers=2)
+        if playback:
+            _playback_pool = pool
+        else:
+            _pool = pool
+    return pool
 
 
-def _completed(key, done):
+def _completed(key, done, playback: bool = False):
     # gevent's Future.exception() re-raises the job error; Future.result() has
     # consistent behaviour with both executor implementations.
     try:
@@ -210,8 +249,9 @@ def _completed(key, done):
     except Exception:
         failed = True
     with _lock:
-        if _jobs.get(key) is done:
-            _jobs.pop(key, None)
+        jobs = _playback_jobs if playback else _jobs
+        if jobs.get(key) is done:
+            jobs.pop(key, None)
         if failed:
             _failures[key] = time.monotonic() + 60
             while len(_failures) > 512:
@@ -287,13 +327,15 @@ def _video_playback_future(source: Path, content_type: str, compat: bool = False
     with _lock:
         if _failures.get(key, 0) > time.monotonic():
             return target, None
-        future = _jobs.get(key)
+        future = _playback_jobs.get(key)
         if future is None:
-            if len(_jobs) >= 8:
+            if len(_playback_jobs) >= 8:
                 return target, None
-            future = _executor().submit(_generate_video_playback, source, content_type, directory, compat)
-            _jobs[key] = future
-    future.add_done_callback(lambda done: _completed(key, done))
+            # Full conversions can take minutes. Keep their bounded queue and
+            # workers separate so opening another chat still gets its posters.
+            future = _executor(playback=True).submit(_generate_video_playback, source, content_type, directory, compat)
+            _playback_jobs[key] = future
+    future.add_done_callback(lambda done: _completed(key, done, playback=True))
     return target, future
 
 

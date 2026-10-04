@@ -646,33 +646,41 @@
           <div class="media-viewer-copy"><strong id="media-viewer-title" data-media-viewer-title>Медиа</strong><span data-media-viewer-meta></span></div>
           <div class="media-viewer-actions">
             <button type="button" data-action="viewer-favorite" data-viewer-favorite hidden><svg class="ui-icon"><use href="#icon-star"/></svg><span>В избранное</span></button>
-            <a target="_blank" rel="noopener" data-viewer-open><svg class="ui-icon"><use href="#icon-expand"/></svg><span>Открыть оригинал</span></a>
-            <button type="button" data-action="viewer-download" data-viewer-download><svg class="ui-icon"><use href="#icon-download"/></svg><span>Скачать</span></button>
+            <a target="_blank" rel="noopener" aria-label="Открыть оригинал" title="Открыть оригинал" data-viewer-open><svg class="ui-icon"><use href="#icon-expand"/></svg><span>Открыть оригинал</span></a>
+            <button type="button" data-action="viewer-download" aria-label="Скачать" title="Скачать" data-viewer-download><svg class="ui-icon"><use href="#icon-download"/></svg><span>Скачать</span></button>
             <button class="media-viewer-close" type="button" data-action="close-media-viewer" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
           </div>
         </header>
         <button class="media-viewer-nav is-previous" type="button" data-action="viewer-previous" aria-label="Предыдущее медиа"><svg class="ui-icon"><use href="#icon-chevron-left"/></svg></button>
         <div class="media-viewer-stage" data-media-viewer-stage>
           <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
-          <video playsinline preload="metadata" data-media-viewer-video hidden></video>
+          <video playsinline preload="auto" data-media-viewer-video hidden></video>
           <button class="media-viewer-video-play" type="button" data-action="viewer-toggle-play" data-viewer-video-play aria-label="Воспроизвести" hidden><svg class="ui-icon"><use href="#icon-play" data-viewer-center-play-icon/></svg></button>
           <p class="media-viewer-video-notice" data-viewer-video-notice role="status" hidden></p>
           <div class="media-viewer-video-controls" hidden data-media-viewer-video-controls>
-            <button type="button" data-action="viewer-toggle-play" aria-label="Воспроизвести"><svg class="ui-icon"><use href="#icon-play" data-viewer-play-icon/></svg></button>
-            <input type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео" data-viewer-video-progress>
-            <time data-viewer-video-time>0:00 / 0:00</time>
-            <select aria-label="Качество видео" data-viewer-video-quality><option value="original">Оригинал</option></select>
-            <select aria-label="Скорость воспроизведения" data-viewer-video-speed>
+            <div class="media-viewer-timeline">
+              <input type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео" data-viewer-video-progress>
+              <time data-viewer-video-time>0:00 / 0:00</time>
+            </div>
+            <button type="button" class="media-viewer-transport" data-action="viewer-toggle-play" aria-label="Воспроизвести"><svg class="ui-icon"><use href="#icon-play" data-viewer-play-icon/></svg></button>
+            <span class="media-viewer-controls-spacer"></span>
+            <label class="media-viewer-setting"><span>Качество</span><select aria-label="Качество видео" data-viewer-video-quality><option value="original">Оригинал</option></select></label>
+            <label class="media-viewer-setting"><span>Скорость</span><select aria-label="Скорость воспроизведения" data-viewer-video-speed>
+              <option value="0.25">0,25×</option>
               <option value="0.5">0,5×</option>
+              <option value="0.75">0,75×</option>
               <option value="1" selected>1×</option>
+              <option value="1.25">1,25×</option>
               <option value="1.5">1,5×</option>
+              <option value="1.75">1,75×</option>
               <option value="2">2×</option>
-            </select>
+            </select></label>
             <button type="button" data-action="viewer-download" data-viewer-video-download aria-label="Скачать"><svg class="ui-icon"><use href="#icon-download"/></svg></button>
             <button type="button" data-action="viewer-toggle-mute" aria-label="Выключить звук"><svg class="ui-icon"><use href="#icon-volume" data-viewer-volume-icon/></svg></button>
             <button type="button" data-action="viewer-video-fullscreen" aria-label="Полный экран"><svg class="ui-icon"><use href="#icon-expand"/></svg></button>
           </div>
           <p class="media-viewer-error" data-media-viewer-error hidden>Не удалось загрузить медиа</p>
+          <button type="button" class="media-viewer-video-retry" data-action="viewer-video-retry" data-viewer-video-retry hidden>Повторить загрузку</button>
         </div>
         <button class="media-viewer-nav is-next" type="button" data-action="viewer-next" aria-label="Следующее медиа"><svg class="ui-icon"><use href="#icon-chevron-right"/></svg></button>
         <footer><span data-media-viewer-counter></span><small data-media-viewer-hint>Нажмите медиа, чтобы увеличить</small></footer>

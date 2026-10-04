@@ -103,6 +103,8 @@ try {
       assert.equal(await quality.inputValue(),'low');
       assert.ok(dimensions[0]<=720 && dimensions[1]<=480);
       assert.equal(await page.locator('[data-viewer-video-notice]').isVisible(),true);
+      assert.match(await page.locator('[data-viewer-video-notice]').textContent(), /совместимая версия|compatible version/i,
+        'Automatic fallback must explain why the displayed video quality changed');
     }
     await page.mouse.move(width/2,height/2);
     const controls=await page.locator(name==='windows'?'.message-youtube-player':'[data-media-viewer-video-controls]').evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,scroll:el.scrollWidth,width:el.clientWidth};});

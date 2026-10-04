@@ -84,6 +84,9 @@
   })();
   const tr = (ru, en) => currentLocale === 'en' ? en : ru;
   const uiTranslations = new Map([
+    ['Качество', 'Quality'], ['Скорость', 'Speed'], ['Качество видео', 'Video quality'],
+    ['Скорость воспроизведения', 'Playback speed'], ['Позиция видео', 'Video position'],
+    ['Повторить загрузку', 'Retry loading'], ['Полный экран', 'Fullscreen'],
     ['Такт — анонимный мессенджер без лишнего.', 'Takt is an anonymous messenger without the clutter.'],
     ['Анонимный мессенджер без лишнего.', 'An anonymous messenger without the clutter.'],
     ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
@@ -394,6 +397,7 @@
   const mediaViewerVideoSpeed = app.querySelector('[data-viewer-video-speed]');
   const mediaViewerVideoQuality = app.querySelector('[data-viewer-video-quality]');
   const mediaViewerVideoNotice = app.querySelector('[data-viewer-video-notice]');
+  const mediaViewerVideoRetry = app.querySelector('[data-viewer-video-retry]');
   const mediaViewerVideoPlay = app.querySelector('[data-viewer-video-play]');
   const mediaViewerCenterPlayIcon = app.querySelector('[data-viewer-center-play-icon]');
   const mediaViewerVideoDownload = app.querySelector('[data-viewer-video-download]');
@@ -5015,9 +5019,9 @@
         discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight), { once: true }));
       prepareAdaptiveMedia(figure, message);
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
-      const caption = make('figcaption', 'media-caption', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
+      const caption = make('span', 'video-preview-meta', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
       caption.title = message.attachment.name || tr('Видео', 'Video');
-      open.append(image, play); figure.append(open);
+      open.append(image, play, caption); figure.append(open);
       return appendAttachmentUploadState(appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message), message.attachment);
     }
     const link = make('a', 'file-card');
@@ -5218,11 +5222,19 @@
 
   // Each source attempt owns its callbacks. Late play/fetch failures cannot
   // downgrade a newer selection, and transport errors never diagnose hardware.
-  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
+  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, onBlocked, onWaiting, initialState, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
     let qualities = viewerVideoQualities(item);
     let generation = 0, index = 0, disposed = false, ready = false;
-    let preparationController;
-    let resume = { time: 0, paused: false, rate: video.playbackRate || 1 };
+    let preparationController, playbackTimer, detachEvents = () => {};
+    let playCurrent = () => Promise.resolve();
+    let resume = {
+      time: Number.isFinite(initialState?.time) ? Math.max(0, initialState.time) : 0,
+      paused: initialState?.paused === true,
+      rate: Number.isFinite(initialState?.rate) && initialState.rate > 0 ? initialState.rate : video.playbackRate || 1,
+    };
+    if (typeof initialState?.muted === 'boolean') video.muted = initialState.muted;
+    if (Number.isFinite(initialState?.volume)) video.volume = Math.max(0, Math.min(1, initialState.volume));
+    const clearPlaybackTimer = () => { window.clearTimeout(playbackTimer); playbackTimer = null; };
     const capture = () => {
       if (ready) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
     };
@@ -5233,37 +5245,100 @@
       preparationController = new AbortController();
       const preparation = preparationController;
       capture(); ready = false; index = next;
+      const selected = qualities[index];
       const attempt = ++generation;
       const current = () => !disposed && isCurrent() && attempt === generation;
-      video.onloadeddata = null; video.onerror = null; video.onloadedmetadata = null;
+      clearPlaybackTimer(); detachEvents();
+      playCurrent = () => Promise.resolve();
       video.pause(); video.removeAttribute('src');
-      onQuality(qualities, qualities[index], fallback);
-      let failed = false;
+      onQuality(qualities, selected, fallback);
+      let failed = false, blocked = false, lastTime = resume.time;
+      const reveal = () => {
+        if (!current() || failed || ready) return;
+        ready = true; onReady();
+      };
       const fail = (error, mediaFailure = false) => {
-        if (!current() || failed || error?.name === 'AbortError' || error?.name === 'NotAllowedError') return;
+        if (!current() || failed || error?.name === 'AbortError') return;
+        if (error?.name === 'NotAllowedError') {
+          blocked = true; onWaiting?.(false);
+          if (video.readyState >= 1) { clearPlaybackTimer(); reveal(); }
+          onBlocked?.(error);
+          return;
+        }
         failed = true;
+        clearPlaybackTimer(); onWaiting?.(false);
         const decodeFailure = error?.name === 'NotSupportedError' || (mediaFailure && [3, 4].includes(video.error?.code));
+        // Keep the user's playback intent for retry, then stop media that
+        // might recover late behind the visible error surface.
+        capture(); ready = false; video.pause();
         if (decodeFailure && index + 1 < qualities.length) {
           void select(qualities[index + 1].id, true);
         } else onError(error);
       };
+      const watchPlayback = () => {
+        // Repeated waiting/stalled events must not postpone this deadline.
+        if (playbackTimer != null) return;
+        playbackTimer = window.setTimeout(() => {
+          playbackTimer = null;
+          if (!current() || failed || (ready && video.paused)) return;
+          fail(new Error(tr('Видео долго не отвечает. Повторите загрузку или выберите другое качество.',
+            'Video is taking too long. Retry loading or choose another quality.')));
+        }, 20000);
+      };
       try {
-        await waitForClientOperation(checkPrepared(qualities[index].url, preparation.signal, () => {
+        await waitForClientOperation(checkPrepared(selected.url, preparation.signal, () => {
           if (current()) onPreparing?.();
         }), 135000, () => preparation.abort());
         if (!current()) return;
-        const source = await prepare(qualities[index].url);
-        if (!source || !current()) return;
-        video.onloadedmetadata = () => {
-          if (!current()) return;
-          video.playbackRate = resume.rate;
-          if (resume.time > 0) video.currentTime = Number.isFinite(video.duration)
-            ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
+        const source = await waitForClientOperation(prepare(selected.url, preparation.signal), 30000, () => preparation.abort());
+        if (!current()) return;
+        if (!source) throw new Error(tr('Не удалось загрузить видео. Повторите загрузку.', 'Could not load video. Retry loading.'));
+        const events = {
+          onloadedmetadata: () => {
+            if (!current() || failed) return;
+            video.playbackRate = resume.rate;
+            if (resume.time > 0) video.currentTime = Number.isFinite(video.duration)
+              ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
+            if (resume.paused || blocked) { clearPlaybackTimer(); reveal(); }
+          },
+          onloadeddata: () => { if (current()) { reveal(); if (resume.paused || blocked) clearPlaybackTimer(); } },
+          oncanplay: reveal,
+          onplaying: () => {
+            if (!current() || failed) return;
+            clearPlaybackTimer(); onWaiting?.(false); reveal();
+          },
+          ontimeupdate: () => {
+            if (!current() || failed || video.currentTime === lastTime) return;
+            lastTime = video.currentTime;
+            clearPlaybackTimer(); onWaiting?.(false); reveal();
+          },
+          onpause: () => { if (current() && ready) { clearPlaybackTimer(); onWaiting?.(false); } },
+          onwaiting: () => {
+            if (!current() || failed || video.paused) return;
+            onWaiting?.(true); watchPlayback();
+          },
+          onstalled: () => {
+            if (!current() || failed || video.paused || video.readyState >= 3) return;
+            onWaiting?.(true); watchPlayback();
+          },
+          onerror: () => fail(null, true),
         };
-        video.onloadeddata = () => { if (current()) { ready = true; onReady(); } };
-        video.onerror = () => fail(null, true);
+        for (const [name, handler] of Object.entries(events)) video[name] = handler;
+        detachEvents = () => {
+          for (const [name, handler] of Object.entries(events)) if (video[name] === handler) video[name] = null;
+        };
+        // Opening a player is an explicit request to play. Metadata-only
+        // preload can withhold loadeddata indefinitely in mobile WebViews.
+        video.preload = 'auto';
         video.src = source; video.load();
-        if (!resume.paused) void video.play().catch(fail);
+        playCurrent = async () => {
+          if (!current() || failed) return;
+          blocked = false;
+          watchPlayback();
+          try { await video.play(); } catch (error) { fail(error); }
+        };
+        watchPlayback();
+        if (!resume.paused) void playCurrent();
       } catch (error) { fail(error); }
     };
     const discovery = new AbortController();
@@ -5280,7 +5355,10 @@
       if (index < 0) { index = 0; void select('original'); }
       else onOptions?.(qualities, qualities[index]);
     }).catch(() => { /* Older servers keep the established quality menu. */ });
-    return { select, dispose() { disposed = true; generation += 1; preparationController?.abort(); discovery.abort(); } };
+    return { select, play: () => playCurrent(), dispose() {
+      disposed = true; generation += 1;
+      clearPlaybackTimer(); detachEvents(); preparationController?.abort(); discovery.abort();
+    } };
   };
   let viewerVideoPlayback = null;
 
@@ -5324,13 +5402,21 @@
     const currentTime = Number.isFinite(mediaViewerVideo.currentTime) ? mediaViewerVideo.currentTime : 0;
     mediaViewerVideoProgress.value = duration > 0 ? String(Math.round((currentTime / duration) * 1000)) : '0';
     mediaViewerVideoProgress.disabled = !(duration > 0);
+    mediaViewerVideoProgress.style.setProperty('--video-progress', `${duration > 0 ? currentTime / duration * 100 : 0}%`);
+    let buffered = 0;
+    for (let index = 0; index < mediaViewerVideo.buffered.length; index += 1) {
+      if (mediaViewerVideo.buffered.start(index) <= currentTime + .25) buffered = Math.max(buffered, mediaViewerVideo.buffered.end(index));
+    }
+    mediaViewerVideoProgress.style.setProperty('--video-buffered', `${duration > 0 ? Math.min(100, buffered / duration * 100) : 0}%`);
+    mediaViewerVideoProgress.setAttribute('aria-valuetext', `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`);
     mediaViewerVideoTime.textContent = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
     mediaViewerPlayIcon.setAttribute('href', mediaViewerVideo.paused ? '#icon-play' : '#icon-pause');
     mediaViewerCenterPlayIcon.setAttribute('href', mediaViewerVideo.paused ? '#icon-play' : '#icon-pause');
     mediaViewerVideoPlay.classList.toggle('shows-play', mediaViewerVideo.paused);
     mediaViewerVolumeIcon.setAttribute('href', mediaViewerVideo.muted || mediaViewerVideo.volume === 0 ? '#icon-volume-off' : '#icon-volume');
     mediaViewerVideoSpeed.value = String(mediaViewerVideo.playbackRate);
-    mediaViewerVideoPlay.hidden = mediaViewerStage.classList.contains('is-loading');
+    mediaViewerVideoPlay.hidden = mediaViewerStage.classList.contains('has-error')
+      || (mediaViewerStage.classList.contains('is-loading') && !mediaViewerVideo.paused);
     const playButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-play"]');
     const muteButton = mediaViewerVideoControls.querySelector('[data-action="viewer-toggle-mute"]');
     playButton.setAttribute('aria-label', mediaViewerVideo.paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause'));
@@ -5341,21 +5427,38 @@
   const showViewerVideoControls = (persistent = false) => {
     window.clearTimeout(viewerVideoControlsTimer);
     mediaViewer.classList.remove('video-controls-hidden');
-    if (persistent || mediaViewerVideo.paused || !mediaViewer.open) return;
+    if (persistent || mediaViewerVideo.paused || !mediaViewer.open || mediaViewerStage.classList.contains('is-loading')
+      || mediaViewerVideoControls.querySelector(':focus-visible') || mediaViewerVideoControls.dataset.selecting) return;
     viewerVideoControlsTimer = window.setTimeout(() => {
-      if (mediaViewer.open && !mediaViewerVideo.paused) mediaViewer.classList.add('video-controls-hidden');
+      if (mediaViewer.open && !mediaViewerVideo.paused && !mediaViewerVideoControls.querySelector(':focus-visible')
+        && !mediaViewerVideoControls.dataset.selecting) mediaViewer.classList.add('video-controls-hidden');
     }, 2200);
   };
 
   const toggleViewerVideoPlayback = () => {
-    if (mediaViewerVideo.paused) void mediaViewerVideo.play().catch(() => {});
+    if (mediaViewerStage.classList.contains('has-error')) {
+      void viewerVideoPlayback?.select(mediaViewerVideoQuality.value); return;
+    }
+    if (mediaViewerVideo.paused) viewerVideoPlayback?.play();
     else mediaViewerVideo.pause();
     showViewerVideoControls(mediaViewerVideo.paused);
   };
 
-  const openViewerVideoFullscreen = () => {
-    if (typeof mediaViewerVideo.requestFullscreen === 'function') void mediaViewerVideo.requestFullscreen().catch(() => {});
-    else mediaViewerVideo.webkitEnterFullscreen?.();
+  const openViewerVideoFullscreen = async () => {
+    const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+    const shell = mediaViewer.querySelector('.media-viewer-shell');
+    if (fullscreen === shell) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+    } else {
+      // Request the complete player: video-only fullscreen loses our quality menu.
+      const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
+      if (request) await Promise.resolve(request.call(shell)).catch(() => {
+        showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
+      });
+      else showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
+    }
+    showViewerVideoControls();
   };
 
   const renderMediaViewer = (direction = 0, animateFromSource = false) => {
@@ -5363,7 +5466,9 @@
     if (!item) return;
     const token = ++viewerRenderToken;
     viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
+    delete mediaViewerVideoControls.dataset.selecting;
     mediaViewerVideoNotice.hidden = true;
+    mediaViewerVideoRetry.hidden = true;
     const isVideo = item.kind === 'video';
     mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
     mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
@@ -5380,11 +5485,24 @@
     resetViewerTransform();
     mediaViewerImage.classList.toggle('is-video-poster', isVideo);
     if (isVideo) {
+      mediaViewerVideo.poster = item.posterUrl || '';
       if (item.posterUrl) mediaViewerImage.src = item.posterUrl;
       else mediaViewerImage.removeAttribute('src');
+      if (item.previewUrl && item.previewUrl !== item.url && item.previewUrl !== item.originalUrl
+        && item.previewUrl !== item.posterUrl) {
+        const poster = new Image(); poster.decoding = 'async';
+        poster.onload = () => {
+          if (token !== viewerRenderToken || !mediaViewer.open) return;
+          // Opening while the chat tile still has its tiny thumbnail should
+          // not stretch that thumbnail across the whole player.
+          mediaViewerVideo.poster = poster.currentSrc || poster.src;
+          if (!mediaViewerImage.hidden) mediaViewerImage.src = poster.currentSrc || poster.src;
+        };
+        loadImageSource(poster, item.previewUrl, { retries: 0 });
+      }
     }
     mediaViewerImage.hidden = isVideo ? !item.posterUrl : false;
-    mediaViewerVideo.hidden = true;
+    mediaViewerVideo.hidden = !isVideo;
     mediaViewerVideoControls.hidden = true;
     mediaViewerVideoPlay.hidden = true;
     mediaViewerVideoDownload.hidden = !isVideo;
@@ -5425,6 +5543,7 @@
       mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerStage.classList.remove('has-error');
       mediaViewerError.hidden = true;
+      mediaViewerVideoRetry.hidden = true;
       if (revealed) return;
       revealed = true;
       if (animateFromSource && !(isVideo && mobileLayoutPreference.matches)) animateViewerMediaFrom(item.trigger, viewerMedia);
@@ -5448,17 +5567,21 @@
       if (isVideo) mediaViewerVideoNotice.hidden = true;
       mediaViewerError.textContent = error?.message || tr('Не удалось загрузить медиа', 'Could not load this media');
       mediaViewerError.hidden = false;
+      mediaViewerVideoRetry.hidden = !isVideo;
+      mediaViewerVideoPlay.hidden = true;
+      showViewerVideoControls(true);
     };
     if (isVideo) {
       let fallbackNotice = '';
       const syncQualityOptions = (qualities, selected) => {
         mediaViewerVideoQuality.replaceChildren(...qualities.map(quality => {
-          const option = make('option', '', quality.label); option.value = quality.id; return option;
+          const label = quality.id === 'hd' ? tr('До 720p', 'Up to 720p') : quality.id === 'low' ? tr('До 480p', 'Up to 480p') : quality.label;
+          const option = make('option', '', label); option.value = quality.id; option.title = quality.label; return option;
         }));
         mediaViewerVideoQuality.value = selected.id;
         mediaViewerVideoQuality.disabled = qualities.length < 2;
       };
-      viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo,
+      viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo, initialState: item.playbackState,
         prepare: (url) => prepareViewerVideoSource({ ...item, url }, token),
         isCurrent: () => token === viewerRenderToken && mediaViewer.open,
         onReady: () => {
@@ -5467,17 +5590,31 @@
           reveal(); syncViewerVideoControls(); showViewerVideoControls();
         },
         onError: showError,
+        onBlocked: () => {
+          mediaViewerStage.classList.remove('is-loading');
+          mediaViewerStage.setAttribute('aria-busy', 'false');
+          mediaViewerVideoNotice.textContent = tr('Нажмите ▶, чтобы начать просмотр', 'Press ▶ to start watching');
+          mediaViewerVideoNotice.dataset.autoplayBlocked = 'true';
+          mediaViewerVideoNotice.hidden = false;
+          syncViewerVideoControls(); showViewerVideoControls(true);
+        },
+        onWaiting: (waiting) => {
+          // Playback emits timeupdate repeatedly. Only a buffering transition
+          // should reveal controls or restart their idle timer.
+          if (mediaViewerStage.classList.contains('is-loading') === waiting) return;
+          mediaViewerStage.classList.toggle('is-loading', waiting);
+          mediaViewerStage.setAttribute('aria-busy', String(waiting));
+          syncViewerVideoControls();
+          showViewerVideoControls(waiting);
+        },
         onOptions: syncQualityOptions,
         onPreparing: () => {
           mediaViewerVideoNotice.textContent = tr('Готовим выбранное качество… Оригинал доступен в меню качества.', 'Preparing this quality… The original is available in the quality menu.');
           mediaViewerVideoNotice.hidden = false;
         },
         onQuality: (qualities, selected, fallback) => {
-          mediaViewerVideoQuality.replaceChildren(...qualities.map((quality) => {
-            const option = make('option', '', quality.label); option.value = quality.id; return option;
-          }));
-          mediaViewerVideoQuality.value = selected.id;
-          mediaViewerVideoQuality.disabled = qualities.length < 2;
+          syncQualityOptions(qualities, selected);
+          delete mediaViewerVideoNotice.dataset.autoplayBlocked;
           fallbackNotice = fallback
             ? tr('Более высокое качество не удалось воспроизвести на этом устройстве. Включена совместимая версия.',
               'Higher quality could not play on this device. A compatible version is now selected.') : '';
@@ -5487,11 +5624,14 @@
           mediaViewerStage.classList.remove('has-error');
           mediaViewerStage.setAttribute('aria-busy', 'true');
           mediaViewerError.hidden = true;
+          mediaViewerVideoRetry.hidden = true;
+          mediaViewerVideo.hidden = false;
           mediaViewerVideoControls.hidden = false;
           showViewerVideoControls(true);
         },
       });
-      void viewerVideoPlayback.select('original');
+      void viewerVideoPlayback.select(item.playbackState?.quality || 'original');
+      delete item.playbackState;
       syncViewerVideoControls();
     } else {
       mediaViewerImage.onload = reveal;
@@ -5595,11 +5735,12 @@
     }
   };
 
-  const openMediaViewer = (trigger) => {
+  const openMediaViewer = (trigger, playbackState = null) => {
     const shared = trigger.closest('[data-shared-dialog]');
     viewerItems = shared ? mediaItemsIn(shared) : mediaItemsInConversation();
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
+    if (playbackState) viewerItems[viewerIndex].playbackState = playbackState;
     stopInlineYoutube?.();
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
@@ -5634,6 +5775,10 @@
   const closeMediaViewer = () => {
     if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     mediaViewer.dataset.closing = 'true';
+    if ((document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell')) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) void Promise.resolve(exit.call(document)).catch(() => {});
+    }
     const finish = () => {
       if (!mediaViewer.open) return;
       mediaViewer.close(); document.body.classList.remove('media-viewer-open');
@@ -5648,6 +5793,7 @@
       releaseViewerVideoSource();
       mediaViewerVideoControls.hidden = true;
       mediaViewerVideoPlay.hidden = true;
+      mediaViewerVideoRetry.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
       resetViewerTransform();
       mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error');
@@ -5992,6 +6138,11 @@
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     fullscreen.addEventListener('click', async () => {
       actionMenu.open = false;
+      if (nativeVideo && mediaTrigger) {
+        openMediaViewer(mediaTrigger, { time: frame.currentTime, paused: frame.paused, rate: frame.playbackRate,
+          quality: selectedQuality, muted: frame.muted, volume: frame.volume });
+        return;
+      }
       if (player.classList.contains('is-app-fullscreen')) { leaveAppFullscreen(); return; }
       if (fullscreenElement()) {
         const exit = document.exitFullscreen || document.webkitExitFullscreen;
@@ -6015,7 +6166,7 @@
     });
     actions.append(external, fullscreen, close);
     if (nativeVideo) {
-      frame.setAttribute('controlslist', 'nodownload');
+      frame.setAttribute('controlslist', 'nodownload nofullscreen');
       const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
       download.setAttribute('role', 'menuitem');
       download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, originalUrl: originalUrl.href, kind: 'video', download: mediaTrigger?.dataset?.mediaDownload || '', title: mediaTrigger?.dataset?.mediaTitle || 'takt-video', mime: mediaTrigger?.dataset?.mediaMime || '' }, download); });
@@ -6037,6 +6188,14 @@
       void youtubePreviewTitle(youtubeVideoId(url)).then((title) => { if (title && !disposed) titleLink.textContent = title; });
     }
     player.append(ambient, frame, actionMenu, status, retry);
+    if (nativeVideo && mediaTrigger) {
+      const expand = make('button', 'inline-video-expand');
+      expand.type = 'button'; expand.dataset.inlineVideoExpand = '';
+      expand.setAttribute('aria-label', tr('Развернуть видео', 'Expand video'));
+      expand.title = tr('Развернуть видео', 'Expand video'); expand.innerHTML = iconMarkup('expand');
+      expand.addEventListener('click', () => fullscreen.click());
+      player.append(expand);
+    }
     let retryCount = 0;
     let inlinePlayback = null;
     let selectedQuality = 'original';
@@ -6082,6 +6241,11 @@
           return source;
         },
         onReady: loaded,
+        onBlocked: () => {
+          window.clearTimeout(loadingTimer); player.classList.remove('is-loading');
+          status.textContent = tr('Нажмите ▶, чтобы начать просмотр', 'Press ▶ to start watching');
+          status.hidden = false;
+        },
         onOptions: syncQualityOptions,
         onPreparing: () => {
           window.clearTimeout(loadingTimer);
@@ -9494,10 +9658,22 @@
         const dimensions = () => video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null;
         const timer = window.setTimeout(() => finish(dimensions()), 4000);
         video.preload = 'auto'; video.muted = true; video.playsInline = true;
-        video.addEventListener('loadeddata', async () => {
+        const capture = async () => {
+          if (settled) return;
           const size = dimensions();
           try { finish({ ...size, ...await encodeUploadPreviews(video, size.width, size.height) }); }
           catch { finish(size); }
+        };
+        video.addEventListener('loadeddata', () => {
+          if (settled) return;
+          // The very first frame is often a black fade-in. Seek within the clip
+          // before making the bounded poster; the original upload is unchanged.
+          const seek = Number.isFinite(video.duration) ? Math.min(.5, video.duration / 4) : 0;
+          if (seek > 0) {
+            video.addEventListener('seeked', () => { void capture(); }, { once: true });
+            try { video.currentTime = seek; return; } catch { /* Capture the first available frame. */ }
+          }
+          void capture();
         }, { once: true });
         video.addEventListener('error', () => finish(null), { once: true });
         video.src = url;
@@ -11609,6 +11785,7 @@
     if (action === 'viewer-download') void downloadViewerMedia();
     if (action === 'viewer-toggle-play') toggleViewerVideoPlayback();
     if (action === 'viewer-toggle-mute') { mediaViewerVideo.muted = !mediaViewerVideo.muted; syncViewerVideoControls(); }
+    if (action === 'viewer-video-retry') void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
     if (action === 'viewer-video-fullscreen') openViewerVideoFullscreen();
     if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => {
       showToast(tr('Приглашение скопировано', 'Invite link copied'));
@@ -12552,13 +12729,14 @@
     return event.clientX >= left && event.clientX <= left + width * scale
       && event.clientY >= top && event.clientY <= top + height * scale;
   };
-  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play');
+  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
   mediaViewer.addEventListener('click', (event) => {
     const pressedMedia = viewerClickMedia;
     viewerClickMedia = null;
     if (viewerSuppressClick) { viewerSuppressClick = false; return; }
     if (viewerControlTarget(event.target)) return;
     if ((event.target === mediaViewerImage || pressedMedia === mediaViewerImage) && viewerPointHitsMedia(event, mediaViewerImage)) {
+      if (mediaViewer.classList.contains('is-video-viewer')) { toggleViewerVideoPlayback(); return; }
       if (viewerPointerType !== 'touch') toggleViewerZoom(event);
       return;
     }
@@ -12576,11 +12754,36 @@
     if (viewerPointerType === 'touch') { event.preventDefault(); return; }
     if (mediaViewer.open && viewerPointHitsMedia(event, mediaViewerVideo)) openViewerVideoFullscreen();
   });
-  ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
+  ['loadedmetadata', 'timeupdate', 'progress', 'ratechange', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
     mediaViewerVideo.addEventListener(eventName, syncViewerVideoControls);
   });
   mediaViewerVideo.addEventListener('play', () => showViewerVideoControls());
   mediaViewerVideo.addEventListener('pause', () => showViewerVideoControls(true));
+  mediaViewerVideo.addEventListener('playing', () => {
+    if (mediaViewerVideoNotice.dataset.autoplayBlocked) {
+      mediaViewerVideoNotice.hidden = true; delete mediaViewerVideoNotice.dataset.autoplayBlocked;
+    }
+    showViewerVideoControls();
+  });
+  mediaViewerVideoControls.addEventListener('focusin', () => showViewerVideoControls(true));
+  mediaViewerVideoControls.addEventListener('focusout', () => window.setTimeout(() => showViewerVideoControls(), 0));
+  mediaViewerVideoControls.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('select')) mediaViewerVideoControls.dataset.selecting = 'true';
+    showViewerVideoControls(true);
+  });
+  mediaViewerVideoControls.addEventListener('pointerup', () => showViewerVideoControls());
+  mediaViewerVideoControls.addEventListener('change', () => { delete mediaViewerVideoControls.dataset.selecting; showViewerVideoControls(); });
+  mediaViewerVideoControls.addEventListener('focusout', () => { delete mediaViewerVideoControls.dataset.selecting; });
+  const syncViewerFullscreen = () => {
+    const expanded = (document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell');
+    const button = mediaViewer.querySelector('[data-action="viewer-video-fullscreen"]');
+    const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
+    button.setAttribute('aria-label', label); button.title = label;
+    button.querySelector('use').setAttribute('href', expanded ? '#icon-close' : '#icon-expand');
+    if (mediaViewer.open) showViewerVideoControls();
+  };
+  document.addEventListener('fullscreenchange', syncViewerFullscreen);
+  document.addEventListener('webkitfullscreenchange', syncViewerFullscreen);
   mediaViewer.addEventListener('pointermove', (event) => {
     // A touch tap can emit a tiny pointermove before click. Treating that as
     // mouse activity reveals the controls first, so the following click hides
@@ -12787,6 +12990,10 @@
   }, { capture: true });
   document.addEventListener('keydown', (event) => {
     if (topAppDialog() === mediaViewer) {
+      if (event.target.closest?.('input, select, button, a')) return;
+      if (mediaViewer.classList.contains('is-video-viewer') && event.key === ' ') {
+        event.preventDefault(); toggleViewerVideoPlayback(); return;
+      }
       if (event.key === 'ArrowLeft') { event.preventDefault(); navigateMediaViewer(-1); }
       if (event.key === 'ArrowRight') { event.preventDefault(); navigateMediaViewer(1); }
       if (event.key === 'Escape') { event.preventDefault(); closeMediaViewer(); }
