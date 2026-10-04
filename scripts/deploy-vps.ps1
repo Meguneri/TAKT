@@ -139,8 +139,8 @@ printf 'TAKT_DEPLOY_OK health=%s commit=%.12s release=%s\n' \
 
 $deploymentId = [Guid]::NewGuid().ToString('N')
 $shortCommit = $Commit.Substring(0, 7)
-$localArchive = Join-Path $env:TEMP "takt-source-$shortCommit-$deploymentId.tar"
-$remoteArchive = "/tmp/takt-source-$shortCommit-$deploymentId.tar"
+$localArchive = Join-Path $env:TEMP "takt-source-$shortCommit-$deploymentId.tar.gz"
+$remoteArchive = "/tmp/takt-source-$shortCommit-$deploymentId.tar.gz"
 
 $remoteScript = $remoteScript.Replace('__COMMIT__', $Commit)
 $remoteScript = $remoteScript.Replace('__SHORT_COMMIT__', $shortCommit)
@@ -156,7 +156,7 @@ $remoteCommand = "printf '%s' '$payload' | base64 -d | gzip -d | bash"
 
 $sshExitCode = 1
 try {
-    & git -C $repoRoot archive --format=tar "--output=$localArchive" $Commit
+    & git -C $repoRoot archive --format=tar.gz "--output=$localArchive" $Commit
     if ($LASTEXITCODE -ne 0) { throw 'Could not package the deployment commit' }
 
     $previousErrorActionPreference = $ErrorActionPreference
