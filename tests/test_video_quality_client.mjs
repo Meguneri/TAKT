@@ -217,7 +217,7 @@ test('quality labels omit ceilings and use the decoded height when it is known',
   const h = harness(); await h.player.select('hd');
   h.video.videoHeight = 360; h.video.onloadedmetadata();
   assert.equal(h.changes.at(-1)[0], 'hd');
-  assert.doesNotMatch(code, /До 720|до 480|Up to 720|up to 480/);
+  assert.doesNotMatch(source, /До 720|до 480|Up to 720|up to 480/);
   assert.equal(h.options.length, 1);
   assert.equal(h.labels.at(-1)[1], '360p');
 });

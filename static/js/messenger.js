@@ -5631,8 +5631,7 @@
       let fallbackNotice = '';
       const syncQualityOptions = (qualities, selected) => {
         mediaViewerVideoQuality.replaceChildren(...qualities.map(quality => {
-          const label = quality.id === 'hd' ? tr('До 720p', 'Up to 720p') : quality.id === 'low' ? tr('До 480p', 'Up to 480p') : quality.label;
-          const option = make('option', '', label); option.value = quality.id; option.title = quality.label; return option;
+          const option = make('option', '', quality.label); option.value = quality.id; option.title = quality.label; return option;
         }));
         mediaViewerVideoQuality.value = selected.id;
         mediaViewerVideoQuality.disabled = qualities.length < 2;

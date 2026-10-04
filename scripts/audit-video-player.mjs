@@ -207,6 +207,9 @@ try {
     const retained = await video.evaluate(video => ({ time: video.currentTime, rate: video.playbackRate, paused: video.paused }));
     assert.ok(Math.abs(retained.time - 2) < .2 && retained.rate === 1.5 && retained.paused, JSON.stringify(retained));
     result.qualityRetainedState = retained;
+    const qualityLabel = await page.locator('[data-viewer-video-quality] option:checked').textContent();
+    assert.equal(qualityLabel, '720p', 'Visible quality must match the decoded height without a ceiling prefix');
+    result.qualityLabel = qualityLabel;
     await showControls(page);
     const roundControl = page.locator('[data-media-viewer-video-controls] [data-action="viewer-toggle-play"]');
     await page.keyboard.press('Tab');
