@@ -1128,7 +1128,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /syncMessageRowState/);
   assert.match(script, /downloadViewerMedia/);
   assert.match(script, /event\.target === mediaViewerImage/);
-  assert.match(script, /mediaViewerVideo\.requestFullscreen/);
+  assert.match(script, /const shell = mediaViewer\.querySelector\('\.media-viewer-shell'\)/);
+  assert.match(script, /shell\.requestFullscreen \|\| shell\.webkitRequestFullscreen/);
+  assert.doesNotMatch(script, /mediaViewerVideo\.requestFullscreen/);
   assert.match(script, /attachment-video/);
   assert.doesNotMatch(script, /Отправляем GIF/);
   assert.match(script, /openClientDatabase\('takt-outbox'/);
