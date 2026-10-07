@@ -13,6 +13,17 @@ const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const databaseSchema = readFileSync(new URL('../db/schema.ts', import.meta.url), 'utf8');
 
+test('large Worker drafts carry a bounded refresh hint instead of a shortened body', () => {
+  const start = workerSource.indexOf('const eventPayload = ');
+  const end = workerSource.indexOf('async function chatEventStatements(', start);
+  const context = vm.createContext({});
+  vm.runInContext(`${workerSource.slice(start,end)}; globalThis.serialize = eventPayload;`,context);
+  const payload = JSON.parse(context.serialize({action:'draft-changed',body:'🙂"\\'.repeat(3000),reply_to_id:8,updated_at:'2026-10-07T19:45:00Z'}));
+  assert.equal(payload.requires_history,true); assert.equal(payload.action,'draft-changed');
+  assert.equal(payload.body,undefined); assert.equal(payload.reply_to_id,8);
+  assert.equal(payload.updated_at,'2026-10-07T19:45:00Z');
+});
+
 test('Worker realtime message includes its own photo and reply on first paint', async () => {
   const events = [];
   const photo = { id: 42, url: '/api/attachments/42', content_type: 'image/jpeg' };
@@ -158,6 +169,7 @@ test('Worker catches up an offline message page with one metadata read and one l
     sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
         (1, 'sender', 'Sender', '', '2026-09-17'), (2, 'receiver', 'Receiver', '', '2026-09-17');
       INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-17');
+      INSERT INTO chat_members (chat_id,user_id) VALUES (1,1),(1,2);
       INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES
         (10, 1, 1, 'one', '2026-09-17'), (11, 1, 1, 'two', '2026-09-17'),
         (12, 1, 1, 'three', '2026-09-17');

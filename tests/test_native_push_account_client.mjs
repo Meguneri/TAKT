@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import test from 'node:test';
+
+const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
+const tick=()=>new Promise(r=>setImmediate(r));
+function fixture(){
+  const remembered=[],stored=[],requests=[];
+  const ctx=vm.createContext({state:{currentUser:{id:1}},recordingOwnerEpoch:0,deviceId:'device',tr:ru=>ru,
+    nativeFcmCanPost:()=>true,requestNativeFcmToken:async()=>'token',
+    requestNotificationJson:async(path)=>{requests.push(path);return {registration_key:'key'};},
+    nativeFcmBridge:()=>({supportsReadSync:()=>true,rememberRegistration:(...args)=>{remembered.push(args);return true;}}),
+    setStoredNativeFcmToken:value=>stored.push(value)});
+  vm.runInContext(section('  const syncNativeFcmSubscription =','  const nativeNotificationsOptedOut =')+'globalThis.sync=syncNativeFcmSubscription;',ctx);
+  return {ctx,remembered,stored,requests};
+}
+test('FCM registration retains its authenticated recipient',async()=>{
+  const h=fixture();assert.equal(await h.ctx.sync({native_android_enabled:true}),true);
+  assert.deepEqual(h.remembered,[['device','token','key','1']]);assert.deepEqual(h.stored,['token']);
+});
+test('account change before token resolution does not register the new user accidentally',async()=>{
+  const h=fixture();let token;
+  h.ctx.requestNativeFcmToken=()=>new Promise(r=>{token=r;});
+  const pending=h.ctx.sync({native_android_enabled:true});await tick();h.ctx.state.currentUser.id=2;token('token');
+  assert.equal(await pending,false);assert.equal(h.requests.length,0);assert.equal(h.remembered.length,0);
+});
+test('logout and re-login as the same user reject a stale registration response',async()=>{
+  const h=fixture();let registration;
+  h.ctx.requestNotificationJson=()=>new Promise(r=>{registration=r;});
+  const pending=h.ctx.sync({native_android_enabled:true});await tick();h.ctx.recordingOwnerEpoch++;
+  registration({registration_key:'old-key'});
+  assert.equal(await pending,false);assert.equal(h.remembered.length,0);assert.equal(h.stored.length,0);
+});
+test('an old-account notification click cannot open a chat in the new account; desktop clicks remain supported',()=>{
+  const navigated=[];let handler,consumed=0;
+  const ctx=vm.createContext({serverState:{current_user:{id:2},chats:[{id:8}]},
+    window:{addEventListener:(_name,fn)=>{handler=fn;}},
+    nativeFcmBridge:()=>({consumePendingChatId:()=>{consumed++;return '8';}}),navigateToChat:id=>navigated.push(id)});
+  vm.runInContext(section("  window.addEventListener('takt-open-chat'","  window.addEventListener('online'"),ctx);
+  handler({detail:{chatId:8,userId:1}});assert.deepEqual(navigated,[]);assert.equal(consumed,0);
+  handler({detail:{chatId:8,userId:2}});handler({detail:{chatId:8}});assert.deepEqual(navigated,[8,8]);
+});

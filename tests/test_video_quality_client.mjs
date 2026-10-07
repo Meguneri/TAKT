@@ -60,20 +60,243 @@ test('a browser orientation lock completing after close is immediately released'
   assert.equal(unlocked, 1);
 });
 function harness(prepare = async url => url, checkPrepared = async () => {}, discoverQualities = async () => null, initialState, preferCompatibleSource = false) {
-  const video = { playbackRate: 1, currentTime: 0, duration: 90, readyState: 0, paused: false, error: null,
-    pause() { this.paused = true; }, removeAttribute() {}, load() { this.error = null; this.currentTime = 0; },
+  const video = { playbackRate: 1, currentTime: 0, duration: 90, readyState: 0, paused: false, ended: false, muted: false, volume: 1, error: null, loads: 0,
+    pause() { this.paused = true; }, removeAttribute() {}, load() { this.loads++; this.error = null; this.currentTime = 0; this.ended = false; },
     play() { this.paused = false; return Promise.resolve(); } };
   const changes = [], errors = [], ready = [], options = [], labels = [], blocked = [], waiting = [], timers = new Map();
+  const document = { hidden: false, listeners: new Map(),
+    addEventListener(name, handler) { this.listeners.set(name, handler); },
+    removeEventListener(name, handler) { if (this.listeners.get(name) === handler) this.listeners.delete(name); } };
   let timerId = 0;
-  const context = vm.createContext({ URL, AbortController, loadVideoQualities: async () => null, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru,
+  const context = vm.createContext({ URL, AbortController, document, loadVideoQualities: async () => null, waitForVideoPlayback: async () => {}, waitForClientOperation: p => p, location: { href: 'https://takt.test/' }, tr: ru => ru,
     window: { setTimeout: fn => { const id = ++timerId; timers.set(id, () => { timers.delete(id); fn(); }); return id; }, clearTimeout: id => timers.delete(id) } });
   vm.runInContext(`${code} globalThis.create = createViewerVideoPlayback;`, context);
   const player = context.create({ item: { originalUrl: '/api/attachments/7', url: '/api/attachments/7?playback=1' }, video,
     prepare, checkPrepared, discoverQualities, initialState, preferCompatibleSource, onOptions: qualities => {options.push(qualities.map(q=>q.id)); labels.push(qualities.map(q=>q.label));}, isCurrent: () => true, onReady: () => ready.push(true), onError: error => errors.push(error),
     onBlocked: error => blocked.push(error), onWaiting: value => waiting.push(value),
     onQuality: (_, selected, fallback) => changes.push([selected.id, fallback]) });
-  return { player, video, changes, errors, ready, options, labels, blocked, waiting, timers };
+  return { player, video, changes, errors, ready, options, labels, blocked, waiting, timers, document };
 }
+
+test('a silent middle-playback stall retries the same full-resolution source with position and sound intact', async () => {
+  const h = harness(undefined, undefined, undefined, undefined, true);
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying();
+  h.video.currentTime = 45; h.video.playbackRate = 1.5; h.video.muted = true; h.video.volume = .35;
+  h.video.ontimeupdate();
+  assert.equal(h.timers.size, 1, 'progress monitoring must remain armed after playback starts');
+  const staleTimeupdate = h.video.ontimeupdate;
+  const staleDeadline = [...h.timers.values()][0]; staleDeadline(); await tick();
+  assert.equal(h.video.loads, 2, 'no waiting/error event is required to notice stopped progress');
+  assert.equal(new URL(h.video.src).searchParams.get('playback'), 'full');
+  h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.currentTime, 45); assert.equal(h.video.playbackRate, 1.5);
+  assert.equal(h.video.paused, false); assert.equal(h.video.muted, true); assert.equal(h.video.volume, .35);
+  const timerIds = [...h.timers.keys()]; staleTimeupdate(); staleDeadline();
+  assert.deepEqual([...h.timers.keys()], timerIds, 'obsolete events cannot rearm the old source');
+  assert.ok(h.changes.every(([quality, fallback]) => quality === 'original' && !fallback));
+  assert.equal(h.errors.length, 0);
+});
+
+test('explicit retry reloads the same quality before an error and preserves a paused playback position', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 32; h.video.ontimeupdate();
+  h.player.pause(); h.video.playbackRate = 1.75; h.video.muted = true; h.video.volume = .4;
+  await h.player.retry(); h.video.onloadedmetadata(); h.video.onseeked();
+  assert.equal(h.video.loads, 2); assert.equal(h.video.src, '/api/attachments/7');
+  assert.equal(h.video.currentTime, 32); assert.equal(h.video.playbackRate, 1.75);
+  assert.equal(h.video.paused, true); assert.equal(h.video.muted, true); assert.equal(h.video.volume, .4);
+  assert.equal(h.timers.size, 0); assert.equal(h.errors.length, 0);
+});
+
+test('retry during buffering restarts the selected source before the error deadline', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  h.video.readyState = 2; h.video.onwaiting();
+  await h.player.retry(); h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.loads, 2); assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false);
+  assert.equal(h.errors.length, 0); assert.deepEqual(h.changes, [['original', false], ['original', false]]);
+});
+
+test('pausing while an automatic recovery prepares its source preserves the user pause', async () => {
+  let prepareCount = 0, resolveRecovery;
+  const h = harness(url => ++prepareCount === 1 ? Promise.resolve(url)
+    : new Promise(resolve => { resolveRecovery = () => resolve(url); }));
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  [...h.timers.values()][0](); await tick();
+  h.player.pause(); resolveRecovery(); await tick();
+  h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, true); assert.equal(h.timers.size, 0);
+});
+
+test('an automatic recovery prepared in the background resumes its playback intent only when visible', async () => {
+  let prepareCount = 0, resolveRecovery;
+  const h = harness(url => ++prepareCount === 1 ? Promise.resolve(url)
+    : new Promise(resolve => { resolveRecovery = () => resolve(url); }));
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  [...h.timers.values()][0](); await tick();
+  h.document.hidden = true; resolveRecovery(); await tick();
+  h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.paused, true); assert.equal(h.timers.size, 0);
+  h.document.hidden = false; h.document.listeners.get('visibilitychange')(); await tick();
+  assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false);
+  assert.equal(h.video.loads, 2); assert.equal(h.timers.size, 1); assert.equal(h.errors.length, 0);
+});
+
+test('user pause, ended, disposal and newer selection override a recovery deferred until visibility', async () => {
+  for (const action of ['pause', 'ended', 'dispose', 'selection']) {
+    let prepareCount = 0, resolveRecovery;
+    const h = harness(url => ++prepareCount === 2
+      ? new Promise(resolve => { resolveRecovery = () => resolve(url); }) : Promise.resolve(url));
+    await h.player.select('original');
+    h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+    [...h.timers.values()][0](); await tick();
+    h.document.hidden = true; resolveRecovery(); await tick();
+    h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+    const staleVisibility = h.document.listeners.get('visibilitychange');
+    if (action === 'pause') h.player.pause();
+    if (action === 'ended') { h.video.ended = true; h.video.onended(); }
+    if (action === 'dispose') h.player.dispose();
+    if (action === 'selection') { await h.player.select('low'); h.video.onloadedmetadata(); h.video.onseeked(); }
+    h.document.hidden = false;
+    h.document.listeners.get('visibilitychange')?.(); staleVisibility(); await tick();
+    assert.equal(h.video.paused, true, `${action} must revoke background recovery's play intent`);
+    assert.equal(h.timers.size, 0, `${action} must not revive background recovery's watchdog`);
+  }
+});
+
+test('play after a user pause while recovery prepares is the latest playback intent', async () => {
+  let prepareCount = 0, resolveRecovery;
+  const h = harness(url => ++prepareCount === 1 ? Promise.resolve(url)
+    : new Promise(resolve => { resolveRecovery = () => resolve(url); }));
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  [...h.timers.values()][0](); await tick();
+  h.player.pause(); await h.player.play(); resolveRecovery(); await tick();
+  h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false); assert.equal(h.timers.size, 1);
+});
+
+test('playing notifications without clock progress never postpone the stall deadline', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  const timerIds = [...h.timers.keys()];
+  h.video.onwaiting(); h.video.onplaying(); h.video.onwaiting(); h.video.onplaying();
+  assert.deepEqual([...h.timers.keys()], timerIds);
+  [...h.timers.values()][0](); await tick();
+  assert.equal(h.video.loads, 2); assert.equal(h.errors.length, 0);
+});
+
+test('sound changes made while recovery prepares remain the current user sound settings', async () => {
+  let prepareCount = 0, resolveRecovery;
+  const h = harness(url => ++prepareCount === 1 ? Promise.resolve(url)
+    : new Promise(resolve => { resolveRecovery = () => resolve(url); }));
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  [...h.timers.values()][0](); await tick();
+  h.video.muted = true; h.video.volume = 0; resolveRecovery(); await tick();
+  h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.muted, true); assert.equal(h.video.volume, 0);
+  assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false);
+});
+
+test('explicit rate changes during recovery survive a native load rate reset and seeking', async () => {
+  let prepareCount = 0, resolveRecovery;
+  const h = harness(url => ++prepareCount === 1 ? Promise.resolve(url)
+    : new Promise(resolve => { resolveRecovery = () => resolve(url); }));
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45;
+  h.video.playbackRate = 1.5; h.video.ontimeupdate();
+  [...h.timers.values()][0](); await tick();
+  h.player.setRate(1.75);
+  h.video.load = function () { this.loads++; this.error = null; this.currentTime = 0; this.playbackRate = 1; this.ended = false; };
+  resolveRecovery(); await tick();
+  assert.equal(h.video.playbackRate, 1, 'the simulated media load reset must actually occur');
+  h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.playbackRate, 1.75); assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false);
+});
+
+test('automatic recovery has a finite same-source budget and explicit retry can recover afterwards', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    [...h.timers.values()][0](); await tick();
+    h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+    h.video.onplaying();
+  }
+  assert.equal(h.video.loads, 3);
+  [...h.timers.values()][0](); await tick();
+  assert.equal(h.errors.length, 1); assert.equal(h.video.loads, 3);
+  assert.equal(h.video.paused, true); assert.equal(h.timers.size, 0);
+  assert.ok(h.changes.every(([quality, fallback]) => quality === 'original' && !fallback));
+  await h.player.retry(); h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.loads, 4); assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false);
+});
+
+test('a deferred restoration without seeked or playing stays bounded when play remains pending', async () => {
+  let prepareCount = 0, resolveRecovery;
+  const h = harness(url => ++prepareCount === 2
+    ? new Promise(resolve => { resolveRecovery = () => resolve(url); }) : Promise.resolve(url));
+  await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  [...h.timers.values()][0](); await tick();
+  h.document.hidden = true; resolveRecovery(); await tick();
+  h.video.onloadedmetadata(); h.video.onloadeddata();
+  assert.equal(h.video.paused, true, 'select paused the element and hidden preparation never called play');
+  assert.equal(h.timers.size, 0, 'the background must not arm a recovery deadline');
+  h.video.play = function () { this.paused = false; return new Promise(() => {}); };
+  h.document.hidden = false; h.document.listeners.get('visibilitychange')(); await tick();
+  assert.equal(h.video.paused, false, 'play removes paused immediately, without promising a playing event');
+  assert.equal(h.timers.size, 1, 'restoration needs a deadline before pending play can emit progress');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    [...h.timers.values()][0](); await tick();
+    if (attempt === 0) { h.video.onloadedmetadata(); h.video.onloadeddata(); }
+  }
+  assert.equal(h.video.loads, 3, 'one original source and at most two automatic recoveries');
+  assert.equal(h.errors.length, 1); assert.equal(h.video.paused, true); assert.equal(h.timers.size, 0);
+  h.video.play = function () { this.paused = false; return Promise.resolve(); };
+  await h.player.retry(); h.video.onloadedmetadata(); h.video.onseeked(); await tick();
+  assert.equal(h.video.currentTime, 45); assert.equal(h.video.paused, false);
+});
+
+test('paused, ended and hidden videos cannot automatically restart, and disposal detaches visibility', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  const staleDeadline = [...h.timers.values()][0]; h.player.pause(); staleDeadline(); await tick();
+  assert.equal(h.video.loads, 1); assert.equal(h.timers.size, 0); assert.equal(h.errors.length, 0);
+  await h.player.play(); h.video.ended = true; h.video.onended();
+  h.video.onwaiting(); h.video.onstalled();
+  assert.equal(h.video.loads, 1); assert.equal(h.timers.size, 0);
+  h.video.ended = false; await h.player.play(); h.video.onplaying();
+  h.document.hidden = true; h.document.listeners.get('visibilitychange')();
+  h.video.onwaiting(); h.video.onstalled();
+  assert.equal(h.timers.size, 0); assert.equal(h.video.loads, 1);
+  h.document.hidden = false; h.document.listeners.get('visibilitychange')();
+  assert.equal(h.timers.size, 1, 'returning to a still-playing video resumes monitoring');
+  h.player.dispose();
+  assert.equal(h.timers.size, 0); assert.equal(h.document.listeners.size, 0);
+});
+
+test('the native pause control during an outstanding restore is never treated as a stall', async () => {
+  const h = harness(undefined, undefined, undefined, { time: 45, paused: false });
+  h.video.play = function () { this.paused = false; return new Promise(() => {}); };
+  await h.player.select('original');
+  h.video.onloadedmetadata(); h.video.onloadeddata();
+  // Native controls operate directly on the same video, not player.pause().
+  h.video.pause(); h.video.onpause();
+  [...h.timers.values()][0](); await tick();
+  assert.equal(h.video.paused, true); assert.equal(h.video.loads, 1);
+  assert.equal(h.errors.length, 0); assert.equal(h.timers.size, 0);
+});
+
+test('a delayed timeupdate notification cannot restart a clock that is still advancing', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.readyState = 3; h.video.onplaying(); h.video.currentTime = 45; h.video.ontimeupdate();
+  h.video.currentTime = 50; [...h.timers.values()][0](); await tick();
+  assert.equal(h.video.loads, 1); assert.equal(h.errors.length, 0); assert.equal(h.timers.size, 1);
+});
 
 test('Android full resolution prepares a compatible faststart source, while desktop original stays untouched', async () => {
   const checked = [];
@@ -204,13 +427,13 @@ test('empty current source is reported instead of leaving a permanent loading su
   assert.equal(h.changes.length, 1);
 });
 
-test('buffering is observable, recovery clears timeout, and disposal cancels all stale callbacks', async () => {
+test('buffering is observable, progress renews monitoring, and disposal cancels all stale callbacks', async () => {
   const h = harness(); await h.player.select('original');
   h.video.readyState = 3; h.video.onplaying();
-  assert.equal(h.timers.size, 0);
+  assert.equal(h.timers.size, 1);
   h.video.onwaiting(); assert.equal(h.waiting.at(-1), true); assert.equal(h.timers.size, 1);
   h.video.currentTime = 2; h.video.ontimeupdate();
-  assert.equal(h.waiting.at(-1), false); assert.equal(h.timers.size, 0);
+  assert.equal(h.waiting.at(-1), false); assert.equal(h.timers.size, 1);
   h.video.onwaiting(); const stale = h.video.onwaiting;
   h.player.dispose(); stale();
   assert.equal(h.timers.size, 0); assert.equal(h.video.onwaiting, null); assert.equal(h.errors.length, 0);

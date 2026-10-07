@@ -7,6 +7,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdateTransferTest {
+  @Test fun oldPackageIsNotReadyForANewCandidateEvenWithTheSameSize() {
+    val file = java.io.File.createTempFile("takt-package-test", ".apk")
+    try {
+      file.writeBytes("version A".toByteArray())
+      val oldHash = AppUpdateTransfer.sha256("version A".byteInputStream())
+      val newHash = AppUpdateTransfer.sha256("version B".byteInputStream())
+      assertTrue(AppUpdateTransfer.matches(file, file.length(), oldHash))
+      assertFalse(AppUpdateTransfer.matches(file, file.length(), newHash))
+      assertFalse(AppUpdateTransfer.matches(file, file.length() + 1, oldHash))
+      file.writeBytes("version B".toByteArray())
+      assertTrue(AppUpdateTransfer.matches(file, file.length(), newHash))
+    } finally { file.delete() }
+  }
   @Test fun copiesCompletePackagesAndReportsBoundedProgress() {
     val bytes = ByteArray(200_000) { (it % 251).toByte() }
     val output = ByteArrayOutputStream()

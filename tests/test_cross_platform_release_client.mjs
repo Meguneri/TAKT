@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { validateAndroidSigning } from '../scripts/with-android-signing.mjs';
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
+for (const shell of ['powershell.exe', 'pwsh.exe']) test(`release receipt preserves UTC in ${shell}`, {skip:process.platform !== 'win32'}, t=>{
+  const builder=read('../scripts/build-windows.ps1');
+  const start=builder.indexOf('    try {',builder.indexOf('$trackedStatus ='));
+  const parse=builder.slice(start,builder.indexOf('    $receiptAge =',start));
+  const program=`[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]'ru-RU'
+    $original = '2026-10-07T20:14:22.789Z'
+    $expected = [DateTimeOffset]::Parse($original, [Globalization.CultureInfo]::InvariantCulture)
+    $jsonDate = ('{"passedAt":"' + $original + '"}' | ConvertFrom-Json).passedAt
+    foreach ($value in @($original, $jsonDate, $expected, $expected.UtcDateTime)) {
+      $receipt = [pscustomobject]@{passedAt=$value}
+      ${parse}
+      if ($passedAt.ToUniversalTime().Ticks -ne $expected.ToUniversalTime().Ticks) { throw 'UTC timestamp changed' }
+    }
+    $receipt = [pscustomobject]@{passedAt='invalid'}
+    $rejected = $false
+    try { ${parse} } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Invalid receipt was accepted' }`;
+  const result=spawnSync(shell,['-NoProfile','-NonInteractive','-Command',program],{encoding:'utf8',windowsHide:true,timeout:15000});
+  if(result.error?.code==='ENOENT'){t.skip('PowerShell runtime is not installed');return;}
+  assert.equal(result.status,0,result.stderr||String(result.error||''));
+});
 const firebase = Buffer.from(JSON.stringify({
   client: [{ client_info: { android_client_info: { package_name: 'chat.meguneri.takt' } } }],
 })).toString('base64');

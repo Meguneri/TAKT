@@ -16,6 +16,19 @@ function fixture() {
  return {sqlite,db};
 }
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers});
+test('Worker revokes queued plaintext without trapping the realtime cursor',async()=>{
+ const {sqlite,db}=fixture();try {
+ sqlite.exec(`INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(1,1,'message','{"message_id":1,"body":"secret"}','now');
+ DELETE FROM chat_members WHERE chat_id=1 AND user_id=1;`);
+ const ctx=vm.createContext({json,Date,eventPayload:JSON.stringify,recordDeliveryLatencyBatch:async()=>{}});
+ vm.runInContext(section('async function realtimeEvents(','async function updatePresence(')+'globalThis.poll=realtimeEvents;',ctx);
+ const page=await(await ctx.poll(db,new URL('https://takt.test/api/events?wait=0'),{id:1})).json();
+ assert.equal(page.events[0].kind,'chat');assert.equal(page.events[0].payload.action,'access-revoked');
+ assert.equal(JSON.stringify(page).includes('secret'),false);assert.equal(page.cursor,1);
+ assert.equal(sqlite.prepare('SELECT delivered_at FROM messages WHERE id=1').get().delivered_at,null);
+ assert.equal((await(await ctx.poll(db,new URL('https://takt.test/api/events?wait=0&after=1'),{id:1})).json()).events.length,0);
+ }finally{sqlite.close();}
+});
 test('Worker exports exclude removed and trashed membership while preserving active history',async()=>{
  const {sqlite,db}=fixture();try {
  const ctx=vm.createContext({json,messageSql:where=>'SELECT m.* FROM messages m WHERE '+where,messageJson:row=>row});

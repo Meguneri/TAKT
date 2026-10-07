@@ -1085,6 +1085,8 @@ async function isGroupAdmin(db, chatId, userId) {
 const eventPayload = (value) => {
   const serialized = JSON.stringify(value || {});
   if (serialized.length <= 12000) return serialized;
+  if (value.action === 'draft-changed') return JSON.stringify({action:'draft-changed',requires_history:true,
+    reply_to_id:value.reply_to_id ?? null,updated_at:value.updated_at});
   const compact = { requires_history: true };
   const textFields = new Set(['sender', 'body', 'kind', 'avatar_url', 'action', 'call_id', 'status', 'mode', 'client_id']);
   for (const key of ['message_id', 'sender_id', 'user_id', 'reply_to_id', ...textFields,
@@ -1162,13 +1164,18 @@ async function realtimeEvents(db, url, user) {
   let rows;
   do {
     rows = await db.prepare(`
-      SELECT id, chat_id, kind, payload, created_at FROM realtime_events
-      WHERE user_id = ? AND id > ? ORDER BY id LIMIT 100
+      SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at,
+        EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id
+          AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access
+      FROM realtime_events e WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100
     `).bind(user.id, after).all();
     if (rows.results.length || Date.now() >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
   } while (true);
   const events = rows.results.map((row) => {
+    if (row.chat_id != null && row.chat_access === 0) return {
+      id: row.id, chat_id: row.chat_id, kind: 'chat', payload: { action: 'access-revoked' }, created_at: row.created_at,
+    };
     let payload = {};
     try {
       payload = JSON.parse(row.payload || '{}');
@@ -2388,16 +2395,15 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
     return json({ error: 'Файл больше 100 МБ' }, 413);
   }
   const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
-  const keySeed = clientId
-    ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${user.id}:${clientId}`)))]
-      .map((byte) => byte.toString(16).padStart(2, '0')).join('')
-    : crypto.randomUUID().replaceAll('-', '');
+  // Attempts own immutable objects; the unique DB client_id selects the winner.
+  // A delayed retry can never replace bytes already published by another attempt.
+  const keySeed = crypto.randomUUID().replaceAll('-', '');
   const key = `${keySeed}${extension}`;
   await env.DB.prepare('INSERT OR IGNORE INTO attachment_storage_reservations(storage_key, user_id, size, created_at) VALUES (?, ?, ?, ?)')
     .bind(key, user.id, file.size, new Date().toISOString()).run();
   const reserved = await env.DB.prepare('SELECT size FROM attachment_storage_reservations WHERE storage_key = ?').bind(key).first();
   if (!reserved || Number(reserved.size) !== file.size) return json({error: 'Повторная загрузка содержит другой файл', code: 'UPLOAD_RETRY_CONFLICT'}, 409);
-  await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
+  const uploadedObject = await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
   if (/^(image|video)\//.test(contentType)) {
     for (const [field, variant] of [['preview', 'display'], ['thumbnail', 'thumb']]) {
       try {
@@ -2422,7 +2428,22 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
     .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, mediaWidth, mediaHeight, kind, clientId, now, Number(form.get('spoiler') === '1' && contentType.startsWith('image/'))).run();
   const storedAttachment = attachment.meta.changes
     ? { id: attachment.meta.last_row_id }
-    : await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
+    : await env.DB.prepare('SELECT id, chat_id, storage_key, content_type, size FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
+  if (!attachment.meta.changes) {
+    const published = await env.FILES.head(storedAttachment.storage_key);
+    const checksum = (object) => object?.checksums?.md5
+      ? [...new Uint8Array(object.checksums.md5)].map((byte) => byte.toString(16).padStart(2, '0')).join('') : null;
+    const uploadedChecksum = checksum(uploadedObject);
+    const identical = Number(storedAttachment.chat_id) === Number(chatId)
+      && Number(storedAttachment.size) === file.size && storedAttachment.content_type === contentType
+      && uploadedChecksum !== null && uploadedChecksum === checksum(published);
+    // These exact keys belong only to this losing attempt, never to the winner.
+    try {
+      await env.FILES.delete([key, `${key}.preview-display`, `${key}.preview-thumb`]);
+      await env.DB.prepare('DELETE FROM attachment_storage_reservations WHERE storage_key = ?').bind(key).run();
+    } catch { /* Retain the reservation if orphan cleanup fails; do not undercount storage. */ }
+    if (!identical) return json({error: 'Повторная загрузка содержит другой файл', code: 'UPLOAD_RETRY_CONFLICT'}, 409);
+  }
   let storedMessage = messageClientId
     ? await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first()
     : null;
@@ -2781,6 +2802,9 @@ async function removeChatMember(db, chatId, memberId, user) {
     db.prepare('DELETE FROM inbox_items WHERE user_id = ? AND chat_id = ?').bind(memberId, chatId),
     db.prepare('DELETE FROM chat_read_state WHERE user_id = ? AND chat_id = ?').bind(memberId, chatId),
     db.prepare('DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?').bind(chatId, memberId),
+    db.prepare('DELETE FROM realtime_events WHERE user_id = ? AND chat_id = ?').bind(memberId, chatId),
+    db.prepare("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES (?,?,'chat',?,?)")
+      .bind(memberId, chatId, eventPayload({action: 'access-revoked'}), new Date().toISOString()),
   ]);
   return json({ ok: true, left: memberId === user.id });
 }

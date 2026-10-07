@@ -20,7 +20,12 @@ if ($ReleaseGateReceipt) {
     if ($LASTEXITCODE -ne 0 -or -not $currentCommit) { throw 'Could not resolve the current Git commit.' }
     $trackedStatus = (& git -C $repoRoot status --porcelain --untracked-files=no | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $trackedStatus) { throw 'Release gate receipt requires a clean tracked working tree.' }
-    try { $passedAt = [DateTimeOffset]::Parse([string]$receipt.passedAt) }
+    try {
+        $passedAtValue = $receipt.passedAt
+        if ($passedAtValue -is [DateTimeOffset]) { $passedAt = $passedAtValue }
+        elseif ($passedAtValue -is [DateTime]) { $passedAt = [DateTimeOffset]$passedAtValue }
+        else { $passedAt = [DateTimeOffset]::Parse([string]$passedAtValue, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) }
+    }
     catch { throw 'Release gate receipt has an invalid timestamp.' }
     $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
     if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or

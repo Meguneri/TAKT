@@ -298,6 +298,10 @@ try {
       const inline = page.locator('.message-youtube-player video');
       await page.waitForFunction(() => document.querySelector('.message-youtube-player video')?.readyState >= 2);
       await inline.evaluate(video => { video.pause(); video.currentTime = 3; video.playbackRate = 1.5; video.muted = true; video.volume = .35; });
+      const inlineBox = await page.locator('.message-youtube-player').boundingBox();
+      assert.ok(inlineBox.width >= 420, `Desktop playback stayed at thumbnail size: ${JSON.stringify(inlineBox)}`);
+      assert.equal(await inline.evaluate(video => video.controlsList.contains('nofullscreen')), false,
+        'The bottom native fullscreen control must not be disabled on desktop');
       await page.locator('.message-youtube-player').screenshot({ path: resolve(output, 'windows-inline.png') });
       await page.locator('[data-inline-video-expand]').click();
       await readyVideo(page);
@@ -306,6 +310,26 @@ try {
       assert.ok(Math.abs(handoff.time - 3) < .2 && handoff.rate === 1.5 && handoff.paused && handoff.muted
         && Math.abs(handoff.volume - .35) < .001, JSON.stringify(handoff));
       result.inlineHandoff = handoff;
+      await page.locator('[data-action="close-media-viewer"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
+      // The lower browser control requests fullscreen on the video element.
+      // Exercise that path independently from the upper custom expand button.
+      await imageTrigger(videoMessage.id).click();
+      await page.waitForFunction(() => document.querySelector('.message-youtube-player video')?.readyState >= 2);
+      await page.locator('.message-youtube-player video').evaluate(async video => {
+        video.pause(); video.currentTime = 2; video.playbackRate = 1.5; video.muted = true;
+        await video.requestFullscreen();
+      });
+      await page.waitForFunction(() => {
+        const viewer = document.querySelector('[data-media-viewer]');
+        return viewer.open && (document.fullscreenElement === viewer.querySelector('.media-viewer-shell')
+          || viewer.dataset.videoFullscreen === 'true');
+      });
+      await readyVideo(page);
+      const bottomHandoff = await video.evaluate(video => ({time:video.currentTime,rate:video.playbackRate,paused:video.paused,muted:video.muted}));
+      assert.ok(Math.abs(bottomHandoff.time - 2) < .2 && bottomHandoff.rate === 1.5 && bottomHandoff.paused && bottomHandoff.muted,
+        JSON.stringify(bottomHandoff));
+      result.bottomInlineHandoff = bottomHandoff;
       await page.locator('[data-action="close-media-viewer"]').click();
       await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
     } else {

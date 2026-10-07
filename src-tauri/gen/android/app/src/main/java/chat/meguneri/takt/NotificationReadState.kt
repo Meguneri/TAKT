@@ -11,6 +11,14 @@ object NotificationReadState {
   private fun preferences(context: Context) = context.getSharedPreferences("takt_notification_reads", Context.MODE_PRIVATE)
   private fun key(user: Long, chat: Long) = "$user:$chat"
 
+  @Synchronized fun clearAccountNotifications(context: Context) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    for (item in manager.activeNotifications) {
+      // Keep call, installer and other application notifications intact.
+      if (item.notification.extras.getLong(USER, 0) > 0) manager.cancel(item.tag, item.id)
+    }
+  }
+
   fun alreadyRead(context: Context, user: Long, chat: Long, message: Long): Boolean =
     user > 0 && chat > 0 && message > 0 && message <= preferences(context).getLong(key(user, chat), 0)
 

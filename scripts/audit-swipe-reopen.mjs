@@ -27,7 +27,10 @@ const port = await new Promise(done => {
 const base = `http://127.0.0.1:${port}/`;
 const env = { ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output, 'audit.sqlite3'),
   TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'), TAKT_BACKUP_FOLDER: resolve(output, 'backups'),
-  PORT: String(port), TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0' };
+  PORT: String(port), TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0',
+  TAKT_HOST: '127.0.0.1', TAKT_SECRET_KEY: 'isolated-swipe-audit-secret',
+  TAKT_VAPID_PUBLIC_KEY: '', TAKT_VAPID_PRIVATE_KEY: '', TAKT_FCM_SERVICE_ACCOUNT_B64: '',
+  TAKT_ALERT_WEBHOOK_URL: '', TAKT_ALERT_WEBHOOK_TOKEN: '' };
 assert.equal(existsSync(env.TAKT_DATABASE), false, 'Use a fresh fixture directory.');
 const seed = spawnSync(python, [resolve(root, 'scripts/seed-performance.py')], { cwd: root, env, encoding: 'utf8', windowsHide: true });
 assert.equal(seed.status, 0, seed.stderr || seed.stdout);
@@ -49,7 +52,17 @@ try {
   for (const [name, width, height] of [['small-mobile', 320, 720], ['mobile', 390, 844], ['landscape', 667, 360], ['mobile-wide', 414, 896]]) {
     const mobile = width <= 820;
     const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
-    await context.request.post(base + 'api/auth/demo');
+    const login = await context.request.post(base + 'api/auth/demo');
+    assert.equal(login.status(), 200);
+    const headers = { 'X-CSRF-Token': (await login.json()).csrf_token };
+    const sourceBody = `Источник цитаты ${name}`;
+    const quoteBody = `Ответ с цитатой ${name}`;
+    const sourceResponse = await context.request.post(base + 'api/chats/1/messages', { headers, data: { body: sourceBody } });
+    assert.equal(sourceResponse.status(), 201);
+    const sourceId = (await sourceResponse.json()).message.id;
+    const quoteResponse = await context.request.post(base + 'api/chats/1/messages', { headers, data: { body: quoteBody, reply_to_id: sourceId } });
+    assert.equal(quoteResponse.status(), 201);
+    const quoteId = (await quoteResponse.json()).message.id;
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);
@@ -115,6 +128,43 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
     await page.waitForTimeout(450);
+    const quoteText = page.locator(`.message-row[data-message-id="${quoteId}"] .message-quote-copy > span`);
+    await quoteText.scrollIntoViewIfNeeded();
+    await quoteText.tap();
+    await page.waitForFunction(id => document.querySelector(`.message-row[data-message-id="${id}"]`)?.classList.contains('is-reply-focus'), sourceId);
+    assert.equal(await page.locator('[data-replying]').evaluate(element => element.hidden), true,
+      'An ordinary quote tap must jump to the source without starting a reply');
+    await page.waitForFunction(id => !document.querySelector(`.message-row[data-message-id="${id}"]`)?.classList.contains('is-reply-focus'), sourceId);
+    await quoteText.scrollIntoViewIfNeeded();
+    await page.evaluate(id => {
+      window.__quoteSwipeSourceFocuses = 0;
+      new MutationObserver(records => {
+        for (const record of records) {
+          if (record.target.dataset?.messageId === String(id) && record.target.classList.contains('is-reply-focus')) {
+            window.__quoteSwipeSourceFocuses += 1;
+          }
+        }
+      }).observe(document.querySelector('.message-area'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+    }, sourceId);
+    const quotePoint = await quoteText.evaluate(text => {
+      const rect = text.getBoundingClientRect();
+      const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const hit = document.elementFromPoint(point.x, point.y);
+      return { ...point, nestedQuoteHit: hit === text || text.contains(hit) };
+    });
+    assert.equal(quotePoint.nestedQuoteHit, true, 'The swipe must start on the nested quote text');
+    const quoteTouch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x: quotePoint.x + dx, y: quotePoint.y + dy, id: 74 }],
+    });
+    await quoteTouch('touchStart'); await quoteTouch('touchMove', -35, 2); await quoteTouch('touchMove', -70, 3); await quoteTouch('touchEnd');
+    await page.waitForFunction(body => {
+      const replying = document.querySelector('[data-replying]');
+      return replying && !replying.hidden && replying.querySelector('small')?.textContent === body;
+    }, quoteBody, { timeout: 2000 });
+    await page.screenshot({ path: resolve(output, `${name}-nested-quote-reply.png`) });
+    assert.equal(await page.evaluate(() => window.__quoteSwipeSourceFocuses), 0,
+      'The compatibility click after a quote swipe must not also jump to its source');
+    await page.locator('[data-action="cancel-reply"]').click();
     await cdp.send('Emulation.setCPUThrottlingRate', {rate: 4});
     await page.locator('.message-area').evaluate(area => {
       // Cancel any queued end restoration exactly as an upward user scroll
@@ -292,7 +342,7 @@ try {
     const photoTransitions=await page.evaluate(() => window.__sendPanelTransitions);
     assert.equal(photoTransitions.some(change=>!change.open),false,`Photo send closed the mobile chat: ${JSON.stringify(photoTransitions)}`);
     assert.equal(await page.locator('.message-row').filter({hasText:photoCaption}).count()>0,true,'Photo tap did not queue a caption');
-    report.scenarios.push({name,replyIndicator:indicatorState,mediaOnlyReply:true,jumpToBottom:true,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true,textSendStayedOpen:true,photoCaptionSendStayedOpen:true});
+    report.scenarios.push({name,replyIndicator:indicatorState,mediaOnlyReply:true,nestedQuoteReply:true,quoteTapJump:true,quoteSwipeSourceId:sourceId,quoteSwipeMessageId:quoteId,jumpToBottom:true,immediateReopen:true,delayedServerMs:5000,cpuSlowdown:4,draftPreserved:true,reducedMotion:true,textSendStayedOpen:true,photoCaptionSendStayedOpen:true});
     await context.close();
   }
   assert.deepEqual(report.errors, []);

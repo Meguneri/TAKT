@@ -15,6 +15,16 @@ const clone = (value) => value instanceof File ? new File([value], value.name, {
   : Array.isArray(value) ? value.map(clone) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)])) : value;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+test('a compact draft event schedules state refresh without applying a partial composer body', () => {
+  const h = harness(); h.context.messageInput.value = 'complete previous draft';
+  h.context.events = [{kind:'chat',id:33,chat_id:7,payload:{action:'draft-changed',requires_history:true,body:'partial'}}];
+  vm.runInContext(`let refreshState = false; for (const event of events) {
+    ${section("      if (event.kind === 'chat' && event.payload?.action === 'draft-changed')", "      if (event.kind === 'chat' && event.payload?.action === 'message-deleted')")}
+  } globalThis.refreshed = refreshState;`, h.context);
+  assert.equal(h.context.messageInput.value,'complete previous draft');
+  assert.equal(h.context.refreshed,true);
+});
+
 // Transactions buffer writes until complete; injected aborts publish no partial batch.
 function storage() {
   return { drafts: new Map(), items: new Map(), journal: new Map(), failures: {}, commits: [],
@@ -73,6 +83,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
     localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
+    composerPreparationStates: new Map(),
     composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
     outboxMemory: new Map(), outboxChannel: { postMessage() {} }, outboxTabId: 'test',
     app: { querySelector: () => status }, tr: (ru) => ru, showToast() {},
@@ -312,6 +323,66 @@ test('typing during send keeps only the newly appended draft, not the already qu
   assert.equal(context.messageInput.value, '\\');
   assert.ok([...db.items.values()].some((item) => item.body === 'уже отправлено'));
   assert.equal(context.localComposerDrafts.get('1:7').body, '\\');
+});
+
+test('typing then navigating during photo preparation preserves the next draft across restart', async () => {
+  const { context, db } = harness();
+  context.serverState.chats.push({ id: 8 });
+  context.messageInput.value = 'caption';
+  context.composerAttachmentDrafts.set(7, [{ id: 'photo', file: new File(['photo'], 'photo.jpg'), kind: 'image' }]);
+  let release;
+  context.prepareAttachmentForUpload = (file, kind) => new Promise(resolve => {
+    release = () => resolve({ clientId: randomUUID(), file, fileName: file.name, kind });
+  });
+  const send = context.api.sendMessage(); await tick();
+  context.messageInput.value = 'caption next draft';
+  context.api.captureLocalComposer(); await context.api.persistDraft(7);
+  context.activeChatId = 8; context.api.applyDraft(8);
+  release(); await send;
+  assert.equal(db.drafts.get('1:7').body, ' next draft');
+  assert.deepEqual([...db.items.values()].filter(item => item.type !== 'operation').map(item => item.body), ['caption']);
+  const restored = harness(db).context;
+  await restored.api.restoreComposerDrafts(); restored.api.applyDraft(7);
+  assert.equal(restored.messageInput.value, ' next draft');
+});
+
+test('failed preparation retains all edited text even when its chat is no longer open', async () => {
+  const { context, db } = harness();
+  context.serverState.chats.push({ id: 8 });
+  context.messageInput.value = 'caption';
+  context.composerAttachmentDrafts.set(7, [{ id: 'photo', file: new File(['photo'], 'photo.jpg'), kind: 'image' }]);
+  let reject;
+  context.prepareAttachmentForUpload = () => new Promise((_, fail) => { reject = fail; });
+  const send = context.api.sendMessage(); await tick();
+  context.messageInput.value = 'caption edited';
+  await context.api.persistDraft(7);
+  context.activeChatId = 8; context.api.applyDraft(8);
+  reject(new Error('Failed preparation')); await send;
+  assert.equal(db.drafts.get('1:7').body, 'caption edited');
+  assert.equal(db.items.size, 0);
+});
+
+test('parallel preparations own their state regardless of which chat completes first', async () => {
+  for (const order of [['a.jpg', 'b.jpg'], ['b.jpg', 'a.jpg']]) {
+    const { context, db } = harness(); context.serverState.chats.push({ id: 8 });
+    const releases = new Map();
+    context.prepareAttachmentForUpload = (file, kind) => new Promise(resolve => {
+      releases.set(file.name, () => resolve({ clientId: randomUUID(), file, fileName: file.name, kind }));
+    });
+    context.messageInput.value = 'A';
+    context.composerAttachmentDrafts.set(7, [{ id: 'a', file: new File(['A'], 'a.jpg'), kind: 'image' }]);
+    const a = context.api.sendMessage(); await tick();
+    await context.api.persistDraft(7); context.activeChatId = 8; context.api.applyDraft(8);
+    context.messageInput.value = 'B';
+    context.composerAttachmentDrafts.set(8, [{ id: 'b', file: new File(['B'], 'b.jpg'), kind: 'image' }]);
+    const b = context.api.sendMessage(); await tick();
+    const sends = { 'a.jpg': a, 'b.jpg': b };
+    releases.get(order[0])(); await sends[order[0]];
+    releases.get(order[1])(); await sends[order[1]];
+    assert.deepEqual([...db.items.values()].filter(item => item.type !== 'operation').map(item => item.chatId).sort(), [7, 8]);
+    assert.equal(context.composerSendLocks.size, 0);
+    assert.equal(context.composerPreparationStates.size, 0);
+  }
 });
 
 test('synchronous batch failure aborts all writes and failed puts never enter outbox memory', async () => {

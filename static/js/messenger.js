@@ -489,7 +489,7 @@
   const messageTextLimit = 12000;
   let composerIsComposing = false;
   let composerCompositionEndedAt = 0;
-  let composerPreparationState = null;
+  const composerPreparationStates = new Map();
   let messagePointerGesture = null;
   let conversationSwipeGesture = null;
   let themeTimer = 0;
@@ -814,6 +814,8 @@
   let recordingParts = [];
   let recordingTimer = 0;
   let recordingTranscript = '';
+  let recordingOwnerEpoch = 0;
+  let recordingPermissionPending = false;
   let speechRecognition = null;
   let draftTimer = 0;
   let menuMessage = null;
@@ -3535,6 +3537,9 @@
     }
   });
   const syncNativeFcmSubscription = async (config = null) => {
+    const ownerId = state.currentUser?.id;
+    const ownerEpoch = recordingOwnerEpoch; // changes at every authenticated session boundary
+    if (!ownerId) throw new Error(tr('Сначала войдите в аккаунт', 'Sign in first'));
     const pushConfig = config || await requestNotificationJson('/api/push/config');
     if (!pushConfig.native_android_enabled) {
       throw new Error(tr('FCM ещё не подключён на сервере', 'FCM is not configured on the server yet'));
@@ -3543,12 +3548,14 @@
       throw new Error(tr('Уведомления Такта заблокированы в настройках Android', 'Takt notifications are blocked in Android settings'));
     }
     const token = await requestNativeFcmToken();
+    if (state.currentUser?.id !== ownerId || recordingOwnerEpoch !== ownerEpoch) return false;
     const bridge = nativeFcmBridge();
     const readSync = bridge?.supportsReadSync?.() === true;
     const registration = await requestNotificationJson('/api/push/native', {
       method: 'PUT', body: JSON.stringify({ platform: 'android', token, read_sync: readSync }),
     });
-    const remembered = bridge?.rememberRegistration?.(deviceId, token, registration.registration_key);
+    if (state.currentUser?.id !== ownerId || recordingOwnerEpoch !== ownerEpoch) return false;
+    const remembered = bridge?.rememberRegistration?.(deviceId, token, registration.registration_key, String(ownerId));
     if (remembered !== true) throw new Error(tr('Не удалось сохранить FCM-регистрацию', 'Could not save the FCM registration'));
     setStoredNativeFcmToken(token);
     return true;
@@ -3725,7 +3732,7 @@
           if (interactive) throw new Error(tr('Уведомления Такта заблокированы в настройках Android', 'Takt notifications are blocked in Android settings'));
           return false;
         }
-        await syncNativeFcmSubscription();
+        if (await syncNativeFcmSubscription() === false) return false;
         notificationDeviceChannel = 'fcm';
       } else notificationDeviceChannel = 'native';
       setNativeNotificationsOptedOut(false);
@@ -5243,8 +5250,11 @@
   const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, onBlocked, onWaiting, initialState, preferCompatibleSource = false, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
     let qualities = viewerVideoQualities({ ...item, preferCompatibleSource });
     let generation = 0, index = 0, disposed = false, ready = false, restoring = false;
+    let automaticRecoveries = 0, hasPlaybackProgress = false;
     let preparationController, playbackTimer, detachEvents = () => {};
     let playCurrent = () => Promise.resolve();
+    const playbackDocument = typeof document === 'undefined' ? null : document;
+    const playbackHidden = () => Boolean(playbackDocument?.hidden);
     let resume = {
       time: Number.isFinite(initialState?.time) ? Math.max(0, initialState.time) : 0,
       paused: initialState?.paused === true,
@@ -5256,10 +5266,11 @@
     const capture = () => {
       if (ready && !restoring) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
     };
-    const select = async (id, fallback = false) => {
+    const select = async (id, fallback = false, force = false, automaticRecovery = false) => {
       const next = qualities.findIndex((quality) => quality.id === id);
       if (next < 0 || disposed) return;
-      if (!fallback && ready && next === index && !video.error) return;
+      if (!force && !fallback && ready && next === index && !video.error) return;
+      if (!force && !fallback) { automaticRecoveries = 0; hasPlaybackProgress = false; }
       preparationController?.abort();
       preparationController = new AbortController();
       const preparation = preparationController;
@@ -5271,7 +5282,7 @@
       playCurrent = () => Promise.resolve();
       video.pause(); video.removeAttribute('src');
       onQuality(qualities, selected, fallback);
-      let failed = false, blocked = false, lastTime = resume.time;
+      let failed = false, blocked = false, visibilityResumePending = false, lastTime = resume.time;
       const reveal = () => {
         if (!current() || failed || ready) return;
         ready = true; onReady();
@@ -5296,13 +5307,28 @@
       };
       const watchPlayback = () => {
         // Repeated waiting/stalled events must not postpone this deadline.
-        if (playbackTimer != null) return;
-        playbackTimer = window.setTimeout(() => {
+        if (playbackTimer != null || playbackHidden() || video.ended || (ready && video.paused)) return;
+        const watchedTimer = window.setTimeout(() => {
+          if (playbackTimer !== watchedTimer) return;
           playbackTimer = null;
-          if (!current() || failed || (ready && video.paused)) return;
+          if (!current() || failed || playbackHidden() || video.ended || (ready && video.paused)) return;
+          // Some WebViews stop emitting progress events before reporting an
+          // error. Check the clock as well, without treating a live decoder as
+          // stalled merely because its timeupdate notification was delayed.
+          if (!restoring && !video.seeking && video.currentTime > lastTime) {
+            lastTime = video.currentTime; hasPlaybackProgress = true; capture(); watchPlayback(); return;
+          }
+          if (hasPlaybackProgress && !blocked && !resume.paused && automaticRecoveries < 2) {
+            automaticRecoveries += 1;
+            // Retry the same source and keep the playback intent captured
+            // before select pauses/removes it. A slow link is not a codec error.
+            void select(selected.id, false, true, true);
+            return;
+          }
           fail(new Error(tr('Видео долго не отвечает. Повторите загрузку или выберите другое качество.',
             'Video is taking too long. Retry loading or choose another quality.')));
         }, 20000);
+        playbackTimer = watchedTimer;
       };
       try {
         await waitForClientOperation(checkPrepared(selected.url, preparation.signal, () => {
@@ -5316,6 +5342,8 @@
           onloadedmetadata: () => {
             if (!current() || failed) return;
             video.playbackRate = resume.rate;
+            // The same element retains its live mute/volume values across src
+            // changes, including user adjustments made while preparation waits.
             if (resume.time > 0) {
               const time = Number.isFinite(video.duration) ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
               restoring = Math.abs(video.currentTime - time) > .01;
@@ -5333,15 +5361,17 @@
           oncanplay: reveal,
           onplaying: () => {
             if (!current() || failed) return;
-            clearPlaybackTimer(); onWaiting?.(false); reveal();
+            onWaiting?.(false); reveal(); watchPlayback();
           },
           ontimeupdate: () => {
             if (!current() || failed || video.currentTime === lastTime) return;
+            if (!restoring && !video.seeking && !video.paused && video.currentTime > lastTime) hasPlaybackProgress = true;
             lastTime = video.currentTime;
             clearPlaybackTimer(); onWaiting?.(false); reveal();
-            capture();
+            capture(); watchPlayback();
           },
           onpause: () => { if (current() && ready && !restoring) { capture(); clearPlaybackTimer(); onWaiting?.(false); } },
+          onended: () => { if (current() && !failed) { capture(); resume.paused = true; clearPlaybackTimer(); onWaiting?.(false); } },
           onseeking: () => { if (current() && !failed && !resume.paused) { onWaiting?.(true); watchPlayback(); } },
           onseeked: () => {
             if (!current() || failed) return;
@@ -5354,14 +5384,26 @@
             onWaiting?.(true); watchPlayback();
           },
           onstalled: () => {
-            if (!current() || failed || video.paused || video.readyState >= 3) return;
-            onWaiting?.(true); watchPlayback();
+            if (!current() || failed || video.paused) return;
+            if (video.readyState < 3) onWaiting?.(true);
+            watchPlayback();
           },
           onerror: () => fail(null, true),
         };
         for (const [name, handler] of Object.entries(events)) video[name] = handler;
+        const visibilityChanged = () => {
+          if (!current() || failed) return;
+          if (playbackHidden()) clearPlaybackTimer();
+          else if (visibilityResumePending && !resume.paused && !blocked && !video.ended) {
+            visibilityResumePending = false;
+            void playCurrent();
+          }
+          else if (!video.paused && !video.ended) watchPlayback();
+        };
+        playbackDocument?.addEventListener?.('visibilitychange', visibilityChanged);
         detachEvents = () => {
           for (const [name, handler] of Object.entries(events)) if (video[name] === handler) video[name] = null;
+          playbackDocument?.removeEventListener?.('visibilitychange', visibilityChanged);
         };
         // Opening a player is an explicit request to play. Metadata-only
         // preload can withhold loadeddata indefinitely in mobile WebViews.
@@ -5369,10 +5411,25 @@
         video.src = source; video.load();
         playCurrent = async () => {
           if (!current() || failed) return;
+          if (playbackHidden()) {
+            // Only an interrupted automatic recovery may carry a deferred
+            // play intent across the background. User pause/ended/current()
+            // guards still decide whether returning can resume this attempt.
+            visibilityResumePending = automaticRecovery && !resume.paused && !blocked && !video.ended;
+            return;
+          }
+          visibilityResumePending = false;
           blocked = false;
           resume.paused = false;
           watchPlayback();
-          try { await video.play(); } catch (error) { fail(error); }
+          try {
+            const started = video.play();
+            // play() changes paused synchronously, before its promise resolves.
+            // Arm now too: a ready paused source can skip the earlier guard,
+            // then wait forever for playing/seeked after returning from hiding.
+            watchPlayback();
+            await started;
+          } catch (error) { fail(error); }
         };
         watchPlayback();
         if (!resume.paused) void playCurrent();
@@ -5391,7 +5448,23 @@
       if (index < 0) { index = 0; void select('original'); }
       else onOptions?.(qualities, qualities[index]);
     }).catch(() => { /* Older servers keep the established quality menu. */ });
-    return { select, play: () => playCurrent(), pause() {
+    return { select, retry() {
+      automaticRecoveries = 0;
+      return select(qualities[index]?.id || 'original', false, true);
+    }, setRate(value) {
+      const rate = Number(value);
+      if (disposed || !Number.isFinite(rate) || rate <= 0) return;
+      video.playbackRate = rate;
+      // Unlike mute/volume, media load may reset the rate. Record the explicit
+      // choice even while preparation/restoration prevents capture().
+      resume.rate = rate;
+    }, play() {
+      if (disposed) return Promise.resolve();
+      // A play command can arrive while a replacement source is still being
+      // prepared. Keep that latest intent even before playCurrent is attached.
+      resume.paused = false;
+      return playCurrent();
+    }, pause() {
       // User intent must survive metadata loading and an outstanding seek.
       resume.paused = true; video.pause(); clearPlaybackTimer(); onWaiting?.(false);
     }, dispose() {
@@ -5489,7 +5562,7 @@
 
   const toggleViewerVideoPlayback = () => {
     if (mediaViewerStage.classList.contains('has-error')) {
-      void viewerVideoPlayback?.select(mediaViewerVideoQuality.value); return;
+      void viewerVideoPlayback?.retry(); return;
     }
     if (mediaViewerVideo.paused) viewerVideoPlayback?.play();
     else viewerVideoPlayback?.pause();
@@ -6122,7 +6195,14 @@
       player.style.setProperty('--inline-video-aspect-ratio', String(previewRatio));
       player.classList.toggle('is-short', previewRatio < 1);
     }
-    if (previewRect?.height >= 120) {
+    const sizeDesktopInlineVideo = (ratio) => {
+      if (!nativeVideo || mobileInlinePlayer) return;
+      const width = Number.isFinite(ratio) && ratio < 1 ? 420 : 560;
+      player.style.setProperty('--inline-player-width', `${width}px`);
+      bubbleStack?.style.setProperty('--inline-player-width', `${width}px`);
+    };
+    sizeDesktopInlineVideo(previewRatio);
+    if (mobileInlinePlayer && previewRect?.height >= 120) {
       player.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
       player.style.setProperty('--inline-player-height', `${Math.round(previewRect.height)}px`);
       bubbleStack?.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
@@ -6149,6 +6229,7 @@
         const ratio = frame.videoWidth / frame.videoHeight;
         player.style.setProperty('--inline-video-aspect-ratio', String(ratio));
         player.classList.toggle('is-short', ratio < 1);
+        sizeDesktopInlineVideo(ratio);
       });
     }
     const actionMenu = make('details', 'message-video-menu');
@@ -6208,15 +6289,35 @@
       actionMenu.open = false;
       syncFullscreenButton();
     };
-    const onFullscreenChange = () => syncFullscreenButton();
+    let expandingInlineVideo = false;
+    const expandInlineVideo = async (leaveNativeFullscreen = false) => {
+      if (disposed || expandingInlineVideo || !mediaTrigger) return;
+      expandingInlineVideo = true;
+      const state = { time: frame.currentTime, paused: frame.paused, rate: frame.playbackRate,
+        quality: selectedQuality, muted: frame.muted, volume: frame.volume };
+      try {
+        // The bottom browser control expands the video alone. Hand it to the
+        // same complete player as the upper button, retaining quality/speed.
+        // Exit first so disposal cannot close the new viewer's fullscreen.
+        if (leaveNativeFullscreen && fullscreenElement() === frame) {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen;
+          if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+        }
+        if (disposed || !player.isConnected || activeChatId !== chatId) return;
+        openMediaViewer(mediaTrigger, state);
+        await openViewerVideoFullscreen();
+      } finally { expandingInlineVideo = false; }
+    };
+    const onFullscreenChange = () => {
+      syncFullscreenButton();
+      if (nativeVideo && !mobileInlinePlayer && fullscreenElement() === frame) void expandInlineVideo(true);
+    };
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     fullscreen.addEventListener('click', async () => {
       actionMenu.open = false;
       if (nativeVideo && mediaTrigger) {
-        openMediaViewer(mediaTrigger, { time: frame.currentTime, paused: frame.paused, rate: frame.playbackRate,
-          quality: selectedQuality, muted: frame.muted, volume: frame.volume });
-        void openViewerVideoFullscreen();
+        await expandInlineVideo();
         return;
       }
       if (player.classList.contains('is-app-fullscreen')) { leaveAppFullscreen(); return; }
@@ -6242,7 +6343,7 @@
     });
     actions.append(external, fullscreen, close);
     if (nativeVideo) {
-      frame.setAttribute('controlslist', 'nodownload nofullscreen');
+      frame.setAttribute('controlslist', mobileInlinePlayer ? 'nodownload nofullscreen' : 'nodownload');
       const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
       download.setAttribute('role', 'menuitem');
       download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, originalUrl: originalUrl.href, kind: 'video', download: mediaTrigger?.dataset?.mediaDownload || '', title: mediaTrigger?.dataset?.mediaTitle || 'takt-video', mime: mediaTrigger?.dataset?.mediaMime || '' }, download); });
@@ -6352,7 +6453,7 @@
     retry.addEventListener('click', () => {
       if (retryCount >= 2) return;
       retryCount++; retry.hidden = true; waiting();
-      if (nativeVideo) void inlinePlayback.select(selectedQuality);
+      if (nativeVideo) void inlinePlayback.retry();
       else frame.src = youtubeEmbedUrl(url);
     });
     card.hidden = true;
@@ -7942,6 +8043,12 @@
       if (event.kind === 'chat' && event.payload?.action === 'draft-changed') {
         const draftChatId = Number(event.chat_id);
         if (!composerDraftEventIsCurrent(draftChatId, event.id)) continue;
+        if (event.payload.requires_history) {
+          // Older servers may send a shortened body with this flag. Keep the
+          // current composer until the ordered state refresh returns full text.
+          refreshState = true;
+          continue;
+        }
         const key = composerKey(draftChatId);
         const local = localComposerDrafts.get(key);
         if (!local?.dirty && !local?.pendingItems && !composerSendLocks.has(key)) {
@@ -8255,16 +8362,21 @@
     chatId = Number(chatId);
     if (!userId || !chatId) return null;
     const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
-    if (previous?.pendingItems || composerSendLocks.has(key)) return previous || null;
     if (chatId !== Number(activeChatId)) return previous || null;
     const attachments = composerDraftAttachments(chatId).map(({ id, file, kind, spoiler }) => ({ id, file, kind, spoiler }));
-    if (previous && previous.body === messageInput.value && JSON.stringify(previous.reply) === JSON.stringify(replyTarget)
-        && previous.attachments.length === attachments.length && previous.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler))) return previous;
+    const editing = previous?.editingDraft || previous;
+    if (editing && editing.body === messageInput.value && JSON.stringify(editing.reply) === JSON.stringify(replyTarget)
+        && editing.attachments.length === attachments.length && editing.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler))) return previous;
     const snapshot = {
       key, userId, chatId, body: messageInput.value, reply: replyTarget ? { ...replyTarget } : null,
       attachments,
       revision: crypto.randomUUID(), updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), dirty: true,
     };
+    if (previous?.pendingItems) {
+      const pending = { ...previous, editingDraft: composerEditingDraft(snapshot), recoveredDraft: composerFollowingDraft(snapshot, previous), updatedAt: snapshot.updatedAt };
+      localComposerDrafts.set(key, pending); writeComposerJournal(pending.recoveredDraft);
+      return pending;
+    }
     localComposerDrafts.set(key, snapshot); writeComposerJournal(snapshot);
     return snapshot;
   };
@@ -8374,9 +8486,12 @@
   };
   const persistDraft = async (chatId = activeChatId) => {
     const snapshot = captureLocalComposer(chatId);
-    if (!snapshot || snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
+    if (!snapshot) return;
     try {
       await writeComposerRecord(snapshot);
+      // Persist live edits during preparation/transfer locally. They must not
+      // replace the already-sending remote draft until transfer completes.
+      if (snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
       // Keep an oversized draft durable on this device without letting a
       // server-side validation error replace or truncate the local text.
       if (messageTextLength(snapshot.body) > messageTextLimit) return;
@@ -8418,7 +8533,7 @@
   const applyDraft = (chatId) => {
     const local = localComposerDrafts.get(composerKey(chatId));
     const remote = (serverState?.drafts || []).find((item) => item.chat_id === chatId);
-    const draft = local && (local.dirty || local.pendingItems || local.attachments?.length) ? local : remote;
+    const draft = local && (local.dirty || local.pendingItems || local.attachments?.length) ? local.editingDraft || local : remote;
     applyingComposerDraft = true;
     try {
       messageInput.value = draft?.body || '';
@@ -9405,6 +9520,9 @@
   let stateCommittedEventCursor = 0;
   const beginStateRequest = () => ++stateRequestSequence;
   const resetStateSynchronization = () => {
+    recordingOwnerEpoch += 1;
+    window.TaktFirebasePush?.clearRegistration?.();
+    if (recorder?.state === 'recording') recorder.stop();
     stateCommittedSequence = ++stateRequestSequence;
     window.clearTimeout(catchupNotificationTimer);
     catchupNotificationTimer = 0;
@@ -9583,10 +9701,15 @@
       showVolatileAttachmentWarning();
     }
     queuedAdditions.forEach((item) => outboxMemory.set(item.clientId, item));
-    const cleared = snapshot.recoveredDraft ? { ...snapshot.recoveredDraft, pendingItems: null }
-      : { ...snapshot, body: '', reply: null, attachments: [], pendingItems: null,
-          revision: snapshot.clearRevision, dirty: true, updatedAt: snapshot.updatedAt };
     const current = localComposerDrafts.get(snapshot.key);
+    const recovered = current?.pendingItems && current.clearRevision === snapshot.clearRevision
+      ? current.recoveredDraft || snapshot.recoveredDraft : snapshot.recoveredDraft;
+    const cleared = recovered ? { ...recovered, pendingItems: null }
+      : { ...snapshot, body: '', reply: null, attachments: [], pendingItems: null,
+          editingDraft: null, recoveredDraft: null, sentAttachmentIds: null,
+          revision: snapshot.clearRevision, dirty: true, updatedAt: snapshot.updatedAt };
+    cleared.updatedAt = Math.max(snapshot.updatedAt, recovered?.updatedAt || 0, current?.pendingItems && current.clearRevision === snapshot.clearRevision ? current.updatedAt : 0) + 1;
+    if (!cleared.body && !cleared.reply && !cleared.attachments.length) cleared.revision = snapshot.clearRevision;
     if (Number(serverState?.current_user?.id) === snapshot.userId && current?.clearRevision === snapshot.clearRevision && current?.pendingItems) localComposerDrafts.set(snapshot.key, cleared);
     writeComposerJournal(cleared);
     // The send intent survives a failed cleanup; recovery reuses every client_id.
@@ -9604,6 +9727,15 @@
     if (current === sent) return '';
     return sent && current.startsWith(sent) ? current.slice(sent.length) : current;
   };
+  const composerEditingDraft = (editing) => ({ ...editing,
+    attachments: editing.attachments.map(({id, kind, spoiler}) => ({id, kind, spoiler})),
+  });
+  const composerFollowingDraft = (editing, sent) => ({
+    ...editing, body: composerTextAfterSend(editing.body, sent.body),
+    reply: editing.reply?.id === sent.reply?.id ? null : editing.reply,
+    attachments: (editing.attachments || []).filter(attachment => !(sent.sentAttachmentIds || (sent.attachments || []).map(item => item.id)).includes(attachment.id)),
+    pendingItems: null, editingDraft: null, recoveredDraft: null, dirty: true,
+  });
   const sendMessage = async () => {
     const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id);
     if (!chatId || !userId || composerSendLocks.has(composerKey(chatId))) return;
@@ -9619,13 +9751,14 @@
     }
     composerSendLocks.add(snapshot.key); syncComposerState(); closeFloatingMenus(); stopTyping(chatId);
     let transferred = false;
+    const preparation = { key: snapshot.key, chatId, index: 0, completed: 0, total: snapshot.attachments.length, phase: 'preparing', cancelled: false };
+    composerPreparationStates.set(snapshot.key, preparation);
     try {
       await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
       if (!snapshot.pendingItems) {
-        composerPreparationState = { key: snapshot.key, chatId, index: 0, completed: 0, total: snapshot.attachments.length, phase: 'preparing', cancelled: false };
         if (Number(activeChatId) === chatId) renderComposerAttachments(chatId);
-        const items = await prepareComposerItems(snapshot, composerPreparationState);
-        if (composerPreparationState.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
+        const items = await prepareComposerItems(snapshot, preparation);
+        if (preparation.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
         const clearRevision = crypto.randomUUID();
         items.push({ clientId: crypto.randomUUID(), userId, chatId, type: 'operation', operation: 'draft',
           method: 'DELETE', url: `/api/chats/${chatId}/draft`, draftRevision: clearRevision,
@@ -9633,14 +9766,18 @@
           status: 'queued', attempts: 0, nextAttemptAt: 0 });
         // Keep only the prepared durable files in the transfer record. Retaining
         // the original attachments here duplicates every photo in IndexedDB.
-        snapshot = { ...snapshot, attachments: [], pendingItems: items, clearRevision, updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1) };
+        if (Number(serverState?.current_user?.id) === userId && Number(activeChatId) === chatId) captureLocalComposer(chatId);
+        const editing = localComposerDrafts.get(snapshot.key) || snapshot;
+        snapshot = { ...snapshot, sentAttachmentIds: snapshot.attachments.map(item => item.id), attachments: [],
+          editingDraft: composerEditingDraft(editing), recoveredDraft: composerFollowingDraft(editing, snapshot), pendingItems: items, clearRevision,
+          updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1, editing.updatedAt + 1) };
+        if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
         try { await writeComposerRecord(snapshot); }
         catch (error) {
           if (!volatileAttachmentTransfer(snapshot, error)) throw error;
           snapshot = { ...snapshot, volatileTransfer: true };
           showVolatileAttachmentWarning();
         }
-        if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
       }
       await finishComposerTransfer(snapshot, () => {
         transferred = true;
@@ -9658,8 +9795,9 @@
       else { showComposerSaveError(error); showToast(invalidBlobStorageError(error) || quotaStorageError(error) ? composerStorageErrorCopy(error) : error.message); }
     }
     finally {
-      composerPreparationState = null;
+      if (composerPreparationStates.get(snapshot.key) === preparation) composerPreparationStates.delete(snapshot.key);
       composerSendLocks.delete(snapshot.key); syncComposerState();
+      if (transferred && Number(serverState?.current_user?.id) === userId && Number(activeChatId) !== chatId) void persistDraft(chatId).catch(() => {});
       if (Number(activeChatId) === chatId && (transferred ? Boolean(messageInput.value) : messageInput.value !== sendingBody)) scheduleDraftSave();
       if (Number(activeChatId) === chatId) { renderComposerAttachments(chatId); focusComposer(); }
     }
@@ -9788,11 +9926,13 @@
 
   const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId, messageContext = {}) => {
     const chatId = Number(targetChatId);
-    if (!file || !chatId) return false;
+    const userId = Number(messageContext.userId || serverState?.current_user?.id);
+    if (!file || !chatId || !userId || Number(serverState?.current_user?.id) !== userId) return false;
     const prepared = await prepareAttachmentForUpload(file, kind, transcript);
-    if (!prepared) return false;
+    if (!prepared || Number(serverState?.current_user?.id) !== userId
+      || (messageContext.recordingEpoch != null && messageContext.recordingEpoch !== recordingOwnerEpoch)) return false;
     await enqueueOutboxItem({
-      ...prepared, userId: Number(serverState.current_user.id), chatId, type: 'attachment',
+      ...prepared, userId, chatId, type: 'attachment',
       body: messageContext.body || (kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : prepared.fileName),
       reply: messageContext.reply || null,
       createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
@@ -9802,22 +9942,24 @@
 
   const uploadAttachmentAlbum = async (stagedAttachments, targetChatId = activeChatId, messageContext = {}) => {
     const chatId = Number(targetChatId);
-    if (!chatId || stagedAttachments.length < 2) return false;
+    const userId = Number(serverState?.current_user?.id);
+    if (!chatId || !userId || stagedAttachments.length < 2) return false;
     const attachments = [];
     for (const attachment of stagedAttachments) {
       const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind);
       if (prepared) attachments.push({ ...prepared, spoiler: Boolean(attachment.spoiler) });
     }
+    if (Number(serverState?.current_user?.id) !== userId) return false;
     if (attachments.length < 2) {
       if (attachments[0]) await enqueueOutboxItem({
-        ...attachments[0], userId: Number(serverState.current_user.id), chatId, type: 'attachment',
+        ...attachments[0], userId, chatId, type: 'attachment',
         body: messageContext.body || attachments[0].fileName, reply: messageContext.reply || null,
         createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
       });
       return Boolean(attachments[0]);
     }
     await enqueueOutboxItem({
-      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId, type: 'album',
+      clientId: crypto.randomUUID(), userId, chatId, type: 'album',
       body: messageContext.body || (currentLocale === 'en' ? `Media · ${attachments.length}` : `Медиа · ${attachments.length}`),
       reply: messageContext.reply || null,
       attachments, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
@@ -9847,7 +9989,7 @@
     const attachments = chatId ? composerDraftAttachments(chatId) : [];
     composerAttachments.hidden = !attachments.length;
     const totalSize = attachments.reduce((sum, attachment) => sum + Number(attachment.file?.size || 0), 0);
-    const preparation = composerPreparationState?.chatId === Number(chatId) ? composerPreparationState : null;
+    const preparation = composerPreparationStates.get(composerKey(chatId));
     const summary = make('div', 'composer-attachments-summary');
     summary.append(
       make('strong', '', currentLocale === 'en' ? `${attachments.length} file${attachments.length === 1 ? '' : 's'}` : `Файлов: ${attachments.length}`),
@@ -9999,38 +10141,55 @@
       showToast(tr('Запись голоса не поддерживается этим браузером', 'Voice recording is not supported by this browser')); return;
     }
     if (recorder?.state === 'recording') { recorder.stop(); return; }
+    if (recordingPermissionPending) return;
+    const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id), epoch = recordingOwnerEpoch;
+    if (!chatId || !userId) return;
+    recordingPermissionPending = true;
+    let stream = null, recognition = null;
     try {
-      recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recordingParts = [];
-      recordingTranscript = '';
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (epoch !== recordingOwnerEpoch || Number(serverState?.current_user?.id) !== userId) {
+        stream.getTracks().forEach(track => track.stop()); return;
+      }
+      recordingStream = stream;
+      const parts = []; let transcript = '';
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (Recognition) {
-        speechRecognition = new Recognition();
-        speechRecognition.lang = currentLocale === 'en' ? 'en-US' : 'ru-RU';
-        speechRecognition.continuous = true;
-        speechRecognition.interimResults = false;
-        speechRecognition.addEventListener('result', (event) => {
+        recognition = new Recognition(); speechRecognition = recognition;
+        recognition.lang = currentLocale === 'en' ? 'en-US' : 'ru-RU';
+        recognition.continuous = true;
+        recognition.interimResults = false;
+        recognition.addEventListener('result', (event) => {
           for (let index = event.resultIndex; index < event.results.length; index += 1) {
-            if (event.results[index].isFinal) recordingTranscript += `${event.results[index][0].transcript.trim()} `;
+            if (event.results[index].isFinal) transcript += `${event.results[index][0].transcript.trim()} `;
           }
         });
-        try { speechRecognition.start(); } catch { speechRecognition = null; }
+        try { recognition.start(); } catch { recognition = null; speechRecognition = null; }
       }
-      recorder = new MediaRecorder(recordingStream);
-      recorder.addEventListener('dataavailable', (event) => { if (event.data.size) recordingParts.push(event.data); });
-      recorder.addEventListener('stop', () => {
-        window.clearTimeout(recordingTimer);
-        try { speechRecognition?.stop(); } catch {}
-        recordingStream?.getTracks().forEach((track) => track.stop());
-        const blob = new Blob(recordingParts, { type: recorder.mimeType || 'audio/webm' });
+      const ownedRecorder = new MediaRecorder(stream); recorder = ownedRecorder;
+      let timer;
+      ownedRecorder.addEventListener('dataavailable', (event) => { if (event.data.size) parts.push(event.data); });
+      ownedRecorder.addEventListener('stop', () => {
+        window.clearTimeout(timer);
+        try { recognition?.stop(); } catch {}
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(parts, { type: ownedRecorder.mimeType || 'audio/webm' });
         const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type });
-        recorder = null; recordingStream = null; speechRecognition = null;
-        void uploadAttachment(file, 'voice', recordingTranscript.trim());
+        if (recorder === ownedRecorder) { recorder = null; recordingStream = null; speechRecognition = null; }
+        if (epoch !== recordingOwnerEpoch || Number(serverState?.current_user?.id) !== userId) return;
+        void uploadAttachment(file, 'voice', transcript.trim(), chatId, {userId, recordingEpoch: epoch}).catch(error => showToast(error.message));
       });
-      recorder.start();
-      recordingTimer = window.setTimeout(() => { if (recorder?.state === 'recording') recorder.stop(); }, 120000);
+      ownedRecorder.start();
+      timer = window.setTimeout(() => { if (ownedRecorder.state === 'recording') ownedRecorder.stop(); }, 120000);
+      recordingTimer = timer;
       showToast(tr('Идёт запись · нажмите «Голосовое» ещё раз, чтобы отправить', 'Recording · press “Voice message” again to send'));
-    } catch { showToast(tr('Разрешите доступ к микрофону в настройках браузера', 'Allow microphone access in your browser settings')); }
+    } catch {
+      try { recognition?.stop(); } catch {}
+      stream?.getTracks().forEach(track => track.stop());
+      if (recordingStream === stream) { recordingStream = null; recorder = null; speechRecognition = null; }
+      showToast(tr('Разрешите доступ к микрофону в настройках браузера', 'Allow microphone access in your browser settings'));
+    }
+    finally { recordingPermissionPending = false; }
   };
 
   const updateInbox = (itemId, status, note = '', remindAt = '') => requestJson(`/api/inbox/${itemId}`, {
@@ -11879,7 +12038,7 @@
     if (action === 'viewer-download') void downloadViewerMedia();
     if (action === 'viewer-toggle-play') toggleViewerVideoPlayback();
     if (action === 'viewer-toggle-mute') { mediaViewerVideo.muted = !mediaViewerVideo.muted; syncViewerVideoControls(); }
-    if (action === 'viewer-video-retry') void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
+    if (action === 'viewer-video-retry') void viewerVideoPlayback?.retry();
     if (action === 'viewer-video-fullscreen') openViewerVideoFullscreen();
     if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => {
       showToast(tr('Приглашение скопировано', 'Invite link copied'));
@@ -11896,8 +12055,9 @@
   app.addEventListener('click', (event) => {
     const cancelPreparation = event.target.closest('[data-cancel-composer-preparation]');
     if (cancelPreparation) {
-      if (composerPreparationState) {
-        composerPreparationState.cancelled = true;
+      const preparation = composerPreparationStates.get(composerKey(activeChatId));
+      if (preparation) {
+        preparation.cancelled = true;
         cancelPreparation.disabled = true;
         cancelPreparation.textContent = tr('Отменяем…', 'Cancelling…');
       }
@@ -11930,7 +12090,7 @@
     }
     const spoilerToggle = event.target.closest('[data-toggle-spoiler]');
     if (spoilerToggle) {
-      if (messageInput.disabled || composerPreparationState) return;
+      if (messageInput.disabled || composerPreparationStates.has(composerKey(activeChatId))) return;
       const attachment = composerDraftAttachments().find(item => item.id === spoilerToggle.dataset.toggleSpoiler);
       if (attachment) { attachment.spoiler = !attachment.spoiler; renderComposerAttachments(); void persistDraft().catch(() => {}); }
       return;
@@ -12561,6 +12721,12 @@
   }, { passive: true });
   const blockingConversationSwipeControl = (target) => {
     const control = target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    const quote = target.closest?.('.message-quote[data-reply-id]');
+    // A quote is a tap target inside the containing message, and its text,
+    // icon and passive thumbnail also belong to that message's swipe surface.
+    if (quote?.closest('.message-row[data-message-id]')
+      && (control === quote || (control?.matches?.('video') && !control.controls
+        && control.closest?.('.message-quote-preview')?.closest('.message-quote[data-reply-id]') === quote))) return null;
     const preview = target.closest?.('[data-open-media], a.message-link-preview');
     // Image/video buttons and YouTube link cards are swipe surfaces. A video
     // thumbnail nested inside its opener is not an interactive player; actual
@@ -12589,12 +12755,20 @@
     chatPanel.style.removeProperty('--chat-back-swipe-x');
     conversationSwipeGesture = null;
   };
+  messageArea.addEventListener('click', (event) => {
+    const quoteRow = event.target.closest?.('.message-quote[data-reply-id]')?.closest('.message-row[data-message-id]');
+    if (messagePointerGesture?.pointerType !== 'touch' || !isSwipeGeneratedPreviewClick(event, quoteRow)) return;
+    // The touch compatibility click must not jump to the quoted source after
+    // replying to the containing message. Taps, mouse and Enter keep the jump.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   messageArea.addEventListener('pointerdown', (event) => {
     // Native scrollbar gestures target the scrollport, not its message rows.
     if (event.target === messageArea) releaseConversationEnd();
     const row = event.target.closest?.('.message-row[data-message-id]');
     if (typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches && row && event.isPrimary && event.button === 0) {
-      messagePointerGesture = { row, x: event.clientX, y: event.clientY, startedAt: Date.now(), moved: false };
+      messagePointerGesture = { row, x: event.clientX, y: event.clientY, pointerType: event.pointerType, startedAt: Date.now(), moved: false };
     }
     if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0
       || !mobileLayoutPreference.matches || !activeChatId || !app.classList.contains('chat-open')) return;
@@ -12873,7 +13047,10 @@
   const syncViewerFullscreen = () => {
     const expanded = (document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell');
     const hadDomFullscreen = mediaViewer.dataset.domVideoFullscreen === 'true';
-    if (expanded) mediaViewer.dataset.domVideoFullscreen = 'true';
+    if (expanded) {
+      mediaViewer.dataset.domVideoFullscreen = 'true';
+      mediaViewer.dataset.videoFullscreen = 'true';
+    }
     else delete mediaViewer.dataset.domVideoFullscreen;
     if (!expanded && (!packagedAndroid || hadDomFullscreen)) {
       delete mediaViewer.dataset.videoFullscreen;
@@ -12901,7 +13078,9 @@
     void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
   });
   mediaViewerVideoSpeed.addEventListener('change', () => {
-    mediaViewerVideo.playbackRate = Number(mediaViewerVideoSpeed.value) || 1;
+    const rate = Number(mediaViewerVideoSpeed.value) || 1;
+    if (viewerVideoPlayback) viewerVideoPlayback.setRate(rate);
+    else mediaViewerVideo.playbackRate = rate;
     showViewerVideoControls();
   });
   mediaViewerVideoProgress.addEventListener('input', () => {
@@ -13190,6 +13369,7 @@
   });
   window.addEventListener('takt-open-chat', (event) => {
     if (!serverState) return;
+    if (event.detail?.userId && Number(event.detail.userId) !== Number(serverState.current_user?.id)) return;
     const pendingChatId = Number(nativeFcmBridge()?.consumePendingChatId?.() || 0);
     const chatId = Number(event.detail?.chatId || pendingChatId);
     if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);

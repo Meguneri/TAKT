@@ -162,7 +162,10 @@ impl NativeApi {
         let mut cache_secret = [0u8; 32];
         getrandom::fill(&mut cache_secret).map_err(|error| format!("generate media key: {error}"))?;
         let cookie_jar = Arc::new(CookieStoreMutex::new(CookieStore::new()));
-        let client = Client::builder()
+        let client = Client::builder();
+        #[cfg(test)]
+        let client = client.no_proxy(); // loopback fixtures must not use the Windows system proxy
+        let client = client
             .cookie_provider(cookie_jar.clone())
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(15))
@@ -170,7 +173,10 @@ impl NativeApi {
             .user_agent("Takt-Native/0.8")
             .build()
             .map_err(|error| format!("build native API client: {error}"))?;
-        let sync_client = reqwest::Client::builder()
+        let sync_client = reqwest::Client::builder();
+        #[cfg(test)]
+        let sync_client = sync_client.no_proxy();
+        let sync_client = sync_client
             .cookie_provider(cookie_jar.clone())
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(15))
@@ -203,7 +209,16 @@ impl NativeApi {
         let loaded = match File::open(&path) {
             Ok(file) => cookie_store::serde::json::load_all(BufReader::new(file))
                 .map_err(|error| format!("read native session: {error}"))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => CookieStore::new(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Recover snapshots stranded by the previous remove-then-rename
+                // implementation. Never prefer a stale .next over an existing main file.
+                match File::open(path.with_extension("json.next")) {
+                    Ok(file) => cookie_store::serde::json::load_all(BufReader::new(file))
+                        .map_err(|error| format!("recover native session: {error}"))?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => CookieStore::new(),
+                    Err(error) => return Err(format!("open recovery session: {error}")),
+                }
+            },
             Err(error) => return Err(format!("open native session: {error}")),
         };
         *self
@@ -273,12 +288,7 @@ impl NativeApi {
             .map_err(|_| "Native session path lock is poisoned".to_owned())?
             .clone()
             .ok_or_else(|| "Native session storage is not configured".to_owned())?;
-        let temporary = path.with_extension("json.next");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&temporary)
+        let file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Native session directory is missing")?)
             .map_err(|error| format!("create native session snapshot: {error}"))?;
         let mut writer = BufWriter::new(file);
         let store = self
@@ -293,13 +303,13 @@ impl NativeApi {
             .map_err(|error| format!("flush native session: {error}"))?;
         writer
             .get_ref()
+            .as_file()
             .sync_all()
             .map_err(|error| format!("sync native session: {error}"))?;
-        drop(writer);
-        if path.exists() {
-            fs::remove_file(&path).map_err(|error| format!("rotate native session: {error}"))?;
-        }
-        fs::rename(&temporary, &path)
+        // NamedTempFile::persist atomically replaces on Unix and Windows
+        // (MoveFileExW(REPLACE_EXISTING)); the old snapshot survives failure.
+        writer.into_inner().map_err(|error| format!("finish native session snapshot: {error}"))?
+            .persist(&path)
             .map_err(|error| format!("install native session: {error}"))?;
         if let Some(directory) = path.parent() {
             if let Ok(directory) = File::open(directory) {
@@ -1625,6 +1635,53 @@ mod tests {
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"private, max-age=60".to_vec())]), 60);
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"no-store, max-age=86400".to_vec())]), 0);
         assert_eq!(NativeApi::resource_max_age(&[("cache-control".into(), b"max-age=999999999".to_vec())]), 86400);
+    }
+
+    #[test]
+    fn recovers_legacy_interrupted_rotation_without_resurrecting_logged_out_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = Url::parse(PRODUCTION_ORIGIN).unwrap();
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(directory.path()).unwrap();
+        api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse("session=saved; Path=/; Secure").unwrap().into_owned()].into_iter(), &target,
+        );
+        api.persist_cookies().unwrap();
+        let main = directory.path().join("native-session-cookies.json");
+        let next = main.with_extension("json.next");
+        fs::rename(&main, &next).unwrap(); // old implementation's crash window
+        let recovered = NativeApi::new().unwrap();
+        recovered.configure_storage(directory.path()).unwrap();
+        assert!(ReqwestCookieStore::cookies(recovered.cookie_jar.as_ref(), &target).is_some());
+        recovered.cookie_jar.lock().unwrap().clear();
+        recovered.persist_cookies().unwrap(); // stale recovery file still exists
+        let logged_out = NativeApi::new().unwrap();
+        logged_out.configure_storage(directory.path()).unwrap();
+        assert!(ReqwestCookieStore::cookies(logged_out.cookie_jar.as_ref(), &target).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_atomic_replace_keeps_the_previous_session_snapshot() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let api = NativeApi::new().unwrap();
+        api.configure_storage(directory.path()).unwrap();
+        let target = Url::parse(PRODUCTION_ORIGIN).unwrap();
+        api.cookie_jar.lock().unwrap().store_response_cookies(
+            vec![reqwest_cookie_store::RawCookie::parse("session=previous; Path=/; Secure").unwrap().into_owned()].into_iter(), &target,
+        );
+        api.persist_cookies().unwrap();
+        let path = directory.path().join("native-session-cookies.json");
+        let before = fs::read(&path).unwrap();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        api.cookie_jar.lock().unwrap().clear();
+        assert!(api.persist_cookies().is_err()); // inject a sharing violation at commit
+        drop(held);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let restored = NativeApi::new().unwrap();
+        restored.configure_storage(directory.path()).unwrap();
+        assert!(ReqwestCookieStore::cookies(restored.cookie_jar.as_ref(), &target).is_some());
     }
 
     #[test]

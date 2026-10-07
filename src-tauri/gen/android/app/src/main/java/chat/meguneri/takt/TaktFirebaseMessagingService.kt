@@ -40,23 +40,26 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     super.onMessageReceived(message)
     val data = message.data
-    if (data["type"] == "read_sync") {
-      val user = ReadNotificationPolicy.id(data["user_id"]) ?: return
-      val chat = ReadNotificationPolicy.id(data["chat_id"]) ?: return
-      val through = ReadNotificationPolicy.id(data["read_through"]) ?: return
-      NotificationReadState.clear(this, user, chat, through, data["badge_count"]?.toIntOrNull() ?: -1)
-      return
+    synchronized(NotificationReadState) {
+      if (!acceptsAccount(data)) return
+      if (data["type"] == "read_sync") {
+        val user = ReadNotificationPolicy.id(data["user_id"]) ?: return
+        val chat = ReadNotificationPolicy.id(data["chat_id"]) ?: return
+        val through = ReadNotificationPolicy.id(data["read_through"]) ?: return
+        NotificationReadState.clear(this, user, chat, through, data["badge_count"]?.toIntOrNull() ?: -1)
+        return
+      }
+      val forceShow = data["force_show"] == "true"
+      val userId = ReadNotificationPolicy.id(data["user_id"])
+      val chatId = ReadNotificationPolicy.id(data["chat_id"])
+      val pushPreferences = preferences(this)
+      val visibleUserId = pushPreferences.getLong(KEY_VISIBLE_USER_ID, 0L).takeIf { it > 0 }
+      val visibleChatId = pushPreferences.getLong(KEY_VISIBLE_CHAT_ID, 0L).takeIf { it > 0 }
+      if (NotificationVisibilityPolicy.shouldSuppress(
+          appForeground, forceShow, userId, chatId, visibleUserId, visibleChatId,
+        )) return
+      showNotification(data)
     }
-    val forceShow = data["force_show"] == "true"
-    val userId = ReadNotificationPolicy.id(data["user_id"])
-    val chatId = ReadNotificationPolicy.id(data["chat_id"])
-    val pushPreferences = preferences(this)
-    val visibleUserId = pushPreferences.getLong(KEY_VISIBLE_USER_ID, 0L).takeIf { it > 0 }
-    val visibleChatId = pushPreferences.getLong(KEY_VISIBLE_CHAT_ID, 0L).takeIf { it > 0 }
-    if (NotificationVisibilityPolicy.shouldSuppress(
-        appForeground, forceShow, userId, chatId, visibleUserId, visibleChatId,
-      )) return
-    synchronized(NotificationReadState) { showNotification(data) }
   }
 
   override fun onDeletedMessages() {
@@ -85,7 +88,15 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
         val status = connection.responseCode
         connection.disconnect()
         if (status == 404) {
-          preferences.edit().remove(KEY_DEVICE_ID).remove(KEY_REGISTRATION_KEY).apply()
+          synchronized(NotificationReadState) {
+            // A response to an old refresh must not erase a newer registration.
+            if (preferences.getString(KEY_DEVICE_ID, null) == deviceId &&
+                preferences.getString(KEY_REGISTRATION_KEY, null) == registrationKey) {
+              preferences.edit().remove(KEY_DEVICE_ID).remove(KEY_REGISTRATION_KEY)
+                .remove(KEY_REGISTERED_USER_ID).apply()
+              NotificationReadState.clearAccountNotifications(this)
+            }
+          }
         }
       } catch (_: Exception) {
         // The fresh token remains stored and is registered after the next authenticated launch.
@@ -95,6 +106,8 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
 
   private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
                                refresh: Boolean = false, postedAt: Long = System.currentTimeMillis()) {
+    // Rechecked for asynchronous portrait updates after logout/account switch.
+    if (!acceptsAccount(data)) return
     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
       return
     }
@@ -112,6 +125,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       action = Intent.ACTION_VIEW
       flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       if (chatId != null) putExtra(NativePushBridge.EXTRA_CHAT_ID, chatId)
+      putExtra(NativePushBridge.EXTRA_USER_ID, userId)
     }
     val requestCode = (chatId?.toLongOrNull() ?: messageId ?: System.currentTimeMillis()).hashCode()
     val pendingIntent = PendingIntent.getActivity(
@@ -200,6 +214,12 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     }
   }
 
+  private fun acceptsAccount(data: Map<String, String>): Boolean {
+    val saved = preferences(this)
+    return NotificationAccountPolicy.accepts(saved.getLong(KEY_REGISTERED_USER_ID, 0),
+      ReadNotificationPolicy.id(data["user_id"]), !saved.getString(KEY_REGISTRATION_KEY, null).isNullOrEmpty())
+  }
+
   private fun cachedNotificationAvatar(value: String?): Bitmap? {
     val cached = avatarCache.get(value.orEmpty().substringBefore('?')) ?: return null
     return cached.second.takeIf { android.os.SystemClock.elapsedRealtime() - cached.first < 60_000 }
@@ -242,6 +262,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     private val avatarUpdates = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
       ArrayBlockingQueue<Runnable>(32), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
     const val KEY_FCM_TOKEN = "fcm_token"
+    const val KEY_REGISTERED_USER_ID = "registered_user_id"
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_REGISTRATION_KEY = "registration_key"
     const val KEY_FULL_SYNC_REQUIRED = "full_sync_required"

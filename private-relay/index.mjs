@@ -156,7 +156,19 @@ async function getEnvelopes(request, env, mailboxId, params) {
     WHERE mailbox_id = ? AND sequence > ? AND expires_at > ?
     ORDER BY sequence LIMIT ?
   `).bind(mailboxId, after, new Date().toISOString(), limit).all();
-  const envelopes = rows.results || [];
+  // One maximum padded envelope fits the native 1,500,000-byte response limit;
+  // two do not. Advance only over envelopes included in this bounded page.
+  const envelopes = [];
+  const encoder = new TextEncoder();
+  let bytes = 128; // wrapper, cursor and comma budget, including safe integer IDs
+  for (const row of rows.results || []) {
+    const size = encoder.encode(JSON.stringify(row)).byteLength + 1;
+    if (bytes + size > 1_450_000) {
+      if (!envelopes.length) return json(request, env, {code: 'ENVELOPE_TOO_LARGE'}, 500);
+      break;
+    }
+    envelopes.push(row); bytes += size;
+  }
   return json(request, env, { envelopes, cursor: envelopes.length ? envelopes.at(-1).sequence : after });
 }
 

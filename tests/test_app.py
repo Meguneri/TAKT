@@ -36,6 +36,30 @@ def demo_login(client, device_id=None) -> str:
     return response.get_json()["csrf_token"]
 
 
+def test_removed_group_member_cannot_read_queued_or_late_events(tmp_path):
+    application = make_test_app(tmp_path)
+    owner, former = application.test_client(), application.test_client()
+    headers = auth_headers(demo_login(owner))
+    assert former.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'}).status_code == 200
+    member_id = former.get('/api/state').get_json()['current_user']['id']
+    group = owner.post('/api/chats', headers=headers, json={'kind': 'group', 'title': 'Revocation', 'usernames': ['anton']}).get_json()['chat']['id']
+    before = former.get('/api/state').get_json()['event_cursor']
+    sent = owner.post(f'/api/chats/{group}/messages', headers=headers, json={'body': 'queued secret'}).get_json()['message']['id']
+    assert owner.delete(f'/api/chats/{group}/members/{member_id}', headers=headers).status_code == 200
+    # A writer that raced revocation must also be stopped at the read boundary.
+    with application.app_context():
+        db = app_module.get_db()
+        db.execute("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(?,?,'message',?,'now')",
+                   (member_id, group, json.dumps({'message_id': sent, 'body': 'late secret'})))
+        db.commit()
+    response = former.get(f'/api/events?after={before}&wait=0').get_json()
+    assert response['cursor'] > before
+    assert all(event['kind'] != 'message' for event in response['events'] if event['chat_id'] == group)
+    assert 'secret' not in json.dumps(response)
+    assert former.get(f'/api/chats/{group}/messages?peek=1').status_code == 404
+    assert former.get(f"/api/events?after={response['cursor']}&wait=0").get_json()['events'] == []
+
+
 def read_headers(client):
     with client.session_transaction() as session:
         return {"X-CSRF-Token": session["csrf_token"]}
@@ -183,6 +207,21 @@ def test_long_message_and_draft_share_12000_character_limit(tmp_path):
     assert next(message for message in history if message['id'] == boundary_id)['body'] == 'я' * 12000
     assert client.post('/api/chats/1/messages', headers=headers, json={'body': 'я' * 12001}).status_code == 400
     assert client.put('/api/chats/1/draft', headers=headers, json={'body': 'я' * 12001}).status_code == 400
+
+
+def test_large_realtime_draft_is_a_refresh_hint_never_a_truncated_draft(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    cursor = client.get('/api/state').get_json()['event_cursor']
+    body = '🙂"\\' * 3000
+    assert client.put('/api/chats/1/draft', headers=auth_headers(token), json={'body': body}).status_code == 200
+    event = next(event for event in client.get(f'/api/events?after={cursor}&wait=0').get_json()['events']
+                 if event['payload'].get('action') == 'draft-changed')
+    payload = event['payload']
+    assert payload['requires_history'] is True
+    assert 'body' not in payload
+    assert payload['updated_at']
+    assert next(draft for draft in client.get('/api/state').get_json()['drafts'] if draft['chat_id'] == 1)['body'] == body
 
 
 def test_concurrent_attachment_retries_never_overwrite_published_bytes(tmp_path):

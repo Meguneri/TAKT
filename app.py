@@ -2054,6 +2054,11 @@ def event_payload_json(payload: dict[str, Any]) -> str:
     serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(serialized) <= 12000:
         return serialized
+    if payload.get("action") == "draft-changed":
+        # A partial draft must never be accepted as editable authoritative text.
+        return json.dumps({"action": "draft-changed", "requires_history": True,
+                           "reply_to_id": payload.get("reply_to_id"), "updated_at": payload.get("updated_at")},
+                          ensure_ascii=False, separators=(",", ":"))
     # A large album/reply is a history refresh hint, never a truncated JSON
     # document that would pin every device to the same failing event cursor.
     compact = {"requires_history": True}
@@ -4088,7 +4093,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         with app.extensions['event_wakeups'].subscribe(user_id) as wakeup:
             while True:
                 rows = connection.execute(
-                    "SELECT id, chat_id, kind, payload, created_at FROM realtime_events WHERE user_id = ? AND id > ? ORDER BY id LIMIT 100",
+                    "SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at, "
+                    "EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id "
+                    "AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access "
+                    "FROM realtime_events e WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100",
                     (user_id, after),
                 ).fetchall()
                 remaining = deadline - time.monotonic()
@@ -4099,6 +4107,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         events = []
         for row in rows:
             event = dict(row)
+            access = event.pop("chat_access")
+            if row["chat_id"] is not None and not access:
+                # Retain the cursor, never the revoked chat's queued plaintext.
+                event.update(kind="chat", payload={"action": "access-revoked"})
+                events.append(event)
+                continue
             try:
                 payload = json.loads(row["payload"] or "{}")
                 if not isinstance(payload, dict):
@@ -5416,6 +5430,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         for table in ("drafts", "inbox_items", "chat_read_state"):
             connection.execute(f"DELETE FROM {table} WHERE user_id = ? AND chat_id = ?", (member_id, chat_id))
         connection.execute("DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?", (chat_id, member_id))
+        connection.execute("DELETE FROM realtime_events WHERE user_id = ? AND chat_id = ?", (member_id, chat_id))
+        connection.execute(
+            "INSERT INTO realtime_events(user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)",
+            (member_id, chat_id, '{"action":"access-revoked"}', utc_now()),
+        )
         connection.commit()
         return jsonify({"ok": True, "left": member_id == user_id})
 

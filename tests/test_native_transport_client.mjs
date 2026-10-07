@@ -4,6 +4,16 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const source=readFileSync(new URL('../native-shell/native-transport.js',import.meta.url),'utf8');
+test('Android blocks third-party frames before loading bridges while desktop embeds remain available',()=>{
+  for(const userAgent of ['Android','Windows','Macintosh']) {
+    const policies=[];
+    const context=vm.createContext({navigator:{userAgent},document:{head:{append:p=>policies.push(p)},createElement:()=>({})}});
+    const block=source.slice(source.indexOf('  if (/Android'),source.indexOf('  const fail ='));
+    vm.runInContext(block,context);
+    assert.equal(policies.length,userAgent==='Android'?1:0);
+    if(policies.length){assert.equal(policies[0].httpEquiv,'Content-Security-Policy');assert.equal(policies[0].content,"frame-src 'none'");}
+  }
+});
 test('restored native resource URLs renew the launch token without leaking it to other origins',()=>{
   for(const apiOrigin of ['https://takt-api.localhost','http://takt-api.localhost','takt-api://localhost']) {
     const context=vm.createContext({URL,apiOrigin,token:'current-launch',window:{}});

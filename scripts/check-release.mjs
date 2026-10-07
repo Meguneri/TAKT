@@ -57,6 +57,7 @@ if (native.error || native.status !== 0) {
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
 }
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
+run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });

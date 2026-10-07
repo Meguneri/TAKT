@@ -193,7 +193,11 @@ def _load_manifest(archive: zipfile.ZipFile) -> tuple[dict[str, object], dict[st
         raise MaintenanceError("Backup contains duplicate archive paths")
     info_by_name = {info.filename: info for info in infos}
     manifest_info = info_by_name.get(MANIFEST_ARCHIVE_PATH)
-    if manifest_info is None or manifest_info.file_size > 1024 * 1024:
+    # The manifest grows with the actual ZIP entries, not the uploaded bytes.
+    # Retain both a per-entry budget and a hard cap against compressed JSON bombs.
+    manifest_budget = min(64 * 1024 * 1024, max(1024 * 1024,
+        1024 + sum(256 + 6 * len(info.filename.encode('utf-8')) for info in infos)))
+    if manifest_info is None or manifest_info.file_size > manifest_budget:
         raise MaintenanceError("Backup manifest is missing or too large")
     try:
         manifest = json.loads(archive.read(manifest_info))

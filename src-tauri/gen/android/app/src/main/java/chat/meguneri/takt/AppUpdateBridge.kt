@@ -155,8 +155,10 @@ class AppUpdateBridge(private val activity: MainActivity) {
       if (next.code <= versionCode(installed())) {
         synchronized(this) { candidate = null }; apk.delete(); publish("current"); return@work
       }
-      val same = synchronized(this) { val unchanged = candidate == next; candidate = next; unchanged }
-      publish(if (same && apk.isFile) "ready" else "available")
+      synchronized(this) { candidate = next }
+      // An older package may remain after a failed download of this candidate.
+      val ready = try { verify(apk, next); true } catch (_: Exception) { false }
+      publish(if (ready) "ready" else "available")
     }
   }
 
@@ -205,8 +207,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
   private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
   @Suppress("DEPRECATION") private fun verify(file: File, update: Candidate) {
-    if (file.length() != update.size) throw UpdateFailure("invalid")
-    if (file.inputStream().use(AppUpdateTransfer::sha256) != update.hash) throw UpdateFailure("invalid")
+    if (!AppUpdateTransfer.matches(file, update.size, update.hash)) throw UpdateFailure("invalid")
     val proposed = activity.packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: throw UpdateFailure("invalid")
     val current = installed()
     if (!AppUpdatePolicy.canInstall(activity.packageName, proposed.packageName, versionCode(current), versionCode(proposed),

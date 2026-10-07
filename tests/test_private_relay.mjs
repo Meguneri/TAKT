@@ -76,6 +76,19 @@ class RelayD1 {
 }
 
 const value = (byte, size = 32) => Buffer.alloc(size, byte).toString('base64url');
+test('maximum envelopes are byte-paginated with an advancing cursor', async () => {
+  const db = new RelayD1(), mailboxId = value(1), token = value(2);
+  db.mailboxes.set(mailboxId, {readHash: await sha256Base64Url(token), expiresAt: '2999-01-01'});
+  for (let sequence=1; sequence<=3; sequence++) db.envelopes.push({sequence, mailbox_id: mailboxId,
+    envelope_id: value(sequence,16), ciphertext: value(sequence,1048576), padded_size:1048576, expiresAt:'2999-01-01'});
+  let after=0;
+  for (let sequence=1; sequence<=3; sequence++) {
+    const response=await handleRelayRequest(new Request(`https://relay.invalid/v1/mailboxes/${mailboxId}/envelopes?after=${after}`, {
+      headers:{authorization:`Bearer ${token}`}}), {DB:db});
+    const body=await response.text();assert.ok(Buffer.byteLength(body)<=1500000);
+    const page=JSON.parse(body);assert.equal(page.envelopes.length,1);assert.equal(page.cursor,sequence);after=page.cursor;
+  }
+});
 const jsonRequest = (path, method, body, token = '') => new Request(`https://relay.invalid${path}`, {
   method,
   headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },

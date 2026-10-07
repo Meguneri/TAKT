@@ -5,8 +5,31 @@ from pathlib import Path
 import pytest
 
 import app as app_module
+import takt_maintenance as maintenance
 from app import DATABASE_SCHEMA_VERSION, create_app
 from takt_maintenance import MaintenanceError, create_backup, restore_backup, verify_backup, verify_sqlite_file
+
+
+def test_backup_with_large_manifest_preserves_integrity(tmp_path, monkeypatch):
+    make_app(tmp_path)
+    empty = tmp_path / 'empty-fixture'
+    empty.write_bytes(b'')
+    monkeypatch.setattr(maintenance, '_upload_files', lambda _root: (
+        (empty, Path(f'{index:032x}.bin')) for index in range(10000)))
+    archive = tmp_path / 'many-files.zip'
+    result = create_backup(tmp_path / 'takt.sqlite3', tmp_path / 'uploads', archive)
+    assert result['upload_count'] == 10000
+    assert verify_backup(archive)['upload_count'] == 10000
+    with zipfile.ZipFile(archive) as source:
+        assert source.getinfo('manifest.json').file_size > 1024 * 1024
+
+
+def test_manifest_budget_is_not_unbounded(tmp_path):
+    archive = tmp_path / 'oversized.zip'
+    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as output:
+        output.writestr('manifest.json', b' ' * (2 * 1024 * 1024))
+    with pytest.raises(MaintenanceError, match='too large'):
+        verify_backup(archive)
 
 
 def make_app(tmp_path: Path, database_name: str = "takt.sqlite3"):

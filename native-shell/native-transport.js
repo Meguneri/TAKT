@@ -1,4 +1,14 @@
 (() => {
+  // Android's synchronous JavascriptInterface objects are visible in every
+  // frame. This shell already opens YouTube externally on Android; prohibit
+  // third-party frames before loading application code, without changing the
+  // working browser/desktop embed or any native media player.
+  if (/Android/i.test(navigator.userAgent)) {
+    const policy = document.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "frame-src 'none'";
+    document.head.append(policy);
+  }
   const fail = (message) => {
     document.querySelector('[data-boot-screen] strong')?.replaceChildren(message);
     document.querySelector('[data-boot-screen]')?.setAttribute('data-native-transport-error', '');

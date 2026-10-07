@@ -3,10 +3,14 @@ package chat.meguneri.takt
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.File
 import java.security.MessageDigest
 
 internal object AppUpdateTransfer {
   class InvalidSize : IOException()
+
+  fun matches(file: File, expected: Long, hash: String): Boolean =
+    file.isFile && file.length() == expected && file.inputStream().use(::sha256) == hash
 
   fun copy(input: InputStream, output: OutputStream, expected: Long, stopped: () -> Boolean, progress: (Int) -> Unit) {
     if (expected !in 1..AppUpdatePolicy.MAX_BYTES) throw InvalidSize()
