@@ -1860,11 +1860,16 @@ def pinned_messages_for_chat(connection: sqlite3.Connection, chat_id: int, user_
 
 def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row], user_id: int) -> dict[str, dict]:
     """Fetch enrichment in bounded batches without changing chat visibility or order."""
-    result: dict[str, dict] = {"attachments": {}, "peers": {}, "online": {}}
+    result: dict[str, dict] = {"attachments": {}, "peers": {}, "online": {}, "notification_modes": {}}
     for offset in range(0, len(chats), 400):
         batch = chats[offset:offset + 400]
         ids = [int(row["id"]) for row in batch]
         placeholders = ",".join("?" for _ in ids)
+        preferences = connection.execute(f"""
+            SELECT chat_id, mode FROM chat_notification_settings
+            WHERE user_id=? AND chat_id IN ({placeholders})
+        """, [user_id, *ids]).fetchall()
+        result["notification_modes"].update({int(row["chat_id"]): row["mode"] for row in preferences})
         message_ids = sorted({
             int(row[key]) for row in batch for key in ("last_message_id", "last_reply_to_id")
             if row[key]
@@ -1921,6 +1926,13 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
     feed = takt_feeds.FEEDS.get(result.get("feed_key"))
     if feed:
         result.update(read_only=True, source_name=feed["source_name"], source_url=feed["source_url"])
+    default_mode = "muted" if feed else "all"
+    if summaries is not None:
+        result["notification_mode"] = summaries["notification_modes"].get(int(result["id"]), default_mode)
+    else:
+        preference = connection.execute("SELECT mode FROM chat_notification_settings WHERE user_id=? AND chat_id=?",
+                                        (user_id, int(result["id"]))).fetchone()
+        result["notification_mode"] = preference["mode"] if preference else default_mode
     result["saved"] = int(result.get("saved_owner_id") or 0) == user_id
     result["test_companion"] = False
     result["last_attachment"] = None
@@ -2082,7 +2094,7 @@ def event_payload_json(payload: dict[str, Any]) -> str:
     compact = {"requires_history": True}
     text_fields = ("sender", "body", "kind", "avatar_url", "action", "call_id", "status", "mode", "client_id")
     for key in ("message_id", "sender_id", "user_id", "reply_to_id", *text_fields,
-                "attachments_updated", "initiator_id", "signal_id"):
+                "attachments_updated", "initiator_id", "signal_id", "mentioned"):
         value = payload.get(key)
         if isinstance(value, str) and key in text_fields:
             compact[key] = value[:80 if key == "client_id" else 200]
@@ -2092,15 +2104,22 @@ def event_payload_json(payload: dict[str, Any]) -> str:
 
 
 def emit_chat_event(
-    connection: sqlite3.Connection, chat_id: int, kind: str, payload: dict[str, Any], excluded_user_id: int | None = None
+    connection: sqlite3.Connection, chat_id: int, kind: str, payload: dict[str, Any], excluded_user_id: int | None = None,
+    *, mentions_body: str | None = None
 ) -> None:
-    members = connection.execute("SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL", (chat_id,)).fetchall()
+    members = connection.execute(
+        "SELECT cm.user_id,u.username FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id=? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL"
+        if mentions_body is not None else "SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL",
+        (chat_id,),
+    ).fetchall()
     created_at = utc_now()
     serialized = event_payload_json(payload)
     connection.executemany(
         "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
         [
-            (int(member["user_id"]), chat_id, kind, serialized, created_at)
+            (int(member["user_id"]), chat_id, kind,
+             event_payload_json({**payload, "mentioned": mentions_username(mentions_body, str(member["username"]))})
+             if mentions_body is not None else serialized, created_at)
             for member in members if excluded_user_id is None or int(member["user_id"]) != excluded_user_id
         ],
     )
@@ -2238,7 +2257,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         }
     # Events synchronize every session, including the author's other devices.
     # Inbox entries and push delivery still target recipients only.
-    emit_chat_event(connection, chat_id, "message", event_payload)
+    emit_chat_event(connection, chat_id, "message", event_payload, mentions_body=raw_body)
 
 
 def valid_push_key(value: str, max_length: int = 256) -> bool:
@@ -3650,7 +3669,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if chat_id and require_membership(connection, chat_id, user_id):
             chat = connection.execute(
                 """
-                SELECT chats.id, chats.title, COALESCE(preference.mode, 'all') AS mode
+                SELECT chats.id, chats.title,
+                       COALESCE(preference.mode, CASE WHEN chats.feed_key IS NOT NULL THEN 'muted' ELSE 'all' END) AS mode
                 FROM chats
                 LEFT JOIN chat_notification_settings preference
                   ON preference.chat_id = chats.id AND preference.user_id = ?
@@ -3726,6 +3746,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, 1 if payload.get("quiet_enabled") else 0, quiet_start, quiet_end, timezone, updated_at),
         )
+        settings_event_cursor = None
         if chat_id:
             connection.execute(
                 """
@@ -3735,8 +3756,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 """,
                 (user_id, chat_id, chat_mode, updated_at),
             )
+            settings_event_cursor = connection.execute(
+                "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)",
+                (user_id, chat_id, event_payload_json({"action": "notification-settings-changed", "mode": chat_mode}), updated_at),
+            ).lastrowid
         connection.commit()
-        return api_notification_settings()
+        response = api_notification_settings()
+        if settings_event_cursor is not None:
+            data = response.get_json()
+            data["event_cursor"] = int(settings_event_cursor)
+            return jsonify(data)
+        return response
 
     @app.put("/api/push/subscription")
     @login_required
@@ -6142,7 +6172,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.before_request
     def start_feed_background_work() -> None:
-        takt_feeds.start_poller(app, get_db, notify_chat_members)
+        def updated(connection, chat_id, message_id):
+            emit_chat_event(connection, chat_id, "chat", {"action": "message-edited", "message_id": message_id, "attachments_updated": True})
+        takt_feeds.start_poller(app, get_db, notify_chat_members, notify_update=updated)
 
     return app
 

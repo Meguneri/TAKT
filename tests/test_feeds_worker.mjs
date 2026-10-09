@@ -209,6 +209,54 @@ test('an existing user with a publisher-like username never blocks or becomes th
   } finally { f.close(); }
 });
 
+test('per-user notification modes reach feed and ordinary chat summaries and settings changes stay private', async () => {
+  const f = fixture({ presenceNow: () => 1800000000, validQuietTime: value => /^\d\d:\d\d$/.test(value),
+    validTimezone: value => value === 'UTC', validNotificationModes: new Set(['all', 'mentions', 'muted']) });
+  try {
+    vm.runInContext(section('async function chatSummaryBatch(', 'const messageSql =')
+      + section('async function notificationSettings(', 'async function appearanceForUser(')
+      + section('async function updateNotificationSettings(', 'async function savePushSubscription(')
+      + 'globalThis.notifications = { chatForUser, chatSummaryBatch, notificationSettings, updateNotificationSettings };', f.ctx);
+    await f.api.ensureFeedChats(f.db);
+    await f.api.subscribeFeed(f.db, 'news', { id: 1 });
+    const feedId = f.sqlite.prepare("SELECT id FROM chats WHERE feed_key='news'").get().id;
+    f.sqlite.exec(`INSERT INTO users(id,username,display_name,avatar,created_at) VALUES(50,'peer','Peer','','now');
+      INSERT INTO chats(id,title,kind,avatar,created_at) VALUES(100,'Normal','group','','now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(100,1);`);
+    await f.api.subscribeFeed(f.db, 'news', { id: 50 });
+    f.sqlite.prepare("UPDATE chat_notification_settings SET mode='mentions' WHERE user_id=50").run();
+    const rows = f.sqlite.prepare('SELECT * FROM chats WHERE id IN (?,100) ORDER BY id').all(feedId);
+    const api = f.ctx.notifications;
+    const direct = await Promise.all(rows.map(row => api.chatForUser(f.db, row, 1)));
+    const summaries = await api.chatSummaryBatch(f.db, rows, 1);
+    const batched = await Promise.all(rows.map(row => api.chatForUser(f.db, row, 1, summaries)));
+    assert.deepEqual(batched, direct);
+    assert.equal(direct.find(chat => chat.id === feedId).notification_mode, 'muted');
+    assert.equal(direct.find(chat => chat.id === 100).notification_mode, 'all');
+    assert.equal((await api.chatForUser(f.db, rows.find(row => row.id === feedId), 50)).notification_mode, 'mentions');
+    f.sqlite.prepare('DELETE FROM chat_notification_settings WHERE user_id=1 AND chat_id=?').run(feedId);
+    assert.equal((await api.chatForUser(f.db, rows[0], 1)).notification_mode, 'muted');
+    assert.equal((await api.chatForUser(f.db, rows[0], 1, await api.chatSummaryBatch(f.db, rows, 1))).notification_mode, 'muted');
+    const settingsUrl = new URL(`https://takt.test/api/notification-settings?chat_id=${feedId}`);
+    assert.equal((await (await api.notificationSettings(f.db, settingsUrl, { id: 1 })).json()).chat.mode, 'muted');
+    f.sqlite.exec('DELETE FROM realtime_events');
+    const request = new Request(settingsUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: feedId, chat_mode: 'all', quiet_enabled: true, quiet_start: '23:00', quiet_end: '07:00', timezone: 'UTC' }) });
+    const saved = await api.updateNotificationSettings(request, f.db, { id: 1 });
+    assert.equal(saved.status, 200, 'Read-only publishing does not block a reader notification preference.');
+    const savedSettings = await saved.json();
+    assert.equal(savedSettings.chat.mode, 'all');
+    assert.equal(f.sqlite.prepare('SELECT mode FROM chat_notification_settings WHERE user_id=50').get().mode, 'mentions');
+    const events = f.sqlite.prepare('SELECT * FROM realtime_events').all();
+    assert.equal(events.length, 1); assert.equal(events[0].user_id, 1); assert.equal(events[0].chat_id, feedId);
+    assert.equal(savedSettings.event_cursor, events[0].id, 'The acknowledgement fences only its own committed setting event.');
+    assert.deepEqual(JSON.parse(events[0].payload), { action: 'notification-settings-changed', mode: 'all' });
+    assert.equal(f.sqlite.prepare('SELECT quiet_start FROM notification_settings WHERE user_id=1').get().quiet_start, '23:00');
+    await f.api.subscribeFeed(f.db, 'news', { id: 1 });
+    assert.equal(f.sqlite.prepare('SELECT mode FROM chat_notification_settings WHERE user_id=1').get().mode, 'all');
+  } finally { f.close(); }
+});
+
 test('RSS parsing retains Russian text, source attribution, newest-eight limit and safe images', () => {
   const f = fixture();
   try {
@@ -225,6 +273,27 @@ test('RSS parsing retains Russian text, source attribution, newest-eight limit a
     assert.throws(() => f.api.parseFeedRss('<!DOCTYPE rss><rss/>', 'news'), /invalid feed/);
     const cp1251 = new Uint8Array([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
     assert.equal(f.api.decodeFeedDocument(cp1251, new Headers({ 'content-type': 'text/html; charset=windows-1251' })), 'Привет');
+  } finally { f.close(); }
+});
+
+test('message events retain a per-recipient exact mention signal from the full body after compaction', async () => {
+  const f = fixture();
+  try {
+    vm.runInContext(section('const mentionsUsername =', 'async function youtubeLinkPreview(')
+      + 'globalThis.eventStatements = chatEventStatements;', f.ctx);
+    f.sqlite.exec(`INSERT INTO users(id,username,display_name,avatar,created_at) VALUES(50,'peer','Peer','','now');
+      INSERT INTO chats(id,title,kind,avatar,created_at) VALUES(100,'Normal','group','','now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(100,1),(100,50);`);
+    const raw = 'Long body '.repeat(2000) + '@reader! @peer2';
+    const statements = await f.ctx.eventStatements(f.db, 100, 'message', { message_id: 1000,
+      body: raw, attachments: [] }, null, null, raw);
+    await f.db.batch(statements);
+    const rows = f.sqlite.prepare('SELECT user_id,payload FROM realtime_events ORDER BY user_id').all();
+    assert.equal(rows.length, 2);
+    assert.equal(JSON.parse(rows[0].payload).mentioned, true);
+    assert.equal(JSON.parse(rows[1].payload).mentioned, false);
+    assert.equal(JSON.parse(rows[0].payload).requires_history, true);
+    assert.ok(rows.every(row => JSON.parse(row.payload).body.length <= 200));
   } finally { f.close(); }
 });
 

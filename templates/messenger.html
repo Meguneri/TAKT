@@ -52,6 +52,7 @@
     <symbol id="icon-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></symbol>
     <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 2.8 8.1 7 10 4.2-1.9 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
+    <symbol id="icon-bell-off" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4M3 3l18 18"/></symbol>
     <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></symbol>
     <symbol id="icon-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
     <symbol id="icon-mail-open" viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9Z"/><path d="m3 10 9 6 9-6"/></symbol>
@@ -193,6 +194,7 @@
           </button>
           <div class="chat-actions">
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
+            <button class="icon-button" type="button" data-action="notifications" data-feed-notifications hidden aria-label="Уведомления ленты" title="Уведомления ленты"><svg class="ui-icon"><use href="#icon-bell"/></svg></button>
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
@@ -806,6 +808,7 @@
       <button type="button" data-action="summary">Сводка разговора</button>
       <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
       <button type="button" data-action="video-call">Видеозвонок</button>
+      <button type="button" data-action="notifications">Уведомления</button>
       <button type="button" data-action="settings">Настройки</button>
     </div>
 

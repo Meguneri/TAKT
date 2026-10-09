@@ -133,7 +133,7 @@ def test_news_import_is_bounded_deduplicated_and_does_not_import_an_archive(tmp_
     assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=fetch) == 8
     reset_poll(application, "news")
     assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=fetch) == 0
-    assert fetched[-1][1]["headers"]["If-None-Match"] == '"sample"'
+    assert [options for url, options in fetched if "/rss/" in url][-1]["headers"]["If-None-Match"] == '"sample"'
     response = client.get(f"/api/chats/{chat_id}/messages").get_json()
     assert response["chat"]["read_only"] is True
     assert len(response["messages"]) == 8
@@ -141,6 +141,123 @@ def test_news_import_is_bounded_deduplicated_and_does_not_import_an_archive(tmp_
     assert "Источник: Коммерсантъ\nhttps://www.kommersant.ru/doc/0" in response["messages"][-1]["body"]
     assert all(not message["mine"] for message in response["messages"])
     assert all(item["title"] != "Новости" for item in client.get("/api/state").get_json()["inbox"])
+
+
+def news_article(doc_id, images=(), **extra):
+    data = {"@type": "NewsArticle", "url": f"https://www.kommersant.ru/doc/{doc_id}#article-text-{doc_id}",
+            "image": [{"@type": "ImageObject", "url": image} for image in images], **extra}
+    return ('<html><script type="application/ld+json">' + json.dumps(data)
+            + '</script></html>').encode()
+
+
+def test_news_illustration_comes_only_from_the_matching_article_image():
+    url = "https://iv.kommersant.ru/Issues.photo2/NEWS/2026/10/09/KMO_090981_22915_1_t257_170241.jpg"
+    item = takt_feeds.FeedItem("news", "https://www.kommersant.ru/doc/9023161", "Заголовок", "", takt_feeds.timestamp())
+    logo = {"@type": "ImageObject", "url": "https://iv.kommersant.ru/ContentFlex/images/logo.png"}
+    assert takt_feeds.parse_news_image(item, news_article("9023161", (url,), publisher={"logo": logo}), {}) == url
+    assert takt_feeds.parse_news_image(item, news_article("9023162", (url,)), {}) is None
+    assert takt_feeds.parse_news_image(item, news_article("9023161", publisher={"logo": logo}), {}) is None
+    for rejected in ("https://iv.kommersant.ru/SocialPics/9023161_49_0_hash",
+                     "https://iv.kommersant.ru/CorpImages/Authors/avatar.jpg",
+                     "https://iv.kommersant.ru.evil.test/Issues.photo2/photo.jpg",
+                     "https://127.0.0.1/Issues.photo2/photo.jpg"):
+        assert takt_feeds.parse_news_image(item, news_article("9023161", (rejected,)), {}) is None
+    assert takt_feeds.canonical_url(url, "news", image=True) == url
+    with pytest.raises(ValueError):
+        takt_feeds.SafeRedirects("news", True).redirect_request(Request(url), None, 302, "Found", {}, "https://evil.test/photo.jpg")
+
+
+def test_news_backfills_illustration_after_rss_304_without_resending_or_changing_history(tmp_path):
+    application = make_app(tmp_path)
+    client = application.test_client()
+    headers = login(client)
+    feed_id = client.post("/api/feeds/news/subscribe", headers=headers).get_json()["chat"]["id"]
+    url = "https://iv.kommersant.ru/Issues.photo2/NEWS/2026/10/09/lead.jpg"
+    payload = rss([{"title": "Новость", "url": "https://www.kommersant.ru/doc/9023161", "description": "Краткое описание"}])
+    stream = BytesIO()
+    Image.new("RGB", (19, 13), (120, 45, 200)).save(stream, format="JPEG")
+    original = stream.getvalue()
+    illustrated, notifications, updates, requests = False, [], [], []
+    def fetch(request_url, key, limit, **options):
+        requests.append(request_url)
+        if "/rss/" in request_url:
+            return (b"", {}, 304) if illustrated else (payload, {"ETag": '"unchanged"'}, 200)
+        if options.get("image"):
+            return original, {"Content-Type": "image/jpeg"}, 200
+        return news_article("9023161", (url,) if illustrated else ()), {}, 200
+    def notify(*args):
+        notifications.append(args[2])
+        app_module.notify_chat_members(*args)
+    def updated(connection, chat_id, message_id):
+        updates.append((chat_id, message_id))
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, notify, fetcher=fetch, notify_update=updated) == 1
+    before = client.get(f"/api/chats/{feed_id}/messages?read=1", headers=headers).get_json()["messages"][0]
+    assert before["attachments"] == []
+    illustrated = True
+    reset_poll(application, "news")
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, notify, fetcher=fetch, notify_update=updated) == 0
+    after = client.get(f"/api/chats/{feed_id}/messages").get_json()["messages"][0]
+    assert all(before[field] == after[field] for field in ("id", "body", "created_at", "client_id"))
+    assert len(after["attachments"]) == 1 and client.get(after["attachment"]["url"]).data == original
+    assert notifications == [before["id"]] and updates == [(feed_id, before["id"])]
+    assert next(chat for chat in client.get("/api/state").get_json()["chats"] if chat["id"] == feed_id)["unread_count"] == 0
+    reset_poll(application, "news")
+    previous_requests = len(requests)
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, notify, fetcher=fetch, notify_update=updated) == 0
+    assert len(requests) == previous_requests + 1
+    assert notifications == [before["id"]] and len(updates) == 1
+
+
+def test_failed_news_illustration_keeps_text_and_source_import_successful(tmp_path):
+    application = make_app(tmp_path)
+    client = application.test_client()
+    headers = login(client)
+    feed_id = client.post("/api/feeds/news/subscribe", headers=headers).get_json()["chat"]["id"]
+    payload = rss([{"title": "Новость без фото", "url": "https://www.kommersant.ru/doc/9023161", "description": "Сохраняем описание"}])
+    def fetch(url, key, limit, **options):
+        if "/rss/" in url:
+            return payload, {}, 200
+        if options.get("image"):
+            raise TimeoutError("illustration unavailable")
+        return news_article("9023161", ("https://iv.kommersant.ru/Issues.photo2/NEWS/lead.jpg",)), {}, 200
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=fetch) == 1
+    message = client.get(f"/api/chats/{feed_id}/messages").get_json()["messages"][0]
+    assert message["attachments"] == [] and "Сохраняем описание" in message["body"]
+    with application.app_context():
+        assert app_module.get_db().execute("SELECT last_error FROM feed_poll_state WHERE feed_key='news'").fetchone()[0] is None
+
+
+def test_news_article_fetch_bound_is_shared_with_backfill_and_new_posts_keep_their_images(tmp_path):
+    application = make_app(tmp_path)
+    client = application.test_client()
+    headers = login(client)
+    feed_id = client.post("/api/feeds/news/subscribe", headers=headers).get_json()["chat"]["id"]
+    phase, articles = 0, []
+    stream = BytesIO()
+    Image.new("RGB", (23, 17), "blue").save(stream, "JPEG")
+    original = stream.getvalue()
+    def fetch(url, key, limit, **options):
+        if "/rss/" in url:
+            return rss([{"title": "Новость " + str(number), "url": "https://www.kommersant.ru/doc/" + str(number), "age": number % 8}
+                        for number in range(phase * 8, (phase + 1) * 8)]), {}, 200
+        if options.get("image"):
+            return original, {}, 200
+        articles.append(url)
+        identity = url.rsplit("/", 1)[-1]
+        return news_article(identity, ("https://iv.kommersant.ru/Issues.photo2/NEWS/" + identity + ".jpg",) if phase else ()), {}, 200
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=fetch) == 8
+    assert len(articles) == 8
+    phase = 1
+    articles.clear()
+    reset_poll(application, "news")
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=fetch) == 8
+    assert len(articles) == 8 and len(set(articles)) == 8
+    messages = client.get(f"/api/chats/{feed_id}/messages").get_json()["messages"]
+    assert len(messages) == 16
+    assert sum(bool(message["attachments"]) for message in messages) == 8
+    assert any(message["attachments"] and "/doc/8" in message["body"] for message in messages)
+    assert any(message["attachments"] and "/doc/0" in message["body"] for message in messages)
+    assert client.get(next(message["attachment"]["url"] for message in messages if message["attachments"])).data == original
 
 
 def test_read_only_feed_keeps_reactions_reading_forwarding_and_normal_chat_sends(tmp_path):

@@ -122,6 +122,23 @@ try {
     assert.ok(initial.chats.every(chat => !chat.feed_key));
     assert.ok(initial.chats.some(chat => chat.id === 1), 'The ordinary conversation fixture is available.');
     const page = await context.newPage();
+    // Expose only the isolated page's real event handler and count alert entry
+    // points; this hook never appears in the production bundle.
+    await page.route('**/static/js/messenger.js?*', async route => {
+      const response = await route.fetch();
+      let script = await response.text();
+      for (const [signature, counter] of [
+        ['const playIncomingRealtimeSound = () => {', 'sound'],
+        ["const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true) => {", 'native'],
+      ]) {
+        assert.ok(script.includes(signature));
+        script = script.replace(signature, `${signature} window.__feedNotificationAudit.${counter}++;`);
+      }
+      const end = script.lastIndexOf('})();');
+      assert.ok(end > 0);
+      script = script.slice(0, end) + `window.__feedNotificationAudit = { sound: 0, native: 0, incoming: handleRealtimeEvents };\n` + script.slice(end);
+      await route.fulfill({ response, body: script });
+    });
     currentPage = page;
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     const mutations = [];
@@ -185,6 +202,45 @@ try {
     };
     await subscribe('news');
     const newsRow = await checkReadOnly('news');
+    const bell = page.locator('[data-feed-notifications]');
+    assert.equal(await bell.isVisible(), true);
+    assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell-off');
+    const saveNotificationMode = async mode => {
+      await bell.click();
+      await page.locator('[data-notifications-dialog]').waitFor({ state: 'visible' });
+      const select = page.locator('[data-chat-notification-mode]');
+      await page.locator('[data-save-notification-settings]:enabled').waitFor();
+      await select.selectOption(mode);
+      const saved = page.waitForResponse(response => response.request().method() === 'PATCH'
+        && new URL(response.url()).pathname === '/api/notifications/settings');
+      await page.locator('[data-save-notification-settings]').click();
+      assert.equal((await saved).status(), 200);
+      await page.locator('[data-notifications-dialog]').waitFor({ state: 'hidden' });
+      assert.equal((await getState()).chats.find(chat => chat.id === fixtures.news.chatId).notification_mode, mode);
+    };
+    await saveNotificationMode('all');
+    assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell');
+    await saveNotificationMode('muted');
+    assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell-off');
+    const silent = await page.evaluate(async chatId => {
+      const audit = window.__feedNotificationAudit;
+      audit.sound = audit.native = 0;
+      const notification = await audit.incoming([{ kind: 'message', chat_id: chatId,
+        payload: { sender_id: 99999, sender: 'Audit feed', body: 'Muted incoming audit event' } }]);
+      return { notification, sound: audit.sound, native: audit.native };
+    }, fixtures.news.chatId);
+    assert.deepEqual(silent, { notification: null, sound: 0, native: 0 });
+    await page.reload();
+    await page.waitForFunction(() => !document.querySelector('.messenger-app').classList.contains('is-booting'));
+    await openCatalog();
+    await page.locator('.feed-card[data-feed-key="news"] .feed-subscribe-button').click();
+    await checkReadOnly('news');
+    assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell-off');
+    await bell.click();
+    await page.locator('[data-save-notification-settings]:enabled').waitFor();
+    assert.equal(await page.locator('[data-chat-notification-mode]').inputValue(), 'muted');
+    await page.locator('[data-notifications-dialog] [data-action="close-notifications"]').click();
+    await page.locator('[data-notifications-dialog]').waitFor({ state: 'hidden' });
     await capture('news');
     await newsRow.click({ button: 'right' });
     const reacted = page.waitForResponse(result => result.request().method() === 'PUT'
@@ -340,6 +396,8 @@ try {
     assert.ok(await page.locator('.view-card').count() > 0, 'Ordinary groups remain accessible.');
     await page.locator('.rail-button[data-view="chats"]').click();
     await page.locator('.view-card[data-chat-id="1"]').click();
+    assert.equal(await bell.isVisible(), false);
+    assert.equal(await page.locator('[data-action="call"]').isVisible(), true);
     await page.waitForFunction(body => document.querySelector('[data-message-input]').value === body, draft);
     assert.equal(await input.isDisabled(), false, 'Returning from a feed preserves the ordinary composer.');
     if (mobile) {
@@ -365,6 +423,7 @@ try {
     assert.deepEqual(report.errors, []);
     report.scenarios.push({ name, width, height, optIn: true, readOnly: true,
       reactions: true, forwardOut: true, ordinaryDraftAndSend: true,
+      feedNotificationControls: true, mutedPreferencePersists: true, mutedIncomingSilent: true,
       localMediaViewer: true, textScale200: mobile ? true : null,
       feedSwipeBlocked: mobile ? true : null, normalSwipePreserved: mobile ? true : null,
       mobileBackPreserved: mobile ? true : null, composerMutationsIntoFeeds: feedMutation });

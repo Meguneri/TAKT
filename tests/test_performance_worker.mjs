@@ -31,6 +31,7 @@ test('D1 summaries preserve every direct/group field while batching queries', as
       sqlite.prepare('INSERT INTO chat_members(chat_id,user_id) VALUES(?,1),(?,2)').run(id,id);
       sqlite.prepare("INSERT INTO messages(id,chat_id,sender_id,body,created_at) VALUES(?,?,1,'Message','2026-09-07')").run(id,id);
     }
+    sqlite.exec("INSERT INTO chat_notification_settings(user_id,chat_id,mode,updated_at) VALUES(1,1,'mentions','now'),(1,81,'muted','now'),(2,81,'all','now')");
     const rows=sqlite.prepare('SELECT c.*, c.id AS last_message_id FROM chats c').all();
     let queries=0;
     const db={prepare(sql){queries++;const statement=sqlite.prepare(sql);return {args:[],bind(...args){assert.ok(args.length<=100);this.args=args;return this;},
@@ -45,6 +46,9 @@ test('D1 summaries preserve every direct/group field while batching queries', as
     assert.deepEqual(batched,old);
     assert.ok(queries<=9,queries);
     assert.equal(batched[0].blocked_by_me,true);
+    assert.equal(batched[0].notification_mode,'mentions');
+    assert.equal(batched[80].notification_mode,'muted');
+    assert.equal(batched[169].notification_mode,'all');
   } finally {sqlite.close();}
 });
 

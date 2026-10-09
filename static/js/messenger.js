@@ -3879,6 +3879,63 @@
     }
   };
 
+  const syncFeedNotificationControl = (chat) => {
+    const button = app.querySelector('[data-feed-notifications]');
+    if (!button) return;
+    button.hidden = !chat?.feed_key;
+    const mode = chat?.notification_mode || (chat?.feed_key ? 'muted' : 'all');
+    const label = mode === 'muted'
+      ? tr('Уведомления выключены. Настроить', 'Notifications are off. Configure')
+      : mode === 'mentions'
+        ? tr('Уведомления только об упоминаниях. Настроить', 'Mention notifications only. Configure')
+        : tr('Уведомления включены. Настроить', 'Notifications are on. Configure');
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.querySelector('use')?.setAttribute('href', mode === 'muted' ? '#icon-bell-off' : '#icon-bell');
+  };
+
+  const notificationModeCursors = new Map();
+  const deferredChatNotifications = new Map();
+  let realtimeCatchingUp = false;
+  const notificationModeKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
+  const applyChatNotificationMode = (chatId, mode, cursor = 0) => {
+    if (!['all', 'mentions', 'muted'].includes(mode)) return;
+    const id = Number(chatId);
+    const committedCursor = typeof stateCommittedEventCursor === 'number' ? stateCommittedEventCursor : 0;
+    if (Number(cursor) > 0 && Number(cursor) <= Math.max(notificationModeCursors.get(notificationModeKey(id))?.cursor || 0, committedCursor)) return;
+    if (Number(cursor) > 0) notificationModeCursors.set(notificationModeKey(id), { cursor: Number(cursor), mode });
+    const chat = serverState?.chats?.find((item) => Number(item.id) === id);
+    if (chat) chat.notification_mode = mode;
+    const cached = conversationCache.get(id);
+    if (cached?.chat) cached.chat.notification_mode = mode;
+    if (id === Number(activeChatId)) syncFeedNotificationControl(chat || cached?.chat);
+  };
+  const preserveAcknowledgedNotificationModes = (nextState) => {
+    for (const chat of nextState.chats || []) {
+      const saved = notificationModeCursors.get(notificationModeKey(chat.id, nextState.current_user?.id));
+      if (saved && Number(nextState.event_cursor || 0) < saved.cursor) chat.notification_mode = saved.mode;
+    }
+  };
+  const flushDeferredChatNotifications = async () => {
+    const events = [];
+    let deferred = false;
+    for (const [key, saved] of deferredChatNotifications) {
+      if (saved.userId !== Number(serverState?.current_user?.id)) { deferredChatNotifications.delete(key); continue; }
+      if (!serverState?.chats?.some((chat) => Number(chat.id) === Number(saved.event.chat_id))) continue;
+      deferredChatNotifications.delete(key);
+      events.push(saved.event);
+      deferred ||= saved.deferNotification;
+    }
+    if (!events.length) return;
+    const notification = await handleRealtimeEvents(events, { notificationOnly: true, deferNotification: deferred,
+      previousNotification: deferred ? catchupNotification : null });
+    if (deferred && notification) {
+      catchupNotification = notification;
+      window.clearTimeout(catchupNotificationTimer);
+      if (!realtimeCatchingUp) catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
+    }
+  };
+
   // Startup registration and manual changes must not overwrite each other.
   let notificationOperation = Promise.resolve();
   const runNotificationOperation = (operation) => {
@@ -8076,15 +8133,26 @@
       .catch(() => playSound('incoming'));
   };
 
-  const handleRealtimeEvents = async (events, { deferNotification = false, previousNotification = null } = {}) => {
+  const handleRealtimeEvents = async (events, { deferNotification = false, previousNotification = null, notificationOnly = false } = {}) => {
     if ((!events.length && !previousNotification) || !serverState) return previousNotification;
+    const messageAlertAllowed = (event) => {
+      const chat = serverState.chats?.find((item) => Number(item.id) === Number(event.chat_id));
+      if (!chat) return false;
+      const mode = chat?.notification_mode || (chat?.feed_key ? 'muted' : 'all');
+      if (mode === 'muted') return false;
+      if (mode !== 'mentions') return true;
+      if (typeof (event.payload?.mentioned ?? event.mentioned) === 'boolean') return event.payload?.mentioned ?? event.mentioned;
+      const username = String(serverState.current_user?.username || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return Boolean(username) && new RegExp(`(?:^|[^\\p{L}\\p{N}_])@${username}(?![\\p{L}\\p{N}_])`, 'iu')
+        .test(String(event.payload?.body || event.body || ''));
+    };
     const previewChats = new Set();
     let refreshState = false;
     let refreshConversation = false;
     let callSignal = false;
-    let incomingMessage = Boolean(previousNotification);
-    let incomingNotification = previousNotification;
-    let shouldPlayIncomingSound = Boolean(previousNotification?._playSound);
+    let incomingMessage = Boolean(previousNotification && messageAlertAllowed(previousNotification));
+    let incomingNotification = incomingMessage ? previousNotification : null;
+    let shouldPlayIncomingSound = Boolean(incomingMessage && previousNotification?._playSound);
     const incomingConversationVisible = (chatId) => Number(chatId) > 0
       && Number(chatId) === Number(activeChatId)
       && app.classList.contains('chat-open') && presenceSurfaceActive() && !pinterestActive;
@@ -8104,15 +8172,30 @@
         continue;
       }
       if (event.kind === 'message') {
-        if (applyRealtimeMessagePreview(event, { defer: true })) previewChats.add(Number(event.chat_id));
+        if (!notificationOnly && applyRealtimeMessagePreview(event, { defer: true })) previewChats.add(Number(event.chat_id));
         const ownMessage = Number(event.payload?.sender_id) === Number(serverState.current_user?.id);
-        if (!ownMessage) {
+        if (!ownMessage && !serverState.chats?.some((chat) => Number(chat.id) === Number(event.chat_id))) {
+          const key = event.id ? `${Number(serverState.current_user?.id)}:${Number(event.id)}` : Symbol();
+          deferredChatNotifications.set(key, { userId: Number(serverState.current_user?.id), event, deferNotification });
+          if (deferredChatNotifications.size > 20) deferredChatNotifications.delete(deferredChatNotifications.keys().next().value);
+        }
+        if (!ownMessage && messageAlertAllowed(event)) {
           latestTabSender = String(event.payload?.sender || '');
           incomingMessage = true;
           shouldPlayIncomingSound ||= !incomingConversationVisible(event.chat_id);
           incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0),
             _playSound: shouldPlayIncomingSound };
         }
+        if (notificationOnly) continue;
+      }
+      if (event.kind === 'chat' && event.payload?.action === 'notification-settings-changed') {
+        const savedCursor = notificationModeCursors.get(notificationModeKey(event.chat_id))?.cursor || 0;
+        const committedCursor = typeof stateCommittedEventCursor === 'number' ? stateCommittedEventCursor : 0;
+        if (event.id === undefined || Number(event.id) > Math.max(savedCursor, committedCursor)) {
+          applyChatNotificationMode(event.chat_id, event.payload.mode, event.id);
+        }
+        refreshState = true;
+        continue;
       }
       if (event.kind === 'read' && Number(event.payload?.user_id) === Number(serverState.current_user?.id)) {
         const readChatId = Number(event.chat_id);
@@ -8197,6 +8280,11 @@
       void confirmReadWhileComposing(activeChatId);
     }
     scheduleRealtimeRefresh(refreshConversation, refreshState);
+    if (incomingNotification && !messageAlertAllowed(incomingNotification)) {
+      incomingMessage = false;
+      incomingNotification = null;
+      shouldPlayIncomingSound = false;
+    }
     const windowsNativeNotification = packagedDesktop && !packagedMac;
     const useNativeSystemNotification = Boolean(
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
@@ -8292,6 +8380,7 @@
           const wasConnected = realtimeConnected;
           const pageCursor = Number(payload.cursor || 0);
           const catchingUp = Number(payload.latest_cursor || 0) > pageCursor;
+          realtimeCatchingUp = catchingUp;
           // Windows can receive old messages in separate responses with no
           // advertised next page. Coalesce those after sleep until they quiet.
           const staleWindowsBatch = staleWindowsMessageBatch(payload.events || []);
@@ -8826,6 +8915,7 @@
       ? tr('Избранное', 'Saved Messages')
       : tr('Открыть профиль собеседника', 'Open contact profile'));
     app.querySelector('[data-action="call"]').hidden = Boolean(chat.saved || chat.feed_key);
+    syncFeedNotificationControl(chat);
     headerMenu.querySelector('[data-action="video-call"]').hidden = Boolean(chat.saved || chat.feed_key);
     headerMenu.querySelector('[data-action="summary"]').hidden = Boolean(chat.saved);
     const presenceChat = { ...stateChat, ...chat };
@@ -9656,8 +9746,10 @@
       }
     }
     preserveAcknowledgedDrafts(nextState);
+    preserveAcknowledgedNotificationModes(nextState);
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
+    void flushDeferredChatNotifications();
     if (acknowledgeVisibleChat) void confirmReadWhileComposing(acknowledgeVisibleChat);
     if (activeChatId && !composerSendLocks.has(composerKey(activeChatId))) {
       const localDraft = localComposerDrafts.get(composerKey(activeChatId));
@@ -11838,7 +11930,7 @@
     if (action === 'close-privacy') privacyDialog.close();
     if (action === 'privacy-sessions') { privacyDialog.close(); void openSessions(); }
     if (action === 'export') void exportData();
-    if (action === 'notifications') void openNotificationSettings();
+    if (action === 'notifications') { closeFloatingMenus(); void openNotificationSettings(); }
     if (action === 'retry-notification-device') void refreshOpenNotificationStatus();
     if (action === 'retry-notification-settings') void loadNotificationPreferences();
     if (action === 'sounds') {
@@ -12669,20 +12761,23 @@
     const submit = notificationSettingsForm.querySelector('[data-save-notification-settings]');
     if (submit.disabled) return;
     const generation = notificationSettingsRequest;
+    const settingsChatId = notificationPreferences?.chat?.id || notificationSettingsChatId || null;
+    const settingsChatMode = chatNotificationMode.value;
     submit.disabled = true;
     try {
-      await requestNotificationJson('/api/notifications/settings', {
+      const saved = await requestNotificationJson('/api/notifications/settings', {
         method: 'PATCH',
         body: JSON.stringify({
           quiet_enabled: quietEnabled.checked,
           quiet_start: quietStart.value,
           quiet_end: quietEnd.value,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          chat_id: notificationPreferences?.chat?.id || notificationSettingsChatId || null,
-          chat_mode: chatNotificationMode.value,
+          chat_id: settingsChatId,
+          chat_mode: settingsChatMode,
         }),
       });
       if (generation !== notificationSettingsRequest) return;
+      applyChatNotificationMode(settingsChatId, settingsChatMode, saved.event_cursor);
       notificationsDialog.close();
       showToast(tr('Настройки уведомлений сохранены', 'Notification settings saved'));
     } catch (error) {

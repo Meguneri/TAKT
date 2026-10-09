@@ -8,6 +8,7 @@ from hashlib import sha256
 from html.parser import HTMLParser
 from io import BytesIO
 import json
+from itertools import zip_longest
 from pathlib import Path
 import re
 import threading
@@ -73,7 +74,9 @@ def canonical_url(value: str, key: str, *, image: bool = False) -> str | None:
         if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or parsed.port not in {None, 80, 443}:
             return None
         if image:
-            allowed = key == "memes" and bool(re.fullmatch(r"cs\d+\.pikabu\.ru", hostname)) and parsed.path.startswith("/s/")
+            allowed = (key == "memes" and bool(re.fullmatch(r"cs\d+\.pikabu\.ru", hostname)) and parsed.path.startswith("/s/")) or (
+                key == "news" and hostname == "iv.kommersant.ru" and parsed.path.startswith("/Issues.photo2/")
+                and bool(re.search(r"\.(?:jpe?g|png|webp|gif)$", parsed.path, re.I)))
         else:
             allowed = hostname in ({"kommersant.ru", "www.kommersant.ru"} if key == "news" else {"pikabu.ru", "www.pikabu.ru"})
         if not allowed:
@@ -104,14 +107,14 @@ class SafeRedirects(HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, msg, headers, target)
 
 
-def fetch_bytes(url: str, key: str, limit: int, *, image: bool = False, headers: dict | None = None) -> tuple[bytes, dict, int]:
+def fetch_bytes(url: str, key: str, limit: int, *, image: bool = False, headers: dict | None = None, timeout: float = 8) -> tuple[bytes, dict, int]:
     target = canonical_url(url, key, image=image)
     if not target:
         raise ValueError("feed URL outside source")
     request_headers = {"User-Agent": "Takt-RSS/1.0", "Accept-Encoding": "identity"}
     request_headers.update(headers or {})
     try:
-        response = build_opener(SafeRedirects(key, image)).open(Request(target, headers=request_headers), timeout=8)
+        response = build_opener(SafeRedirects(key, image)).open(Request(target, headers=request_headers), timeout=max(.1, min(8, timeout)))
     except HTTPError as error:
         if error.code == 304:
             error.close()
@@ -170,6 +173,63 @@ class FeedItem:
     description: str
     published_at: str
     images: tuple[str, ...] = ()
+
+
+class NewsArticleParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.in_json, self.fragments, self.documents = False, [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and dict(attrs).get("type", "").lower() == "application/ld+json":
+            self.in_json, self.fragments = True, []
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self.in_json:
+            self.documents.append("".join(self.fragments))
+            self.in_json = False
+
+    def handle_data(self, data):
+        if self.in_json:
+            self.fragments.append(data)
+
+
+def parse_news_image(item: FeedItem, data: bytes, headers: dict) -> str | None:
+    """Use the matching article's illustration, never publisher logos/social cards."""
+    expected = re.fullmatch(r"/doc/(\d+)/?", urlsplit(item.url).path)
+    if not expected:
+        return None
+    parser = NewsArticleParser()
+    parser.feed(decode_document(data, headers))
+    for document in parser.documents:
+        try:
+            value = json.loads(document)
+        except (ValueError, TypeError):
+            continue
+        records = value if isinstance(value, list) else [value]
+        for record in records[:128]:
+            if not isinstance(record, dict):
+                continue
+            objects = record.get("@graph", [record])
+            if not isinstance(objects, list):
+                continue
+            for article in objects[:128]:
+                if not isinstance(article, dict):
+                    continue
+                kind = article.get("@type")
+                if "NewsArticle" not in (kind if isinstance(kind, list) else [kind]):
+                    continue
+                identity = canonical_article_url(article.get("url") or article.get("@id") or "", "news")
+                if not identity or urlsplit(identity).path.rstrip("/") != "/doc/" + expected.group(1):
+                    continue
+                images = article.get("image", [])
+                if not isinstance(images, list):
+                    images = [images]
+                for image in images[:16]:
+                    candidate = image.get("url") or image.get("contentUrl") if isinstance(image, dict) else image
+                    if isinstance(candidate, str) and (url := canonical_url(candidate, "news", image=True)):
+                        return url
+    return None
 
 
 def parse_rss(data: bytes, headers: dict, key: str, *, instant: datetime | None = None) -> list[FeedItem]:
@@ -408,7 +468,7 @@ def body_for(item: FeedItem, key: str) -> str:
     return item.title + description + "\n\nИсточник: " + FEEDS[key]["source_name"] + "\n" + item.url
 
 
-def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_bytes, instant: int | None = None) -> int:
+def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_bytes, instant: int | None = None, notify_update=None) -> int:
     now = int(time.time()) if instant is None else instant
     token = uuid.uuid4().hex
     with application.app_context():
@@ -422,7 +482,16 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
         bot = connection.execute("SELECT id FROM users WHERE platform_user_id=?", ("takt:feed:" + key,)).fetchone()
         since = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
         existing = {row["source_url"] for row in connection.execute("SELECT source_url FROM feed_items WHERE feed_key=? AND published_at>=?", (key, since))}
-    imported, examined, metadata = [], [], {}
+        backfill = []
+        if key == "news":
+            rows = connection.execute("""SELECT i.item_key,i.source_url,i.published_at,i.message_id
+                FROM feed_items i JOIN messages m ON m.id=i.message_id
+                WHERE i.feed_key='news' AND i.published_at>=? AND m.chat_id=? AND m.sender_id=?
+                  AND m.deleted_at IS NULL AND m.attachment_id IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM message_attachments ma WHERE ma.message_id=m.id)
+                ORDER BY i.published_at DESC,m.id DESC LIMIT 8""", (since, chat["id"], bot["id"])).fetchall()
+            backfill = [(FeedItem(row["item_key"], row["source_url"], "", "", row["published_at"]), row["message_id"]) for row in rows]
+    imported, enriched, examined, metadata = [], [], [], {}
     try:
         conditional = {}
         if lease["etag"]:
@@ -431,22 +500,43 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
             conditional["If-Modified-Since"] = lease["last_modified"]
         started = time.monotonic()
         data, metadata, status = fetcher(FEEDS[key]["fetch_url"], key, RSS_MAX_BYTES if key == "news" else PAGE_MAX_BYTES, headers=conditional)
-        if status != 304:
-            items = parse_rss(data, metadata, key) if key == "news" else parse_meme_candidates(data, metadata)
-            items = items[:MAX_ITEMS] if key == "news" else [item for item in items if item.images][:24]
+        items = [] if status == 304 else parse_rss(data, metadata, key) if key == "news" else parse_meme_candidates(data, metadata)
+        if key == "news":
+            fresh = [item for item in items[:MAX_ITEMS] if item.url not in existing]
+            # Share eight article reads between new posts and existing text-only
+            # posts. A 304 RSS response must not prevent additive illustration.
+            candidates = [item for pair in zip_longest(fresh, [item for item, _ in backfill]) for item in pair if item is not None][:MAX_ITEMS]
+            illustration = {}
+            for item in candidates:
+                try:
+                    remaining = 75 - (time.monotonic() - started)
+                    if remaining <= 0:
+                        break
+                    page, page_headers, page_status = fetcher(item.url, key, PAGE_MAX_BYTES, timeout=min(8, remaining))
+                    image_url = parse_news_image(item, page, page_headers) if page_status == 200 else None
+                    remaining = 75 - (time.monotonic() - started)
+                    if not image_url or remaining <= 0:
+                        continue
+                    image_data, _, _ = fetcher(image_url, key, IMAGE_MAX_BYTES, image=True, timeout=min(8, remaining))
+                    content_type, suffix, width, height = validate_image(image_data)
+                    illustration[item.url] = [(image_data, content_type, suffix, width, height)]
+                except Exception as error:
+                    # An optional picture must never suppress a valid RSS post.
+                    application.logger.warning("feed_news_image_unavailable error_type=%s", type(error).__name__)
+            imported = [(item, illustration.get(item.url, [])) for item in fresh]
+            examined = fresh
+            enriched = [(item, illustration[item.url], message_id) for item, message_id in backfill if item.url in illustration]
+        else:
+            items = [item for item in items if item.images][:24]
             for item in items:
                 if item.url in existing:
                     continue
                 if len(imported) >= MAX_ITEMS or time.monotonic() - started > 75:
                     break
-                if key == "memes":
-                    if not item.images:
-                        examined.append(item)
-                        continue
-                    page, page_headers, _ = fetcher(item.url, key, PAGE_MAX_BYTES)
-                    if not is_safe_meme(item, page, page_headers):
-                        examined.append(item)
-                        continue
+                page, page_headers, _ = fetcher(item.url, key, PAGE_MAX_BYTES)
+                if not is_safe_meme(item, page, page_headers):
+                    examined.append(item)
+                    continue
                 images = []
                 for image_url in item.images:
                     image_data, _, _ = fetcher(image_url, key, IMAGE_MAX_BYTES, image=True)
@@ -464,11 +554,8 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
             if not owned:
                 connection.rollback()
                 return 0
-            published = 0
-            for item, images in reversed(imported):
+            def store_images(item, images):
                 client_id = "feed:" + key + ":" + item.key
-                if connection.execute("SELECT 1 FROM feed_items WHERE feed_key=? AND source_url=?", (key, item.url)).fetchone():
-                    continue
                 attachment_ids = []
                 for position, (image_data, content_type, suffix, width, height) in enumerate(images):
                     storage_key = "feed-" + sha256((key + item.key + str(position)).encode()).hexdigest() + suffix
@@ -484,6 +571,13 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
                     name = FEEDS[key]["title"] + " " + item.key[:12] + suffix
                     connection.execute("INSERT OR IGNORE INTO attachments(chat_id,uploader_id,storage_key,original_name,content_type,size,width,height,kind,client_id,created_at) VALUES(?,?,?,?,?,?,?,?,'file',?,?)", (chat["id"], bot["id"], storage_key, name, content_type, len(image_data), width, height, client_id + ":" + str(position), item.published_at))
                     attachment_ids.append(int(connection.execute("SELECT id FROM attachments WHERE storage_key=?", (storage_key,)).fetchone()["id"]))
+                return attachment_ids
+            published = 0
+            for item, images in reversed(imported):
+                client_id = "feed:" + key + ":" + item.key
+                if connection.execute("SELECT 1 FROM feed_items WHERE feed_key=? AND source_url=?", (key, item.url)).fetchone():
+                    continue
+                attachment_ids = store_images(item, images)
                 cursor = connection.execute("INSERT OR IGNORE INTO messages(chat_id,sender_id,body,kind,attachment_id,client_id,created_at) VALUES(?,?,?,'text',?,?,?)", (chat["id"], bot["id"], body_for(item, key), attachment_ids[0] if attachment_ids else None, client_id, item.published_at))
                 message_id = int(connection.execute("SELECT id FROM messages WHERE sender_id=? AND client_id=?", (bot["id"], client_id)).fetchone()["id"])
                 for position, attachment_id in enumerate(attachment_ids):
@@ -492,6 +586,19 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
                 if cursor.rowcount:
                     notify(connection, int(chat["id"]), message_id, int(bot["id"]), item.published_at)
                     published += 1
+            for item, images, message_id in enriched:
+                writable = connection.execute("""SELECT 1 FROM messages m WHERE m.id=? AND m.chat_id=?
+                    AND m.sender_id=? AND m.deleted_at IS NULL AND m.attachment_id IS NULL
+                    AND NOT EXISTS(SELECT 1 FROM message_attachments ma WHERE ma.message_id=m.id)""",
+                    (message_id, chat["id"], bot["id"])).fetchone()
+                if not writable:
+                    continue
+                attachment_ids = store_images(item, images)
+                connection.execute("UPDATE messages SET attachment_id=? WHERE id=?", (attachment_ids[0], message_id))
+                for position, attachment_id in enumerate(attachment_ids):
+                    connection.execute("INSERT OR IGNORE INTO message_attachments(message_id,attachment_id,position) VALUES(?,?,?)", (message_id, attachment_id, position))
+                if notify_update is not None:
+                    notify_update(connection, int(chat["id"]), int(message_id))
             for item in examined:
                 connection.execute("INSERT OR IGNORE INTO feed_items(feed_key,item_key,source_url,published_at,created_at) VALUES(?,?,?,?,?)", (key, item.key, item.url, item.published_at, timestamp()))
             metadata_lower = {name.lower(): value for name, value in metadata.items()}
@@ -507,7 +614,7 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
         return 0
 
 
-def start_poller(application, get_connection, notify) -> None:
+def start_poller(application, get_connection, notify, *, notify_update=None) -> None:
     if not application.config["FEEDS_ENABLED"] or not application.config["FEEDS_POLLING_ENABLED"]:
         return
     lock = application.extensions["feed_poller_start_lock"]
@@ -523,7 +630,7 @@ def start_poller(application, get_connection, notify) -> None:
                     if stop.is_set():
                         break
                     try:
-                        poll_feed(application, key, get_connection, notify)
+                        poll_feed(application, key, get_connection, notify, notify_update=notify_update)
                     except Exception as error:
                         application.logger.warning("feed_poller_failed feed=%s error_type=%s", key, type(error).__name__)
                 stop.wait(30)

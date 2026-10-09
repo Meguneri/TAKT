@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const section = (start, end) => {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing function ${start}`);
@@ -14,6 +15,157 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
+
+function notificationHarness() {
+  const notifications = [], sounds = [], refreshes = [], previews = [];
+  const attributes = {}, icon = {};
+  const button = { hidden: true, setAttribute: (key, value) => { attributes[key] = value; },
+    querySelector: () => ({ setAttribute: (key, value) => { icon[key] = value; } }) };
+  const chats = [{ id: 7, feed_key: 'memes', read_only: true, notification_mode: 'muted' }, { id: 8, kind: 'direct' }];
+  const context = vm.createContext({
+    serverState: { current_user: { id: 1, username: 'reader' }, chats },
+    activeChatId: 7, renderedChatId: 7, currentView: 'feeds', latestTabSender: '',
+    conversationCache: new Map(chats.map((chat) => [chat.id, { chat: { ...chat } }])),
+    conversationDirty: new Set(), remoteTypingByChat: new Map(), currentCall: null,
+    app: { querySelector: () => button, classList: { contains: () => true } }, tr: (ru) => ru,
+    applyRealtimeMessagePreview: (event) => { previews.push(event.chat_id); return false; },
+    scheduleRealtimeRefresh: (...flags) => refreshes.push(flags), conversationCanMarkRead: () => false,
+    nativeNotificationsSupported: () => true, nativeFcmSupported: () => false,
+    packagedDesktop: true, packagedMac: false, pinterestActive: false, presenceSurfaceActive: () => false,
+    playIncomingRealtimeSound: () => sounds.push('standalone'), playSound: (kind) => sounds.push(kind), animateBrandMessage() {},
+    showNativeNotification: async (...args) => { notifications.push(args); if (args[4]) sounds.push('toast'); return true; },
+  });
+  vm.runInContext(`${section('  const syncFeedNotificationControl =', '  // Startup registration')}
+    ${section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')}
+    globalThis.api = { syncFeedNotificationControl, applyChatNotificationMode, preserveAcknowledgedNotificationModes,
+      flushDeferredChatNotifications, handleRealtimeEvents };`, context);
+  const message = (chatId, body = 'Новое сообщение') => ({ kind: 'message', chat_id: chatId,
+    payload: { sender_id: 2, sender: 'Источник', body } });
+  return { context, api: context.api, chats, notifications, sounds, refreshes, previews, button, attributes, icon, message };
+}
+
+test('feed notification controls expose current mute mode without replacing ordinary call controls', () => {
+  const h = notificationHarness();
+  h.api.syncFeedNotificationControl(h.chats[0]);
+  assert.equal(h.button.hidden, false); assert.equal(h.icon.href, '#icon-bell-off');
+  assert.match(h.attributes['aria-label'], /выключены/);
+  h.api.applyChatNotificationMode(7, 'all');
+  assert.equal(h.icon.href, '#icon-bell'); assert.match(h.button.title, /включены/);
+  assert.equal(h.context.conversationCache.get(7).chat.notification_mode, 'all');
+  assert.equal(h.chats[0].read_only, true);
+  h.api.syncFeedNotificationControl(h.chats[1]); assert.equal(h.button.hidden, true);
+  assert.match(html, /data-action="call"[^>]*aria-label="Позвонить"/);
+  assert.match(html, /data-action="notifications" data-feed-notifications hidden/);
+  assert.match(html, /class="header-menu"[\s\S]*data-action="notifications">Уведомления/);
+});
+
+test('muted feeds update history without native alerts and ordinary chats keep their single Windows alert', async () => {
+  const h = notificationHarness();
+  await h.api.handleRealtimeEvents([h.message(7)]);
+  assert.equal(h.notifications.length, 0); assert.equal(h.sounds.length, 0);
+  assert.deepEqual(h.previews, [7]); assert.equal(h.context.conversationDirty.has(7), true);
+  assert.ok(h.refreshes.length > 0);
+  delete h.chats[0].notification_mode;
+  await h.api.handleRealtimeEvents([h.message(7)], { previousNotification: { chat_id: 7, body: 'deferred', _playSound: true } });
+  assert.equal(h.notifications.length, 0, 'legacy cached feeds stay muted until their settings load');
+  await h.api.handleRealtimeEvents([h.message(8, 'Обычный чат'), h.message(7, 'Тихая лента')]);
+  assert.equal(h.notifications.length, 1); assert.equal(h.notifications[0][1], 'Обычный чат');
+  assert.deepEqual(h.sounds, ['toast']);
+});
+
+test('mentions notify only on exact username and another-device mute applies before the next message', async () => {
+  const h = notificationHarness();
+  h.api.applyChatNotificationMode(7, 'mentions');
+  for (const body of ['@reader2', 'x@reader', '@reader_name', 'обычный мем']) await h.api.handleRealtimeEvents([h.message(7, body)]);
+  assert.equal(h.notifications.length, 0);
+  await h.api.handleRealtimeEvents([h.message(7, 'Привет, @ReAdEr!')]);
+  assert.equal(h.notifications.length, 1);
+  await h.api.handleRealtimeEvents([{ kind: 'chat', chat_id: 7,
+    payload: { action: 'notification-settings-changed', mode: 'muted' } }, h.message(7, '@reader новый мем')]);
+  assert.equal(h.chats[0].notification_mode, 'muted'); assert.equal(h.notifications.length, 1);
+  h.api.applyChatNotificationMode(7, 'all');
+  await h.api.handleRealtimeEvents([h.message(7), { kind: 'chat', chat_id: 7,
+    payload: { action: 'notification-settings-changed', mode: 'muted' } }]);
+  assert.equal(h.notifications.length, 1, 'mute cancels an alert deferred earlier in the same event page');
+});
+
+test('saving feed notification settings applies muted mode to the active chat and cache immediately', async () => {
+  const h = notificationHarness();
+  let save; const requests = [];
+  Object.assign(h.context, {
+    notificationPreferencesReady: true, notificationSettingsRequest: 3,
+    notificationPreferences: { chat: { id: 7 } }, notificationSettingsChatId: 7,
+    chatNotificationMode: { value: 'muted' }, quietEnabled: { checked: true }, quietStart: { value: '23:00' }, quietEnd: { value: '07:00' },
+    notificationsDialog: { close() {} }, showToast() {},
+    notificationSettingsForm: { addEventListener(_type, handler) { save = handler; }, querySelector: () => ({ disabled: false }) },
+    requestNotificationJson: async (url, options) => { requests.push({ url, payload: JSON.parse(options.body) }); return { event_cursor: 200 }; },
+  });
+  h.api.applyChatNotificationMode(7, 'all');
+  vm.runInContext(section("  notificationSettingsForm.addEventListener('submit'", '  newChatForm.addEventListener('), h.context);
+  await save({ preventDefault() {} });
+  assert.equal(requests[0].payload.chat_id, 7); assert.equal(requests[0].payload.chat_mode, 'muted');
+  assert.equal(requests[0].payload.quiet_enabled, true); assert.equal(requests[0].payload.quiet_start, '23:00');
+  assert.equal(h.chats[0].notification_mode, 'muted');
+  assert.equal(h.context.conversationCache.get(7).chat.notification_mode, 'muted');
+  await h.api.handleRealtimeEvents([{ id: 100, kind: 'chat', chat_id: 7,
+    payload: { action: 'notification-settings-changed', mode: 'all' } }]);
+  assert.equal(h.chats[0].notification_mode, 'muted', 'A delayed event cannot reverse the acknowledged save.');
+  const oldState = { current_user: { id: 1 }, event_cursor: 150, chats: [{ id: 7, notification_mode: 'all' }] };
+  h.api.preserveAcknowledgedNotificationModes(oldState);
+  assert.equal(oldState.chats[0].notification_mode, 'muted');
+  h.context.stateCommittedEventCursor = 300;
+  await h.api.handleRealtimeEvents([{ id: 250, kind: 'chat', chat_id: 7,
+    payload: { action: 'notification-settings-changed', mode: 'all' } }]);
+  assert.equal(h.chats[0].notification_mode, 'muted', 'A committed snapshot also fences old preference events.');
+  h.api.applyChatNotificationMode(7, 'all', 351);
+  h.api.applyChatNotificationMode(7, 'muted', 350);
+  assert.equal(h.chats[0].notification_mode, 'all', 'A delayed save acknowledgement cannot undo a newer device event.');
+});
+
+test('unknown chats wait for metadata and still alert on the first ordinary message', async () => {
+  const h = notificationHarness();
+  await h.api.handleRealtimeEvents([h.message(99, 'first feed'), h.message(100, 'first ordinary')]);
+  assert.equal(h.notifications.length, 0); assert.equal(h.sounds.length, 0);
+  h.chats.push({ id: 99, feed_key: 'news', notification_mode: 'muted' }, { id: 100, kind: 'direct', notification_mode: 'all' });
+  h.api.flushDeferredChatNotifications();
+  assert.equal(h.notifications.length, 1); assert.equal(h.notifications[0][1], 'first ordinary');
+  assert.deepEqual(h.sounds, ['toast']);
+  h.api.flushDeferredChatNotifications();
+  assert.equal(h.notifications.length, 1, 'Resolved events alert only once.');
+  await h.api.handleRealtimeEvents([h.message(101, '@reader reply'), h.message(101, 'later ordinary text')]);
+  h.chats.push({ id: 101, kind: 'group', notification_mode: 'mentions' });
+  h.api.flushDeferredChatNotifications();
+  assert.equal(h.notifications.length, 2); assert.equal(h.notifications[1][1], '@reader reply');
+});
+
+test('unknown chats remain in the single Windows catchup notification after their metadata arrives', async () => {
+  const h = notificationHarness();
+  Object.assign(h.context, { catchupNotification: null, catchupNotificationTimer: 0,
+    window: { clearTimeout() {}, setTimeout: () => { throw new Error('No timer while the server advertises further pages'); } }, flushCatchupNotification() {} });
+  vm.runInContext('realtimeCatchingUp = true;', h.context);
+  await h.api.handleRealtimeEvents([h.message(99, 'overnight first')], { deferNotification: true });
+  h.chats.push({ id: 99, kind: 'direct', notification_mode: 'all' });
+  await h.api.flushDeferredChatNotifications();
+  assert.equal(h.notifications.length, 0);
+  const latest = await h.api.handleRealtimeEvents([h.message(8, 'overnight last')], {
+    deferNotification: true, previousNotification: h.context.catchupNotification });
+  await h.api.handleRealtimeEvents([], { previousNotification: latest });
+  assert.equal(h.notifications.length, 1); assert.equal(h.notifications[0][1], 'overnight last');
+});
+
+test('a full-body mention signal survives short realtime previews and deferred notification copies', async () => {
+  const h = notificationHarness();
+  h.api.applyChatNotificationMode(7, 'mentions');
+  const message = h.message(7, 'A short preview with no username');
+  message.payload.mentioned = true;
+  const notification = await h.api.handleRealtimeEvents([message], { deferNotification: true });
+  assert.equal(h.notifications.length, 0);
+  await h.api.handleRealtimeEvents([], { previousNotification: notification });
+  assert.equal(h.notifications.length, 1);
+  message.payload.mentioned = false; message.payload.body = '@reader2';
+  await h.api.handleRealtimeEvents([message]);
+  assert.equal(h.notifications.length, 1);
+});
 
 test('state, realtime and subscription requests advertise feed support through native transport', async () => {
   const requests = [];

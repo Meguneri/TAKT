@@ -1102,7 +1102,7 @@ async function touchSession(request, db, user, renew = false) {
 }
 
 async function chatSummaryBatch(db, chats, userId) {
-  const result = { attachments: new Map(), peers: new Map(), online: new Map() };
+  const result = { attachments: new Map(), peers: new Map(), online: new Map(), notification_modes: new Map() };
   // Stay below D1's parameter limit, including the presence/block bindings.
   for (let offset = 0; offset < chats.length; offset += 80) {
     const batch = chats.slice(offset, offset + 80), ids = batch.map((chat) => chat.id);
@@ -1125,11 +1125,17 @@ async function chatSummaryBatch(db, chats, userId) {
       WHERE cm.chat_id IN (${placeholders}) AND u.id != ? ORDER BY cm.chat_id,u.id`
     ).bind(presenceNow(), userId, userId, ...ids, userId).all();
     peers.results.forEach((row) => { if (!result.peers.has(Number(row.chat_id))) result.peers.set(Number(row.chat_id), row); });
-    const online = await db.prepare(`SELECT cm.chat_id, COUNT(DISTINCT cm.user_id) AS total FROM chat_members cm
-      WHERE cm.chat_id IN (${placeholders}) AND cm.removed_at IS NULL AND EXISTS (
-        SELECT 1 FROM user_presence_sessions p WHERE p.user_id=cm.user_id AND p.active_until>?
-      ) GROUP BY cm.chat_id`).bind(...ids, presenceNow()).all();
-    online.results.forEach((row) => result.online.set(Number(row.chat_id), row));
+    const online = await db.prepare(`SELECT c.id AS chat_id, preference.mode AS notification_mode,
+      (SELECT COUNT(DISTINCT cm.user_id) FROM chat_members cm
+        WHERE cm.chat_id=c.id AND cm.removed_at IS NULL AND EXISTS (
+          SELECT 1 FROM user_presence_sessions p WHERE p.user_id=cm.user_id AND p.active_until>?
+        )) AS total FROM chats c
+      LEFT JOIN chat_notification_settings preference ON preference.chat_id=c.id AND preference.user_id=?
+      WHERE c.id IN (${placeholders})`).bind(presenceNow(), userId, ...ids).all();
+    online.results.forEach((row) => {
+      result.online.set(Number(row.chat_id), row);
+      result.notification_modes.set(Number(row.chat_id), row.notification_mode);
+    });
   }
   return result;
 }
@@ -1141,6 +1147,11 @@ async function chatForUser(db, row, userId, summaries = null) {
   result.read_only = Boolean(feed);
   result.source_name = feed?.source_name || null;
   result.source_url = feed?.source_url || null;
+  const defaultNotificationMode = feed ? 'muted' : 'all';
+  result.notification_mode = summaries
+    ? summaries.notification_modes.get(Number(row.id)) || defaultNotificationMode
+    : (await db.prepare('SELECT mode FROM chat_notification_settings WHERE user_id = ? AND chat_id = ?')
+      .bind(userId, row.id).first())?.mode || defaultNotificationMode;
   result.saved = Number(result.saved_owner_id || 0) === Number(userId);
   result.last_attachment = null;
   result.last_attachment_count = 0;
@@ -1426,7 +1437,7 @@ const eventPayload = (value) => {
   const compact = { requires_history: true };
   const textFields = new Set(['sender', 'body', 'kind', 'avatar_url', 'action', 'call_id', 'status', 'mode', 'client_id']);
   for (const key of ['message_id', 'sender_id', 'user_id', 'reply_to_id', ...textFields,
-    'attachments_updated', 'initiator_id', 'signal_id']) {
+    'attachments_updated', 'initiator_id', 'signal_id', 'mentioned']) {
     const field = value[key];
     if (typeof field === 'string' && textFields.has(key)) compact[key] = field.slice(0, key === 'client_id' ? 80 : 200);
     else if (typeof field === 'number' || typeof field === 'boolean' || field === null) compact[key] = field;
@@ -1434,16 +1445,22 @@ const eventPayload = (value) => {
   return JSON.stringify(compact);
 };
 
-async function chatEventStatements(db, chatId, kind, payload = {}, excludedUserId = null, pendingMessageId = null) {
-  const members = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId).all();
+async function chatEventStatements(db, chatId, kind, payload = {}, excludedUserId = null, pendingMessageId = null, mentionsBody = null) {
+  const members = await db.prepare(mentionsBody === null
+    ? 'SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL'
+    : `SELECT cm.user_id, u.username FROM chat_members cm JOIN users u ON u.id=cm.user_id
+      WHERE cm.chat_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL`).bind(chatId).all();
   const now = new Date().toISOString();
   const targets = members.results.filter((member) => excludedUserId === null || member.user_id !== excludedUserId);
-  return targets.map((member) => pendingMessageId === null
+  return targets.map((member) => {
+    const serialized = eventPayload(mentionsBody === null ? payload : { ...payload, mentioned: mentionsUsername(mentionsBody, member.username) });
+    return pendingMessageId === null
     ? db.prepare('INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(member.user_id, chatId, kind, eventPayload(payload), now)
+      .bind(member.user_id, chatId, kind, serialized, now)
     : db.prepare(`INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at)
       SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM message_fanout_pending WHERE message_id = ?)`)
-      .bind(member.user_id, chatId, kind, eventPayload(payload), now, pendingMessageId));
+      .bind(member.user_id, chatId, kind, serialized, now, pendingMessageId);
+  });
 }
 
 async function pinnedMessages(db, chatId, user) {
@@ -1644,7 +1661,7 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
       attachment: serialized.reply.attachment, attachments: serialized.reply.attachments || [],
       media: serialized.reply.media,
     } } : {}),
-  }, null, messageId);
+  }, null, messageId, String(message?.body || ''));
   await db.batch([
     inboxStatement,
     ...events,
@@ -2312,7 +2329,7 @@ async function notificationSettings(db, url, user) {
   let chat = null;
   if (chatId && await isMember(db, chatId, user.id)) {
     chat = await db.prepare(`
-      SELECT chats.id, chats.title, COALESCE(preference.mode, 'all') AS mode
+      SELECT chats.id, chats.title, COALESCE(preference.mode, CASE WHEN chats.feed_key IS NOT NULL THEN 'muted' ELSE 'all' END) AS mode
       FROM chats
       LEFT JOIN chat_notification_settings preference
         ON preference.chat_id = chats.id AND preference.user_id = ?
@@ -2389,8 +2406,12 @@ async function updateNotificationSettings(request, db, user) {
     VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id, chat_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at
   `).bind(user.id, chatId, mode, now));
-  await db.batch(statements);
-  return notificationSettings(db, new URL(request.url), user);
+  statements.push(db.prepare(`INSERT INTO realtime_events(user_id, chat_id, kind, payload, created_at)
+    VALUES (?, ?, 'chat', ?, ?)`).bind(user.id, chatId || null,
+    eventPayload({ action: 'notification-settings-changed', ...(chatId ? { mode } : {}) }), now));
+  const saved = await db.batch(statements);
+  const settings = await (await notificationSettings(db, new URL(request.url), user)).json();
+  return json({ ...settings, event_cursor: Number(saved.at(-1)?.meta?.last_row_id || 0) });
 }
 
 async function savePushSubscription(request, db, user) {
