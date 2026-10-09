@@ -227,6 +227,65 @@ def test_failed_news_illustration_keeps_text_and_source_import_successful(tmp_pa
         assert app_module.get_db().execute("SELECT last_error FROM feed_poll_state WHERE feed_key='news'").fetchone()[0] is None
 
 
+def test_news_backfill_rotates_past_eight_briefs_without_changing_history_or_alerts(tmp_path):
+    application = make_app(tmp_path)
+    client = application.test_client()
+    headers = login(client)
+    feed_id = client.post("/api/feeds/news/subscribe", headers=headers).get_json()["chat"]["id"]
+    stream = BytesIO()
+    Image.new("RGB", (29, 19), "green").save(stream, "JPEG")
+    original = stream.getvalue()
+    image_url = "https://iv.kommersant.ru/Issues.photo2/NEWS/older.jpg"
+    phase, articles, notifications, updates = 0, [], [], []
+
+    def fetch(url, key, limit, **options):
+        if "/rss/" in url:
+            if phase < 2:
+                return rss([{"title": "Новость " + str(number), "url": "https://www.kommersant.ru/doc/" + str(number),
+                             "age": 32 - number} for number in range(phase * 8, (phase + 1) * 8)]), {}, 200
+            if phase == 3:
+                return rss([{"title": "Новая краткая новость", "url": "https://www.kommersant.ru/doc/16"}]), {}, 200
+            return b"", {}, 304
+        if options.get("image"):
+            return original, {}, 200
+        identity = url.rsplit("/", 1)[-1]
+        articles.append(identity)
+        return news_article(identity, (image_url,) if phase >= 2 and identity == "0" else ()), {}, 200
+
+    def notify(*args):
+        notifications.append(args[2])
+        app_module.notify_chat_members(*args)
+
+    def updated(connection, chat_id, message_id):
+        updates.append((chat_id, message_id))
+
+    for phase in range(2):
+        reset_poll(application, "news")
+        assert takt_feeds.poll_feed(application, "news", app_module.get_db, notify, fetcher=fetch) == 8
+    before = client.get(f"/api/chats/{feed_id}/messages?read=1", headers=headers).get_json()["messages"]
+    assert len(before) == 16 and all(not message["attachments"] for message in before)
+    # A restarted app begins the sweep with the oldest eligible message.
+    application.extensions.pop("news_backfill_cursor", None)
+    visited = set()
+    for phase in range(2, 5):
+        articles.clear()
+        reset_poll(application, "news")
+        assert takt_feeds.poll_feed(application, "news", app_module.get_db, notify, fetcher=fetch,
+                                   notify_update=updated) == (1 if phase == 3 else 0)
+        assert len(articles) <= 8 and len(articles) == len(set(articles))
+        visited.update(articles)
+    assert {str(number) for number in range(16)} <= visited
+    after = client.get(f"/api/chats/{feed_id}/messages").get_json()["messages"]
+    by_id = {message["id"]: message for message in after}
+    for message in before:
+        assert all(by_id[message["id"]][field] == message[field] for field in ("id", "body", "created_at", "client_id"))
+    illustrated = [message for message in after if message["attachments"]]
+    assert len(illustrated) == 1 and illustrated[0]["body"].endswith("/doc/0")
+    assert client.get(illustrated[0]["attachment"]["url"]).data == original
+    assert len(notifications) == 17 and updates == [(feed_id, illustrated[0]["id"])]
+    assert next(chat for chat in client.get("/api/state").get_json()["chats"] if chat["id"] == feed_id)["unread_count"] == 1
+
+
 def test_news_article_fetch_bound_is_shared_with_backfill_and_new_posts_keep_their_images(tmp_path):
     application = make_app(tmp_path)
     client = application.test_client()
@@ -256,8 +315,13 @@ def test_news_article_fetch_bound_is_shared_with_backfill_and_new_posts_keep_the
     assert len(messages) == 16
     assert sum(bool(message["attachments"]) for message in messages) == 8
     assert any(message["attachments"] and "/doc/8" in message["body"] for message in messages)
-    assert any(message["attachments"] and "/doc/0" in message["body"] for message in messages)
+    assert any(message["attachments"] and int(message["body"].rsplit("/", 1)[-1]) < 8 for message in messages)
     assert client.get(next(message["attachment"]["url"] for message in messages if message["attachments"])).data == original
+    reset_poll(application, "news")
+    articles.clear()
+    assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=fetch) == 0
+    assert len(articles) == 8
+    assert all(message["attachments"] for message in client.get(f"/api/chats/{feed_id}/messages").get_json()["messages"])
 
 
 def test_read_only_feed_keeps_reactions_reading_forwarding_and_normal_chat_sends(tmp_path):
@@ -399,6 +463,7 @@ def test_tag_page_uses_story_originals_and_rejects_stale_mismatched_and_external
 
 def test_expired_error_does_not_erase_content_and_active_lease_prevents_fetch(tmp_path):
     application = make_app(tmp_path)
+    application.extensions["news_backfill_cursor"] = 123
     with application.app_context():
         db = app_module.get_db()
         takt_feeds.ensure_feeds(db)
@@ -407,6 +472,7 @@ def test_expired_error_does_not_erase_content_and_active_lease_prevents_fetch(tm
     def must_not_fetch(*args, **kwargs):
         raise AssertionError("another worker holds the lease")
     assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=must_not_fetch) == 0
+    assert application.extensions["news_backfill_cursor"] == 123
     reset_poll(application, "news")
     payload = rss([{"title": "Сохранённый пост", "url": "https://www.kommersant.ru/doc/1"}])
     assert takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members, fetcher=lambda *args, **kwargs: (payload, {}, 200)) == 1
