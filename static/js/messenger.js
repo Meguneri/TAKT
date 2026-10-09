@@ -2284,7 +2284,8 @@
   });
 
   const syncTabNotification = () => {
-    const unread = (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
+    const unread = (serverState?.chats || []).reduce((total, chat) => total
+      + (chat.feed_key && (chat.notification_mode || 'muted') === 'muted' ? 0 : Number(chat.unread_count || 0)), 0);
     const base = 'Такт';
     document.title = unread
       ? `(${unread > 99 ? '99+' : unread}) ${latestTabSender ? `${latestTabSender} · ` : ''}${tr('новое сообщение', 'new message')} — Такт`
@@ -3691,18 +3692,21 @@
       if (timeout) window.clearTimeout(timeout);
     }
   };
-  const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true) => {
+  const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
     const invoke = nativeNotificationInvoke();
-    if (typeof invoke !== 'function' || nativeNotificationsOptedOut()) return false;
+    if (typeof invoke !== 'function' || nativeNotificationsOptedOut() || !deliveryAllowed()) return false;
     const permission = await nativeNotificationPermission(false);
-    if (permission !== 'granted') return false;
+    if (permission !== 'granted' || !deliveryAllowed()) return false;
     // A slow or unavailable avatar endpoint must never hold the notification
     // itself. The original request remains cached for the next notification.
     const avatar = packagedDesktop && !packagedMac
       ? await boundedNativeNotificationAvatar(avatarUrl)
       : await nativeNotificationAvatar(avatarUrl).catch(() => '');
+    // Settings or the active account can change while permission/portrait I/O
+    // is pending. Recheck immediately before handing the popup to the OS.
+    if (nativeNotificationsOptedOut() || !deliveryAllowed()) return false;
     const systemPopup = await waitForNotification(invoke('show_native_notification', {
       title: String(title || tr('Такт', 'Takt')).slice(0, 120),
       body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
@@ -3714,7 +3718,7 @@
     // because our own foreground window is considered busy. Keep the system
     // notification and its single sound, but make the message visible here too.
     // Older shells return null: only an explicit fallback request is actionable.
-    if (systemPopup === false && packagedDesktop && !packagedMac && !document.hidden && document.hasFocus()) {
+    if (systemPopup === false && deliveryAllowed() && packagedDesktop && !packagedMac && !document.hidden && document.hasFocus()) {
       showToast(`${String(title || tr('Такт', 'Takt')).slice(0, 120)}: ${String(body || tr('Новое сообщение', 'New message')).slice(0, 500)}`);
     }
     return true;
@@ -3824,7 +3828,8 @@
 
   const syncAppBadge = async (explicitCount = null) => {
     const rawCount = explicitCount === null
-      ? (serverState?.chats || []).reduce((total, chat) => total + Number(chat.unread_count || 0), 0)
+      ? (serverState?.chats || []).reduce((total, chat) => total
+        + (chat.feed_key && (chat.notification_mode || 'muted') === 'muted' ? 0 : Number(chat.unread_count || 0)), 0)
       : Math.max(0, Number(explicitCount || 0));
     const count = Math.min(999, Math.max(0, Math.trunc(rawCount)));
     const invoke = window.__TAURI__?.core?.invoke;
@@ -3909,6 +3914,8 @@
     const cached = conversationCache.get(id);
     if (cached?.chat) cached.chat.notification_mode = mode;
     if (id === Number(activeChatId)) syncFeedNotificationControl(chat || cached?.chat);
+    void syncAppBadge();
+    syncTabNotification();
   };
   const preserveAcknowledgedNotificationModes = (nextState) => {
     for (const chat of nextState.chats || []) {
@@ -8299,13 +8306,16 @@
       animateBrandMessage();
     }
     if (useNativeSystemNotification && !deferNotification) {
+      const notificationUserId = Number(serverState.current_user?.id);
+      const deliveryAllowed = () => Number(serverState?.current_user?.id) === notificationUserId
+        && messageAlertAllowed(incomingNotification);
       void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url,
-        incomingNotification.chat_id, shouldPlayIncomingSound)
+        incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed)
         .then((shown) => {
-          if (!shown && shouldPlayIncomingSound) playIncomingRealtimeSound();
+          if (!shown && shouldPlayIncomingSound && deliveryAllowed()) playIncomingRealtimeSound();
         })
         .catch(() => {
-          if (shouldPlayIncomingSound) playIncomingRealtimeSound();
+          if (shouldPlayIncomingSound && deliveryAllowed()) playIncomingRealtimeSound();
         });
     }
     if (callSignal && currentCall) void pollCallSignals();

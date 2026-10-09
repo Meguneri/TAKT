@@ -30,6 +30,7 @@ function notificationHarness() {
     app: { querySelector: () => button, classList: { contains: () => true } }, tr: (ru) => ru,
     applyRealtimeMessagePreview: (event) => { previews.push(event.chat_id); return false; },
     scheduleRealtimeRefresh: (...flags) => refreshes.push(flags), conversationCanMarkRead: () => false,
+    syncAppBadge() {}, syncTabNotification() {},
     nativeNotificationsSupported: () => true, nativeFcmSupported: () => false,
     packagedDesktop: true, packagedMac: false, pinterestActive: false, presenceSurfaceActive: () => false,
     playIncomingRealtimeSound: () => sounds.push('standalone'), playSound: (kind) => sounds.push(kind), animateBrandMessage() {},
@@ -71,6 +72,55 @@ test('muted feeds update history without native alerts and ordinary chats keep t
   await h.api.handleRealtimeEvents([h.message(8, 'Обычный чат'), h.message(7, 'Тихая лента')]);
   assert.equal(h.notifications.length, 1); assert.equal(h.notifications[0][1], 'Обычный чат');
   assert.deepEqual(h.sounds, ['toast']);
+});
+
+test('muted feeds do not raise the desktop badge or tab alert and retain their unread history', async () => {
+  const badges = [], document = { title: '' };
+  const chats = [{ id: 8, kind: 'direct', unread_count: 2 },
+    { id: 7, feed_key: 'news', notification_mode: 'muted', unread_count: 9 },
+    { id: 9, feed_key: 'memes', unread_count: 5 }];
+  const context = vm.createContext({document, serverState: {chats}, latestTabSender: '', tr: ru => ru,
+    window: {__TAURI__: {core: {invoke: async (command, payload) => badges.push({command, ...payload})}}}});
+  vm.runInContext(`${section('  const syncTabNotification =', '  const waitForClientOperation =')}
+    ${section('  const syncAppBadge =', '  const renderNotificationDeviceState =')}
+    globalThis.sync = async () => { syncTabNotification(); await syncAppBadge(); };`, context);
+  await context.sync();
+  assert.equal(badges.at(-1).count, 2);
+  assert.match(document.title, /^\(2\)/);
+  assert.deepEqual(chats.map(chat => chat.unread_count), [2, 9, 5]);
+  chats[0].unread_count = 0;
+  await context.sync();
+  assert.equal(badges.at(-1).count, 0); assert.equal(document.title, 'Такт');
+  chats[2].notification_mode = 'all';
+  await context.sync();
+  assert.equal(badges.at(-1).count, 5);
+  assert.match(document.title, /^\(5\)/);
+});
+
+test('muting a feed during native portrait I/O cancels the queued popup and its fallback sound', async () => {
+  const h = notificationHarness(), portrait = deferred(), calls = [];
+  Object.assign(h.context, {
+    soundsEnabled: true, nativeUpdateState: () => ({ installed_version: '0.8.125' }),
+    nativeNotificationInvoke: () => async (command, payload) => { calls.push({ command, ...payload }); return true; },
+    nativeNotificationsOptedOut: () => false, nativeNotificationPermission: async () => 'granted',
+    nativeNotificationAvatar: () => portrait.promise, waitForNotification: operation => operation,
+    window: { setTimeout, clearTimeout },
+  });
+  vm.runInContext(section('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery ='), h.context);
+  h.api.applyChatNotificationMode(7, 'all');
+  await h.api.handleRealtimeEvents([h.message(7)]);
+  await new Promise(resolve => setImmediate(resolve));
+  h.api.applyChatNotificationMode(7, 'muted');
+  portrait.resolve('avatar');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 0, 'A popup queued before mute must not appear after the save');
+  assert.equal(h.sounds.length, 0, 'Suppressing a popup must not trigger the fallback sound');
+  await h.api.handleRealtimeEvents([h.message(8)]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1, 'Ordinary chat delivery remains enabled');
+  assert.equal(calls[0].command, 'show_native_notification');
+  assert.equal(calls[0].chatId, 8);
+  assert.equal(calls[0].sound, true);
 });
 
 test('mentions notify only on exact username and another-device mute applies before the next message', async () => {

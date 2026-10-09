@@ -129,7 +129,7 @@ try {
       let script = await response.text();
       for (const [signature, counter] of [
         ['const playIncomingRealtimeSound = () => {', 'sound'],
-        ["const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true) => {", 'native'],
+        ["const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
       ]) {
         assert.ok(script.includes(signature));
         script = script.replace(signature, `${signature} window.__feedNotificationAudit.${counter}++;`);

@@ -1702,7 +1702,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\),/);
   assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
