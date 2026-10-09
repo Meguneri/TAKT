@@ -120,6 +120,18 @@ fn request_url(path: &str, method: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+fn ipc_request(path: &str, method: &str, headers: HashMap<String, String>, token: &str) -> Result<tauri::http::Request<Vec<u8>>, String> {
+    let url = request_url(path, method)?;
+    let mut builder = tauri::http::Request::builder().uri(url).method(method)
+        .header("origin", "https://tauri.localhost").header("x-takt-native-token", token);
+    for (key, value) in headers {
+        if ["accept", "accept-language", "content-type", "x-csrf-token", "x-takt-device-id", "x-takt-device-label", "x-takt-device-key", "x-takt-features"].contains(&key.to_ascii_lowercase().as_str()) {
+            builder = builder.header(key, value);
+        }
+    }
+    builder.body(Vec::new()).map_err(|_| "Invalid request headers".into())
+}
+
 #[tauri::command]
 pub fn native_request_start(
     api: tauri::State<'_, Arc<NativeApi>>, requests: tauri::State<'_, NativeRequests>,
@@ -127,15 +139,7 @@ pub fn native_request_start(
     events: tauri::ipc::Channel<Value>,
 ) -> Result<(), String> {
     if total > LIMIT || (method == "GET" && total != 0) || id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("Invalid request size or ID".into()); }
-    let url = request_url(&path, &method)?;
-    let mut builder = tauri::http::Request::builder().uri(url).method(method.as_str())
-        .header("origin", "https://tauri.localhost").header("x-takt-native-token", api.token());
-    for (key, value) in headers {
-        if ["accept", "accept-language", "content-type", "x-csrf-token", "x-takt-device-id", "x-takt-device-label", "x-takt-device-key"].contains(&key.to_ascii_lowercase().as_str()) {
-            builder = builder.header(key, value);
-        }
-    }
-    let request = builder.body(Vec::new()).map_err(|_| "Invalid request headers")?;
+    let request = ipc_request(&path, &method, headers, &api.token())?;
     if cancellable_sync_read(&method, &path) {
         let api = api.inner().clone();
         return requests.start_sync_read(id, async move { api.handle_sync_read(request).await },
@@ -188,6 +192,32 @@ pub fn native_request_cancel(requests: tauri::State<'_, NativeRequests>, id: Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipc_preserves_feed_capability_and_session_headers_without_trusting_transport_headers() {
+        for (path, method) in [("/api/state", "GET"), ("/api/events?after=42", "GET"), ("/api/notifications/settings", "POST")] {
+            let headers = HashMap::from([
+                ("X-Takt-Features".into(), "feeds-v1".into()),
+                ("X-Takt-Device-Id".into(), "device-fixture".into()),
+                ("X-CSRF-Token".into(), "csrf-fixture".into()),
+                ("Content-Type".into(), "application/json".into()),
+                ("Cookie".into(), "untrusted-cookie".into()),
+                ("Origin".into(), "https://outside.test".into()),
+                ("X-Takt-Native-Token".into(), "untrusted-token".into()),
+            ]);
+            let request = ipc_request(path, method, headers, "launch-fixture").unwrap();
+            assert_eq!(request.headers().get("x-takt-features").and_then(|value| value.to_str().ok()), Some("feeds-v1"), "IPC must keep feeds visible on state/realtime and settings requests");
+            assert_eq!(request.headers()["x-takt-device-id"], "device-fixture");
+            assert_eq!(request.headers()["x-csrf-token"], "csrf-fixture");
+            assert_eq!(request.headers()["content-type"], "application/json");
+            assert_eq!(request.headers()["origin"], "https://tauri.localhost");
+            assert_eq!(request.headers()["x-takt-native-token"], "launch-fixture");
+            assert!(!request.headers().contains_key("cookie"));
+            assert_eq!(request.method(), method);
+        }
+        let legacy = ipc_request("/api/state", "GET", HashMap::new(), "launch-fixture").unwrap();
+        assert!(!legacy.headers().contains_key("x-takt-features"), "legacy clients must not gain feed support implicitly");
+    }
 
     #[test]
     fn cancelled_sync_reads_release_connections_and_capacity_before_timeouts() {
