@@ -2270,7 +2270,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
   let historyStarted = false;
   const context = vm.createContext({
     Map, Set, Number, Boolean, Promise,
-    serverState: { current_user: { id: 1 } },
+    serverState: { current_user: { id: 1 }, chats: [{ id: 7, kind: 'direct', notification_mode: 'all' }] },
     activeChatId: 7, chatNavigationToken: 0,
     currentView: 'chats',
     latestTabSender: '',
@@ -2302,7 +2302,8 @@ test('a slow history refresh never pauses the realtime message stream', async ()
     animateBrandMessage() {},
     showNativeNotification: async () => true,
   });
-  vm.runInContext(`${section('  const handleRealtimeEvents =', '  const startRealtime =')}
+  vm.runInContext(`${section('  const syncFeedNotificationControl =', '  // Startup registration')}
+    ${section('  const handleRealtimeEvents =', '  const startRealtime =')}
     globalThis.handle = handleRealtimeEvents;`, context);
   let settled = false;
   const handling = context.handle([{ kind: 'message', chat_id: 7,
@@ -2323,7 +2324,9 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   let notificationResult = true;
   const context = vm.createContext({
     Map, Set, Number, Boolean, Promise,
-    serverState: { current_user: { id: 1 } },
+    serverState: { current_user: { id: 1 }, chats: [
+      { id: 7, kind: 'direct', notification_mode: 'all' }, { id: 9, kind: 'direct', notification_mode: 'all' },
+    ] },
     activeChatId: 7, chatNavigationToken: 0,
     currentView: 'chats',
     latestTabSender: '',
@@ -2355,7 +2358,8 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
       return notificationResult;
     },
   });
-  vm.runInContext(`${section('  const handleRealtimeEvents =', '  const startRealtime =')}
+  vm.runInContext(`${section('  const syncFeedNotificationControl =', '  // Startup registration')}
+    ${section('  const handleRealtimeEvents =', '  const startRealtime =')}
     globalThis.handle = handleRealtimeEvents;`, context);
   const message = [{ kind: 'message', chat_id: 7, payload: { sender_id: 2, sender: 'Анна', body: 'Привет' } }];
 
