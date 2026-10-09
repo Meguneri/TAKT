@@ -484,12 +484,18 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
         existing = {row["source_url"] for row in connection.execute("SELECT source_url FROM feed_items WHERE feed_key=? AND published_at>=?", (key, since))}
         backfill = []
         if key == "news":
-            rows = connection.execute("""SELECT i.item_key,i.source_url,i.published_at,i.message_id
+            eligible = """SELECT i.item_key,i.source_url,i.published_at,i.message_id
                 FROM feed_items i JOIN messages m ON m.id=i.message_id
                 WHERE i.feed_key='news' AND i.published_at>=? AND m.chat_id=? AND m.sender_id=?
                   AND m.deleted_at IS NULL AND m.attachment_id IS NULL
-                  AND NOT EXISTS(SELECT 1 FROM message_attachments ma WHERE ma.message_id=m.id)
-                ORDER BY i.published_at DESC,m.id DESC LIMIT 8""", (since, chat["id"], bot["id"])).fetchall()
+                  AND NOT EXISTS(SELECT 1 FROM message_attachments ma WHERE ma.message_id=m.id)"""
+            cursor = application.extensions.get("news_backfill_cursor", 0)
+            parameters = (since, chat["id"], bot["id"], cursor)
+            rows = connection.execute(eligible + " AND m.id>? ORDER BY m.id ASC LIMIT ?",
+                                      (*parameters, MAX_ITEMS)).fetchall()
+            if len(rows) < MAX_ITEMS:
+                rows += connection.execute(eligible + " AND m.id<=? ORDER BY m.id ASC LIMIT ?",
+                                           (*parameters, MAX_ITEMS - len(rows))).fetchall()
             backfill = [(FeedItem(row["item_key"], row["source_url"], "", "", row["published_at"]), row["message_id"]) for row in rows]
     imported, enriched, examined, metadata = [], [], [], {}
     try:
@@ -506,12 +512,18 @@ def poll_feed(application, key: str, get_connection, notify, *, fetcher=fetch_by
             # Share eight article reads between new posts and existing text-only
             # posts. A 304 RSS response must not prevent additive illustration.
             candidates = [item for pair in zip_longest(fresh, [item for item, _ in backfill]) for item in pair if item is not None][:MAX_ITEMS]
+            backfill_ids = {item.url: message_id for item, message_id in backfill}
             illustration = {}
             for item in candidates:
                 try:
                     remaining = 75 - (time.monotonic() - started)
                     if remaining <= 0:
                         break
+                    # Advance only attempted backfill reads: fresh posts share the
+                    # budget, and repeatedly checking the latest briefs starves
+                    # older articles that contain a genuine source photograph.
+                    if item.url in backfill_ids:
+                        application.extensions["news_backfill_cursor"] = backfill_ids[item.url]
                     page, page_headers, page_status = fetcher(item.url, key, PAGE_MAX_BYTES, timeout=min(8, remaining))
                     image_url = parse_news_image(item, page, page_headers) if page_status == 200 else None
                     remaining = 75 - (time.monotonic() - started)
