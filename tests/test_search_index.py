@@ -23,6 +23,7 @@ from app import init_database, DATABASE_SCHEMA_VERSION
 @pytest.fixture
 def search_db(tmp_path):
     app = make_test_app(tmp_path)
+    app.config['BACKUP_FOLDER'] = str(tmp_path / 'migration-backups')
     client = app.test_client()
     demo_login(client)
     user = client.get('/api/state').get_json()['current_user']['id']
@@ -112,7 +113,7 @@ def test_existing_history_backfills_and_uses_fts_plan(search_db):
     assert db.execute('PRAGMA user_version').fetchone()[0] == DATABASE_SCHEMA_VERSION
     assert not db.execute('SELECT 1 FROM message_search_dirty').fetchone()
     assert search('старыймаяк')['results'][0]['id'] == message
-    assert list(__import__('pathlib').Path(app.config['BACKUP_FOLDER']).glob('pre-migration-v30-to-v32-*.sqlite3'))
+    assert list(__import__('pathlib').Path(app.config['BACKUP_FOLDER']).glob(f'pre-migration-v30-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3'))
     takt_search.register(db)
     condition, args = takt_search.candidates(['старыймаяк'])
     plan = ' '.join(str(row) for row in db.execute('EXPLAIN QUERY PLAN SELECT m.id FROM messages m WHERE '+condition, args))
