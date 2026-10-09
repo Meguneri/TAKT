@@ -371,6 +371,46 @@ try {
     assert.ok(subscribed.feeds.every(feed => feed.subscribed));
     assert.equal(subscribed.chats.filter(chat => chat.feed_key && chat.read_only).length, 2);
     await openCatalog();
+    const originalAppearance = await page.evaluate(() => ({theme:document.documentElement.dataset.theme, variant:document.documentElement.dataset.themeVariant}));
+    const catalogViewport = mobile ? {width:320,height:720} : {width:1073,height:936};
+    await page.setViewportSize(catalogViewport);
+    for (const [themeName, theme, variant] of [['light','light',''], ['dark','dark',''], ['graphite','dark','graphite'], ['cosmos','dark','cosmos']]) {
+      await page.evaluate(({theme,variant}) => {
+        document.documentElement.dataset.theme=theme;
+        document.documentElement.dataset.themeVariant=variant;
+      }, {theme,variant});
+      await settleAuditLayout(source => page.evaluate(source));
+      const cards = await page.locator('.feed-card').evaluateAll(elements => elements.map(card => {
+        const rect = element => {const box=element.getBoundingClientRect();return {width:box.width,height:box.height,left:box.left,right:box.right};};
+        const icon=card.querySelector('.feed-card-icon'), action=card.querySelector('.feed-subscribe-button'), choice=card.querySelector('.feed-chat-visibility');
+        const style=getComputedStyle(card);
+        return {key:card.dataset.feedKey, card:rect(card), icon:icon&&rect(icon), action:rect(action), choice:choice&&rect(choice),
+          iconVisible:Boolean(icon?.querySelector('svg use')), border:style.borderTopStyle, radius:parseFloat(style.borderRadius),
+          switchRole:choice?.querySelector('input')?.getAttribute('role')};
+      }));
+      assert.ok(cards.every(card=>card.iconVisible&&card.icon.width===44&&card.icon.height===44), 'Feed icons share a visible frame instead of different emoji sizing.');
+      assert.ok(cards.every(card=>card.border==='solid'&&card.radius>=12&&card.action.height>=44&&card.choice.height>=44&&card.switchRole==='switch'));
+      assert.ok(cards.every(card=>card.card.left>=-1&&card.card.right<=catalogViewport.width+1));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      report.catalogStyles ||= [];
+      report.catalogStyles.push({layout:name,theme:themeName,viewport:catalogViewport,cards});
+      await capture(`catalog-${themeName}`);
+    }
+    await page.evaluate(({theme,variant})=>{
+      document.documentElement.dataset.theme=theme;
+      if(variant===undefined)delete document.documentElement.dataset.themeVariant;
+      else document.documentElement.dataset.themeVariant=variant;
+    },originalAppearance);
+    await page.setViewportSize({width,height});
+    const visibilityChoice=page.locator('[data-feed-show-in-chats="news"]');
+    const originalChoice=await visibilityChoice.isChecked();
+    const originalOpen=await page.locator('.messenger-app').evaluate(app=>app.classList.contains('chat-open'));
+    await visibilityChoice.focus();
+    await page.keyboard.press('Space');
+    assert.equal(await visibilityChoice.isChecked(),!originalChoice,'The styled switch remains operable with the keyboard.');
+    await page.keyboard.press('Space');
+    assert.equal(await visibilityChoice.isChecked(),originalChoice);
+    assert.equal(await page.locator('.messenger-app').evaluate(app=>app.classList.contains('chat-open')),originalOpen,'Switching visibility never opens the feed.');
     if (mobile) {
       // Match the existing responsive audit's text-only 200% scaling approach.
       await page.evaluate(() => {

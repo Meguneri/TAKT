@@ -4925,45 +4925,57 @@
     list.removeAttribute('aria-busy');
     list.hidden = false;
     const feeds = serverState?.feeds || [];
-    const intro = make('p', 'feed-catalog-intro', tr('Свежие публикации появляются здесь автоматически. При желании ленту можно добавить в «Чаты».', 'Fresh posts arrive here automatically. You can also choose to show a feed in Chats.'));
+    const intro = make('p', 'feed-catalog-intro', tr('Новые публикации появляются автоматически.', 'New posts arrive automatically.'));
     const cards = feeds.map((feed) => {
       const subscribed = Boolean(feed.subscribed);
       const chat = subscribed ? serverState?.chats.find((item) => Number(item.id) === Number(feed.chat_id)) : null;
       const card = make('article', `view-card feed-card has-quiet-unread${chat?.unread_count ? ' has-unread' : ''}${subscribed && Number(activeChatId) === Number(feed.chat_id) ? ' is-active' : ''}`);
       card.dataset.feedKey = feed.key;
       if (subscribed) { card.dataset.chatId = feed.chat_id; card.tabIndex = 0; }
-      const avatar = makeAvatar(`avatar avatar-${feed.accent || 'blue'} is-group`, feed.avatar, feed.title);
+      const header = make('div', 'feed-card-header');
+      const emblem = make('span', 'feed-card-icon'); emblem.setAttribute('aria-hidden', 'true');
+      emblem.innerHTML = iconMarkup(feed.key === 'news' ? 'feed' : 'smile');
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', feed.title));
+      copy.append(heading, make('small', 'feed-card-source', feed.source_name));
+      header.append(emblem, copy);
       if (chat?.unread_count) {
         const count = make('b', 'view-card-count', String(chat.unread_count));
         count.setAttribute('aria-label', `${tr('Непрочитанных сообщений', 'Unread messages')}: ${chat.unread_count}`);
         count.title = tr('Непрочитанные сообщения', 'Unread messages');
-        heading.append(count);
+        header.append(count);
       }
-      copy.append(heading, make('span', '', feed.key === 'news'
-        ? tr('Новости России и мира', 'News from Russia and around the world')
-        : tr('Мемы и смешные картинки', 'Memes and funny pictures')),
-      make('small', 'chat-card-status', feed.source_name));
-      const button = make('button', 'feed-subscribe-button', subscribed ? tr('Открыть', 'Open') : tr('Подписаться', 'Subscribe'));
+      const description = make('p', 'feed-card-description', feed.key === 'news'
+        ? tr('Главное из России и мира', 'News from Russia and around the world')
+        : tr('Мемы и смешные картинки', 'Memes and funny pictures'));
+      const footer = make('div', 'feed-card-footer');
+      const actionLabel = subscribed ? tr('Открыть', 'Open') : tr('Подписаться', 'Subscribe');
+      const button = make('button', 'feed-subscribe-button');
+      const actionIcon = make('span', 'feed-action-icon'); actionIcon.setAttribute('aria-hidden', 'true');
+      actionIcon.innerHTML = iconMarkup(subscribed ? 'chevron-right' : 'plus');
+      button.append(make('span', '', actionLabel), actionIcon);
       button.type = 'button';
       button.dataset.action = subscribed ? 'open-feed' : 'subscribe-feed';
       button.dataset.feedKey = feed.key;
       button.dataset.chatId = feed.chat_id;
       button.disabled = feedSubscriptionsPending.has(`${serverState?.current_user?.id}:${feed.key}`);
       button.setAttribute('aria-busy', String(button.disabled));
-      button.setAttribute('aria-label', `${button.textContent}: ${feed.title}`);
-      card.append(avatar, copy, button);
+      button.setAttribute('aria-label', `${actionLabel}: ${feed.title}`);
+      card.append(header, description, footer);
       if (subscribed) {
         const choice = make('label', 'feed-chat-visibility');
         choice.dataset.action = 'feed-chat-visibility';
+        choice.title = tr('Показывать ленту в общем списке чатов', 'Show this feed in the main chat list');
         const checkbox = make('input'); checkbox.type = 'checkbox'; checkbox.checked = feedShownInChats(feed.key);
+        checkbox.setAttribute('role', 'switch');
         checkbox.dataset.feedShowInChats = feed.key;
         checkbox.setAttribute('aria-label', `${tr('Показывать в чатах', 'Show in Chats')}: ${feed.title}`);
-        choice.append(checkbox, make('span', '', tr('Показывать в чатах', 'Show in Chats')));
-        card.append(choice);
+        const track = make('span', 'feed-toggle-track'); track.setAttribute('aria-hidden', 'true');
+        choice.append(checkbox, track, make('span', 'feed-toggle-label', tr('В чатах', 'In Chats')));
+        footer.append(choice);
       }
+      footer.append(button);
       return card;
     });
     if (!cards.length) intro.textContent = tr('Ленты пока недоступны. Попробуйте обновить приложение.', 'Feeds are not available yet. Try updating the app.');
