@@ -1,4 +1,5 @@
 import io
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -9,6 +10,159 @@ import pytest
 from PIL import Image
 import app as app_module
 from test_app import make_test_app, demo_login, auth_headers
+
+
+@pytest.mark.parametrize('gevent_mode', [False, True], ids=['bounded-native-pool', 'gevent-pool'])
+def test_cold_preview_burst_never_submits_while_holding_prune_lock(gevent_mode):
+    if gevent_mode and importlib.util.find_spec('gevent') is None:
+        pytest.skip('gevent is not installed on this platform')
+    import sys
+    script = r'''
+import sys, time
+mode = sys.argv[1]
+if mode == 'gevent':
+    from gevent import monkey
+    monkey.patch_all()
+    native_sleep = monkey.get_original('time', 'sleep')
+else:
+    native_sleep = time.sleep
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+from PIL import Image
+import takt_media
+
+class BoundedExecutor:
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=2)
+        self.slots = threading.BoundedSemaphore(3)
+    def submit(self, operation, *args):
+        assert takt_media._lock.acquire(blocking=False), 'submit held the lock needed by worker pruning'
+        takt_media._lock.release()
+        assert self.slots.acquire(timeout=3), 'bounded submit deadlocked against worker completion'
+        future = self.pool.submit(operation, *args)
+        future.add_done_callback(lambda done: self.slots.release())
+        return future
+
+original = takt_media._generate
+def delayed(*args):
+    native_sleep(.2)
+    return original(*args)
+takt_media._generate = delayed
+if mode != 'gevent':
+    takt_media._pool = BoundedExecutor()
+with TemporaryDirectory(prefix='takt-preview-regression-') as directory:
+    uploads = Path(directory) / 'uploads'
+    uploads.mkdir()
+    sources = [uploads / (str(index) + '.jpg') for index in range(4)]
+    for source in sources:
+        Image.new('RGB', (64, 48), 'blue').save(source, 'JPEG')
+    if mode == 'gevent':
+        import gevent
+        started = time.monotonic()
+        for source in sources:
+            takt_media.warm_attachment_previews(source, 'image/jpeg')
+        assert time.monotonic() - started < .15, 'prewarming waited for the bounded pool'
+        jobs = [gevent.spawn(takt_media.attachment_preview, source, 'image/jpeg', 'display') for source in sources]
+        gevent.joinall(jobs, timeout=3, raise_error=True)
+        assert all(job.ready() and job.value for job in jobs), 'cold previews failed to finish'
+    else:
+        futures = [takt_media._preview_future(source, 'image/jpeg')[1] for source in sources]
+        for future in futures:
+            future.result(timeout=3)
+    assert not takt_media._jobs, 'completed reservations were retained'
+    for source in sources:
+        for variant in ('thumb', 'display'):
+            target = takt_media.preview_directory(source) / (variant + '.webp')
+            with Image.open(target) as preview:
+                assert preview.format == 'WEBP'
+    assert not takt_media._lock.locked()
+    if mode == 'gevent':
+        # A gevent Future callback runs on the Hub. Forwarding must move to an
+        # ordinary greenlet before completion cleanup can acquire this lock.
+        completion = takt_media._schedule_job('contended-completion', native_sleep, .05)
+        with takt_media._lock:
+            gevent.sleep(.2)
+        completion.result(timeout=1)
+        gevent.sleep(.05)
+        assert 'contended-completion' not in takt_media._jobs, 'Hub callback could not clean a contended reservation'
+if mode != 'gevent':
+    takt_media._pool.pool.shutdown()
+print('cold preview burst passed')
+'''
+    result = subprocess.run([sys.executable, '-c', script, 'gevent' if gevent_mode else 'native'],
+                            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=8,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'cold preview burst passed'
+
+
+def test_pending_preview_reservations_deduplicate_and_keep_eight_job_limit(tmp_path, monkeypatch):
+    import takt_media
+    release = threading.Event()
+    monkeypatch.setattr(takt_media, '_jobs', {})
+    monkeypatch.setattr(takt_media, '_failures', {})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        monkeypatch.setattr(takt_media, '_pool', pool)
+        def blocked(*args):
+            assert release.wait(3)
+        monkeypatch.setattr(takt_media, '_generate', blocked)
+        sources = []
+        for index in range(9):
+            source = tmp_path / f'{index}.jpg'
+            source.write_bytes(b'generated fixture')
+            sources.append(source)
+        try:
+            futures = [takt_media._preview_future(source, 'image/jpeg')[1] for source in sources[:8]]
+            assert takt_media._preview_future(sources[0], 'image/jpeg')[1] is futures[0]
+            assert takt_media._preview_future(sources[8], 'image/jpeg')[1] is None
+            assert len(takt_media._jobs) == 8
+        finally:
+            release.set()
+        for future in futures:
+            future.result(timeout=3)
+    assert not takt_media._jobs
+
+
+def test_uploaded_poster_replaces_completed_generation_before_late_cleanup(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    import takt_media
+    source = tmp_path / 'uploads' / 'source.jpg'
+    source.parent.mkdir()
+    Image.new('RGB', (64, 48), 'blue').save(source, 'JPEG')
+    directory = takt_media.preview_directory(source)
+    takt_media._generate(source, 'image/jpeg', directory)
+    key = str(directory)
+    previous = Future()
+    previous.set_result(None)
+    monkeypatch.setattr(takt_media, '_jobs', {key: previous})
+    monkeypatch.setattr(takt_media, '_failures', {})
+    entered, release = threading.Event(), threading.Event()
+    normalize = takt_media._normalize_uploaded_preview
+    def blocked(*args):
+        entered.set()
+        assert release.wait(3)
+        return normalize(*args)
+    monkeypatch.setattr(takt_media, '_normalize_uploaded_preview', blocked)
+    poster = io.BytesIO()
+    Image.new('RGB', (64, 48), 'red').save(poster, 'PNG')
+    with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=1) as callers:
+        monkeypatch.setattr(takt_media, '_pool', pool)
+        result = callers.submit(takt_media.store_uploaded_preview, source, poster.getvalue())
+        try:
+            assert entered.wait(2)
+            reserved = takt_media._jobs[key]
+            assert reserved is not previous
+            takt_media._completed(key, previous)
+            assert takt_media._jobs[key] is reserved
+        finally:
+            release.set()
+        assert result.result(timeout=3) is True
+    with Image.open(directory / 'display.webp') as preview:
+        red, green, blue = preview.convert('RGB').getpixel((0, 0))
+        assert red > 200 and green < 30 and blue < 30
+    assert not takt_media._jobs
 
 
 def test_decoder_on_http_hub_uses_cooperative_subprocess_without_waiting_on_its_own_queue(monkeypatch):

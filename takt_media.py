@@ -1,7 +1,7 @@
 """Private, disposable image/video previews. Originals are never rewritten."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from io import BytesIO
 from pathlib import Path
 import hashlib
@@ -296,26 +296,96 @@ def _completed(key, done, playback: bool = False):
         failed = True
     with _lock:
         jobs = _playback_jobs if playback else _jobs
-        if jobs.get(key) is done:
-            jobs.pop(key, None)
+        if jobs.get(key) is not done:
+            return
+        jobs.pop(key, None)
         if failed:
             _failures[key] = time.monotonic() + 60
             while len(_failures) > 512:
                 _failures.pop(next(iter(_failures)))
+        else:
+            _failures.pop(key, None)
+
+
+def _schedule_job(key, operation, *arguments, playback: bool = False, respect_failures: bool = True, retire=None):
+    jobs = _playback_jobs if playback else _jobs
+    with _lock:
+        if respect_failures and _failures.get(key, 0) > time.monotonic():
+            return None
+        if retire is not None and jobs.get(key) is retire:
+            jobs.pop(key, None)
+        existing = jobs.get(key)
+        if existing is not None:
+            return existing
+        if len(jobs) >= 8:
+            return None
+        # Initialize once, but never submit under this lock: gevent's bounded
+        # threadpool can wait for a worker that needs the same lock in _prune.
+        pool = _executor(playback)
+        future = Future()
+        jobs[key] = future
+    future.add_done_callback(lambda done: _completed(key, done, playback))
+    cooperative = type(pool).__module__ == 'gevent.threadpool'
+
+    def copy_result(done):
+        try:
+            value = done.result()
+        except Exception as error:
+            future.set_exception(error)
+        else:
+            future.set_result(value)
+
+    def submit():
+        try:
+            actual = pool.submit(operation, *arguments)
+            # gevent invokes Future callbacks on the Hub, where acquiring a
+            # contended lock is forbidden. Forward in an ordinary greenlet.
+            actual.add_done_callback((lambda done: spawn(copy_result, done)) if cooperative else copy_result)
+        except Exception as error:
+            if not future.done():
+                future.set_exception(error)
+            if not cooperative:
+                raise
+
+    if cooperative:
+        # Backpressure must not turn prewarming or playback status into a wait.
+        # The reserved Future still deduplicates requests before dispatch starts.
+        try:
+            from gevent import spawn
+            spawn(submit)
+        except Exception as error:
+            future.set_exception(error)
+            raise
+    else:
+        submit()
+    return future
 
 
 def store_uploaded_preview(source: Path, data: bytes) -> bool:
     if not data or len(data) > MAX_PREVIEW_BYTES:
         return False
     key = str(preview_directory(source))
+    deadline = time.monotonic() + 9
     with _lock:
         if len(_jobs) >= 8:
             return False
-        future = _executor().submit(_normalize_uploaded_preview, source, data)
-        _jobs[key] = future
-    future.add_done_callback(lambda done: _completed(key, done))
+        previous = _jobs.get(key)
+    # An uploaded poster must win over an in-flight automatic poster. Finish
+    # that job before normalization so two writers never race over the cache.
+    if previous is not None:
+        try:
+            previous.result(timeout=max(0, deadline - time.monotonic()))
+        except TimeoutError:
+            return False
+        except Exception:
+            pass
+    # Future.result() can wake before cleanup. Retire the completed identity
+    # atomically with the next reservation, so late cleanup cannot own the next.
+    future = _schedule_job(key, _normalize_uploaded_preview, source, data, respect_failures=False, retire=previous)
+    if future is None:
+        return False
     try:
-        return bool(future.result(timeout=9))
+        return bool(future.result(timeout=max(0, deadline - time.monotonic())))
     except (TimeoutError, OSError, ValueError):
         return False
 
@@ -325,16 +395,7 @@ def _preview_future(source: Path, content_type: str):
     if all((directory / f'{variant}.webp').is_file() for variant in ('thumb', 'display')):
         return directory, None
     key = str(directory)
-    with _lock:
-        if _failures.get(key, 0) > time.monotonic():
-            return directory, None
-        future = _jobs.get(key)
-        if future is None:
-            if len(_jobs) >= 8:
-                return directory, None
-            future = _executor().submit(_generate, source, content_type, directory)
-            _jobs[key] = future
-    future.add_done_callback(lambda done: _completed(key, done))
+    future = _schedule_job(key, _generate, source, content_type, directory)
     return directory, future
 
 
@@ -370,19 +431,10 @@ def _video_playback_future(source: Path, content_type: str, compat: bool = False
     if target.is_file():
         return target, None
     key = str(target)
-    with _lock:
-        if _failures.get(key, 0) > time.monotonic():
-            return target, None
-        future = _playback_jobs.get(key)
-        if future is None:
-            if len(_playback_jobs) >= 8:
-                return target, None
-            # Full conversions can take minutes. Keep their bounded queue and
-            # workers separate so opening another chat still gets its posters.
-            arguments = (source, content_type, directory, compat, True) if full else (source, content_type, directory, compat)
-            future = _executor(playback=True).submit(_generate_video_playback, *arguments)
-            _playback_jobs[key] = future
-    future.add_done_callback(lambda done: _completed(key, done, playback=True))
+    # Full conversions can take minutes. Keep their bounded queue and workers
+    # separate so opening another chat still gets its posters.
+    arguments = (source, content_type, directory, compat, True) if full else (source, content_type, directory, compat)
+    future = _schedule_job(key, _generate_video_playback, *arguments, playback=True)
     return target, future
 
 
