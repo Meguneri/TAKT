@@ -2285,7 +2285,7 @@
 
   const syncTabNotification = () => {
     const unread = (serverState?.chats || []).reduce((total, chat) => total
-      + (chat.feed_key && (chat.notification_mode || 'muted') === 'muted' ? 0 : Number(chat.unread_count || 0)), 0);
+      + ((chat.notification_mode || (chat.feed_key ? 'muted' : 'all')) === 'muted' ? 0 : Number(chat.unread_count || 0)), 0);
     const base = 'Такт';
     document.title = unread
       ? `(${unread > 99 ? '99+' : unread}) ${latestTabSender ? `${latestTabSender} · ` : ''}${tr('новое сообщение', 'new message')} — Такт`
@@ -3829,7 +3829,7 @@
   const syncAppBadge = async (explicitCount = null) => {
     const rawCount = explicitCount === null
       ? (serverState?.chats || []).reduce((total, chat) => total
-        + (chat.feed_key && (chat.notification_mode || 'muted') === 'muted' ? 0 : Number(chat.unread_count || 0)), 0)
+        + ((chat.notification_mode || (chat.feed_key ? 'muted' : 'all')) === 'muted' ? 0 : Number(chat.unread_count || 0)), 0)
       : Math.max(0, Number(explicitCount || 0));
     const count = Math.min(999, Math.max(0, Math.trunc(rawCount)));
     const invoke = window.__TAURI__?.core?.invoke;
@@ -3887,7 +3887,7 @@
   const syncFeedNotificationControl = (chat) => {
     const button = app.querySelector('[data-feed-notifications]');
     if (!button) return;
-    button.hidden = !chat?.feed_key;
+    button.hidden = !chat || Boolean(chat.saved);
     const mode = chat?.notification_mode || (chat?.feed_key ? 'muted' : 'all');
     const label = mode === 'muted'
       ? tr('Уведомления выключены. Настроить', 'Notifications are off. Configure')
@@ -3897,6 +3897,17 @@
     button.setAttribute('aria-label', label);
     button.title = label;
     button.querySelector('use')?.setAttribute('href', mode === 'muted' ? '#icon-bell-off' : '#icon-bell');
+  };
+
+  const chatMessageNotificationAllowed = (chat, event) => {
+    if (!chat) return false;
+    const mode = chat.notification_mode || (chat.feed_key ? 'muted' : 'all');
+    if (mode === 'muted') return false;
+    if (mode !== 'mentions') return true;
+    if (typeof (event.payload?.mentioned ?? event.mentioned) === 'boolean') return event.payload?.mentioned ?? event.mentioned;
+    const username = String(serverState.current_user?.username || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return Boolean(username) && new RegExp(`(?:^|[^\\p{L}\\p{N}_])@${username}(?![\\p{L}\\p{N}_])`, 'iu')
+      .test(String(event.payload?.body || event.body || ''));
   };
 
   const notificationModeCursors = new Map();
@@ -3914,6 +3925,9 @@
     const cached = conversationCache.get(id);
     if (cached?.chat) cached.chat.notification_mode = mode;
     if (id === Number(activeChatId)) syncFeedNotificationControl(chat || cached?.chat);
+    app.querySelectorAll(`.view-card[data-chat-id="${id}"]`).forEach((card) => {
+      card.classList.toggle('has-quiet-unread', Boolean(chat?.feed_key || cached?.chat?.feed_key) || mode === 'muted');
+    });
     void syncAppBadge();
     syncTabNotification();
   };
@@ -4791,11 +4805,33 @@
     if (dot) dot.hidden = chat.kind !== 'direct' || !chat.online;
   };
 
+  const feedChatListFallback = new Map();
+  const feedChatListKey = (key) => {
+    const userId = Number(serverState?.current_user?.id);
+    return userId && ['news', 'memes'].includes(key) ? `takt.feed.chat-list.${userId}.${key}` : '';
+  };
+  const feedShownInChats = (key) => {
+    const storageKey = feedChatListKey(key);
+    if (!storageKey) return false;
+    if (feedChatListFallback.has(storageKey)) return feedChatListFallback.get(storageKey);
+    try { return localStorage.getItem(storageKey) === '1'; } catch { return false; }
+  };
+  const setFeedShownInChats = (key, shown) => {
+    const storageKey = feedChatListKey(key);
+    if (!storageKey) return false;
+    let persisted = true;
+    try { localStorage.setItem(storageKey, shown ? '1' : '0'); feedChatListFallback.delete(storageKey); }
+    catch { feedChatListFallback.set(storageKey, Boolean(shown)); persisted = false; }
+    if (currentView === 'chats') renderChats();
+    return persisted;
+  };
+  const chatShownInChats = (chat) => !chat.feed_key || feedShownInChats(chat.feed_key);
+
   const renderChats = () => {
     list.removeAttribute('aria-busy');
     syncAttentionIndicator();
     list.hidden = false;
-    const chats = serverState?.chats || [];
+    const chats = (serverState?.chats || []).filter(chatShownInChats);
     const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')]
       .map((card) => [String(card.dataset.chatId), card]));
     const retainedAvatars = captureListAvatars('.view-card');
@@ -4807,7 +4843,7 @@
     }
     const cards = chats.map((chat) => {
       const listStatus = chat.saved ? null : chatListStatus(chat);
-      const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`);
+      const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${chat.feed_key || chat.notification_mode === 'muted' ? ' has-quiet-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
@@ -4889,16 +4925,23 @@
     list.removeAttribute('aria-busy');
     list.hidden = false;
     const feeds = serverState?.feeds || [];
-    const intro = make('p', 'feed-catalog-intro', tr('Свежие публикации появляются автоматически. Подписка добавит ленту в ваши чаты.', 'Fresh posts arrive automatically. Subscribe to add a feed to your chats.'));
+    const intro = make('p', 'feed-catalog-intro', tr('Свежие публикации появляются здесь автоматически. При желании ленту можно добавить в «Чаты».', 'Fresh posts arrive here automatically. You can also choose to show a feed in Chats.'));
     const cards = feeds.map((feed) => {
       const subscribed = Boolean(feed.subscribed);
-      const card = make('article', 'view-card feed-card');
+      const chat = subscribed ? serverState?.chats.find((item) => Number(item.id) === Number(feed.chat_id)) : null;
+      const card = make('article', `view-card feed-card has-quiet-unread${chat?.unread_count ? ' has-unread' : ''}${subscribed && Number(activeChatId) === Number(feed.chat_id) ? ' is-active' : ''}`);
       card.dataset.feedKey = feed.key;
       if (subscribed) { card.dataset.chatId = feed.chat_id; card.tabIndex = 0; }
       const avatar = makeAvatar(`avatar avatar-${feed.accent || 'blue'} is-group`, feed.avatar, feed.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', feed.title));
+      if (chat?.unread_count) {
+        const count = make('b', 'view-card-count', String(chat.unread_count));
+        count.setAttribute('aria-label', `${tr('Непрочитанных сообщений', 'Unread messages')}: ${chat.unread_count}`);
+        count.title = tr('Непрочитанные сообщения', 'Unread messages');
+        heading.append(count);
+      }
       copy.append(heading, make('span', '', feed.key === 'news'
         ? tr('Новости России и мира', 'News from Russia and around the world')
         : tr('Мемы и смешные картинки', 'Memes and funny pictures')),
@@ -4912,6 +4955,15 @@
       button.setAttribute('aria-busy', String(button.disabled));
       button.setAttribute('aria-label', `${button.textContent}: ${feed.title}`);
       card.append(avatar, copy, button);
+      if (subscribed) {
+        const choice = make('label', 'feed-chat-visibility');
+        choice.dataset.action = 'feed-chat-visibility';
+        const checkbox = make('input'); checkbox.type = 'checkbox'; checkbox.checked = feedShownInChats(feed.key);
+        checkbox.dataset.feedShowInChats = feed.key;
+        checkbox.setAttribute('aria-label', `${tr('Показывать в чатах', 'Show in Chats')}: ${feed.title}`);
+        choice.append(checkbox, make('span', '', tr('Показывать в чатах', 'Show in Chats')));
+        card.append(choice);
+      }
       return card;
     });
     if (!cards.length) intro.textContent = tr('Ленты пока недоступны. Попробуйте обновить приложение.', 'Feeds are not available yet. Try updating the app.');
@@ -8144,14 +8196,7 @@
     if ((!events.length && !previousNotification) || !serverState) return previousNotification;
     const messageAlertAllowed = (event) => {
       const chat = serverState.chats?.find((item) => Number(item.id) === Number(event.chat_id));
-      if (!chat) return false;
-      const mode = chat?.notification_mode || (chat?.feed_key ? 'muted' : 'all');
-      if (mode === 'muted') return false;
-      if (mode !== 'mentions') return true;
-      if (typeof (event.payload?.mentioned ?? event.mentioned) === 'boolean') return event.payload?.mentioned ?? event.mentioned;
-      const username = String(serverState.current_user?.username || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return Boolean(username) && new RegExp(`(?:^|[^\\p{L}\\p{N}_])@${username}(?![\\p{L}\\p{N}_])`, 'iu')
-        .test(String(event.payload?.body || event.body || ''));
+      return chatMessageNotificationAllowed(chat, event);
     };
     const previewChats = new Set();
     let refreshState = false;
@@ -9773,7 +9818,8 @@
     syncTabNotification();
     const currentIds = new Set(serverState.inbox.filter((item) => item.status === 'active').map((item) => `${item.id}:${item.message_id || 0}`));
     if (lastKnownInboxIds.size && document.hidden && !backgroundPushEnabled && 'Notification' in window) {
-      const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`));
+      const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`)
+        && chatMessageNotificationAllowed(serverState.chats.find((chat) => Number(chat.id) === Number(item.chat_id)), item));
       if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, {
         body: incoming.body || tr('Новое сообщение', 'New message'),
         icon: incoming.notification_avatar || appIconUrl,
@@ -10955,6 +11001,14 @@
     if (pendingMobileMessageTap) window.clearTimeout(pendingMobileMessageTap.timer);
     pendingMobileMessageTap = null;
   };
+  app.addEventListener('change', (event) => {
+    const choice = event.target.closest('[data-feed-show-in-chats]');
+    if (!choice) return;
+    if (!setFeedShownInChats(choice.dataset.feedShowInChats, choice.checked)) {
+      showToast(tr('Выбор сохранится только до закрытия приложения.', 'This choice will last until the app closes.'));
+    }
+  });
+
   app.addEventListener('click', (event) => {
     if (!pendingMobileMessageTap) return;
     const sameRow = event.target.closest?.('.message-bubble-stack')?.closest('.message-row[data-message-id]') === pendingMobileMessageTap.row;

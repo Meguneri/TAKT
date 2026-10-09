@@ -27,7 +27,7 @@ function notificationHarness() {
     activeChatId: 7, renderedChatId: 7, currentView: 'feeds', latestTabSender: '',
     conversationCache: new Map(chats.map((chat) => [chat.id, { chat: { ...chat } }])),
     conversationDirty: new Set(), remoteTypingByChat: new Map(), currentCall: null,
-    app: { querySelector: () => button, classList: { contains: () => true } }, tr: (ru) => ru,
+    app: { querySelector: () => button, querySelectorAll: () => [], classList: { contains: () => true } }, tr: (ru) => ru,
     applyRealtimeMessagePreview: (event) => { previews.push(event.chat_id); return false; },
     scheduleRealtimeRefresh: (...flags) => refreshes.push(flags), conversationCanMarkRead: () => false,
     syncAppBadge() {}, syncTabNotification() {},
@@ -45,7 +45,7 @@ function notificationHarness() {
   return { context, api: context.api, chats, notifications, sounds, refreshes, previews, button, attributes, icon, message };
 }
 
-test('feed notification controls expose current mute mode without replacing ordinary call controls', () => {
+test('feed and personal chat notification controls expose mute mode while keeping calls and Saved controls', () => {
   const h = notificationHarness();
   h.api.syncFeedNotificationControl(h.chats[0]);
   assert.equal(h.button.hidden, false); assert.equal(h.icon.href, '#icon-bell-off');
@@ -54,7 +54,12 @@ test('feed notification controls expose current mute mode without replacing ordi
   assert.equal(h.icon.href, '#icon-bell'); assert.match(h.button.title, /включены/);
   assert.equal(h.context.conversationCache.get(7).chat.notification_mode, 'all');
   assert.equal(h.chats[0].read_only, true);
-  h.api.syncFeedNotificationControl(h.chats[1]); assert.equal(h.button.hidden, true);
+  h.api.syncFeedNotificationControl(h.chats[1]); assert.equal(h.button.hidden, false);
+  assert.equal(h.icon.href, '#icon-bell');
+  h.context.activeChatId = 8;
+  h.api.applyChatNotificationMode(8, 'muted');
+  assert.equal(h.icon.href, '#icon-bell-off');
+  h.api.syncFeedNotificationControl({id: 9, saved: true}); assert.equal(h.button.hidden, true);
   assert.match(html, /data-action="call"[^>]*aria-label="Позвонить"/);
   assert.match(html, /data-action="notifications" data-feed-notifications hidden/);
   assert.match(html, /class="header-menu"[\s\S]*data-action="notifications">Уведомления/);
@@ -74,11 +79,12 @@ test('muted feeds update history without native alerts and ordinary chats keep t
   assert.deepEqual(h.sounds, ['toast']);
 });
 
-test('muted feeds do not raise the desktop badge or tab alert and retain their unread history', async () => {
+test('muted feeds and people do not raise the desktop badge or tab alert and retain unread history', async () => {
   const badges = [], document = { title: '' };
   const chats = [{ id: 8, kind: 'direct', unread_count: 2 },
     { id: 7, feed_key: 'news', notification_mode: 'muted', unread_count: 9 },
-    { id: 9, feed_key: 'memes', unread_count: 5 }];
+    { id: 9, feed_key: 'memes', unread_count: 5 },
+    { id: 10, kind: 'direct', notification_mode: 'muted', unread_count: 4 }];
   const context = vm.createContext({document, serverState: {chats}, latestTabSender: '', tr: ru => ru,
     window: {__TAURI__: {core: {invoke: async (command, payload) => badges.push({command, ...payload})}}}});
   vm.runInContext(`${section('  const syncTabNotification =', '  const waitForClientOperation =')}
@@ -87,7 +93,7 @@ test('muted feeds do not raise the desktop badge or tab alert and retain their u
   await context.sync();
   assert.equal(badges.at(-1).count, 2);
   assert.match(document.title, /^\(2\)/);
-  assert.deepEqual(chats.map(chat => chat.unread_count), [2, 9, 5]);
+  assert.deepEqual(chats.map(chat => chat.unread_count), [2, 9, 5, 4]);
   chats[0].unread_count = 0;
   await context.sync();
   assert.equal(badges.at(-1).count, 0); assert.equal(document.title, 'Такт');
@@ -95,6 +101,80 @@ test('muted feeds do not raise the desktop badge or tab alert and retain their u
   await context.sync();
   assert.equal(badges.at(-1).count, 5);
   assert.match(document.title, /^\(5\)/);
+});
+
+test('feed chat-list opt-in persists per account and ordinary chats remain listed', () => {
+  const stored = new Map();
+  const create = () => {
+    const context = vm.createContext({serverState: {current_user: {id: 1}}, currentView: 'feeds',
+      localStorage: {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value)},
+      renderChats() {}});
+    vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =')}
+      globalThis.preferences = {chatShownInChats, setFeedShownInChats};`, context);
+    return context;
+  };
+  const h = create(), news = {id: 7, feed_key: 'news', unread_count: 5}, memes = {id: 9, feed_key: 'memes'};
+  assert.equal(h.preferences.chatShownInChats(news), false);
+  assert.equal(h.preferences.chatShownInChats(memes), false);
+  assert.equal(h.preferences.chatShownInChats({id: 8, kind: 'direct'}), true);
+  assert.equal(h.preferences.setFeedShownInChats('news', true), true);
+  assert.equal(h.preferences.chatShownInChats(news), true);
+  assert.equal(h.preferences.chatShownInChats(memes), false);
+  h.serverState.current_user.id = 2;
+  assert.equal(h.preferences.chatShownInChats(news), false);
+  h.serverState.current_user.id = 1;
+  assert.equal(create().preferences.chatShownInChats(news), true);
+  h.preferences.setFeedShownInChats('news', false);
+  assert.equal(create().preferences.chatShownInChats(news), false);
+  assert.equal(news.unread_count, 5, 'List visibility must not mark a feed as read');
+});
+
+test('a blocked local preference store preserves the chosen feed visibility for this session', () => {
+  const context = vm.createContext({serverState: {current_user: {id: 1}}, currentView: 'feeds',
+    localStorage: {getItem: () => '0', setItem: () => {throw new Error('Storage unavailable');}}, renderChats() {}});
+  vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =')}
+    globalThis.preferences = {chatShownInChats, setFeedShownInChats};`, context);
+  assert.equal(context.preferences.setFeedShownInChats('news', true), false);
+  assert.equal(context.preferences.chatShownInChats({feed_key: 'news'}), true);
+  context.serverState.current_user.id = 2;
+  assert.equal(context.preferences.chatShownInChats({feed_key: 'news'}), false);
+});
+
+test('a muted personal chat updates its history without sound or popup and can be enabled again', async () => {
+  const h = notificationHarness();
+  h.api.applyChatNotificationMode(8, 'muted');
+  await h.api.handleRealtimeEvents([h.message(8)]);
+  assert.equal(h.notifications.length, 0); assert.equal(h.sounds.length, 0);
+  assert.deepEqual(h.previews, [8]); assert.equal(h.context.conversationDirty.has(8), true);
+  h.api.applyChatNotificationMode(8, 'all');
+  await h.api.handleRealtimeEvents([h.message(8)]);
+  assert.equal(h.notifications.length, 1); assert.equal(h.sounds.length, 1);
+});
+
+test('fallback inbox notifications respect personal mute and do not replay messages after enabling', () => {
+  const h = notificationHarness(), shown = [];
+  h.chats[0].notification_mode = 'muted';
+  h.chats[1].notification_mode = 'all';
+  const Notification = class {
+    static permission = 'granted';
+    constructor(title, options) { shown.push({title, ...options}); }
+  };
+  Object.assign(h.context, {document: {hidden: true}, window: {Notification}, Notification,
+    backgroundPushEnabled: false, lastKnownInboxIds: new Set(['older:1']), appIconUrl: '/icon'});
+  h.context.serverState.inbox = [
+    {id: 1, message_id: 10, chat_id: 7, status: 'active', title: 'Muted feed', body: 'quiet'},
+    {id: 2, message_id: 11, chat_id: 8, status: 'active', title: 'Allowed person', body: 'allowed'},
+  ];
+  vm.runInContext(`globalThis.inbox = () => {${section('    const currentIds = new Set(serverState.inbox', '    lastKnownInboxIds = currentIds;')}
+    lastKnownInboxIds = currentIds;};`, h.context);
+  h.context.inbox(); assert.equal(shown.length, 1); assert.equal(shown[0].body, 'allowed');
+  h.chats[1].notification_mode = 'muted';
+  h.context.serverState.inbox[1].message_id = 12;
+  h.context.inbox(); assert.equal(shown.length, 1);
+  h.chats[1].notification_mode = 'all';
+  h.context.inbox(); assert.equal(shown.length, 1, 'Enabling must not replay already synchronized messages');
+  h.context.serverState.inbox[1].message_id = 13;
+  h.context.inbox(); assert.equal(shown.length, 2);
 });
 
 test('muting a feed during native portrait I/O cancels the queued popup and its fallback sound', async () => {

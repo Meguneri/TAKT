@@ -1122,6 +1122,7 @@ body.media-viewer-open { overscroll-behavior: none; }
 .view-card-heading time { color: var(--faint); font-size: 9px; }
 .view-card-copy > span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .view-card-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid rgba(255,255,255,.72); border-radius: 10px; color: #fff; background: linear-gradient(135deg, #4562e8, #7449df); box-shadow: 0 3px 10px rgba(72,74,224,.5), inset 0 1px 0 rgba(255,255,255,.26); text-shadow: 0 1px 2px rgba(20,16,70,.45); font-size: 9px; font-weight: 850; }
+.view-card.has-quiet-unread .view-card-count { border-color: var(--line-strong); color: var(--muted); background: var(--soft); box-shadow: none; text-shadow: none; font-weight: 650; }
 .view-card-menu-button { flex: 0 0 auto; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -4px -2px 0; padding: 0; border: 0; border-radius: 9px; color: var(--muted); background: transparent; opacity: 0; cursor: pointer; transition: opacity var(--motion-short) linear, color var(--motion-short) linear, background-color var(--motion-short) linear; }
 .view-card-menu-button .ui-icon { width: 17px; height: 17px; }
 .view-card:hover .view-card-menu-button, .view-card:focus-within .view-card-menu-button, .view-card-menu-button[aria-expanded="true"] { opacity: 1; }
@@ -1158,6 +1159,10 @@ body.media-viewer-open { overscroll-behavior: none; }
 .feed-card[data-chat-id] { cursor: pointer; }
 .feed-card > .avatar { align-self: start; }
 .feed-card .view-card-copy > span { white-space: normal; overflow-wrap: anywhere; }
+.feed-card .view-card-count { position: static; align-self: start; flex: none; }
+.feed-chat-visibility { grid-column: 2; display: flex; align-items: center; gap: 8px; min-height: 44px; min-width: 0; color: var(--muted); font-size: var(--font-caption); cursor: pointer; }
+.feed-chat-visibility input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.feed-chat-visibility span { overflow-wrap: anywhere; }
 .feed-subscribe-button { grid-column: 2; justify-self: start; min-height: 44px; max-width: 100%; padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--text); background: var(--soft); font: inherit; font-size: 13px; overflow-wrap: anywhere; cursor: pointer; }
 .feed-subscribe-button:hover { background: var(--soft-blue); }
 .feed-subscribe-button:disabled { opacity: .6; cursor: wait; }

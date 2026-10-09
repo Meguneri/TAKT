@@ -205,7 +205,7 @@ try {
     const bell = page.locator('[data-feed-notifications]');
     assert.equal(await bell.isVisible(), true);
     assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell-off');
-    const saveNotificationMode = async mode => {
+    const saveNotificationMode = async (mode, chatId = fixtures.news.chatId) => {
       await bell.click();
       await page.locator('[data-notifications-dialog]').waitFor({ state: 'visible' });
       const select = page.locator('[data-chat-notification-mode]');
@@ -216,7 +216,34 @@ try {
       await page.locator('[data-save-notification-settings]').click();
       assert.equal((await saved).status(), 200);
       await page.locator('[data-notifications-dialog]').waitFor({ state: 'hidden' });
-      assert.equal((await getState()).chats.find(chat => chat.id === fixtures.news.chatId).notification_mode, mode);
+      assert.equal((await getState()).chats.find(chat => chat.id === chatId).notification_mode, mode);
+    };
+    const markUnread = async chatId => {
+      const card = page.locator(`.view-card[data-chat-id="${chatId}"]`);
+      await card.locator('[data-action="chat-card-menu"]').click();
+      const changed = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/chats/${chatId}/unread`);
+      await page.locator('[data-chat-card-menu] [data-action="mark-chat-unread"]').click();
+      assert.equal((await changed).status(), 200);
+      await card.locator('.view-card-count').waitFor();
+      return card;
+    };
+    const checkQuietCount = async card => {
+      const originalTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+      const results = [];
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+        const style = await card.locator('.view-card-count').evaluate(count => {
+          const computed = getComputedStyle(count), box = count.getBoundingClientRect();
+          return { text: count.textContent, shadow: computed.boxShadow, textShadow: computed.textShadow,
+            backgroundImage: computed.backgroundImage, color: computed.color, visible: box.width > 0 && box.height > 0 };
+        });
+        assert.equal(style.shadow, 'none'); assert.equal(style.textShadow, 'none');
+        assert.equal(style.backgroundImage, 'none'); assert.ok(style.visible && Number(style.text) > 0);
+        results.push({ theme, ...style });
+      }
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, originalTheme);
+      return results;
     };
     await saveNotificationMode('all');
     assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell');
@@ -230,8 +257,31 @@ try {
       return { notification, sound: audit.sound, native: audit.native };
     }, fixtures.news.chatId);
     assert.deepEqual(silent, { notification: null, sound: 0, native: 0 });
+    await openCatalog();
+    const newsChoice = page.locator('[data-feed-show-in-chats="news"]');
+    assert.equal(await newsChoice.isChecked(), false, 'A subscription does not add the feed to All Chats.');
+    await page.locator('.rail-button[data-view="chats"]').click();
+    assert.equal(await page.locator(`.view-card[data-chat-id="${fixtures.news.chatId}"]`).count(), 0);
+    assert.ok(await page.locator('.view-card[data-chat-id="1"]').count(), 'Ordinary chats remain in All Chats.');
+    await openCatalog();
+    await newsChoice.check();
+    if (mobile) assert.equal(await page.locator('.messenger-app').evaluate(app => app.classList.contains('chat-open')), false,
+      'The visibility checkbox must not open a conversation.');
+    await page.locator('.rail-button[data-view="chats"]').click();
+    const newsCard = await markUnread(fixtures.news.chatId);
+    assert.equal(await newsCard.evaluate(card => card.classList.contains('has-quiet-unread')), true);
+    report.quietFeedCounts = await checkQuietCount(newsCard);
+    await capture('quiet-feed-in-chats');
+    await openCatalog();
+    await page.locator(`.feed-card[data-feed-key="news"] .view-card-count`).waitFor();
+    assert.equal(await page.locator('.feed-card[data-feed-key="news"] .view-card-count').evaluate(count => getComputedStyle(count).boxShadow), 'none');
     await page.reload();
     await page.waitForFunction(() => !document.querySelector('.messenger-app').classList.contains('is-booting'));
+    await openCatalog();
+    assert.equal(await newsChoice.isChecked(), true, 'The optional chat-list choice survives restart.');
+    await newsChoice.uncheck();
+    await page.locator('.rail-button[data-view="chats"]').click();
+    assert.equal(await page.locator(`.view-card[data-chat-id="${fixtures.news.chatId}"]`).count(), 0);
     await openCatalog();
     await page.locator('.feed-card[data-feed-key="news"] .feed-subscribe-button').click();
     await checkReadOnly('news');
@@ -334,7 +384,7 @@ try {
       });
       await settleAuditLayout(source => page.evaluate(source));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      const targets = await page.locator('.rail-button, .feed-subscribe-button').evaluateAll(elements =>
+      const targets = await page.locator('.rail-button, .feed-subscribe-button, .feed-chat-visibility').evaluateAll(elements =>
         elements.filter(element => element.checkVisibility()).map(element => ({
           label: element.getAttribute('aria-label') || element.textContent.trim(),
           height: element.getBoundingClientRect().height,
@@ -377,6 +427,15 @@ try {
         return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('button') === element;
       }), true, 'The final catalog action remains reachable above the larger bottom navigation.');
       await capture('catalog-text-200-last-feed');
+      const lastChoice = page.locator('.feed-card[data-feed-key="memes"] .feed-chat-visibility');
+      await lastChoice.scrollIntoViewIfNeeded();
+      assert.equal(await lastChoice.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('label') === element;
+      }), true, 'The final visibility choice remains reachable above the larger bottom navigation.');
+      await page.locator('[data-feed-show-in-chats="memes"]').check();
+      assert.equal(await page.locator('.messenger-app').evaluate(app => app.classList.contains('chat-open')), false);
+      await page.locator('[data-feed-show-in-chats="memes"]').uncheck();
       await lastFeed.click();
       await page.locator(`.message-row[data-message-id="${fixtures.memes.messageId}"]`).waitFor();
       assert.equal(await input.isDisabled(), true);
@@ -396,10 +455,31 @@ try {
     assert.ok(await page.locator('.view-card').count() > 0, 'Ordinary groups remain accessible.');
     await page.locator('.rail-button[data-view="chats"]').click();
     await page.locator('.view-card[data-chat-id="1"]').click();
-    assert.equal(await bell.isVisible(), false);
+    assert.equal(await bell.isVisible(), true);
     assert.equal(await page.locator('[data-action="call"]').isVisible(), true);
     await page.waitForFunction(body => document.querySelector('[data-message-input]').value === body, draft);
     assert.equal(await input.isDisabled(), false, 'Returning from a feed preserves the ordinary composer.');
+    await saveNotificationMode('muted', 1);
+    assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell-off');
+    const mutedPerson = await page.evaluate(async () => {
+      const audit = window.__feedNotificationAudit; audit.sound = audit.native = 0;
+      const notification = await audit.incoming([{ kind: 'message', chat_id: 1,
+        payload: { sender_id: 99999, sender: 'Audit person', body: 'Muted personal incoming audit event' } }]);
+      return { notification, sound: audit.sound, native: audit.native };
+    });
+    assert.deepEqual(mutedPerson, { notification: null, sound: 0, native: 0 });
+    if (mobile) {
+      await page.locator('[data-action="mobile-back"]').click();
+      await page.waitForFunction(() => !document.querySelector('.messenger-app').classList.contains('chat-open'));
+    }
+    const personCard = await markUnread(1);
+    report.quietPersonalCounts = await checkQuietCount(personCard);
+    await capture('quiet-person');
+    if (mobile) await personCard.click();
+    await saveNotificationMode('all', 1);
+    assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell');
+    assert.equal(await personCard.evaluate(card => card.classList.contains('has-quiet-unread')), false);
+    assert.equal(await page.locator('[data-action="call"]').isVisible(), true);
     if (mobile) {
       const normalRow = page.locator('.message-row').filter({ hasText: fixtures.news.body }).last();
       await normalRow.scrollIntoViewIfNeeded();
@@ -423,7 +503,8 @@ try {
     assert.deepEqual(report.errors, []);
     report.scenarios.push({ name, width, height, optIn: true, readOnly: true,
       reactions: true, forwardOut: true, ordinaryDraftAndSend: true,
-      feedNotificationControls: true, mutedPreferencePersists: true, mutedIncomingSilent: true,
+      feedNotificationControls: true, personalNotificationControls: true, mutedPreferencePersists: true, mutedIncomingSilent: true,
+      feedsOnlyByDefault: true, chatListChoicePersists: true, quietUnreadInBothThemes: true, mutedPersonSilent: true,
       localMediaViewer: true, textScale200: mobile ? true : null,
       feedSwipeBlocked: mobile ? true : null, normalSwipePreserved: mobile ? true : null,
       mobileBackPreserved: mobile ? true : null, composerMutationsIntoFeeds: feedMutation });
