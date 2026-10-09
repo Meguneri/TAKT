@@ -94,7 +94,9 @@ test('real event handler commits the complete backlog once and retains authorita
     playIncomingRealtimeSound() {}, animateBrandMessage() {},
     persistConversationSnapshot: async payload => persisted.push(payload),
     scheduleRealtimeRefresh: (...args) => refreshes.push(args) });
-  vm.runInContext(section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =') + 'globalThis.handle=handleRealtimeEvents;', h.context);
+  vm.runInContext(section('  const chatMessageNotificationAllowed =', '  const notificationModeCursors =')
+    + section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')
+    + 'globalThis.handle=handleRealtimeEvents;', h.context);
   await h.context.handle(Array.from({ length: 100 }, (_, i) => ({ kind: 'message', chat_id: 7,
     payload: { message_id: i + 1, body: String(i + 1), sender_id: i % 2 ? 1 : 2 } })));
   assert.equal(h.renders.length, 1);
