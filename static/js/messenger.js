@@ -89,7 +89,7 @@
     ['Повторить загрузку', 'Retry loading'], ['Полный экран', 'Fullscreen'],
     ['Такт — анонимный мессенджер без лишнего.', 'Takt is an anonymous messenger without the clutter.'],
     ['Анонимный мессенджер без лишнего.', 'An anonymous messenger without the clutter.'],
-    ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Звонки', 'Calls'],
+    ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Ленты', 'Feeds'], ['Звонки', 'Calls'],
     ['Режим тишины', 'Quiet mode'], ['Сменить тему', 'Change theme'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
     ['Загрузка переписок', 'Loading conversations'], ['Загружаем ваши чаты…', 'Loading your chats…'],
     ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
@@ -466,6 +466,7 @@
   confirmDialog.addEventListener('close', () => settleAppConfirmation(false, false));
 
   let currentView = 'chats';
+  const feedSubscriptionsPending = new Set();
   let currentInboxFilter = 'all';
   let activeChatId = null;
   let replyTarget = null;
@@ -963,6 +964,15 @@
   };
   const scheduleMobileViewport = () => {
     if (!mobileViewportFrame) mobileViewportFrame = window.requestAnimationFrame(syncMobileViewport);
+  };
+  const syncMobileNavigationHeight = () => {
+    const root = document.documentElement;
+    if (!mobileLayoutPreference.matches) {
+      root.style.removeProperty('--takt-navigation-height');
+      return;
+    }
+    const height = Math.ceil(navRail.getBoundingClientRect().height);
+    if (height > 0) root.style.setProperty('--takt-navigation-height', `${height}px`);
   };
   const nativeAppIsForeground = () => {
     try {
@@ -1513,6 +1523,7 @@
 
   const staticViews = () => ({
     spaces: { title: tr('Группы', 'Groups'), eyebrow: tr('До 100 участников', 'Up to 100 members') },
+    feeds: { title: tr('Ленты', 'Feeds'), eyebrow: tr('Новости и мемы на русском', 'News and memes in Russian') },
     calls: { title: tr('Звонки', 'Calls'), eyebrow: tr('Аудио и видео', 'Audio and video') },
   });
 
@@ -1523,7 +1534,9 @@
       : view === 'calls'
         ? state.calls
         : view === 'spaces'
-          ? state.chats.filter((chat) => chat.kind === 'group')
+          ? state.chats.filter((chat) => chat.kind === 'group' && !chat.feed_key)
+          : view === 'feeds'
+            ? [state.feeds || [], state.chats.filter((chat) => chat.feed_key)]
           : state.chats;
     return JSON.stringify([view, currentInboxFilter, currentLocale, data]);
   };
@@ -2212,6 +2225,13 @@
     const textTooLong = syncComposerCharacterCount() > messageTextLimit;
     const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
     const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
+    const readOnly = Boolean(chat?.read_only || chat?.feed_key);
+    app.querySelector('.composer')?.classList?.toggle('is-read-only', readOnly);
+    const feedNotice = app.querySelector('[data-feed-notice]');
+    if (feedNotice) {
+      feedNotice.hidden = !readOnly;
+      feedNotice.textContent = tr('В этой ленте публикуются только автоматические подборки.', 'Only automated posts appear in this feed.');
+    }
     composerRow.classList.toggle('has-content', hasContent);
     composerRow.classList.toggle('is-blocked', contactBlocked);
     const preparing = composerSendLocks.has(composerKey(activeChatId));
@@ -2219,12 +2239,12 @@
     // Keep the focused Android composer mounted during an in-flight send.
     // Disabling a textarea dismisses the keyboard and makes the mobile chat
     // briefly appear to close while the visual viewport is being resized.
-    messageInput.disabled = contactBlocked;
+    messageInput.disabled = contactBlocked || readOnly;
     composerSpelling?.sync();
     messageInput.placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
-    sendButton.disabled = !hasContent || textTooLong || contactBlocked || preparing || Boolean(pending);
+    sendButton.disabled = !hasContent || textTooLong || contactBlocked || readOnly || preparing || Boolean(pending);
     sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
     sendButton.setAttribute('aria-busy', String(preparing));
     app.querySelector('.attach-button')?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
@@ -2493,6 +2513,8 @@
 
   const showReplyTarget = (message, focus = true) => {
     if (!message?.id) return;
+    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
+    if (chat?.read_only || chat?.feed_key) return;
     replyTarget = {
       id: Number(message.id), body: String(message.body || ''), sender: String(message.sender || tr('сообщение', 'message')),
       attachment: message.attachment || message.attachments?.[0] || null,
@@ -2619,6 +2641,7 @@
       headers.set('content-type', 'application/json');
     }
     if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
+    headers.set('X-Takt-Features', 'feeds-v1');
     headers.set('X-Takt-Device-Id', deviceId);
     headers.set('X-Takt-Device-Label', deviceLabel);
     if (devicePublicKey) headers.set('X-Takt-Device-Key', devicePublicKey);
@@ -4040,6 +4063,7 @@
   const formatPresence = (chat) => {
     if (!chat) return tr('личный чат', 'direct chat');
     if (chat.saved) return tr('Личные заметки и файлы', 'Private notes and files');
+    if (chat.feed_key) return `${tr('Автоматическая лента', 'Automatic feed')} · ${chat.source_name || (chat.feed_key === 'news' ? 'Коммерсантъ' : 'Пикабу')}`;
     if (chat.test_companion) return tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately');
     if (chat.kind === 'group') {
       const online = Number(chat.online_count || 0);
@@ -4445,6 +4469,8 @@
   };
 
   const openMediaPicker = (tab = 'emoji') => {
+    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
+    if (chat?.read_only || chat?.feed_key) return;
     mediaTab = ['emoji', 'gif', 'sticker', 'favorite'].includes(tab) ? tab : 'emoji';
     dismissMobileKeyboard();
     hidePopover(attachmentPopover);
@@ -4456,6 +4482,8 @@
   const sendGiphyMedia = async (item) => {
     if (!item || !activeChatId) return;
     const chatId = Number(activeChatId);
+    const chat = serverState?.chats?.find((entry) => Number(entry.id) === chatId);
+    if (chat?.read_only || chat?.feed_key) return;
     hidePopover(mediaPicker);
     const clientId = crypto.randomUUID();
     const media = {
@@ -4730,7 +4758,7 @@
         copy.append(heading);
       } else {
         heading.append(make('time', '', formatTime(chat.updated_at)));
-        const preview = chatCardMediaPreview(chat, tr('Начните разговор', 'Start a conversation'));
+        const preview = chatCardMediaPreview(chat, chat.feed_key ? tr('Ожидаем свежую подборку', 'Waiting for fresh posts') : tr('Начните разговор', 'Start a conversation'));
         const presence = make('small', 'chat-card-status'); presence.dataset.chatStatus = '';
         renderChatCardStatus(presence, listStatus);
         copy.append(heading, preview, presence);
@@ -4768,7 +4796,7 @@
   const renderSpaces = () => {
     list.removeAttribute('aria-busy');
     list.hidden = false;
-    const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group');
+    const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group' && !chat.feed_key);
     const retainedAvatars = captureListAvatars('.view-card');
     if (!spaces.length) {
       const empty = make('div', 'empty-state');
@@ -4791,6 +4819,61 @@
       card.append(avatar, copy, menu); return card;
     });
     list.replaceChildren(...cards);
+  };
+
+  const renderFeeds = () => {
+    list.removeAttribute('aria-busy');
+    list.hidden = false;
+    const feeds = serverState?.feeds || [];
+    const intro = make('p', 'feed-catalog-intro', tr('Свежие публикации появляются автоматически. Подписка добавит ленту в ваши чаты.', 'Fresh posts arrive automatically. Subscribe to add a feed to your chats.'));
+    const cards = feeds.map((feed) => {
+      const subscribed = Boolean(feed.subscribed);
+      const card = make('article', 'view-card feed-card');
+      card.dataset.feedKey = feed.key;
+      if (subscribed) { card.dataset.chatId = feed.chat_id; card.tabIndex = 0; }
+      const avatar = makeAvatar(`avatar avatar-${feed.accent || 'blue'} is-group`, feed.avatar, feed.title);
+      const copy = make('div', 'view-card-copy');
+      const heading = make('div', 'view-card-heading');
+      heading.append(make('strong', '', feed.title));
+      copy.append(heading, make('span', '', feed.key === 'news'
+        ? tr('Новости России и мира', 'News from Russia and around the world')
+        : tr('Мемы и смешные картинки', 'Memes and funny pictures')),
+      make('small', 'chat-card-status', feed.source_name));
+      const button = make('button', 'feed-subscribe-button', subscribed ? tr('Открыть', 'Open') : tr('Подписаться', 'Subscribe'));
+      button.type = 'button';
+      button.dataset.action = subscribed ? 'open-feed' : 'subscribe-feed';
+      button.dataset.feedKey = feed.key;
+      button.dataset.chatId = feed.chat_id;
+      button.disabled = feedSubscriptionsPending.has(`${serverState?.current_user?.id}:${feed.key}`);
+      button.setAttribute('aria-busy', String(button.disabled));
+      button.setAttribute('aria-label', `${button.textContent}: ${feed.title}`);
+      card.append(avatar, copy, button);
+      return card;
+    });
+    if (!cards.length) intro.textContent = tr('Ленты пока недоступны. Попробуйте обновить приложение.', 'Feeds are not available yet. Try updating the app.');
+    list.replaceChildren(intro, ...cards);
+  };
+
+  const subscribeFeed = async (key) => {
+    if (!['news', 'memes'].includes(key)) return;
+    const userId = Number(serverState?.current_user?.id);
+    if (!userId) return;
+    const pendingKey = `${userId}:${key}`;
+    if (feedSubscriptionsPending.has(pendingKey)) return;
+    const navigationEpoch = historyNavigationEpoch;
+    feedSubscriptionsPending.add(pendingKey);
+    if (currentView === 'feeds') renderFeeds();
+    try {
+      const payload = await requestJson(`/api/feeds/${key}/subscribe`, { method: 'POST', body: '{}' });
+      if (Number(serverState?.current_user?.id) !== userId) return;
+      await loadState(false);
+      if (Number(serverState?.current_user?.id) !== userId) return;
+      if (payload.chat?.id && currentView === 'feeds' && historyNavigationEpoch === navigationEpoch) await navigateToChat(Number(payload.chat.id));
+    } catch (error) { if (Number(serverState?.current_user?.id) === userId) showToast(error.message); }
+    finally {
+      feedSubscriptionsPending.delete(pendingKey);
+      if (currentView === 'feeds' && Number(serverState?.current_user?.id) === userId) renderFeeds();
+    }
   };
 
   const renderCalls = () => {
@@ -4830,6 +4913,9 @@
     } else if (view === 'spaces') {
       title.textContent = views.spaces.title; eyebrow.textContent = views.spaces.eyebrow;
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderSpaces();
+    } else if (view === 'feeds') {
+      title.textContent = views.feeds.title; eyebrow.textContent = views.feeds.eyebrow;
+      attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderFeeds();
     } else {
       title.textContent = views[view].title; eyebrow.textContent = views[view].eyebrow;
       attention.hidden = true; filterRow.hidden = true; caughtUp.hidden = true; renderCalls();
@@ -7511,10 +7597,10 @@
     if (!combinedMessages.length) {
       const empty = make('div', 'empty-conversation');
       const emptyIcon = make('span');
-      emptyIcon.innerHTML = iconMarkup(payload.chat.saved ? 'star' : 'chat');
+      emptyIcon.innerHTML = iconMarkup(payload.chat.saved ? 'star' : payload.chat.feed_key ? 'feed' : 'chat');
       empty.append(emptyIcon,
-        make('strong', '', payload.chat.saved ? tr('Ваше личное пространство', 'Your private space') : tr('Начните разговор', 'Start a conversation')),
-        make('p', '', payload.chat.saved ? tr('Сохраняйте сообщения, заметки и файлы для себя.', 'Keep messages, notes and files for yourself.') : tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
+        make('strong', '', payload.chat.saved ? tr('Ваше личное пространство', 'Your private space') : payload.chat.feed_key ? tr('Ожидаем свежую подборку', 'Waiting for fresh posts') : tr('Начните разговор', 'Start a conversation')),
+        make('p', '', payload.chat.saved ? tr('Сохраняйте сообщения, заметки и файлы для себя.', 'Keep messages, notes and files for yourself.') : payload.chat.feed_key ? tr('Новые публикации появятся здесь автоматически.', 'New posts will appear here automatically.') : tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
       messageArea.append(empty);
     }
     renderedChatId = Number(payload.chat.id);
@@ -7762,6 +7848,8 @@
   const publishTyping = async (chatId, typing) => {
     const targetChatId = Number(chatId);
     if (!targetChatId || !serverState) return;
+    const chat = serverState.chats?.find((item) => Number(item.id) === targetChatId);
+    if (chat?.read_only || chat?.feed_key) return;
     try {
       await requestJson('/api/chats/' + targetChatId + '/typing', {
         method: 'POST',
@@ -7816,7 +7904,7 @@
   const scheduleTyping = () => {
     const chatId = Number(activeChatId);
     const chat = serverState?.chats.find((item) => Number(item.id) === chatId);
-    if (chat?.saved) {
+    if (chat?.saved || chat?.read_only || chat?.feed_key) {
       stopTyping();
       return;
     }
@@ -8361,6 +8449,8 @@
     const userId = Number(serverState?.current_user?.id);
     chatId = Number(chatId);
     if (!userId || !chatId) return null;
+    const chat = serverState?.chats?.find((item) => Number(item.id) === chatId);
+    if (chat?.read_only || chat?.feed_key) return null;
     const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
     if (chatId !== Number(activeChatId)) return previous || null;
     const attachments = composerDraftAttachments(chatId).map(({ id, file, kind, spoiler }) => ({ id, file, kind, spoiler }));
@@ -8524,7 +8614,7 @@
 
   const scheduleDraftSave = () => {
     if (applyingComposerDraft) return;
-    captureLocalComposer();
+    if (!captureLocalComposer()) return;
     window.clearTimeout(draftTimer);
     const chatId = activeChatId;
     draftTimer = window.setTimeout(() => void persistDraft(chatId).catch(() => {}), 500);
@@ -8731,18 +8821,18 @@
     headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`;
     setAvatar(headerAvatar, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
     headerName.textContent = chat.title;
-    profileTrigger.disabled = Boolean(chat.saved);
+    profileTrigger.disabled = Boolean(chat.saved || chat.feed_key);
     profileTrigger.setAttribute('aria-label', chat.saved
       ? tr('Избранное', 'Saved Messages')
       : tr('Открыть профиль собеседника', 'Open contact profile'));
-    app.querySelector('[data-action="call"]').hidden = Boolean(chat.saved);
-    headerMenu.querySelector('[data-action="video-call"]').hidden = Boolean(chat.saved);
+    app.querySelector('[data-action="call"]').hidden = Boolean(chat.saved || chat.feed_key);
+    headerMenu.querySelector('[data-action="video-call"]').hidden = Boolean(chat.saved || chat.feed_key);
     headerMenu.querySelector('[data-action="summary"]').hidden = Boolean(chat.saved);
     const presenceChat = { ...stateChat, ...chat };
     syncHeaderPresence(presenceChat);
     headerStatus.textContent = formatPresence(presenceChat);
     refreshHeaderStatus();
-    app.querySelector('[data-group-action]').hidden = chat.kind !== 'group';
+    app.querySelector('[data-group-action]').hidden = chat.kind !== 'group' || Boolean(chat.feed_key);
     chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
   };
 
@@ -8762,7 +8852,7 @@
     chatPanel.classList.remove('is-peer-composing');
     if (chatPanel.finishClose) return;
     ++chatRequestToken;
-    ++historyNavigationEpoch;
+    if (activeChatId || renderedChatId) ++historyNavigationEpoch;
     if (!preserveViews) clearConversationViewCache();
     messageArea.removeAttribute('aria-busy');
     messageArea.classList.remove('has-message-content');
@@ -9163,6 +9253,7 @@
     pinterestShareUrl = url;
     pinterestShareList.replaceChildren();
     for (const chat of serverState.chats || []) {
+      if (chat.read_only || chat.feed_key) continue;
       const button = make('button', 'forward-chat');
       button.type = 'button'; button.dataset.pinterestChatId = chat.id;
       button.disabled = chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me);
@@ -9176,7 +9267,7 @@
     const url = pinterestPinUrl(pinterestShareUrl);
     if (!url || Number(serverState?.current_user?.id) !== pinterestUserId) return;
     const chat = serverState.chats?.find(item => Number(item.id) === chatId);
-    if (!chat || (chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me))) return;
+    if (!chat || chat.read_only || chat.feed_key || (chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me))) return;
     pinterestShareList.querySelectorAll('button').forEach(button => { button.disabled = true; });
     try {
       await navigateToChat(chatId);
@@ -9214,6 +9305,7 @@
       : message.attachment?.name || message.body || tr('Сообщение', 'Message');
     forwardList.replaceChildren();
     for (const chat of serverState?.chats || []) {
+      if (chat.read_only || chat.feed_key) continue;
       const button = make('button', 'forward-chat');
       button.type = 'button'; button.dataset.forwardChatId = chat.id;
       if (chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me)) button.disabled = true;
@@ -9739,6 +9831,8 @@
   const sendMessage = async () => {
     const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id);
     if (!chatId || !userId || composerSendLocks.has(composerKey(chatId))) return;
+    const chat = serverState?.chats?.find((item) => Number(item.id) === chatId);
+    if (chat?.read_only || chat?.feed_key) return;
     let snapshot = localComposerDrafts.get(composerKey(chatId));
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
     if (!snapshot || (!snapshot.body.trim() && !snapshot.attachments.length)) return;
@@ -10682,10 +10776,15 @@
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
     row.classList.add('has-open-menu');
     menuMessage = message;
+    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
+    const readOnly = Boolean(chat?.read_only || chat?.feed_key);
+    const replyAction = messageMenu.querySelector('[data-action="menu-reply"]');
+    if (replyAction) replyAction.hidden = readOnly;
     messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
     const pinAction = messageMenu.querySelector('[data-menu-pin-label]');
+    if (pinAction) pinAction.hidden = readOnly;
     const isPinned = pinnedMessageIds.has(String(message.id));
     pinAction.textContent = isPinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin');
     pinAction.setAttribute('aria-label', pinAction.textContent);
@@ -11658,6 +11757,8 @@
     }
     if (action === 'close-pinterest-share') { pinterestShareDialog.close(); pinterestShareUrl = ''; }
     if (!action) return;
+    if (action === 'subscribe-feed') { void subscribeFeed(target.dataset.feedKey); return; }
+    if (action === 'open-feed') { void navigateToChat(Number(target.dataset.chatId)); return; }
     if (['reply', 'reply-message', 'menu-reply', 'cancel-reply'].includes(action) && messageInput.disabled) return;
     if (action === 'retry-composer-save') {
       if (localComposerDrafts.get(composerKey(activeChatId))?.pendingItems) void sendMessage();
@@ -12776,8 +12877,10 @@
     const messageControl = blockingConversationSwipeControl(event.target);
     const replyRow = row && !row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing') ? row : null;
     if (!fromEdge && (messageControl || (row && !replyRow))) return;
+    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
+    const canReply = !chat?.read_only && !chat?.feed_key;
     conversationSwipeGesture = {
-      pointerId: event.pointerId, mode: replyRow && !fromEdge ? 'message' : 'back', row: replyRow || null,
+      pointerId: event.pointerId, mode: replyRow && !fromEdge && canReply ? 'message' : 'back', row: replyRow || null,
       x: event.clientX, y: event.clientY, dx: 0, dy: 0, active: false, rejected: false,
     };
     try { messageArea.setPointerCapture?.(event.pointerId); } catch {}
@@ -13228,6 +13331,10 @@
   document.addEventListener('focusout', scheduleMobileViewport);
   mobileLayoutPreference.addEventListener?.('change', scheduleMobileViewport);
   syncMobileViewport();
+  window.addEventListener('resize', syncMobileNavigationHeight, { passive: true });
+  mobileLayoutPreference.addEventListener?.('change', syncMobileNavigationHeight);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(syncMobileNavigationHeight).observe(navRail);
+  syncMobileNavigationHeight();
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
   window.addEventListener('blur', () => { cosmosWindowFocused = false; resetCosmosParallax(); });
   window.addEventListener('focus', () => { cosmosWindowFocused = true; syncCosmosAnimation(); });

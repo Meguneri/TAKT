@@ -465,7 +465,7 @@ for (const [name, layout] of Object.entries(report.macTitlebar)) {
       || layout.railBrand.y < toolbar.bottom
       || layout.railBrand.right > rail.right || layout.railNav.right > rail.right
       || layout.railBottom.right > rail.right || layout.railNav.bottom >= layout.railBottom.y
-      || layout.railButtons.length !== 4
+      || layout.railButtons.length !== 5
       || layout.railButtons.some((button) => button.height < 60 || button.iconWidth < 25
         || button.x < layout.railNav.x || button.right > layout.railNav.right)
       || Math.abs(layout.listHeader.y) > 1 || Math.abs(layout.chatHeader.y) > 1

@@ -68,6 +68,7 @@
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
     <symbol id="icon-pin" viewBox="0 0 24 24"><path d="m8 3 8 8M14 3l7 7-4 1-5 5-1 4-7-7 4-1 5-5 1-4ZM8 16l-5 5"/></symbol>
     <symbol id="icon-forward" viewBox="0 0 24 24"><path d="m14 7 5 5-5 5"/><path d="M19 12h-8a6 6 0 0 0-6 6"/></symbol>
+    <symbol id="icon-feed" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h3M8 18h8"/></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></symbol>
     <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
@@ -91,6 +92,7 @@
         <nav class="rail-nav">
           <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
+          <button class="rail-button" type="button" data-view="feeds" aria-label="Ленты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-feed"/></svg></span><small>Ленты</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
           <button class="rail-button" type="button" data-action="pinterest-open" aria-label="Pinterest — изолированный раздел" hidden><span class="rail-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 19 2-11c.6-2.5 5-2 5 1s-2 5-4 3"/></svg></span><small>Pinterest</small></button>
           <button class="rail-button mobile-settings-button" type="button" data-action="settings" aria-label="Настройки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-user"/></svg></span><small>Настройки</small></button>
@@ -223,6 +225,7 @@
         </div>
 
         <footer class="composer">
+          <p class="feed-readonly-notice" data-feed-notice hidden role="status">В этой ленте публикуются только автоматические подборки.</p>
           <div class="attachment-popover" hidden data-attachment-popover>
             <button type="button" data-attachment="photo"><span><svg class="ui-icon"><use href="#icon-image"/></svg></span><div><strong>Фото или видео</strong><small>До 100 МБ на файл</small></div></button>
             <button type="button" data-attachment="file"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><div><strong>Файл</strong><small>До 100 МБ</small></div></button>

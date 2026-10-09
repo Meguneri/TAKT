@@ -17,7 +17,29 @@ export const schemaStatements = [
     avatar TEXT NOT NULL,
     accent TEXT NOT NULL DEFAULT 'blue',
     muted INTEGER NOT NULL DEFAULT 0,
+    feed_key TEXT,
     created_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_feed_key ON chats(feed_key) WHERE feed_key IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS feed_poll_state (
+    feed_key TEXT PRIMARY KEY,
+    next_poll_at INTEGER NOT NULL DEFAULT 0,
+    lease_until INTEGER NOT NULL DEFAULT 0,
+    lease_token TEXT,
+    etag TEXT,
+    last_modified TEXT,
+    last_success_at TEXT,
+    last_error TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS feed_items (
+    feed_key TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    published_at TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (feed_key, item_key),
+    UNIQUE (feed_key, source_url)
   )`,
   `CREATE TABLE IF NOT EXISTS chat_members (
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,

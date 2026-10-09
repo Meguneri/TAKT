@@ -58,7 +58,7 @@ test('three separate header typing dots remain centered with a fixed in-chat ove
   assert.match(css, /\.view-card-copy > \.chat-card-status\.is-typing, \.chat-person span\.is-typing \{ color: var\(--primary\); font-weight: 750; \}/);
 });
 test('sending keeps the Android composer enabled and preserves text typed during upload', () => {
-  assert.match(script, /messageInput\.disabled = contactBlocked;/);
+  assert.match(script, /messageInput\.disabled = contactBlocked \|\| readOnly;/);
   assert.match(script, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
   assert.match(script, /const sendingBody = messageInput\.value;/);
   assert.match(script, /const remaining = composerTextAfterSend\(messageInput\.value, sendingBody\);/);
@@ -138,7 +138,7 @@ test('saved chat stays first but uses a compact unmarked card without descriptio
   assert.match(script, /if \(chat\.saved\) \{\s*copy\.append\(heading\);/);
   assert.doesNotMatch(script, /chat\.saved\s*\?\s*tr\('Сохраняйте важное'/);
   assert.match(script, /menu\.hidden = Boolean\(chat\.saved\)/);
-  assert.match(script, /profileTrigger\.disabled = Boolean\(chat\.saved\)/);
+  assert.match(script, /profileTrigger\.disabled = Boolean\(chat\.saved \|\| chat\.feed_key\)/);
   assert.match(script, /if \(chat\?\.saved\) return;/);
   assert.match(script, /const ownMessage = Number\(event\.payload\?\.sender_id\) === Number\(serverState\.current_user\?\.id\)/);
   assert.match(css, /\.avatar\.is-saved/);
@@ -2069,7 +2069,7 @@ test('delayed draft save remains attached to the chat where typing happened', as
   let callback;
   const saved = [];
   const context = vm.createContext({
-    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer() {},
+    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer: () => ({ chatId: 7 }),
     window: { clearTimeout: () => {}, setTimeout: (fn) => { callback = fn; return 1; } },
     persistDraft: async (chatId) => saved.push(chatId),
   });
@@ -2837,7 +2837,7 @@ test('mobile app surfaces share one safe shell during keyboard resizing', () => 
   assert.match(css, /html\[data-app-shell="native"\],\s*html\[data-app-shell="native"\] body \{ background: var\(--native-chrome-bg\); \}/);
   assert.match(css, /html\[data-app-shell="native"\] \.messenger-app \{\s*padding: var\(--takt-native-safe-top\) var\(--takt-native-safe-right\) var\(--takt-native-safe-bottom\) var\(--takt-native-safe-left\);/);
   assert.match(css, /html\[data-app-shell="native"\] \.app-shell \{ height: 100%; \}/);
-  assert.match(css, /html\[data-app-shell="native"\] \.list-panel \{ padding-bottom: 78px; \}/);
+  assert.match(css, /html\[data-app-shell="native"\] \.list-panel \{ padding-bottom: calc\(var\(--takt-navigation-height, 76px\) \+ 2px\); \}/);
   assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.chat-panel \{/);
   assert.match(css, /html\[data-app-shell="native"\] \.composer \{ padding-bottom: 8px; \}/);
   assert.match(script, /const syncNativeSafeArea = \(\) =>/);
@@ -3017,8 +3017,8 @@ test('phone navigation opens the dedicated settings dialog with an inline theme 
   assert.match(html, /class="mobile-theme-options" role="radiogroup" aria-label="Оформление"/);
   for (const theme of ['dark', 'graphite', 'cosmos', 'light']) assert.match(html, new RegExp(`data-mobile-theme-choice="${theme}"`));
   assert.match(css, /\.mobile-settings-button \{ display: grid; \}/);
-  assert.match(css, /\.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ env\(safe-area-inset-top, 0px\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?max-height: calc\(var\(--takt-viewport-height, 100dvh\) - 76px/);
-  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ var\(--takt-native-safe-top\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ 76px \+ var\(--takt-native-safe-bottom\)\);[\s\S]*?max-height: calc\(var\(--takt-viewport-height, 100dvh\) - 76px/);
+  assert.match(css, /\.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ env\(safe-area-inset-top, 0px\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ var\(--takt-navigation-height, calc\(76px \+ env\(safe-area-inset-bottom, 0px\)\)\)\);[\s\S]*?max-height: calc\(var\(--takt-viewport-height, 100dvh\) - var\(--takt-navigation-height/);
+  assert.match(css, /html\[data-app-shell="native"\] \.profile-popover \{\s*top: calc\(var\(--takt-viewport-top, 0px\) \+ var\(--takt-native-safe-top\)\);[\s\S]*?bottom: calc\(var\(--takt-viewport-bottom, 0px\) \+ var\(--takt-navigation-height, 76px\) \+ var\(--takt-native-safe-bottom\)\);[\s\S]*?max-height: calc\(var\(--takt-viewport-height, 100dvh\) - var\(--takt-navigation-height, 76px\)/);
   assert.match(css, /data-theme-variant="cosmos"\] \.profile-popover \{ background: #1b0c32; box-shadow: none; \}/);
   assert.match(script, /const mobileThemeChoices = \[\.\.\.app\.querySelectorAll\('\[data-mobile-theme-choice\]'\)\];/);
   assert.match(script, /setTheme\(target\.dataset\.themeChoice \|\| target\.dataset\.mobileThemeChoice\)/);
@@ -3412,6 +3412,7 @@ test('sent quotes are fully visible and composer expansion retains the jump acti
       '[data-action="toggle-reply-preview"]': expand })[selector]; },
   };
   const context = vm.createContext({ replying, replyTarget: null, compactMediaPreview: () => null,
+    serverState: { chats: [{ id: 7 }] }, activeChatId: 7,
     tr: (ru) => ru, messageInput: { focus() {} }, scheduleDraftSave() {} });
   const previewStart = script.indexOf('  const compactMessagePreviewText =');
   const previewEnd = script.indexOf('  const isGeneratedAlbumBody =', previewStart);
@@ -3511,7 +3512,7 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
   assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(script, /list\.addEventListener\(['"](?:wheel|touchmove)/);
-  assert.match(css, /\[data-mobile-update-slot\] \{ position: absolute; left: 12px; bottom: 84px;[^}]*width: 44px; height: 44px; pointer-events: none;/);
+  assert.match(css, /\[data-mobile-update-slot\] \{ position: absolute; left: 12px; bottom: calc\(var\(--takt-navigation-height, 76px\) \+ 8px\);[^}]*width: 44px; height: 44px; pointer-events: none;/);
   assert.match(css, /\[data-mobile-update-slot\] \.update-banner \{ margin: 0; pointer-events: auto; \}/);
   const chatPanel = html.slice(html.indexOf('<main class="chat-panel'), html.indexOf('</main>'));
   assert.doesNotMatch(chatPanel, /data-update-banner/);

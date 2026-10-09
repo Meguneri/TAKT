@@ -12,7 +12,7 @@ const section = (start, end) => {
   return script.slice(from, to);
 };
 
-function conversationGestureHarness({ mobile = true, rowClasses = [] } = {}) {
+function conversationGestureHarness({ mobile = true, rowClasses = [], readOnly = false } = {}) {
   const handlers = new Map();
   const replied = [], closed = [], jumped = [];
   const element = (tag, classes = [], attributes = {}) => {
@@ -66,6 +66,7 @@ function conversationGestureHarness({ mobile = true, rowClasses = [] } = {}) {
   const context = vm.createContext({
     messageArea: area, app: element('main', ['chat-open']), chatPanel: element('section'),
     mobileLayoutPreference: { matches: mobile }, activeChatId: 7,
+    serverState: { chats: [{ id: 7, read_only: readOnly }] },
     conversationSwipeGesture: null, messagePointerGesture: null,
     messagesById: new Map([['42', message]]), window: { innerWidth: mobile ? 390 : 1280 },
     showReplyTarget: target => replied.push(target), closeActiveConversation: offset => closed.push(offset),
@@ -161,6 +162,27 @@ test('reply quote swipe keeps back navigation, vertical scrolling and non-replya
     assert.deepEqual(h.replied, [], `${rowClass} must remain unavailable for reply`);
     assert.deepEqual(h.closed, []);
   }
+});
+
+test('read-only feeds prevent reply swipes while retaining back navigation and scrolling', () => {
+  const left = conversationGestureHarness({ readOnly: true });
+  left.emit('pointerdown');
+  const leftMove = left.emit('pointermove', left.quoteText, { clientX: 100 });
+  left.emit('pointerup');
+  assert.equal(leftMove.defaultPrevented, false);
+  assert.deepEqual(left.replied, []);
+  assert.deepEqual(left.closed, []);
+  assert.equal(left.row.classList.contains('is-reply-swiping'), false);
+  const back = conversationGestureHarness({ readOnly: true });
+  back.emit('pointerdown'); back.emit('pointermove', back.quoteText, { clientX: 280 }); back.emit('pointerup');
+  assert.deepEqual(back.closed, [100]);
+  assert.deepEqual(back.replied, []);
+  const vertical = conversationGestureHarness({ readOnly: true });
+  vertical.emit('pointerdown');
+  const verticalMove = vertical.emit('pointermove', vertical.quoteText, { clientY: 260 });
+  vertical.emit('pointerup');
+  assert.equal(verticalMove.defaultPrevented, false);
+  assert.deepEqual(vertical.closed, []);
 });
 
 test('short or cancelled reply quote swipes restore the row without triggering an action', () => {
@@ -260,7 +282,7 @@ test('mobile conversation gestures preserve controls and dispatch immediate acti
   assert.match(script, /blockingConversationSwipeControl[\s\S]*button, a, input, textarea, select, video, audio/);
   assert.match(handlers, /\? row : null/);
   assert.match(handlers, /gesture\.dx < 0 && gesture\.mode === 'message'/);
-  assert.match(handlers, /mode: replyRow && !fromEdge \? 'message' : 'back'/);
+  assert.match(handlers, /mode: replyRow && !fromEdge && canReply \? 'message' : 'back'/);
   assert.match(handlers, /messageArea\.addEventListener\('pointerup'/);
   assert.match(handlers, /showReplyTarget\(message/);
   assert.match(handlers, /closeActiveConversation\(Math.min\(gesture.dx/);

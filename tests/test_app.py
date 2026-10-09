@@ -3013,7 +3013,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "@media (max-width: 820px)" in css
     assert ".app-shell { grid-template-columns: 1fr; }" in css
     assert "right: max(18px, calc((100vw - 1680px) / 2 + 18px)); bottom: 78px" in css
-    assert "bottom: calc(90px + env(safe-area-inset-bottom))" in css
+    assert "bottom: calc(var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom))) + 14px)" in css
     assert "font-size: 10.5px; font-weight: 800; letter-spacing: .01em; line-height: 1.1; text-transform: none" in css
     assert 'html[data-theme="dark"] .brand-icon { background: transparent; }' in css
     assert ".rail-nav, html[data-theme=\"dark\"] .rail-bottom" in css

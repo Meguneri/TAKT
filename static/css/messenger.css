@@ -1153,6 +1153,16 @@ body.media-viewer-open { overscroll-behavior: none; }
 .space-card strong { font-size: 12px; }
 .space-card small { color: var(--muted); font-size: 9px; }
 .space-card > span:last-child { color: var(--faint); }
+.feed-catalog-intro { margin: 8px 12px 16px; color: var(--muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.feed-card { display: grid; grid-template-columns: auto minmax(0, 1fr); cursor: default; }
+.feed-card[data-chat-id] { cursor: pointer; }
+.feed-card > .avatar { align-self: start; }
+.feed-card .view-card-copy > span { white-space: normal; overflow-wrap: anywhere; }
+.feed-subscribe-button { grid-column: 2; justify-self: start; min-height: 44px; max-width: 100%; padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--text); background: var(--soft); font: inherit; font-size: 13px; overflow-wrap: anywhere; cursor: pointer; }
+.feed-subscribe-button:hover { background: var(--soft-blue); }
+.feed-subscribe-button:disabled { opacity: .6; cursor: wait; }
+.composer.is-read-only > :not(.feed-readonly-notice) { display: none !important; }
+.feed-readonly-notice { margin: 2px 0; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
 .call-card { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 11px; padding: 13px 12px; border-radius: 15px; }
 .call-card:hover { background: var(--soft); }
 .call-card-copy { display: grid; gap: 3px; }
@@ -1589,10 +1599,11 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .brand-mark { display: none; }
   .rail-bottom { display: none; }
   .rail-nav { flex-direction: row; justify-content: space-around; gap: 3px; width: 100%; max-width: none; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-  .rail-button { min-height: 52px; }
+  .rail-button { min-width: 0; min-height: 52px; }
+  .rail-button small { overflow-wrap: anywhere; }
   .rail-button b { top: 1px; right: calc(50% - 24px); }
   .list-panel { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
-  [data-mobile-update-slot] { position: absolute; left: 12px; bottom: 84px; z-index: 13; display: grid; place-items: center; width: 44px; height: 44px; pointer-events: none; }
+  [data-mobile-update-slot] { position: absolute; left: 12px; bottom: calc(var(--takt-navigation-height, 76px) + 8px); z-index: 13; display: grid; place-items: center; width: 44px; height: 44px; pointer-events: none; }
   [data-mobile-update-slot] .update-banner { margin: 0; pointer-events: auto; }
   .list-header { padding-top: max(20px, env(safe-area-inset-top)); }
   .attention-summary { grid-template-columns: auto 1fr; }
@@ -1608,7 +1619,7 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .media-picker { right: 10px; bottom: 78px; width: calc(100% - 20px); height: min(470px, 64dvh); }
   .emoji-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .emoji-option { font-size: 23px; }
-  .toast { right: 12px; bottom: calc(90px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+  .toast { right: 12px; bottom: calc(var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom))) + 14px); max-width: calc(100vw - 24px); }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
@@ -1764,8 +1775,8 @@ body { font-size: var(--font-ui); }
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
-  .nav-rail { height: calc(76px + env(safe-area-inset-bottom)); }
-  .list-panel { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
+  .nav-rail { height: auto; min-height: calc(76px + env(safe-area-inset-bottom)); }
+  .list-panel { padding-bottom: calc(var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom))) + 2px); }
   .rail-button { min-height: 58px; }
   .attention-summary { margin-inline: 14px; padding: 14px; }
   .filter-row { overflow-x: auto; padding-inline: 16px; }
@@ -2877,10 +2888,10 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   .profile-popover {
     top: calc(var(--takt-viewport-top, 0px) + env(safe-area-inset-top, 0px));
     right: env(safe-area-inset-right, 0px);
-    bottom: calc(var(--takt-viewport-bottom, 0px) + 76px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--takt-viewport-bottom, 0px) + var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom, 0px))));
     left: env(safe-area-inset-left, 0px);
     width: auto;
-    max-height: calc(var(--takt-viewport-height, 100dvh) - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom, 0px))) - env(safe-area-inset-top, 0px));
     padding: 12px 14px 18px;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -2944,12 +2955,13 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
     right: 0;
     bottom: 0;
     left: 0;
-    height: 76px;
+    height: auto;
+    min-height: 76px;
     padding-bottom: 7px;
   }
-  html[data-app-shell="native"] .list-panel { padding-bottom: 78px; }
+  html[data-app-shell="native"] .list-panel { padding-bottom: calc(var(--takt-navigation-height, 76px) + 2px); }
   html[data-app-shell="native"] .list-header { padding-top: 20px; }
-  html[data-app-shell="native"] .toast { bottom: calc(90px + var(--takt-native-safe-bottom)); }
+  html[data-app-shell="native"] .toast { bottom: calc(var(--takt-navigation-height, 76px) + 14px + var(--takt-native-safe-bottom)); }
   html[data-app-shell="native"] .composer { padding-bottom: 8px; }
   html[data-app-shell="native"] .attachment-popover { bottom: 76px; }
   html[data-app-shell="native"] .media-viewer-shell {
@@ -2958,9 +2970,9 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   html[data-app-shell="native"] .profile-popover {
     top: calc(var(--takt-viewport-top, 0px) + var(--takt-native-safe-top));
     right: var(--takt-native-safe-right);
-    bottom: calc(var(--takt-viewport-bottom, 0px) + 76px + var(--takt-native-safe-bottom));
+    bottom: calc(var(--takt-viewport-bottom, 0px) + var(--takt-navigation-height, 76px) + var(--takt-native-safe-bottom));
     left: var(--takt-native-safe-left);
-    max-height: calc(var(--takt-viewport-height, 100dvh) - 76px - var(--takt-native-safe-top) - var(--takt-native-safe-bottom));
+    max-height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-navigation-height, 76px) - var(--takt-native-safe-top) - var(--takt-native-safe-bottom));
   }
   html[data-app-shell="native"] .message-menu {
     right: calc(10px + var(--takt-native-safe-right));

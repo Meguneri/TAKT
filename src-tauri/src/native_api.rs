@@ -68,7 +68,7 @@ const FORWARDED_RESPONSE_HEADERS: &[&str] = &[
 ];
 const FORWARDED_REQUEST_HEADERS: &[&str] = &[
     "accept", "accept-language", "content-type", "range", "if-none-match", "if-modified-since",
-    "x-csrf-token", "x-takt-device-id", "x-takt-device-label", "x-takt-device-key",
+    "x-csrf-token", "x-takt-device-id", "x-takt-device-label", "x-takt-device-key", "x-takt-features",
 ];
 
 #[derive(Clone)]
@@ -939,7 +939,7 @@ impl NativeApi {
                 )
                 .header(
                     "access-control-allow-headers",
-                    "Content-Type, X-CSRF-Token, X-Takt-Device-Id, X-Takt-Device-Label, X-Takt-Device-Key, X-Takt-Native-Token",
+                    "Content-Type, X-CSRF-Token, X-Takt-Device-Id, X-Takt-Device-Label, X-Takt-Device-Key, X-Takt-Features, X-Takt-Native-Token",
                 )
                 .header("access-control-max-age", "600")
                 .header("vary", "origin")
@@ -1305,6 +1305,11 @@ mod tests {
                     .unwrap(),
             );
             assert_eq!(response.status(), expected);
+            if expected == StatusCode::NO_CONTENT {
+                assert!(response.headers().get("access-control-allow-headers").unwrap()
+                    .to_str().unwrap().contains("X-Takt-Features"));
+                assert!(FORWARDED_REQUEST_HEADERS.contains(&"x-takt-features"));
+            }
         }
     }
 

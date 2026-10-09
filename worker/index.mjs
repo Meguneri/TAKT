@@ -106,6 +106,337 @@ const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'cora
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
 const MLS_CIPHER_SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
+const AUTOMATIC_FEEDS = [
+  { key: 'news', title: 'Новости', avatar: '📰', accent: 'blue', source_name: 'Коммерсантъ',
+    source_url: 'https://www.kommersant.ru/', fetch_url: 'https://www.kommersant.ru/rss/news.xml' },
+  { key: 'memes', title: 'Мемы', avatar: '😂', accent: 'coral', source_name: 'Пикабу',
+    source_url: 'https://pikabu.ru/tag/Мемы', fetch_url: 'https://pikabu.ru/tag/%D0%9C%D0%B5%D0%BC%D1%8B' },
+];
+const automaticFeed = (key) => AUTOMATIC_FEEDS.find((feed) => feed.key === key) || null;
+const supportsFeeds = (request) => String(request.headers.get('x-takt-features') || '')
+  .split(',').some((feature) => feature.trim().toLowerCase() === 'feeds-v1');
+const FEED_POLL_SECONDS = 900;
+
+// Feeds use ordinary groups and attachments, preserving the existing history, search and viewer.
+async function ensureFeedChats(db) {
+  const existing = await db.prepare('SELECT feed_key FROM chats WHERE feed_key IS NOT NULL').all();
+  if (AUTOMATIC_FEEDS.every((feed) => existing.results.some((chat) => chat.feed_key === feed.key))) return;
+  const now = new Date().toISOString();
+  for (const feed of AUTOMATIC_FEEDS) {
+    const platformId = `takt:feed:${feed.key}`;
+    await db.prepare(`INSERT OR IGNORE INTO users
+      (username, display_name, avatar, platform_user_id, bio, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).bind(`takt_feed_${feed.key}`, feed.source_name, feed.avatar,
+      platformId, 'Автоматическая лента', now).run();
+    let bot = await db.prepare('SELECT id FROM users WHERE platform_user_id = ?').bind(platformId).first();
+    if (!bot) {
+      await db.prepare(`INSERT OR IGNORE INTO users
+        (username, display_name, avatar, platform_user_id, bio, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)`).bind(`takt_feed_${feed.key}_${crypto.randomUUID().slice(0, 6)}`,
+          feed.source_name, feed.avatar, platformId, 'Автоматическая лента', now).run();
+      bot = await db.prepare('SELECT id FROM users WHERE platform_user_id = ?').bind(platformId).first();
+    }
+    if (!bot) throw new Error('feed publisher unavailable');
+    await db.prepare(`INSERT OR IGNORE INTO chats (title, kind, avatar, accent, muted, feed_key, created_at)
+      VALUES (?, 'group', ?, ?, 1, ?, ?)`).bind(feed.title, feed.avatar, feed.accent, feed.key, now).run();
+    const chat = await db.prepare('SELECT id FROM chats WHERE feed_key = ?').bind(feed.key).first();
+    await db.batch([
+      db.prepare(`INSERT OR IGNORE INTO chat_members (chat_id, user_id, role, joined_at)
+        VALUES (?, ?, 'admin', ?)`).bind(chat.id, bot.id, now),
+      db.prepare('INSERT OR IGNORE INTO feed_poll_state(feed_key) VALUES (?)').bind(feed.key),
+    ]);
+  }
+}
+
+async function feedCatalog(db, userId) {
+  const rows = await db.prepare(`SELECT c.id, c.feed_key, cm.trashed_at, cm.removed_at, cm.user_id
+    FROM chats c LEFT JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
+    WHERE c.feed_key IS NOT NULL`).bind(userId).all();
+  return AUTOMATIC_FEEDS.map(({ fetch_url, ...feed }) => {
+    const row = rows.results.find((item) => item.feed_key === feed.key);
+    return { ...feed, chat_id: row?.id || null,
+      subscribed: Boolean(row?.user_id && !row.trashed_at && !row.removed_at) };
+  });
+}
+
+async function subscribeFeed(db, key, user) {
+  if (!automaticFeed(key)) return json({ error: 'Лента не найдена' }, 404);
+  await ensureFeedChats(db);
+  const chat = await db.prepare('SELECT * FROM chats WHERE feed_key = ?').bind(key).first();
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO chat_members (chat_id, user_id, role, joined_at, trashed_at, removed_at)
+      VALUES (?, ?, 'member', ?, NULL, NULL)
+      ON CONFLICT(chat_id, user_id) DO UPDATE SET trashed_at = NULL, removed_at = NULL`)
+      .bind(chat.id, user.id, now),
+    db.prepare(`INSERT OR IGNORE INTO chat_notification_settings(user_id, chat_id, mode, updated_at)
+      VALUES (?, ?, 'muted', ?)`).bind(user.id, chat.id, now),
+    db.prepare(`INSERT OR IGNORE INTO chat_read_state(user_id,chat_id,last_read_message_id,updated_at)
+      VALUES (?, ?, (SELECT COALESCE(MAX(id),0) FROM messages WHERE chat_id = ?), ?)`)
+      .bind(user.id, chat.id, chat.id, now),
+  ]);
+  await emitChatEvent(db, chat.id, 'chat', { action: 'feed-subscribed' }, null);
+  return json({ chat: await chatForUser(db, chat, user.id) });
+}
+
+const feedText = (value) => String(value || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+  .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+  .replace(/<br\s*\/?\s*>|<\/p\s*>/gi, '\n').replace(/<[^>]*>/g, '')
+  .replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (whole, entity) => {
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    if (entity[0] !== '#') return named[entity.toLowerCase()] || whole;
+    const point = parseInt(entity.slice(entity[1]?.toLowerCase() === 'x' ? 2 : 1), entity[1]?.toLowerCase() === 'x' ? 16 : 10);
+    return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : '';
+  }).replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*\n/g, '\n\n').trim();
+const feedXmlTag = (xml, tag) => xml.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}\\s*>`, 'i'))?.[1] || '';
+const feedSourceUrl = (value, feed) => {
+  try {
+    const url = new URL(feedText(value));
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    if (feed.key === 'news' ? !/^(?:www\.)?kommersant\.ru$/.test(url.hostname)
+      : url.hostname !== 'pikabu.ru' || !/^\/story\/[^/]+_\d+\/?$/.test(url.pathname)) return null;
+    url.hash = ''; url.search = '';
+    return url.href;
+  } catch { return null; }
+};
+const safeFeedImageUrl = (value) => {
+  try {
+    const url = new URL(String(value || '').replaceAll('&amp;', '&'));
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
+      && /^cs\d+\.pikabu\.ru$/.test(url.hostname) && url.pathname.startsWith('/s/') ? url.href : null;
+  } catch { return null; }
+};
+
+function parseFeedRss(xml, key, nowMilliseconds = Date.now()) {
+  const feed = automaticFeed(key);
+  if (!feed || !/<rss\b/i.test(xml) || /<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('invalid feed');
+  const items = [];
+  for (const match of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item\s*>/gi)) {
+    const item = match[1], title = feedText(feedXmlTag(item, 'title')).slice(0, 240);
+    const sourceUrl = feedSourceUrl(feedXmlTag(item, 'link'), feed);
+    if (!title || !sourceUrl) continue;
+    const rawDescription = feedXmlTag(item, 'description');
+    const published = Date.parse(feedText(feedXmlTag(item, 'pubDate')));
+    if (Number.isFinite(published) && (published < nowMilliseconds - 7 * 86400000 || published > nowMilliseconds + 3600000)) continue;
+    const images = [...rawDescription.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)]
+      .map((image) => safeFeedImageUrl(image[1])).filter(Boolean);
+    // Photo albums and unrelated screenshots must never be treated as memes just because they have an image.
+    if (key === 'memes' && images.length !== 1) continue;
+    const excerpt = feedText(rawDescription).slice(0, key === 'news' ? 700 : 300);
+    items.push({ title, source_url: sourceUrl, image_url: images[0] || null,
+      body: `${title}${excerpt && excerpt !== title ? `\n\n${excerpt}` : ''}\n\nИсточник: ${feed.source_name}\n${sourceUrl}`,
+      published_at: new Date(Number.isFinite(published) ? published : nowMilliseconds).toISOString() });
+  }
+  return items.sort((a, b) => b.published_at.localeCompare(a.published_at))
+    .filter((item, index, all) => all.findIndex((other) => other.source_url === item.source_url) === index)
+    .slice(0, key === 'news' ? 8 : 24);
+}
+
+const feedHtmlAttribute = (attributes, name) => attributes.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
+
+function parseMemeTagPage(html, nowMilliseconds = Date.now()) {
+  const feed = automaticFeed('memes'), items = [];
+  for (const article of html.matchAll(/<article\b([^>]*)>([\s\S]*?)<\/article\s*>/gi)) {
+    const classes = feedHtmlAttribute(article[1], 'class').split(/\s+/);
+    const storyId = feedHtmlAttribute(article[1], 'data-story-id');
+    if (!classes.includes('story') || !/^\d+$/.test(storyId)) continue;
+    const body = article[2];
+    const link = [...body.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)]
+      .find((anchor) => feedHtmlAttribute(anchor[1], 'class').split(/\s+/).includes('story__title-link'));
+    const sourceUrl = feedSourceUrl(feedHtmlAttribute(link?.[1] || '', 'href'), feed);
+    if (!sourceUrl || sourceUrl.match(/_(\d+)\/?$/)?.[1] !== storyId) continue;
+    const title = feedText(link[2]).slice(0, 240);
+    const time = [...body.matchAll(/<time\b([^>]*)>/gi)]
+      .find((entry) => feedHtmlAttribute(entry[1], 'datetime'));
+    const published = Date.parse(feedHtmlAttribute(time?.[1] || '', 'datetime'));
+    if (!title || !Number.isFinite(published) || published < nowMilliseconds - 7 * 86400000
+      || published > nowMilliseconds + 3600000) continue;
+    const image = [...body.matchAll(/<img\b([^>]*)>/gi)].filter((entry) =>
+      feedHtmlAttribute(entry[1], 'class').split(/\s+/).includes('story-image__image'))
+      .map((entry) => ['data-large-image', 'src', 'data-src']
+        .map((attribute) => safeFeedImageUrl(feedHtmlAttribute(entry[1], attribute))).find(Boolean))
+      .find(Boolean);
+    if (!image) continue;
+    items.push({ title, source_url: sourceUrl, image_url: image,
+      body: `${title}\n\nИсточник: ${feed.source_name}\n${sourceUrl}`,
+      published_at: new Date(published).toISOString() });
+  }
+  return items.sort((a, b) => b.published_at.localeCompare(a.published_at))
+    .filter((item, index, all) => all.findIndex((other) => other.source_url === item.source_url) === index)
+    .slice(0, 24);
+}
+
+function isSafeMemeStory(html, sourceUrl) {
+  const expectedId = sourceUrl.match(/_(\d+)\/?$/)?.[1];
+  const article = [...html.matchAll(/<article\b([^>]*)>([\s\S]*?)<\/article\s*>/gi)]
+    .find((match) => match[1].match(/\bdata-story-id\s*=\s*["'](\d+)["']/i)?.[1] === expectedId);
+  if (!article) return false;
+  const tagBlock = article[2].match(/<[^>]+\bclass\s*=\s*["'][^"']*\bstory__tags\b[^"']*["'][^>]*>([\s\S]*?)<\/div\s*>/i)?.[1] || '';
+  const tags = [...tagBlock.matchAll(/<a\b[^>]*\bdata-tag\s*=\s*["']([^"']+)["'][^>]*>/gi)].map((tag) => feedText(tag[1]).toLowerCase());
+  if (!tags.some((tag) => tag === 'мем' || tag === 'мемы')) return false;
+  const configuration = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+    .find((match) => /\bdata-entry\s*=\s*["']initParams["']/i.test(match[1]));
+  try {
+    const config = JSON.parse(configuration?.[2] || 'null');
+    return config?.pageName === 'story' && String(config?.pageRecordID) === expectedId
+      && config?.isNsfwStory === false && config?.isDeleted === false
+      && config?.isNsfwRestrictedCountry !== true;
+  } catch { return false; }
+}
+
+async function boundedFeedFetch(url, maximumBytes, headers = {}) {
+  const response = await fetch(url, { headers: { 'user-agent': 'Takt-Feeds/1', ...headers },
+    redirect: 'error', signal: AbortSignal.timeout(8000) });
+  if (response.status === 304) return { response, bytes: new Uint8Array() };
+  if (!response.ok || Number(response.headers.get('content-length') || 0) > maximumBytes) throw new Error('source unavailable');
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('empty source');
+  const chunks = []; let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maximumBytes) throw new Error('source too large');
+      chunks.push(value);
+    }
+  } catch (error) { await reader.cancel().catch(() => {}); throw error; }
+  const bytes = new Uint8Array(size); let offset = 0;
+  chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.length; });
+  return { response, bytes };
+}
+
+const decodeFeedDocument = (bytes, headers, fallback = 'utf-8') => {
+  const declaration = new TextDecoder().decode(bytes.slice(0, 300)).match(/encoding\s*=\s*["']([^"']+)/i)?.[1];
+  const charset = declaration || headers.get('content-type')?.match(/charset\s*=\s*([^;\s]+)/i)?.[1] || fallback;
+  return new TextDecoder(/^(?:windows-1251|cp1251)$/i.test(charset) ? 'windows-1251' : 'utf-8').decode(bytes);
+};
+
+const feedImageType = (bytes) => {
+  if (bytes.length < 24) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if ([137,80,78,71,13,10,26,10].every((byte, index) => bytes[index] === byte)) return 'image/png';
+  const prefix = new TextDecoder('ascii').decode(bytes.slice(0, 12));
+  if (/^GIF8[79]a/.test(prefix)) return 'image/gif';
+  return prefix.startsWith('RIFF') && prefix.endsWith('WEBP') ? 'image/webp' : null;
+};
+
+async function storeFeedImage(env, chatId, botId, item, itemKey) {
+  if (!env.FILES || !safeFeedImageUrl(item.image_url)) throw new Error('meme image unavailable');
+  const storageKey = `feeds/memes/${itemKey}`;
+  const existing = await env.DB.prepare('SELECT id FROM attachments WHERE storage_key = ?').bind(storageKey).first();
+  if (existing) return existing.id;
+  const { bytes } = await boundedFeedFetch(item.image_url, 5 * 1024 * 1024);
+  const contentType = feedImageType(bytes);
+  if (!contentType) throw new Error('invalid meme image');
+  const now = new Date().toISOString();
+  await env.DB.prepare(`INSERT OR IGNORE INTO attachment_storage_reservations(storage_key,user_id,size,created_at)
+    VALUES (?, ?, ?, ?)`).bind(storageKey, botId, bytes.length, now).run();
+  await env.FILES.put(storageKey, bytes, { httpMetadata: { contentType } });
+  await env.DB.prepare(`INSERT OR IGNORE INTO attachments
+    (chat_id,uploader_id,storage_key,original_name,content_type,size,kind,client_id,created_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'file', ?, ?)`).bind(chatId, botId, storageKey, `${item.title.slice(0, 180)}.${contentType.split('/')[1]}`,
+      contentType, bytes.length, `feed-image:${itemKey}`, now).run();
+  return (await env.DB.prepare('SELECT id FROM attachments WHERE storage_key = ?').bind(storageKey).first()).id;
+}
+
+async function refreshAutomaticFeed(env, key) {
+  const feed = automaticFeed(key), db = env.DB;
+  if (!feed || !db) return false;
+  const nowSeconds = Math.floor(Date.now() / 1000), token = crypto.randomUUID();
+  const lease = await db.prepare(`UPDATE feed_poll_state SET lease_until = ?, lease_token = ?
+    WHERE feed_key = ? AND next_poll_at <= ? AND lease_until <= ? RETURNING *`)
+    .bind(nowSeconds + 120, token, key, nowSeconds, nowSeconds).first();
+  if (!lease) return false;
+  try {
+    const chat = await db.prepare('SELECT id FROM chats WHERE feed_key = ?').bind(key).first();
+    const bot = await db.prepare('SELECT id FROM users WHERE platform_user_id = ?').bind(`takt:feed:${key}`).first();
+    const headers = {};
+    if (lease.etag) headers['if-none-match'] = lease.etag;
+    if (lease.last_modified) headers['if-modified-since'] = lease.last_modified;
+    const { response, bytes } = await boundedFeedFetch(feed.fetch_url, 2 * 1024 * 1024, headers);
+    if (response.status !== 304) {
+      const document = decodeFeedDocument(bytes, response.headers);
+      const items = key === 'memes' ? parseMemeTagPage(document) : parseFeedRss(document, key);
+      const candidates = [];
+      const processingStarted = Date.now();
+      for (const item of items) {
+        if (Date.now() - processingStarted >= 75000) break;
+        const known = await db.prepare('SELECT message_id FROM feed_items WHERE feed_key = ? AND source_url = ?').bind(key, item.source_url).first();
+        if (known) {
+          if (known.message_id) await repairPendingMessageFanout(db, { id: known.message_id, chat_id: chat.id, sender_id: bot.id });
+          continue;
+        }
+        const itemKey = await sha256Hex(textEncoder.encode(item.source_url));
+        if (key === 'memes') {
+          let story;
+          try { story = await boundedFeedFetch(item.source_url, 2 * 1024 * 1024); } catch { continue; }
+          if (!isSafeMemeStory(decodeFeedDocument(story.bytes, story.response.headers), item.source_url)) {
+            await db.prepare(`INSERT OR IGNORE INTO feed_items(feed_key,item_key,source_url,published_at,created_at)
+              VALUES (?, ?, ?, ?, ?)`).bind(key, itemKey, item.source_url, item.published_at, new Date().toISOString()).run();
+            continue;
+          }
+        }
+        candidates.push({ ...item, item_key: itemKey });
+        if (candidates.length === 8) break;
+      }
+      // Fetch accepted images together so the complete import stays inside the database lease.
+      const prepared = await Promise.all(candidates.reverse().map(async (item) => ({ ...item,
+        attachment_id: key === 'memes' ? await storeFeedImage(env, chat.id, bot.id, item, item.item_key) : null })));
+      for (const item of prepared) {
+        const attachmentId = item.attachment_id;
+        const clientId = `feed:${key}:${item.item_key}`, createdAt = new Date().toISOString();
+        // Message identity and source identity are committed together. The existing fanout trigger handles retries.
+        await db.batch([
+          db.prepare(`INSERT OR IGNORE INTO messages(chat_id,sender_id,body,kind,attachment_id,client_id,created_at)
+            VALUES (?, ?, ?, 'text', ?, ?, ?)`).bind(chat.id, bot.id, item.body, attachmentId, clientId, item.published_at),
+          db.prepare(`INSERT OR IGNORE INTO feed_items(feed_key,item_key,source_url,message_id,published_at,created_at)
+            SELECT ?, ?, ?, id, ?, ? FROM messages WHERE sender_id = ? AND client_id = ?`)
+            .bind(key, item.item_key, item.source_url, item.published_at, createdAt, bot.id, clientId),
+          ...(attachmentId ? [db.prepare(`INSERT OR IGNORE INTO message_attachments(message_id,attachment_id,position)
+            SELECT id, ?, 0 FROM messages WHERE sender_id = ? AND client_id = ?`).bind(attachmentId, bot.id, clientId)] : []),
+        ]);
+        const stored = await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(bot.id, clientId).first();
+        await repairPendingMessageFanout(db, { ...stored, chat_id: chat.id, sender_id: bot.id });
+      }
+    }
+    await db.prepare(`UPDATE feed_poll_state SET next_poll_at = ?, lease_until = 0, lease_token = NULL,
+      etag = COALESCE(?,etag), last_modified = COALESCE(?,last_modified), last_success_at = ?, last_error = NULL
+      WHERE feed_key = ? AND lease_token = ?`).bind(Math.floor(Date.now() / 1000) + FEED_POLL_SECONDS,
+        response.headers.get('etag'), response.headers.get('last-modified'), new Date().toISOString(), key, token).run();
+    return true;
+  } catch {
+    await db.prepare(`UPDATE feed_poll_state SET next_poll_at = ?, lease_until = 0, lease_token = NULL,
+      last_error = 'Источник временно недоступен' WHERE feed_key = ? AND lease_token = ?`)
+      .bind(Math.floor(Date.now() / 1000) + 300, key, token).run();
+    return false;
+  }
+}
+
+async function refreshAutomaticFeeds(env) {
+  if (!env.DB) return;
+  await ensureFeedChats(env.DB);
+  await Promise.allSettled(AUTOMATIC_FEEDS.map((feed) => refreshAutomaticFeed(env, feed.key)));
+}
+
+async function feedMutationGuard(request, db, user, url) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return null;
+  let chatId = Number(url.pathname.match(/^\/api\/chats\/(\d+)\/(?:messages|media|typing|draft|attachments|calls|members(?:\/\d+)?|invites(?:\/[^/]+)?)$/)?.[1] || 0);
+  // Leaving a subscription and clearing a private draft do not modify the source's posts.
+  if (request.method === 'DELETE' && (url.pathname.endsWith(`/members/${user.id}`) || url.pathname.endsWith('/draft'))) return null;
+  if (/^\/api\/messages\/\d+\/forward$/.test(url.pathname)) {
+    const payload = await request.clone().json().catch(() => ({}));
+    chatId = Number(payload.chat_id || 0);
+  } else if (/^\/api\/messages\/\d+(?:\/pin)?$/.test(url.pathname)) {
+    const messageId = Number(url.pathname.match(/\/messages\/(\d+)/)[1]);
+    const message = await db.prepare('SELECT chat_id FROM messages WHERE id = ?').bind(messageId).first();
+    chatId = Number(message?.chat_id || 0);
+  }
+  if (!Number.isSafeInteger(chatId) || chatId <= 0) return null;
+  const chat = await db.prepare(`SELECT c.feed_key FROM chats c JOIN chat_members cm ON cm.chat_id = c.id
+    WHERE c.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL`).bind(chatId, user.id).first();
+  return automaticFeed(chat?.feed_key) ? json({ error: 'В автоматическую ленту публикует только источник', code: 'FEED_READ_ONLY' }, 403) : null;
+}
 
 const callEventLabel = (body) => String(body || '').startsWith(CALL_EVENT_PREFIX)
   ? (String(body).endsWith(':video') ? 'Пропущенный видеозвонок' : 'Пропущенный звонок')
@@ -805,6 +1136,11 @@ async function chatSummaryBatch(db, chats, userId) {
 
 async function chatForUser(db, row, userId, summaries = null) {
   const result = { ...row, test_companion: false };
+  const feed = automaticFeed(row.feed_key);
+  result.feed_key = feed?.key || null;
+  result.read_only = Boolean(feed);
+  result.source_name = feed?.source_name || null;
+  result.source_url = feed?.source_url || null;
   result.saved = Number(result.saved_owner_id || 0) === Number(userId);
   result.last_attachment = null;
   result.last_attachment_count = 0;
@@ -1144,7 +1480,7 @@ async function emitPresenceEvent(db, user, online = true) {
   ).bind(membership.user_id, membership.chat_id, 'presence', payload, now)));
 }
 
-async function boundedRealtimeEvents(db, url, user) {
+async function boundedRealtimeEvents(db, url, user, feedsEnabled = false) {
   const budget = await consumeRateLimit(db, 'events-start', `user:${user.id}`, 480, 60);
   if (!budget.allowed) return rateLimitResponse(budget);
   const now = Date.now(), id = crypto.randomUUID();
@@ -1153,11 +1489,11 @@ async function boundedRealtimeEvents(db, url, user) {
     SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM realtime_poll_leases WHERE user_id = ? AND expires_at > ?) < 16`)
     .bind(id, user.id, now + 30000, user.id, now).run();
   if (!lease.meta.changes) return json({error: 'Слишком много одновременных подключений', code: 'RATE_LIMITED'}, 429, {'retry-after': '2'});
-  try { return await realtimeEvents(db, url, user); }
+  try { return await realtimeEvents(db, url, user, feedsEnabled); }
   finally { await db.prepare('DELETE FROM realtime_poll_leases WHERE id = ?').bind(id).run(); }
 }
 
-async function realtimeEvents(db, url, user) {
+async function realtimeEvents(db, url, user, feedsEnabled = false) {
   const after = Math.max(0, Number.parseInt(url.searchParams.get('after') || '0', 10) || 0);
   const waitMs = Math.min(25000, Math.max(0, Number.parseInt(url.searchParams.get('wait') || '20000', 10) || 0));
   const deadline = Date.now() + waitMs;
@@ -1165,6 +1501,7 @@ async function realtimeEvents(db, url, user) {
   do {
     rows = await db.prepare(`
       SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at,
+        (SELECT c.feed_key FROM chats c WHERE c.id = e.chat_id) AS feed_key,
         EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id
           AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access
       FROM realtime_events e WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100
@@ -1172,7 +1509,7 @@ async function realtimeEvents(db, url, user) {
     if (rows.results.length || Date.now() >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
   } while (true);
-  const events = rows.results.map((row) => {
+  const events = rows.results.filter((row) => feedsEnabled || row.feed_key == null).map((row) => {
     if (row.chat_id != null && row.chat_access === 0) return {
       id: row.id, chat_id: row.chat_id, kind: 'chat', payload: { action: 'access-revoked' }, created_at: row.created_at,
     };
@@ -1210,7 +1547,7 @@ async function realtimeEvents(db, url, user) {
   }
   if (newlyDelivered.length) await recordDeliveryLatencyBatch(db, newlyDelivered, deliveredAt);
   const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?').bind(user.id).first();
-  return json({ events, cursor: events.at(-1)?.id || after, latest_cursor: Number(latest?.id || 0), connected: true });
+  return json({ events, cursor: rows.results.at(-1)?.id || after, latest_cursor: Number(latest?.id || 0), connected: true });
 }
 
 async function updatePresence(request, db, user) {
@@ -1277,9 +1614,9 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
           AND read_state.last_read_message_id >= ?
       )
       AND (
-        c.kind = 'direct'
-        OR quoted.sender_id = cm.user_id
-        OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0
+        c.feed_key IS NULL AND (c.kind = 'direct'
+          OR quoted.sender_id = cm.user_id
+          OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0)
       )
     ON CONFLICT(user_id, chat_id) WHERE status = 'active'
     DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
@@ -1438,12 +1775,12 @@ async function reactivateNextSessionInbox(db, userId) {
   ]);
 }
 
-async function state(db, user) {
+async function state(db, user, feedsEnabled = false) {
   await ensureSavedChat(db, user.id);
   const cursorRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?').bind(user.id).first();
   await reactivateDueInbox(db, user.id);
   const chats = await db.prepare(`
-    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
+    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
            cm.role AS current_role,
            (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
@@ -1461,6 +1798,7 @@ async function state(db, user) {
            ), 0) AS unread_count
     FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
       AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+      ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
     LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
     ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
@@ -1474,6 +1812,7 @@ async function state(db, user) {
       AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
     LEFT JOIN messages m ON m.id = i.message_id
     WHERE i.user_id = ? AND i.status IN ('active', 'later')
+      ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
     ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
   `).bind(user.id).all();
   const drafts = await db.prepare(`
@@ -1486,7 +1825,8 @@ async function state(db, user) {
     WHERE d.user_id = ? AND EXISTS (
       SELECT 1 FROM chat_members cm WHERE cm.chat_id = d.chat_id AND cm.user_id = d.user_id
         AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-    ) ORDER BY d.updated_at DESC
+    ) ${feedsEnabled ? '' : 'AND d.chat_id IN (SELECT id FROM chats WHERE feed_key IS NULL)'}
+    ORDER BY d.updated_at DESC
   `).bind(user.id).all();
   const callRows = await db.prepare(`
     SELECT calls.*, chats.title, chats.kind AS chat_kind, chats.avatar, chats.accent,
@@ -1495,6 +1835,7 @@ async function state(db, user) {
     JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?
       AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
     JOIN users initiator ON initiator.id = calls.initiator_id
+    ${feedsEnabled ? '' : 'WHERE chats.feed_key IS NULL'}
     ORDER BY calls.created_at DESC LIMIT 25
   `).bind(user.id).all();
   const sessionCount = await db.prepare('SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL').bind(user.id).first();
@@ -1527,6 +1868,7 @@ async function state(db, user) {
     incoming_call: incomingCall,
     session_count: sessionCount.total,
     event_cursor: Number(cursorRow?.cursor || 0),
+    ...(feedsEnabled ? { feeds: await feedCatalog(db, user.id) } : {}),
   });
 }
 
@@ -2239,9 +2581,9 @@ async function createChat(request, db, user) {
   return json({ chat: await chatForUser(db, chat, user.id), existing: false }, 201);
 }
 
-async function trashedChats(db, user) {
+async function trashedChats(db, user, feedsEnabled = false) {
   const rows = await db.prepare(`
-    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
+    SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
            cm.role AS current_role, cm.trashed_at,
            (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
            m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind,
@@ -2250,6 +2592,7 @@ async function trashedChats(db, user) {
     FROM chats c
     JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
       AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
+      ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
     LEFT JOIN messages m ON m.id = (
       SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1
     )
@@ -3201,7 +3544,7 @@ async function callSignals(request, db, callId, user, url) {
   return json({ id: result.meta.last_row_id }, 201);
 }
 
-async function search(db, query, user, params = new URLSearchParams()) {
+async function search(db, query, user, params = new URLSearchParams(), feedsEnabled = false) {
   const cleaned = query.trim();
   const sender = (params.get('sender') || '').trim().replace(/^@+/, '').toLocaleLowerCase('ru');
   const kind = params.get('kind') || 'all';
@@ -3217,6 +3560,7 @@ async function search(db, query, user, params = new URLSearchParams()) {
   const normalized = normalizeSearch(cleaned);
   const tokens = normalized.match(/[\p{L}\p{N}_]+/gu) || [];
   const where = ['m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND trashed_at IS NULL AND removed_at IS NULL)', 'm.deleted_at IS NULL'];
+  if (!feedsEnabled && !chatId) where.push('m.chat_id IN (SELECT id FROM chats WHERE feed_key IS NULL)');
   const args = [user.id];
   for (const [condition, value] of [['m.chat_id = ?', chatId], ['m.id < ?', before], ['julianday(m.created_at) >= julianday(?)', dates[0]], ['julianday(m.created_at) < julianday(?)', dates[1]]]) {
     if (value) { where.push(condition); args.push(value); }
@@ -3329,6 +3673,8 @@ async function handleRequest(request, env, context) {
       const user = userOrResponse;
       const rateLimited = await enforceMutationRateLimit(env.DB, request, url, user);
       if (rateLimited) return rateLimited;
+      const feedGuard = await feedMutationGuard(request, env.DB, user, url);
+      if (feedGuard) return feedGuard;
       const youtubePreviewMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)$/);
       if (youtubePreviewMatch && request.method === 'GET') return youtubeLinkPreview(youtubePreviewMatch[1]);
       const youtubeMetadataMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)\/metadata$/);
@@ -3356,16 +3702,30 @@ async function handleRequest(request, env, context) {
       if (request.method === 'PUT' && url.pathname === '/api/push/subscription') return savePushSubscription(request, env.DB, user);
       if (request.method === 'DELETE' && url.pathname === '/api/push/subscription') return deletePushSubscription(request, env.DB, user);
       if (request.method === 'POST' && url.pathname === '/api/push/test') return testPushSubscription(request, env, user);
-      if (request.method === 'GET' && url.pathname === '/api/state') return state(env.DB, user);
-      if (request.method === 'GET' && url.pathname === '/api/events') return boundedRealtimeEvents(env.DB, url, user);
+      if (request.method === 'GET' && url.pathname === '/api/state') {
+        await ensureFeedChats(env.DB);
+        if (context?.waitUntil) context.waitUntil(refreshAutomaticFeeds(env));
+        return state(env.DB, user, supportsFeeds(request));
+      }
+      if (request.method === 'GET' && url.pathname === '/api/feeds') {
+        await ensureFeedChats(env.DB);
+        return json({ feeds: await feedCatalog(env.DB, user.id) });
+      }
+      const subscribeFeedMatch = url.pathname.match(/^\/api\/feeds\/([a-z]+)\/subscribe$/);
+      if (subscribeFeedMatch && request.method === 'POST') {
+        const response = await subscribeFeed(env.DB, subscribeFeedMatch[1], user);
+        if (response.ok && context?.waitUntil) context.waitUntil(refreshAutomaticFeed(env, subscribeFeedMatch[1]));
+        return response;
+      }
+      if (request.method === 'GET' && url.pathname === '/api/events') return boundedRealtimeEvents(env.DB, url, user, supportsFeeds(request));
       if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(request, env.DB, user);
       if (request.method === 'PATCH' && url.pathname === '/api/profile') return updateProfile(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/profile/avatar') return saveProfileAvatar(request, env, user);
       if (request.method === 'DELETE' && url.pathname === '/api/profile/avatar') return deleteProfileAvatar(env, user);
       if (request.method === 'GET' && url.pathname === '/api/users') return users(env.DB, url.searchParams.get('q') || '', user);
       if (request.method === 'POST' && url.pathname === '/api/chats') return createChat(request, env.DB, user);
-      if (request.method === 'GET' && url.pathname === '/api/chats/trash') return trashedChats(env.DB, user);
-      if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user, url.searchParams);
+      if (request.method === 'GET' && url.pathname === '/api/chats/trash') return trashedChats(env.DB, user, supportsFeeds(request));
+      if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user, url.searchParams, supportsFeeds(request));
       if (request.method === 'GET' && url.pathname === '/api/sessions') return sessions(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/export') return exportUserData(env.DB, user);
       const mediaFavoriteMatch = url.pathname.match(/^\/api\/media\/favorites\/giphy\/([a-zA-Z0-9_-]+)$/);
@@ -3471,6 +3831,11 @@ async function finalizeApiResponse(response, requestId, request) {
 }
 
 export default {
+  async scheduled(_event, env, context) {
+    const task = refreshAutomaticFeeds(env);
+    if (context?.waitUntil) context.waitUntil(task);
+    else await task;
+  },
   async fetch(request, env, context) {
     const requestId = normalizeRequestId(request.headers.get('x-request-id'));
     try {

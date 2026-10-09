@@ -36,7 +36,7 @@ test('D1 summaries preserve every direct/group field while batching queries', as
     const db={prepare(sql){queries++;const statement=sqlite.prepare(sql);return {args:[],bind(...args){assert.ok(args.length<=100);this.args=args;return this;},
       async first(){return statement.get(...this.args);},async all(){return {results:statement.all(...this.args)};}};}};
     const context=vm.createContext({systemEventLabel:()=>null,providerMediaFromBody:()=>null,presenceNow:()=>1800000000,TEST_COMPANION_PLATFORM_ID:'test'});
-    vm.runInContext(section('async function chatSummaryBatch(', 'const messageSql =')+section('async function blockState(', 'async function directChatBlock(')
+    vm.runInContext(section('const AUTOMATIC_FEEDS =', 'const FEED_POLL_SECONDS')+section('async function chatSummaryBatch(', 'const messageSql =')+section('async function blockState(', 'async function directChatBlock(')
       +'globalThis.api={chatSummaryBatch,chatForUser};',context);
     const old=await Promise.all(rows.map(row=>context.api.chatForUser(db,row,1)));
     queries=0;

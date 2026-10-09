@@ -59,6 +59,7 @@ from takt_media import video_playback_options, video_playback_status, attachment
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 import takt_search
+import takt_feeds
 
 
 # IANA IDN root-zone snapshot 2026-09-30, shared with the client/Worker.
@@ -125,7 +126,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 32
+DATABASE_SCHEMA_VERSION = 33
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS chats (
     accent TEXT NOT NULL DEFAULT 'blue',
     muted INTEGER NOT NULL DEFAULT 0,
     saved_owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    feed_key TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chat_members (
@@ -539,7 +541,7 @@ WHEN NOT EXISTS (SELECT 1 FROM attachment_storage_reservations WHERE storage_key
 AND ((SELECT COUNT(*) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) >= 10000
  OR (SELECT COALESCE(SUM(size), 0) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) + NEW.size > 10737418240)
 BEGIN SELECT RAISE(ABORT, 'STORAGE_QUOTA'); END;
-"""
+""" + takt_feeds.SCHEMA
 
 INLINE_ATTACHMENT_TYPES = {
     "audio/mpeg", "audio/mp4", "audio/ogg",
@@ -1177,6 +1179,9 @@ def migrate_database(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE chat_members ADD COLUMN removed_at TEXT")
     if "saved_owner_id" not in table_columns(connection, "chats"):
         connection.execute("ALTER TABLE chats ADD COLUMN saved_owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
+    if "feed_key" not in table_columns(connection, "chats"):
+        connection.execute("ALTER TABLE chats ADD COLUMN feed_key TEXT")
+    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_feed_key ON chats(feed_key) WHERE feed_key IS NOT NULL")
     if "attachment_id" not in table_columns(connection, "messages"):
         connection.execute("ALTER TABLE messages ADD COLUMN attachment_id INTEGER REFERENCES attachments(id)")
     if "read_at" not in table_columns(connection, "messages"):
@@ -1321,7 +1326,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0032_message_search", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0033_automatic_feeds", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1700,6 +1705,16 @@ def blocked_response(connection: sqlite3.Connection, chat_id: int, user_id: int)
     return None
 
 
+def feed_write_response(connection: sqlite3.Connection, chat_id: int) -> tuple[Response, int] | None:
+    if connection.execute("SELECT 1 FROM chats WHERE id = ? AND feed_key IS NOT NULL", (chat_id,)).fetchone():
+        return jsonify({"error": "В этой ленте публикует только бот", "code": "FEED_READ_ONLY"}), 403
+    return None
+
+
+def request_supports_feeds() -> bool:
+    return any(token.strip().casefold() == "feeds-v1" for token in request.headers.get("X-Takt-Features", "").split(","))
+
+
 def user_is_online(connection: sqlite3.Connection, user_id: int) -> bool:
     now = int(datetime.now(UTC).timestamp())
     return connection.execute(
@@ -1903,6 +1918,9 @@ def fetch_chat_rows(connection: sqlite3.Connection, chat_ids: list[int] | tuple[
 
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int, summaries: dict | None = None) -> dict[str, Any]:
     result = dict(row)
+    feed = takt_feeds.FEEDS.get(result.get("feed_key"))
+    if feed:
+        result.update(read_only=True, source_name=feed["source_name"], source_url=feed["source_url"])
     result["saved"] = int(result.get("saved_owner_id") or 0) == user_id
     result["test_companion"] = False
     result["last_attachment"] = None
@@ -2178,6 +2196,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         JOIN messages incoming ON incoming.id = ?
         LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
         WHERE cm.chat_id = ? AND cm.user_id != ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+          AND c.feed_key IS NULL
           AND (
               c.kind = 'direct'
               OR quoted.sender_id = cm.user_id
@@ -2689,6 +2708,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     bind_host = os.getenv("TAKT_HOST", "127.0.0.1")
     app = Flask(__name__, instance_relative_config=True)
     app.extensions['event_wakeups'] = EventWakeups()
+    app.extensions['feed_poller_start_lock'] = threading.Lock()
     original_static = app.view_functions['static']
 
     def compressed_static(filename: str) -> Response:
@@ -2746,9 +2766,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         PRODUCTION_MODE=production_mode,
         BIND_HOST=bind_host,
         TRUSTED_PROXY_CIDRS=os.getenv("TAKT_TRUSTED_PROXY_CIDRS", ""),
+        FEEDS_ENABLED=env_flag("TAKT_FEEDS_ENABLED", True),
+        FEEDS_POLLING_ENABLED=env_flag("TAKT_FEEDS_POLLING_ENABLED", True),
     )
     if test_config:
         app.config.update(test_config)
+    if app.config["TESTING"] and (not test_config or "FEEDS_POLLING_ENABLED" not in test_config):
+        app.config["FEEDS_POLLING_ENABLED"] = False
     exposed_host = str(app.config["BIND_HOST"]).strip().lower() not in {"127.0.0.1", "localhost", "::1"}
     if (app.config["PRODUCTION_MODE"] or exposed_host) and app.config["SECRET_KEY"] == DEFAULT_SECRET_KEY:
         raise RuntimeError("TAKT_SECRET_KEY must be set for production or a non-loopback TAKT_HOST")
@@ -3960,6 +3984,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
         ensure_saved_chat(connection, user_id)
+        supports_feeds = request_supports_feeds()
+        feeds = takt_feeds.catalog(connection, user_id) if current_app.config["FEEDS_ENABLED"] and supports_feeds else []
         cursor_row = connection.execute("SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?", (user_id,)).fetchone()
         if current_app.config["DEMO_MODE"]:
             ensure_test_companion(connection, user_id)
@@ -3968,7 +3994,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
         chats = connection.execute(
             """
-            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
+            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
                    cm.role AS current_role,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
@@ -3993,9 +4019,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             LEFT JOIN messages last_quoted ON last_quoted.id = m.reply_to_id
             LEFT JOIN users last_quoted_sender ON last_quoted_sender.id = last_quoted.sender_id
+            WHERE (? OR c.feed_key IS NULL)
             ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
                      COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-            """, (user_id, user_id, user_id, user_id, user_id, user_id, user_id),
+            """, (user_id, user_id, user_id, user_id, user_id, user_id, supports_feeds, user_id),
         ).fetchall()
         inbox = connection.execute(
             """
@@ -4008,8 +4035,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             LEFT JOIN messages m ON m.id = i.message_id
             LEFT JOIN users sender ON sender.id = m.sender_id
             WHERE i.user_id = ? AND i.status IN ('active', 'later')
+              AND (? OR c.feed_key IS NULL)
             ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
-            """, (user_id,),
+            """, (user_id, supports_feeds),
         ).fetchall()
         # Shared enrichment for the inbox/calls loops: they used to re-read a chat row and
         # presence per item, which made the first sync after a long offline stretch slow.
@@ -4039,14 +4067,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             SELECT d.chat_id, d.body, d.reply_to_id, d.updated_at,
                    quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                    sender.display_name AS reply_sender
-            FROM drafts d
+            FROM drafts d JOIN chats c ON c.id = d.chat_id
             LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
             LEFT JOIN users sender ON sender.id = quoted.sender_id
-            WHERE d.user_id = ? AND EXISTS (
+            WHERE d.user_id = ? AND (? OR c.feed_key IS NULL) AND EXISTS (
               SELECT 1 FROM chat_members cm WHERE cm.chat_id = d.chat_id AND cm.user_id = d.user_id
                 AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             ) ORDER BY d.updated_at DESC
-            """, (user_id,),
+            """, (user_id, supports_feeds),
         ).fetchall()
         calls = connection.execute(
             """
@@ -4056,8 +4084,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?
               AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
             JOIN users initiator ON initiator.id = calls.initiator_id
+            WHERE (? OR chats.feed_key IS NULL)
             ORDER BY calls.created_at DESC LIMIT 25
-            """, (user_id,),
+            """, (user_id, supports_feeds),
         ).fetchall()
         call_chat_rows = fetch_chat_rows(connection, [int(item["chat_id"]) for item in calls])
         serialized_calls = []
@@ -4074,6 +4103,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "current_user": serialize_user(user),
             "appearance": appearance_for_user(connection, user_id),
             "chats": [chat_for_user(connection, row, user_id, summaries) for row in chats],
+            "feeds": feeds,
             "inbox": serialized_inbox,
             "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] and not item["reply_deleted_at"] else None} for item in drafts],
             "calls": serialized_calls,
@@ -4082,10 +4112,33 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "event_cursor": int(cursor_row["cursor"] if cursor_row else 0),
         })
 
+    @app.get("/api/feeds")
+    @login_required
+    def api_feeds() -> Response:
+        connection = get_db()
+        feeds = takt_feeds.catalog(connection, int(current_user_id())) if current_app.config["FEEDS_ENABLED"] else []
+        connection.commit()
+        return jsonify({"feeds": feeds})
+
+    @app.post("/api/feeds/<key>/subscribe")
+    @login_required
+    @csrf_required
+    def api_subscribe_feed(key: str) -> Response | tuple[Response, int]:
+        if not current_app.config["FEEDS_ENABLED"] or key not in takt_feeds.FEEDS:
+            return jsonify({"error": "Лента не найдена"}), 404
+        connection, user_id = get_db(), int(current_user_id())
+        chat_id = takt_feeds.subscribe(connection, key, user_id)
+        connection.execute("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(?,?,'chat',?,?)",
+                           (user_id, chat_id, event_payload_json({"action": "feed-subscribed", "user_id": user_id}), utc_now()))
+        connection.commit()
+        row = connection.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return jsonify({"chat": chat_for_user(connection, row, user_id)})
+
     @app.get("/api/events")
     @login_required
     def api_events() -> Response:
         user_id, connection = int(current_user_id()), get_db()
+        supports_feeds = request_supports_feeds()
         after = max(0, request.args.get("after", default=0, type=int) or 0)
         wait_ms = min(25000, max(0, request.args.get("wait", default=20000, type=int) or 0))
         deadline = time.monotonic() + wait_ms / 1000
@@ -4095,7 +4148,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 rows = connection.execute(
                     "SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at, "
                     "EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id "
-                    "AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access "
+                    "AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access, "
+                    "EXISTS(SELECT 1 FROM chats c WHERE c.id = e.chat_id AND c.feed_key IS NOT NULL) AS feed_chat "
                     "FROM realtime_events e WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100",
                     (user_id, after),
                 ).fetchall()
@@ -4108,6 +4162,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         for row in rows:
             event = dict(row)
             access = event.pop("chat_access")
+            feed_chat = event.pop("feed_chat")
+            if feed_chat and not supports_feeds:
+                # Advance the raw event cursor without exposing a new chat to an old client.
+                continue
             if row["chat_id"] is not None and not access:
                 # Retain the cursor, never the revoked chat's queued plaintext.
                 event.update(kind="chat", payload={"action": "access-revoked"})
@@ -4224,7 +4282,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not query:
             return jsonify({"users": []})
         rows = get_db().execute(
-            "SELECT id, username, display_name, avatar FROM users WHERE id != ? ORDER BY display_name LIMIT 250",
+            "SELECT id, username, display_name, avatar FROM users WHERE id != ? AND COALESCE(platform_user_id,'') NOT LIKE 'takt:feed:%' ORDER BY display_name LIMIT 250",
             (user_id,),
         ).fetchall()
         needle = query.casefold().lstrip("@")
@@ -4329,7 +4387,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         rows = connection.execute(
             """
-            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id,
+            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
                    cm.role AS current_role, cm.trashed_at,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind,
@@ -4342,9 +4400,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
               SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1
             )
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
+            WHERE (? OR c.feed_key IS NULL)
             ORDER BY cm.trashed_at DESC, c.id DESC
             """,
-            (user_id,),
+            (user_id, request_supports_feeds()),
         ).fetchall()
         return jsonify({"chats": [chat_for_user(connection, row, user_id) for row in rows]})
 
@@ -4584,7 +4643,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.commit()
             if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
                 schedule_notification_read_sync(current_app.config, user_id, chat_id, read_through)
-        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id, feed_key FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if focus_id:
             rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
             rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
@@ -4640,6 +4699,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            return readonly
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         typing = bool((request.get_json(silent=True) or {}).get("typing"))
@@ -4669,6 +4730,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            return readonly
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         payload, created_at = request.get_json(silent=True) or {}, utc_now()
@@ -4721,6 +4784,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         target_chat_id = payload.get("chat_id") if isinstance(payload.get("chat_id"), int) else 0
         if not target_chat_id or not require_membership(connection, target_chat_id, user_id):
             return jsonify({"error": "Чат для пересылки не найден"}), 404
+        if readonly := feed_write_response(connection, target_chat_id):
+            return readonly
         if blocked := blocked_response(connection, target_chat_id, user_id):
             return blocked
         source = connection.execute(
@@ -4773,6 +4838,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            return readonly
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         payload = request.get_json(silent=True) or {}
@@ -4824,6 +4891,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            return readonly
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         client_id = str(request.form.get("client_id", "")).strip()[:80] or None
@@ -5136,6 +5205,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ).fetchone()
         if not message or not require_membership(connection, int(message["chat_id"]), user_id):
             return jsonify({"error": "Сообщение не найдено"}), 404
+        if readonly := feed_write_response(connection, int(message["chat_id"])):
+            return readonly
         if blocked := blocked_response(connection, int(message["chat_id"]), user_id):
             return blocked
         if message["deleted_at"]:
@@ -5300,6 +5371,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            return readonly
         payload = request.get_json(silent=True) or {}
         body = str(payload.get("body", ""))
         if len(body) > MESSAGE_TEXT_MAX_CHARACTERS:
@@ -5886,6 +5959,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            return readonly
         if connection.execute(
             "SELECT 1 FROM chats WHERE id = ? AND saved_owner_id = ?", (chat_id, user_id),
         ).fetchone():
@@ -6013,6 +6088,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         tokens = re.findall(r"[\w]+", normalized, re.UNICODE)
         where = ["m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND trashed_at IS NULL AND removed_at IS NULL)", "m.deleted_at IS NULL"]
         parameters: list[Any] = [user_id]
+        if not request_supports_feeds() and not chat_id:
+            where.append("m.chat_id IN (SELECT id FROM chats WHERE feed_key IS NULL)")
         for condition, value in (("m.chat_id = ?", chat_id), ("m.id < ?", before), ("julianday(m.created_at) >= julianday(?)", dates[0]), ("julianday(m.created_at) < julianday(?)", dates[1])):
             if value:
                 where.append(condition)
@@ -6062,6 +6139,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.errorhandler(413)
     def too_large(_: Exception) -> tuple[Response, int]:
         return jsonify({"error": "Файл больше 100 МБ"}), 413
+
+    @app.before_request
+    def start_feed_background_work() -> None:
+        takt_feeds.start_poller(app, get_db, notify_chat_members)
 
     return app
 

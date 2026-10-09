@@ -112,6 +112,27 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
   return { context, db, status };
 }
 
+test('leaving a read-only feed stores no draft and preserves an ordinary chat draft', async () => {
+  const h = harness();
+  h.context.messageInput.value = 'Сохранённый текст';
+  await h.context.api.persistDraft();
+  const ordinary = h.context.localComposerDrafts.get('1:7');
+  const commits = h.db.commits.length;
+  h.context.serverState.chats.push({ id: 8, feed_key: 'memes', read_only: true });
+  h.context.activeChatId = 8;
+  h.context.messageInput.value = '';
+  h.context.lastDraftOperation = null;
+  await h.context.api.persistDraft();
+  assert.equal(h.context.api.captureLocalComposer(), null);
+  assert.equal(h.context.lastDraftOperation, null);
+  assert.equal(h.db.commits.length, commits);
+  assert.equal(h.context.localComposerDrafts.has('1:8'), false);
+  h.context.activeChatId = 7;
+  h.context.api.applyDraft(7);
+  assert.equal(h.context.messageInput.value, 'Сохранённый текст');
+  assert.equal(h.context.localComposerDrafts.get('1:7'), ordinary);
+});
+
 test('restart restores last keystrokes, reply and saved files with fresh preview URLs', async () => {
   const { context, db } = harness();
   const file = new File(['image'], 'photo.png', { type: 'image/png' });
