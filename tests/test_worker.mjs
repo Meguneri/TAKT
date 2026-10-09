@@ -84,6 +84,7 @@ test('Worker retries a failed message fanout without duplicating inbox or events
       } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     }};
     const context = vm.createContext({
+      mentionsUsername,
       messageSql: condition => `SELECT m.* FROM messages m WHERE ${condition}`,
       messageJson: row => ({kind: row.kind, client_id: row.client_id, avatar: '', attachment: null, attachments: []}),
       providerMediaFromBody: () => null, systemEventLabel: () => null,
