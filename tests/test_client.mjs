@@ -3746,7 +3746,8 @@ test('uploaded videos use a compatible playback stream while downloads keep the 
   assert.match(script, /new URL\(item\.originalUrl \|\| item\.url, location\.href\)/);
   assert.match(script, /const mediaTrigger = card\.matches\?\.\('\[data-open-media\]'\) \? card : card\.querySelector\?\.\('\[data-open-media\]'\)/);
   assert.match(script, /safeMessageUrl\(new URL\(mediaTrigger\.dataset\.mediaOriginalUrl, window\.location\.href\)\.href\) \|\| url/);
-  assert.match(script, /void inlinePlayback.select\('original'\)/);
+  assert.match(script, /let selectedQuality = initialPlaybackState\?\.quality \|\| 'original'/);
+  assert.match(script, /void inlinePlayback.select\(selectedQuality\)/);
   assert.match(script, /void viewerVideoPlayback.select\(item\.playbackState\?\.quality \|\| 'original'\)/);
 });
 

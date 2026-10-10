@@ -13,9 +13,11 @@ const output = resolve(root, 'output/ui-audit', `video-player-${Date.now()}`);
 mkdirSync(output, { recursive: true });
 const movie = resolve(output, 'viewer-detail.mp4');
 const still = resolve(output, 'viewer-image.png');
+const portrait = resolve(output, 'viewer-portrait.mp4');
 for (const args of [
   ['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24', '-t', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', movie],
   ['-i', movie, '-frames:v', '1', still],
+  ['-f', 'lavfi', '-i', 'testsrc2=size=480x854:rate=24', '-t', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', portrait],
 ]) {
   const generated = spawnSync('ffmpeg', ['-v', 'error', ...args], { encoding: 'utf8', windowsHide: true });
   assert.equal(generated.status, 0, generated.stderr);
@@ -109,9 +111,9 @@ try {
   browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
   const setup = await browser.newContext();
   const auth = await (await setup.request.post(`${base}/api/auth/demo`)).json();
-  const upload = async (path, name, mimeType) => {
+  const upload = async (path, name, mimeType, fields = {}) => {
     const response = await setup.request.post(`${base}/api/chats/1/attachments`, {
-      headers: { 'X-CSRF-Token': auth.csrf_token }, multipart: { file: { name, mimeType, buffer: readFileSync(path) } },
+      headers: { 'X-CSRF-Token': auth.csrf_token }, multipart: { ...fields, file: { name, mimeType, buffer: readFileSync(path) } },
     });
     assert.equal(response.status(), 201, await response.text());
     return (await response.json()).message;
@@ -119,6 +121,9 @@ try {
   const firstImage = await upload(still, 'viewer-first.png', 'image/png');
   const secondImage = await upload(still, 'viewer-second.png', 'image/png');
   const videoMessage = await upload(movie, 'viewer-detail.mp4', 'video/mp4');
+  const mixedVideo = await upload(portrait, 'album-portrait.mp4', 'video/mp4', {client_id:'audit-mixed-video',message_client_id:'audit-mixed-album'});
+  const mixedPhoto = await upload(still, 'album-image.png', 'image/png', {client_id:'audit-mixed-photo',message_client_id:'audit-mixed-album'});
+  assert.equal(mixedPhoto.id, mixedVideo.id, 'Mixed media fixture must be one album');
   await setup.close();
 
   for (const [name, width, height] of [['windows', 1280, 800], ['mobile', 390, 844]]) {
@@ -310,11 +315,14 @@ try {
       assert.ok(Math.abs(handoff.time - 3) < .2 && handoff.rate === 1.5 && handoff.paused && handoff.muted
         && Math.abs(handoff.volume - .35) < .001, JSON.stringify(handoff));
       result.inlineHandoff = handoff;
-      await page.locator('[data-action="close-media-viewer"]').click();
+      await page.evaluate(() => document.exitFullscreen());
       await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
+      await page.waitForFunction(() => document.querySelector('.message-youtube-player video')?.readyState >= 2);
+      const returned = await page.locator('.message-youtube-player video').evaluate(video => ({time:video.currentTime,rate:video.playbackRate,paused:video.paused,muted:video.muted,volume:video.volume}));
+      assert.ok(Math.abs(returned.time-3)<.2 && returned.rate===1.5 && returned.paused && returned.muted && Math.abs(returned.volume-.35)<.001, JSON.stringify(returned));
+      result.singleFullscreenExit = {returnedToInline:true,playback:returned};
       // The lower browser control requests fullscreen on the video element.
       // Exercise that path independently from the upper custom expand button.
-      await imageTrigger(videoMessage.id).click();
       await page.waitForFunction(() => document.querySelector('.message-youtube-player video')?.readyState >= 2);
       await page.locator('.message-youtube-player video').evaluate(async video => {
         video.pause(); video.currentTime = 2; video.playbackRate = 1.5; video.muted = true;
@@ -365,6 +373,56 @@ try {
     }
     await page.locator('[data-action="close-media-viewer"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
+
+    const mixedRow = page.locator(`.message-row[data-message-id="${mixedVideo.id}"]`);
+    const mixedTrigger = mixedRow.locator('[data-open-media][data-media-kind="video"]');
+    await mixedTrigger.scrollIntoViewIfNeeded();
+    await page.waitForFunction(id => [...document.querySelectorAll(`.message-row[data-message-id="${id}"] img`)].every(image=>image.complete&&image.naturalWidth>0),mixedVideo.id);
+    const previewFit = await mixedRow.locator('.message-media-album .message-media-open > img').evaluateAll(images=>images.map(image=>getComputedStyle(image).objectFit));
+    assert.ok(previewFit.length===2&&previewFit.every(fit=>fit==='contain'),'Mixed media previews must preserve the complete photo and video frame');
+    await mixedRow.screenshot({path:resolve(output,`${name}-mixed-preview.png`)});
+    await mixedTrigger.click();
+    if (!mobile) {
+      await page.waitForFunction(()=>document.querySelector('.message-media-album .message-youtube-player video')?.readyState>=2);
+      await page.locator('.message-media-album .message-youtube-player video').evaluate(video=>{video.pause();video.currentTime=2;video.playbackRate=1.5;video.muted=true;video.volume=.4;});
+      const shape=await mixedRow.locator('.message-media-album').evaluate(album=>{
+        const player=album.querySelector('.message-youtube-player'),photo=album.querySelector('.attachment-image'),p=player.getBoundingClientRect(),i=photo.getBoundingClientRect(),a=album.getBoundingClientRect();
+        const image=photo.querySelector('img');
+        return {albumWidth:a.width,playerWidth:p.width,playerHeight:p.height,photoWidth:i.width,photoHeight:i.height,photoNaturalRatio:image.naturalWidth/image.naturalHeight,photoTop:i.top,playerBottom:p.bottom,photoFit:getComputedStyle(image).objectFit,overflow:document.documentElement.scrollWidth>innerWidth};
+      });
+      assert.ok(Math.abs(shape.photoWidth-shape.albumWidth)<2&&shape.photoTop>=shape.playerBottom-1&&shape.photoFit==='contain'&&!shape.overflow,JSON.stringify(shape));
+      assert.ok(shape.playerHeight<=Math.min(420,height*.56)+1,JSON.stringify(shape));
+      assert.ok(Math.abs(shape.photoHeight-Math.min(shape.photoWidth/shape.photoNaturalRatio,380,height*.48))<2,JSON.stringify(shape));
+      await mixedRow.screenshot({path:resolve(output,'windows-mixed-playing.png')});
+      await mixedRow.locator('[data-inline-video-expand]').click();
+      await readyVideo(page);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open&&!document.fullscreenElement);
+      await page.waitForFunction(()=>document.querySelector('.message-media-album .message-youtube-player video')?.readyState>=2);
+      const resume=await page.locator('.message-media-album .message-youtube-player video').evaluate(video=>({time:video.currentTime,rate:video.playbackRate,paused:video.paused,muted:video.muted,volume:video.volume}));
+      assert.ok(Math.abs(resume.time-2)<.2&&resume.rate===1.5&&resume.paused&&resume.muted&&Math.abs(resume.volume-.4)<.001,JSON.stringify(resume));
+      await page.locator('.message-media-album .message-youtube-player video').evaluate(video=>video.play());
+      await mixedRow.locator('[data-inline-video-expand]').click();
+      await readyVideo(page);
+      await page.waitForFunction(()=>document.querySelector('[data-media-viewer-video]').currentTime>2.3);
+      const playingTime=await video.evaluate(video=>video.currentTime);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open&&!document.fullscreenElement);
+      await page.waitForFunction(()=>{const video=document.querySelector('.message-media-album .message-youtube-player video');return video?.readyState>=2&&!video.paused;});
+      const playingResume=await page.locator('.message-media-album .message-youtube-player video').evaluate(video=>({time:video.currentTime,rate:video.playbackRate,paused:video.paused,muted:video.muted}));
+      assert.ok(playingResume.time>=playingTime-.2&&playingResume.rate===1.5&&!playingResume.paused&&playingResume.muted,JSON.stringify(playingResume));
+      await mixedRow.locator('.message-video-menu summary').click();
+      await mixedRow.locator('.message-youtube-actions button').filter({hasText:'Свернуть'}).click();
+      assert.equal(await mixedRow.locator('.message-youtube-player').count(),0);
+      assert.equal(await mixedRow.locator('.message-media-album').evaluate(album=>album.classList.contains('has-inline-video')),false,'Collapsing must restore the preview mosaic');
+      result.mixedAlbum={previewUncropped:true,shape,oneEscapeReturnsToInline:true,resume,playingResume,mosaicRestored:true};
+    } else {
+      await readyVideo(page);
+      await page.locator('[data-action="close-media-viewer"]').click();
+      await page.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open);
+      assert.equal(await mixedRow.locator('.attachment-image [data-open-media]').count(),1);
+      result.mixedAlbum={previewUncropped:true,mobileViewerPreserved:true};
+    }
     await page.locator('[data-action="chat-menu"]').click();
     await page.locator('[data-action="shared-materials"]').click();
     await page.locator('.shared-card').first().waitFor();
@@ -380,7 +438,7 @@ try {
     assert.ok(mediaBounds.previews.every(width => width < 210), JSON.stringify(mediaBounds));
     await page.screenshot({path: resolve(output, `${name}-shared-media.png`)});
     await page.locator('[data-shared-kind="videos"]').click();
-    await page.waitForFunction(() => document.querySelectorAll('.shared-card').length === 1 && document.querySelector('.shared-media-type')?.textContent === 'Видео');
+    await page.waitForFunction(() => document.querySelectorAll('.shared-card').length === 2 && [...document.querySelectorAll('.shared-media-type')].every(type=>type.textContent==='Видео'));
     await page.locator('[data-shared-dialog] button[type="submit"]').click();
     await page.locator('[data-action="chat-menu"]').click();
     await page.locator('[data-action="summary"]').click();

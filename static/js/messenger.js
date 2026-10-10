@@ -5265,6 +5265,7 @@
   const messageAttachmentAlbum = (message) => {
     if (message.deleted || !Array.isArray(message.attachments) || message.attachments.length < 2) return null;
     const album = make('div', `message-media-album media-count-${Math.min(8, message.attachments.length)}`);
+    album.classList.toggle('has-video', message.attachments.some(attachment => previewableAttachmentKind(attachment.content_type) === 'video'));
     album.setAttribute('aria-label', currentLocale === 'en'
       ? `${message.attachments.length} media attachments`
       : `Медиагруппа: ${message.attachments.length}`);
@@ -6095,12 +6096,16 @@
     }
   };
 
-  const openMediaViewer = (trigger, playbackState = null) => {
+  const openMediaViewer = (trigger, playbackState = null, resumeInline = null) => {
     const shared = trigger.closest('[data-shared-dialog]');
     viewerItems = shared ? mediaItemsIn(shared) : mediaItemsInConversation();
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
     if (playbackState) viewerItems[viewerIndex].playbackState = playbackState;
+    if (resumeInline) {
+      viewerItems[viewerIndex].resumeInline = resumeInline;
+      mediaViewer.dataset.inlineVideoExpanded = 'true';
+    } else delete mediaViewer.dataset.inlineVideoExpanded;
     stopInlineYoutube?.();
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
@@ -6116,6 +6121,7 @@
       return;
     }
     viewerItems = [{ trigger, url, previewUrl: url, kind: 'image', title, providerId: '', width: null, height: null, download }];
+    delete mediaViewer.dataset.inlineVideoExpanded;
     viewerIndex = 0;
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
@@ -6135,6 +6141,12 @@
   const closeMediaViewer = () => {
     if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     mediaViewer.dataset.closing = 'true';
+    const resumeInline = viewerItems[viewerIndex]?.resumeInline;
+    const playbackState = resumeInline && viewerItems[viewerIndex]?.kind === 'video' ? {
+      time: mediaViewerVideo.currentTime, paused: mediaViewerVideo.paused, rate: mediaViewerVideo.playbackRate,
+      quality: mediaViewerVideoQuality.value, muted: mediaViewerVideo.muted, volume: mediaViewerVideo.volume,
+    } : null;
+    delete mediaViewer.dataset.inlineVideoExpanded;
     delete mediaViewer.dataset.videoFullscreen;
     void setVideoFullscreenOrientation(mediaViewerVideo, false);
     if ((document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell')) {
@@ -6165,6 +6177,7 @@
       viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
       viewerPointerStart = null; viewerSuppressClick = false;
       syncCosmosAnimation();
+      if (playbackState) resumeInline(playbackState);
     };
     const shell = mediaViewer.querySelector('.media-viewer-shell');
     const animation = playMotion(shell, [
@@ -6390,18 +6403,21 @@
 
   let stopInlineYoutube = null;
   let exitInlineVideoFullscreen = null;
-  const playYoutubeCard = (card, url, nativeVideo = false) => {
+  const playYoutubeCard = (card, url, nativeVideo = false, initialPlaybackState = null) => {
     stopInlineYoutube?.();
     releaseConversationEnd();
     const chatId = activeChatId;
     const mediaTrigger = card.matches?.('[data-open-media]') ? card : card.querySelector?.('[data-open-media]');
     const bubble = card.closest('.message-bubble');
     const bubbleStack = bubble?.closest('.message-bubble-stack');
+    const album = nativeVideo ? card.closest('.message-media-album') : null;
     const player = make('div', 'message-youtube-player');
     player.classList.add('is-loading');
     const mobileInlinePlayer = mobileLayoutPreference.matches;
     const previewRect = nativeVideo ? card.getBoundingClientRect?.() : null;
-    const previewRatio = Number(card.dataset?.mediaAspectRatio || mediaTrigger?.dataset?.mediaAspectRatio
+    const thumbnail = card.querySelector?.('img.video-thumbnail, img');
+    const decodedRatio = thumbnail?.naturalWidth > 0 && thumbnail?.naturalHeight > 0 ? thumbnail.naturalWidth / thumbnail.naturalHeight : 0;
+    const previewRatio = decodedRatio || Number(card.dataset?.mediaAspectRatio || mediaTrigger?.dataset?.mediaAspectRatio
       || card.querySelector?.('[data-media-aspect-ratio]')?.dataset?.mediaAspectRatio);
     player.classList.toggle('is-mobile-inline', mobileInlinePlayer);
     player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
@@ -6411,7 +6427,8 @@
     }
     const sizeDesktopInlineVideo = (ratio) => {
       if (!nativeVideo || mobileInlinePlayer) return;
-      const width = Number.isFinite(ratio) && ratio < 1 ? 420 : 560;
+      const height = Math.min(420, window.innerHeight * .56);
+      const width = Number.isFinite(ratio) && ratio < 1 ? Math.max(240, Math.min(420, Math.round(height * ratio))) : 560;
       player.style.setProperty('--inline-player-width', `${width}px`);
       bubbleStack?.style.setProperty('--inline-player-width', `${width}px`);
     };
@@ -6422,7 +6439,6 @@
       bubbleStack?.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
       player.classList.add('has-preserved-size');
     }
-    const thumbnail = card.querySelector?.('img.video-thumbnail, img');
     const ambient = make('span', 'message-video-ambient');
     ambient.setAttribute('aria-hidden', 'true');
     if (thumbnail?.currentSrc || thumbnail?.src) {
@@ -6518,7 +6534,11 @@
           if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
         }
         if (disposed || !player.isConnected || activeChatId !== chatId) return;
-        openMediaViewer(mediaTrigger, state);
+        openMediaViewer(mediaTrigger, state, (playbackState) => {
+          if (activeChatId !== chatId || !card.isConnected || app.classList.contains('is-locked')) return;
+          playYoutubeCard(card, url, true, playbackState);
+          card.parentElement?.querySelector('[data-inline-video-expand]')?.focus({ preventScroll: true });
+        });
         await openViewerVideoFullscreen();
       } finally { expandingInlineVideo = false; }
     };
@@ -6589,7 +6609,7 @@
     }
     let retryCount = 0;
     let inlinePlayback = null;
-    let selectedQuality = 'original';
+    let selectedQuality = initialPlaybackState?.quality || 'original';
     let compatibilityFallback = false;
     let loadingTimer;
     const loaded = () => {
@@ -6618,6 +6638,7 @@
       };
       inlinePlayback = createViewerVideoPlayback({
         item: { originalUrl: originalUrl.href, url: url.href }, video: frame,
+        initialState: initialPlaybackState,
         preferCompatibleSource: packagedAndroid,
         isCurrent: () => !disposed && player.isConnected,
         prepare: async (sourceUrl, signal) => {
@@ -6672,8 +6693,13 @@
     });
     card.hidden = true;
     card.after(player);
+    album?.querySelectorAll('.attachment-image').forEach(figure => {
+      const image = figure.querySelector('img');
+      if (image?.naturalWidth > 0 && image?.naturalHeight > 0) figure.style.setProperty('--inline-album-image-ratio', String(image.naturalWidth / image.naturalHeight));
+    });
+    album?.classList.add('has-inline-video');
     if (mobileInlinePlayer) enterAppFullscreen();
-    if (nativeVideo) void inlinePlayback.select('original');
+    if (nativeVideo) void inlinePlayback.select(selectedQuality);
     bubble?.classList.add('has-youtube-player');
     bubble?.classList.toggle('has-native-video-player', nativeVideo);
     const stop = () => {
@@ -6693,6 +6719,8 @@
       releaseInlineVideoSource();
       player.remove();
       card.hidden = false;
+      album?.classList.remove('has-inline-video');
+      album?.querySelectorAll('.attachment-image').forEach(figure => figure.style.removeProperty('--inline-album-image-ratio'));
       bubble?.classList.remove('has-youtube-player', 'has-native-video-player');
       bubbleStack?.style.removeProperty('--inline-player-width');
       if (stopInlineYoutube === stop) stopInlineYoutube = null;
@@ -13330,6 +13358,10 @@
       delete mediaViewer.dataset.videoFullscreen;
       void setVideoFullscreenOrientation(mediaViewerVideo, false);
     }
+    // Escape can be consumed by the browser before the dialog sees a key.
+    // An inline expansion is one viewing surface, so leave both layers together.
+    if (!expanded && hadDomFullscreen && !packagedAndroid && mediaViewer.open
+      && mediaViewer.dataset.inlineVideoExpanded === 'true' && mediaViewer.dataset.closing !== 'true') closeMediaViewer();
     const button = mediaViewer.querySelector('[data-action="viewer-video-fullscreen"]');
     const label = expanded || mediaViewer.dataset.videoFullscreen === 'true' ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
     button.setAttribute('aria-label', label); button.title = label;

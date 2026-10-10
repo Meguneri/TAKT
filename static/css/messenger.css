@@ -2496,6 +2496,13 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .message-media-album:is(.media-count-6, .media-count-7, .media-count-8) { --album-tile-ratio: .88; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .message-media-album .file-card { min-width: 0; }
 .message-media-album .media-caption { display: none; }
+.message-row.has-media .message-media-album.has-video .message-media-open > :where(img, video) { object-fit: contain; }
+.message-media-album.has-inline-video { grid-template-columns: minmax(0, 1fr); gap: 6px; background: transparent; }
+.message-media-album.has-inline-video > * { grid-column: 1 / -1; }
+.message-media-album.has-inline-video > .message-youtube-player { margin: 0; }
+.message-row.has-media .message-media-album.has-inline-video .message-media { border-radius: 10px; }
+.message-row.has-media .message-media-album.has-inline-video .message-media-open { aspect-ratio: var(--media-aspect-ratio, 1); max-height: min(380px, 48dvh); }
+.message-row.has-media .message-media-album.has-inline-video .attachment-image .message-media-open { aspect-ratio: var(--inline-album-image-ratio, var(--media-aspect-ratio, 1)); }
 
 :is(.earlier-messages, .later-messages) {
   justify-self: start;
@@ -2996,6 +3003,7 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
 
 .message-youtube-player > video { display: block; width: 100%; max-height: min(660px, 74dvh); min-height: 220px; aspect-ratio: var(--inline-video-aspect-ratio, 16 / 9); object-fit: contain; background: #080808; }
 .message-youtube-player.is-short > video { aspect-ratio: var(--inline-video-aspect-ratio, 9 / 16); height: min(660px, 74dvh); }
+.message-bubble.has-native-video-player .message-youtube-player.is-short > video { height: min(420px, 56dvh); max-height: min(420px, 56dvh); }
 .message-youtube-player.has-preserved-size { width: min(100%, var(--inline-player-width)); height: var(--inline-player-height); aspect-ratio: auto; }
 .message-youtube-player.has-preserved-size > :is(video, iframe) {
   width: 100%;
