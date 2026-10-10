@@ -3613,6 +3613,13 @@ html .toast:is([popover], .is-dialog-toast).is-visible { visibility: visible; op
 .media-viewer-video-notice[hidden] { display: none; }
 /* The complete player enters fullscreen, keeping quality and transport together. */
 .media-viewer.is-video-viewer { color: #f7f8fc; background: #08090e; }
+/* Inline expansion has one fade after the platform fullscreen resize settles.
+   Do not also scale the shell or blur the live chat behind an opaque player. */
+.media-viewer[data-inline-video-expanded="true"]::backdrop { background: #08090e; backdrop-filter: none; }
+.media-viewer[data-inline-video-expanded="true"][open] > .media-viewer-shell { animation: none !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .media-viewer[data-inline-video-expanded="true"][data-fullscreen-transition="entering"] > .media-viewer-shell { opacity: .7; }
+}
 .media-viewer.is-video-viewer .media-viewer-shell {
   position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   padding: 0; background: #08090e;

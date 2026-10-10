@@ -5499,7 +5499,7 @@
       onQuality(qualities, selected, fallback);
       let failed = false, blocked = false, visibilityResumePending = false, lastTime = resume.time;
       const reveal = () => {
-        if (!current() || failed || ready) return;
+        if (!current() || failed || ready || restoring || video.seeking) return;
         ready = true; onReady();
       };
       const fail = (error, mediaFailure = false) => {
@@ -5526,7 +5526,7 @@
         const watchedTimer = window.setTimeout(() => {
           if (playbackTimer !== watchedTimer) return;
           playbackTimer = null;
-          if (!current() || failed || playbackHidden() || video.ended || (ready && video.paused)) return;
+          if (!current() || failed || playbackHidden() || video.ended || ((ready || restoring) && video.paused)) return;
           // Some WebViews stop emitting progress events before reporting an
           // error. Check the clock as well, without treating a live decoder as
           // stalled merely because its timeupdate notification was delayed.
@@ -5585,7 +5585,11 @@
             clearPlaybackTimer(); onWaiting?.(false); reveal();
             capture(); watchPlayback();
           },
-          onpause: () => { if (current() && ready && !restoring) { capture(); clearPlaybackTimer(); onWaiting?.(false); } },
+          onpause: () => {
+            if (!current()) return;
+            if (restoring) resume.paused = true;
+            else if (ready) { capture(); clearPlaybackTimer(); onWaiting?.(false); }
+          },
           onended: () => { if (current() && !failed) { capture(); resume.paused = true; clearPlaybackTimer(); onWaiting?.(false); } },
           onseeking: () => { if (current() && !failed && !resume.paused) { onWaiting?.(true); watchPlayback(); } },
           onseeked: () => {
@@ -5804,26 +5808,50 @@
       videoOrientationOwned = true;
     } catch { /* Browser/device policy may forbid orientation locking. */ }
   };
+  let viewerFullscreenTransition = null;
   const openViewerVideoFullscreen = async () => {
+    if (!mediaViewer.open || mediaViewer.dataset.closing === 'true' || viewerFullscreenTransition) return;
     const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
     const shell = mediaViewer.querySelector('.media-viewer-shell');
-    if (fullscreen === shell || mediaViewer.dataset.videoFullscreen === 'true') {
-      delete mediaViewer.dataset.videoFullscreen;
-      void setVideoFullscreenOrientation(mediaViewerVideo, false);
-      const exit = document.exitFullscreen || document.webkitExitFullscreen;
-      if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
-    } else {
-      mediaViewer.dataset.videoFullscreen = 'true';
-      // Request the complete player: video-only fullscreen loses our quality menu.
-      const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
-      if (request) await Promise.resolve(request.call(shell)).catch(() => {
-        showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
-      });
-      else showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
-      void setVideoFullscreenOrientation(mediaViewerVideo, true);
+    const leaving = fullscreen === shell || mediaViewer.dataset.videoFullscreen === 'true';
+    const transition = {cancelled:false};
+    viewerFullscreenTransition = transition;
+    mediaViewer.dataset.fullscreenTransition = leaving ? 'leaving' : 'entering';
+    try {
+      if (leaving) {
+        delete mediaViewer.dataset.videoFullscreen;
+        void setVideoFullscreenOrientation(mediaViewerVideo, false);
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+      } else {
+        mediaViewer.dataset.videoFullscreen = 'true';
+        // Request the complete player: video-only fullscreen loses our quality menu.
+        const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
+        if (request) await Promise.resolve(request.call(shell)).catch(() => {
+          if (mediaViewer.open && !transition.cancelled) showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
+        });
+        else showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
+        // A late platform request must not reopen a viewer already closed by Esc.
+        if (!mediaViewer.open || mediaViewer.dataset.closing === 'true' || transition.cancelled) {
+          if ((document.fullscreenElement || document.webkitFullscreenElement) === shell) {
+            const exit = document.exitFullscreen || document.webkitExitFullscreen;
+            if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+          }
+          return;
+        }
+        void setVideoFullscreenOrientation(mediaViewerVideo, true);
+        if (mediaViewer.dataset.inlineVideoExpanded === 'true') playMotion(shell, [
+          {opacity:.7}, {opacity:1},
+        ], {duration:motionValue('--motion-fast',160),easing:'ease-out'});
+      }
+      showViewerVideoControls();
+      syncViewerFullscreen();
+    } finally {
+      if (viewerFullscreenTransition === transition) {
+        viewerFullscreenTransition = null;
+        delete mediaViewer.dataset.fullscreenTransition;
+      }
     }
-    showViewerVideoControls();
-    syncViewerFullscreen();
   };
 
   const renderMediaViewer = (direction = 0, animateFromSource = false) => {
@@ -5911,7 +5939,7 @@
       mediaViewerVideoRetry.hidden = true;
       if (revealed) return;
       revealed = true;
-      if (animateFromSource && !(isVideo && mobileLayoutPreference.matches)) animateViewerMediaFrom(item.trigger, viewerMedia);
+      if (animateFromSource && !item.resumeInline && !(isVideo && mobileLayoutPreference.matches)) animateViewerMediaFrom(item.trigger, viewerMedia);
       else if (direction) playMotion(viewerMedia, [
         { opacity: .45, transform: `translateX(${direction > 0 ? '18px' : '-18px'}) scale(.99)` },
         { opacity: 1, transform: 'translateX(0) scale(1)' },
@@ -6097,6 +6125,7 @@
   };
 
   const openMediaViewer = (trigger, playbackState = null, resumeInline = null) => {
+    if (mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     const shared = trigger.closest('[data-shared-dialog]');
     viewerItems = shared ? mediaItemsIn(shared) : mediaItemsInConversation();
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
@@ -6141,6 +6170,7 @@
   const closeMediaViewer = () => {
     if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     mediaViewer.dataset.closing = 'true';
+    if (viewerFullscreenTransition) viewerFullscreenTransition.cancelled = true;
     const resumeInline = viewerItems[viewerIndex]?.resumeInline;
     const playbackState = resumeInline && viewerItems[viewerIndex]?.kind === 'video' ? {
       time: mediaViewerVideo.currentTime, paused: mediaViewerVideo.paused, rate: mediaViewerVideo.playbackRate,
@@ -6180,7 +6210,9 @@
       if (playbackState) resumeInline(playbackState);
     };
     const shell = mediaViewer.querySelector('.media-viewer-shell');
-    const animation = playMotion(shell, [
+    const animation = playMotion(shell, playbackState ? [
+      { opacity: 1 }, { opacity: 0 },
+    ] : [
       { opacity: 1, transform: 'scale(1)' },
       { opacity: 0, transform: 'scale(.985)' },
     ], { duration: motionValue('--motion-fast', 120), easing: easingValue('--ease-exit', 'cubic-bezier(.3, 0, .8, .15)') });

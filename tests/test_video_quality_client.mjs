@@ -6,6 +6,39 @@ const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url
 const code = source.slice(source.indexOf('  const viewerVideoQualities ='), source.indexOf('  let viewerVideoPlayback ='));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+function fullscreenHarness() {
+  const start = source.indexOf('  const openViewerVideoFullscreen =');
+  const prefix = source.lastIndexOf('  let viewerFullscreenTransition', start);
+  const section = source.slice(prefix >= 0 ? prefix : start, source.indexOf('  const renderMediaViewer =', start));
+  let complete;
+  const calls = [];
+  const document = {fullscreenElement:null,exitFullscreen:async()=>{calls.push('exit');document.fullscreenElement=null;}};
+  const shell = {requestFullscreen(){calls.push('enter');return new Promise(resolve=>{complete=()=>{document.fullscreenElement=shell;resolve();};});}};
+  const mediaViewer = {open:true,dataset:{inlineVideoExpanded:'true'},querySelector:()=>shell};
+  const context = vm.createContext({mediaViewer,document,mediaViewerVideo:{},setVideoFullscreenOrientation:(_,value)=>calls.push(value?'orient-enter':'orient-exit'),tr:text=>text,showToast(){},showViewerVideoControls(){},syncViewerFullscreen(){},playMotion(){calls.push('fade');},motionValue:(_,value)=>value});
+  vm.runInContext(`${section};globalThis.toggle = openViewerVideoFullscreen;`,context);
+  return {context,calls,mediaViewer,document,complete:()=>complete()};
+}
+
+test('repeated fullscreen clicks during entry share one transition without toggling exit', async () => {
+  const h=fullscreenHarness();
+  const first=h.context.toggle();
+  await h.context.toggle();
+  assert.deepEqual(h.calls,['enter'],'A second click must not exit while the first fullscreen request is pending.');
+  h.complete();await first;
+  assert.equal(h.calls.filter(call=>call==='enter').length,1);
+  assert.equal(h.calls.filter(call=>call==='exit').length,0);
+});
+
+test('fullscreen finishing after the viewer was closed cannot revive its surface or orientation', async () => {
+  const h=fullscreenHarness();
+  const first=h.context.toggle();
+  h.mediaViewer.open=false;
+  h.complete();await first;
+  assert.equal(h.document.fullscreenElement,null);
+  assert.equal(h.calls.includes('orient-enter'),false);
+});
+
 test('desktop inline video returns to the chat when system fullscreen exits once', () => {
   const start = source.indexOf('  const syncViewerFullscreen =');
   const section = source.slice(start, source.indexOf("  document.addEventListener('fullscreenchange'", start));
@@ -105,6 +138,18 @@ function harness(prepare = async url => url, checkPrepared = async () => {}, dis
     onQuality: (_, selected, fallback) => changes.push([selected.id, fallback]) });
   return { player, video, changes, errors, ready, options, labels, blocked, waiting, timers, document };
 }
+
+test('a paused fullscreen handoff reveals its video only after the saved position is restored', async () => {
+  const h=harness(undefined,undefined,undefined,{time:12,paused:true,rate:1.5});
+  await h.player.select('original');
+  h.video.readyState=2;h.video.onloadedmetadata();h.video.onloadeddata();h.video.oncanplay();
+  assert.equal(h.ready.length,0,'Metadata and an old decoded frame must not restart the opening animation before seeking finishes.');
+  h.video.onseeked();
+  assert.equal(h.ready.length,1);
+  assert.equal(h.video.currentTime,12);
+  assert.equal(h.video.playbackRate,1.5);
+  assert.equal(h.video.paused,true);
+});
 
 test('a silent middle-playback stall retries the same full-resolution source with position and sound intact', async () => {
   const h = harness(undefined, undefined, undefined, undefined, true);
@@ -432,7 +477,9 @@ test('inline to viewer handoff restores position, pause, speed and sound before 
   await h.player.select('low');
   h.video.readyState = 1; h.video.onloadedmetadata();
   assert.equal(h.video.currentTime, 28); assert.equal(h.video.playbackRate, 1.75);
-  assert.equal(h.video.paused, true); assert.equal(h.ready.length, 1);
+  assert.equal(h.video.paused, true); assert.equal(h.ready.length, 0);
+  h.video.readyState = 2; h.video.onseeked();
+  assert.equal(h.ready.length, 1);
   assert.equal(h.timers.size, 0);
 });
 

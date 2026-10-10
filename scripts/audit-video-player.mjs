@@ -40,6 +40,38 @@ const readyVideo = page => page.waitForFunction(() => {
   const video = document.querySelector('[data-media-viewer-video]');
   return video && !video.hidden && video.readyState >= 2;
 }, null, { timeout: 120000 });
+const startInlineTransitionAudit = page => page.evaluate(() => {
+  const viewer=document.querySelector('[data-media-viewer]'),shell=viewer.querySelector('.media-viewer-shell');
+  const originalRequest=shell.requestFullscreen,originalAnimate=Element.prototype.animate,originalShow=viewer.showModal;
+  const audit={requests:0,opens:0,videoTransforms:0,shellFades:0};
+  shell.requestFullscreen=function(...args){
+    audit.requests++;
+    return originalRequest.apply(this,args).then(()=>new Promise(resolve=>setTimeout(resolve,600)));
+  };
+  viewer.showModal=function(...args){audit.opens++;return originalShow.apply(this,args);};
+  Element.prototype.animate=function(frames,...args){
+    if(this.matches?.('[data-media-viewer-video]')&&frames.some(frame=>frame.transform))audit.videoTransforms++;
+    if(this===shell&&!frames.some(frame=>frame.transform))audit.shellFades++;
+    return originalAnimate.call(this,frames,...args);
+  };
+  window.inlineTransitionAudit={audit,restore(){shell.requestFullscreen=originalRequest;viewer.showModal=originalShow;Element.prototype.animate=originalAnimate;}};
+});
+const finishInlineTransitionAudit = async page => {
+  await page.waitForFunction(()=>{
+    const viewer=document.querySelector('[data-media-viewer]'),video=viewer.querySelector('video');
+    return document.fullscreenElement&&!viewer.dataset.fullscreenTransition&&video.readyState>=2&&!video.seeking&&!viewer.querySelector('[data-media-viewer-stage]').classList.contains('is-loading');
+  });
+  const audit=await page.evaluate(()=>{
+    const result={...window.inlineTransitionAudit.audit,shellAnimation:getComputedStyle(document.querySelector('.media-viewer-shell')).animationName};
+    window.inlineTransitionAudit.restore();delete window.inlineTransitionAudit;return result;
+  });
+  assert.equal(audit.requests,1,'Repeated clicks must share one fullscreen entry');
+  assert.equal(audit.opens,1,'Repeated clicks must not reopen the media viewer');
+  assert.equal(audit.videoTransforms,0,'A decoded frame must not start another zoom after fullscreen resize');
+  assert.equal(audit.shellFades,1,'Inline fullscreen must have one coordinated fade');
+  assert.equal(audit.shellAnimation,'none','The shell CSS must not scale while the platform resizes fullscreen');
+  return audit;
+};
 const showControls = async page => {
   await page.locator('[data-media-viewer-video]').evaluate(video => video.pause());
   await page.mouse.move(20, 20);
@@ -308,7 +340,10 @@ try {
       assert.equal(await inline.evaluate(video => video.controlsList.contains('nofullscreen')), false,
         'The bottom native fullscreen control must not be disabled on desktop');
       await page.locator('.message-youtube-player').screenshot({ path: resolve(output, 'windows-inline.png') });
+      await startInlineTransitionAudit(page);
       await page.locator('[data-inline-video-expand]').click();
+      await page.locator('[data-action="viewer-video-fullscreen"]').evaluate(button=>{button.click();button.click();});
+      result.inlineTransition=await finishInlineTransitionAudit(page);
       await readyVideo(page);
       const handoff = await video.evaluate(video => ({ time: video.currentTime, rate: video.playbackRate, paused: video.paused,
         muted: video.muted, volume: video.volume }));
