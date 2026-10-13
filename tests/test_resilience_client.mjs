@@ -108,6 +108,7 @@ test('switching accounts invalidates old state responses and resets the per-user
  const panelClasses=new Set(['is-peer-composing']);
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:91,remoteTypingByChat:new Map(),
   recordingOwnerEpoch:0,recorder:null,
+  resetSharedContext() {},
   typingReadConfirmed:new Map(),typingReadPending:new Map(),typingIndicatorLabel:{textContent:'old'},
   chatPanel:{classList:{remove(name){panelClasses.delete(name);}}},
   catchupNotification:{body:'old account'},catchupNotificationTimer:1,window:{clearTimeout(){}}});

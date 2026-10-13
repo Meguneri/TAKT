@@ -1697,22 +1697,86 @@
     const previewUrl = attachmentPreviewUrl(attachment, variant);
     const initialUrl = variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
+    const current = () => cacheEpoch === readyMediaPreviewEpoch && image.isConnected !== false;
+    const originalVisible = () => previewUrl !== attachment.url && image.getAttribute('src')
+      && new URL(image.getAttribute('src'), location.href).href === new URL(attachment.url, location.href).href;
+    const retryPreview = async (operation, attempt, exhausted, url) => {
+      if (!current() || originalVisible()) return;
+      // Local/provider URLs already are originals; they have no server preview
+      // to prepare and must keep the existing immediate unavailable/fallback.
+      if (url === attachment.url) { exhausted?.(); return; }
+      let response;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const probeDeadline = window.setTimeout(() => controller?.abort(), 2500);
+      try {
+        // Image error events hide the HTTP status. A bodyless authenticated
+        // probe distinguishes temporary preparation from a missing legacy
+        // poster, without downloading an original or changing access checks.
+        response = await fetch(url, { method: 'HEAD', credentials: 'include', cache: 'no-store', signal: controller?.signal });
+      } catch {}
+      finally { window.clearTimeout(probeDeadline); }
+      if (!current() || originalVisible()) return;
+      if (response?.ok) {
+        // Preparation may have completed after the initial 503. Retry once
+        // immediately; a repeat decoding error still uses the legacy fallback.
+        if (!attempt) operation(1);
+        else exhausted?.();
+        return;
+      }
+      const transient = !response || response.status >= 500 || [408, 429].includes(response.status);
+      if (!transient) { exhausted?.(); return; }
+      // The server keeps only eight preparation jobs and asks cold callers to
+      // retry after two seconds. Preserve this bound instead of downloading a
+      // large original immediately when a nine-photo album fills that queue.
+      if (attempt < 3) window.setTimeout(() => {
+        if (current() && !originalVisible()) operation(attempt + 1);
+      }, 2000 * (attempt + 1));
+      else exhausted?.();
+    };
+    const upgradeDisplay = (attempt = 0) => queueAttachmentPreviewUpgrade((release) => {
+      if (!current() || originalVisible()) { release(); return; }
+      const display = new Image();
+      display.decoding = 'async';
+      let settled = false;
+      let stopObserving = () => {};
+      const finish = () => {
+        if (settled) return false;
+        settled = true;
+        window.clearTimeout(deadline);
+        stopObserving();
+        release();
+        return true;
+      };
+      const failed = () => {
+        if (!finish()) return;
+        // A removed/stalled detached image must not retain a queue slot or
+        // deliver a late frame after a newer request has already succeeded.
+        display.dataset.imageLoadToken = '';
+        display.removeAttribute('src');
+        // The already loaded thumbnail remains on screen throughout recovery.
+        void retryPreview(upgradeDisplay, attempt, undefined, previewUrl);
+      };
+      const deadline = window.setTimeout(failed, 20000);
+      stopObserving = observeAttachmentPreviewConsumer(image, failed);
+      display.addEventListener('load', async () => {
+        try { await display.decode?.(); } catch {}
+        if (!finish() || !current()) return;
+        rememberMediaPreview(previewUrl, display, cacheEpoch);
+        // A visible animated GIF may already have upgraded to its original.
+        if (!originalVisible()) {
+          image.dataset.previewQuality = 'display';
+          image.src = previewUrl;
+        }
+      }, { once: true });
+      loadImageSource(display, previewUrl, { retries: 0, onError: failed });
+    });
     image.addEventListener('load', () => {
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
       onLoad?.(image);
       if (image.src === previewUrl && image.dataset.previewQuality === 'display') rememberMediaPreview(previewUrl, image, cacheEpoch);
       if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') {
-        const display = new Image();
-        display.decoding = 'async';
-        display.addEventListener('load', async () => {
-          try { await display.decode?.(); } catch {}
-          rememberMediaPreview(previewUrl, display, cacheEpoch);
-          // A visible animated GIF may already have upgraded to its original.
-          if (image.getAttribute('src') !== attachment.url) image.src = previewUrl;
-          image.dataset.previewQuality = 'display';
-        }, { once: true });
-        loadImageSource(display, previewUrl);
+        upgradeDisplay();
       }
     }, { once: true });
     const useOriginal = () => {
@@ -1727,14 +1791,56 @@
         prepareVideoThumbnail(video);
       } else loadImageSource(image, attachment.url, { onError: onUnavailable });
     };
-    loadImageSource(image, initialUrl, { retries: 0, onError: () => {
-      image.dataset.previewQuality = 'display';
-      // A missing tiny thumbnail does not imply the display preview is absent.
-      // Try that bounded image before downloading a potentially huge original.
-      if (initialUrl !== previewUrl) loadImageSource(image, previewUrl, { retries: 1, onError: useOriginal });
-      else useOriginal();
+    const loadPreview = (url, attempt = 0) => loadImageSource(image, url, { retries: 0, onError: () => {
+      void retryPreview((next) => loadPreview(url, next), attempt, () => {
+        if (url === attachment.url && previewableAttachmentKind(attachment.content_type) !== 'video') {
+          onUnavailable?.(); return;
+        }
+        image.dataset.previewQuality = 'display';
+        // A missing tiny thumbnail does not imply the display preview is absent.
+        // Try that bounded image before downloading a potentially huge original.
+        if (url !== previewUrl) loadPreview(previewUrl);
+        else useOriginal();
+      }, url);
     } });
+    loadPreview(initialUrl);
     return image;
+  };
+  const attachmentPreviewUpgrades = [];
+  let activeAttachmentPreviewUpgrades = 0;
+  const queueAttachmentPreviewUpgrade = (operation) => {
+    attachmentPreviewUpgrades.push(operation);
+    const drain = () => {
+      while (activeAttachmentPreviewUpgrades < 4 && attachmentPreviewUpgrades.length) {
+        const next = attachmentPreviewUpgrades.shift();
+        activeAttachmentPreviewUpgrades += 1;
+        let released = false;
+        next(() => {
+          if (released) return;
+          released = true;
+          activeAttachmentPreviewUpgrades -= 1;
+          drain();
+        });
+      }
+    };
+    drain();
+  };
+  const attachmentPreviewConsumers = new Map();
+  const attachmentPreviewRemovalObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    // Only the four active upgrades are retained and inspected. Removing an
+    // album frees its slots immediately instead of waiting for network timers.
+    [...attachmentPreviewConsumers].forEach(([image, cancel]) => {
+      if (!image.isConnected) cancel();
+    });
+  }) : null;
+  const observeAttachmentPreviewConsumer = (image, cancel) => {
+    if (!attachmentPreviewRemovalObserver) return () => {};
+    if (!attachmentPreviewConsumers.size) attachmentPreviewRemovalObserver.observe(document.body, { childList: true, subtree: true });
+    attachmentPreviewConsumers.set(image, cancel);
+    return () => {
+      if (attachmentPreviewConsumers.get(image) === cancel) attachmentPreviewConsumers.delete(image);
+      if (!attachmentPreviewConsumers.size) attachmentPreviewRemovalObserver.disconnect();
+    };
   };
   const prepareVideoThumbnail = (video) => {
     const source = video.src;
@@ -3561,7 +3667,7 @@
     }
   });
   const syncNativeFcmSubscription = async (config = null) => {
-    const ownerId = state.currentUser?.id;
+    const ownerId = serverState?.current_user?.id;
     const ownerEpoch = recordingOwnerEpoch; // changes at every authenticated session boundary
     if (!ownerId) throw new Error(tr('Сначала войдите в аккаунт', 'Sign in first'));
     const pushConfig = config || await requestNotificationJson('/api/push/config');
@@ -3572,13 +3678,13 @@
       throw new Error(tr('Уведомления Такта заблокированы в настройках Android', 'Takt notifications are blocked in Android settings'));
     }
     const token = await requestNativeFcmToken();
-    if (state.currentUser?.id !== ownerId || recordingOwnerEpoch !== ownerEpoch) return false;
+    if (serverState?.current_user?.id !== ownerId || recordingOwnerEpoch !== ownerEpoch) return false;
     const bridge = nativeFcmBridge();
     const readSync = bridge?.supportsReadSync?.() === true;
     const registration = await requestNotificationJson('/api/push/native', {
       method: 'PUT', body: JSON.stringify({ platform: 'android', token, read_sync: readSync }),
     });
-    if (state.currentUser?.id !== ownerId || recordingOwnerEpoch !== ownerEpoch) return false;
+    if (serverState?.current_user?.id !== ownerId || recordingOwnerEpoch !== ownerEpoch) return false;
     const remembered = bridge?.rememberRegistration?.(deviceId, token, registration.registration_key, String(ownerId));
     if (remembered !== true) throw new Error(tr('Не удалось сохранить FCM-регистрацию', 'Could not save the FCM registration'));
     setStoredNativeFcmToken(token);
@@ -3977,8 +4083,8 @@
     let resultState = previousState;
     let failureMessage = '';
     try {
-      await runNotificationOperation(() => previousState === 'enabled' ? disablePushSubscription() : syncPushSubscription(true));
-      resultState = previousState === 'enabled' ? 'disabled' : 'enabled';
+      const changed = await runNotificationOperation(() => previousState === 'enabled' ? disablePushSubscription() : syncPushSubscription(true));
+      resultState = previousState === 'enabled' || changed === false ? 'disabled' : 'enabled';
     } catch (error) {
       failureMessage = error.message;
       showToast(error.message);
@@ -5178,6 +5284,10 @@
       if (figure.classList.contains('message-media-album-item')) {
         replacement.classList.add('message-media-album-item');
         replacement.dataset.albumPosition = figure.dataset.albumPosition;
+        for (const name of ['--album-item-span', '--album-tile-ratio']) {
+          const value = figure.style?.getPropertyValue(name);
+          if (value) replacement.style.setProperty(name, value);
+        }
       }
       figure.replaceWith(replacement);
     });
@@ -5262,9 +5372,29 @@
     return appendAttachmentUploadState(link, message.attachment);
   };
 
+  const mediaAlbumLayout = (attachments) => {
+    const count = attachments.length;
+    const rows = Math.ceil(count / (count === 4 ? 2 : 3));
+    const perRow = Math.floor(count / rows);
+    const extra = count % rows;
+    const layout = [];
+    let offset = 0;
+    for (let row = 0; row < rows; row++) {
+      const size = perRow + (row < extra ? 1 : 0);
+      const ratios = attachments.slice(offset, offset + size).map(attachment => Number(attachment.width) / Number(attachment.height))
+        .filter(ratio => Number.isFinite(ratio) && ratio > 0);
+      const fallback = count === 2 ? .8 : count === 3 ? .76 : count === 4 ? 1.12 : .88;
+      const ratio = ratios.length ? Math.max(.68, Math.min(1.7, ratios.reduce((sum, value) => sum + value, 0) / ratios.length)) : fallback;
+      for (let item = 0; item < size; item++) layout.push({ span: 6 / size, ratio });
+      offset += size;
+    }
+    return layout;
+  };
+
   const messageAttachmentAlbum = (message) => {
     if (message.deleted || !Array.isArray(message.attachments) || message.attachments.length < 2) return null;
-    const album = make('div', `message-media-album media-count-${Math.min(8, message.attachments.length)}`);
+    const album = make('div', `message-media-album media-count-${message.attachments.length}`);
+    const layout = mediaAlbumLayout(message.attachments);
     album.classList.toggle('has-video', message.attachments.some(attachment => previewableAttachmentKind(attachment.content_type) === 'video'));
     album.setAttribute('aria-label', currentLocale === 'en'
       ? `${message.attachments.length} media attachments`
@@ -5274,6 +5404,8 @@
       if (!item) return;
       item.classList.add('message-media-album-item');
       item.dataset.albumPosition = String(index);
+      item.style.setProperty('--album-item-span', String(layout[index].span));
+      item.style.setProperty('--album-tile-ratio', String(layout[index].ratio));
       album.append(item);
     });
     return album.children.length > 1 ? album : null;
@@ -7267,7 +7399,10 @@
     if (visualMedia?.dataset.mediaPreviewWidth) {
       bubbleStack.style.setProperty('--media-preview-width', `${visualMedia.dataset.mediaPreviewWidth}px`);
     }
-    if (attachment?.matches?.('.message-media-album')) bubbleStack.style.setProperty('--media-preview-width', '440px');
+    if (attachment?.matches?.('.message-media-album')) {
+      bubbleStack.style.setProperty('--media-preview-width', '440px');
+      if (!attachment.classList.contains('has-video')) bubbleStack.classList.add('is-album-preview');
+    }
     const attachmentCount = message.attachments?.length || 0;
     const repeatsAttachmentName = Boolean(
       isGeneratedAlbumBody(message, visibleBody)
@@ -9379,6 +9514,15 @@
         ? tr('Вы заблокировали этого пользователя', 'You blocked this user')
         : formatPresence({ kind: 'direct', online: profile.online, last_seen: profile.last_seen });
     peerProfileBio.textContent = profile.bio || tr('Пользователь пока ничего о себе не написал.', 'This user has not added a bio yet.');
+    const sharedEntry = peerProfileDialog.querySelector('[data-peer-shared-materials]');
+    if (sharedEntry) {
+      sharedEntry.hidden = !chat?.id || Boolean(chat.trashed_at || chat.removed_at)
+        || Number(profile.id) === Number(serverState?.current_user?.id)
+        || (chat.kind === 'direct' && Number(chat.peer_user_id) !== Number(profile.id));
+      sharedEntry.dataset.sharedChatId = sharedEntry.hidden ? '' : String(chat.id);
+      const label = sharedEntry.querySelector('span');
+      if (label) label.textContent = tr('Медиа, файлы и ссылки', 'Media, files and links');
+    }
     peerBlockButton.textContent = profile.blocked_by_me ? tr('Разблокировать', 'Unblock') : tr('Заблокировать', 'Block');
     peerBlockButton.classList.toggle('is-unblock', Boolean(profile.blocked_by_me));
     openAppDialog(peerProfileDialog);
@@ -9830,6 +9974,7 @@
   const beginStateRequest = () => ++stateRequestSequence;
   const resetStateSynchronization = () => {
     recordingOwnerEpoch += 1;
+    resetSharedContext();
     window.TaktFirebasePush?.clearRegistration?.();
     if (recorder?.state === 'recording') recorder.stop();
     stateCommittedSequence = ++stateRequestSequence;
@@ -10602,11 +10747,16 @@
         preview.dataset.mediaMime = item.mime || ''; preview.dataset.providerId = item.providerId || '';
         if (item.width) preview.dataset.mediaWidth = item.width; if (item.height) preview.dataset.mediaHeight = item.height;
         preview.setAttribute('aria-label', tr(`Открыть ${item.title || 'медиа'}`, `Open ${item.title || 'media'}`));
-        if (item.kind === 'video') {
-          const image = make('img', 'video-thumbnail'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
-          preview.append(image, make('span', 'video-play-indicator'));
+        if (item.attachment) {
+          const image = attachmentPreviewImage(item.attachment, 'thumb');
+          preview.append(image);
+          if (item.kind === 'video') preview.append(make('span', 'video-play-indicator'));
+        } else if (item.kind === 'video') {
+          const image = make('img', 'video-thumbnail'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+          loadImageSource(image, item.previewUrl || item.url); preview.append(image, make('span', 'video-play-indicator'));
         } else if (item.previewUrl || item.url) {
-          const image = make('img'); image.src = item.previewUrl || item.url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; preview.append(image);
+          const image = make('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+          loadImageSource(image, item.previewUrl || item.url); preview.append(image);
         } else preview.innerHTML = iconMarkup('file');
         const typeLabel = item.kind === 'video' ? tr('Видео', 'Video') : item.kind === 'gif' ? 'GIF' : item.kind === 'sticker' ? tr('Стикер', 'Sticker') : tr('Фото', 'Photo');
         preview.append(make('span', 'shared-media-type', typeLabel));
@@ -10651,29 +10801,63 @@
     return card;
   };
 
+  const renderSharedItems = (message, kind, chatId) => {
+    if (['files', 'links'].includes(kind)) return [renderSharedMessage(message, kind, chatId)];
+    const attachments = sharedAttachments(message, kind);
+    if (!attachments.length && !message.media) return [];
+    const items = attachments.length
+      ? attachments.map((attachment) => ({ ...message, attachments: [attachment], attachment, media: null }))
+      : [message];
+    return items.map((item) => {
+      const card = renderSharedMessage(item, kind, chatId);
+      card.classList.add('shared-media-card');
+      return card;
+    });
+  };
+
   const loadShared = async (append = false) => {
+    // Scroll and the accessible manual control can both request the same page.
+    // A tab switch still cancels the old category; an append never cancels itself.
+    if (append && (sharedController || !sharedBefore)) return;
+    const userId = Number(serverState?.current_user?.id);
+    if (append && sharedOwnerUserId !== userId) return;
     const requestToken = ++sharedRequestToken;
     sharedController?.abort();
     const controller = new AbortController(); sharedController = controller;
     const chatId = sharedChatId;
     const kind = sharedKind;
     const before = append ? sharedBefore : null;
-    if (!append) { sharedResults.replaceChildren(); sharedBefore = null; }
+    sharedOwnerUserId = userId;
+    sharedLoadFailed = false; sharedAutoPaused = false;
+    if (!append) {
+      sharedResults.replaceChildren(); sharedBefore = null; sharedSeenMessages.clear(); sharedScrollTop = 0;
+      sharedDialog.querySelector('.dialog-shell').scrollTop = 0;
+    }
     sharedResults.classList.toggle('is-media', !['files', 'links'].includes(kind));
     sharedResults.setAttribute('aria-busy', 'true');
     sharedMore.hidden = true; sharedMore.disabled = true;
-    sharedStatus.textContent = tr('Загружаем материалы…', 'Loading shared items…');
+    sharedStatus.textContent = append ? '' : tr('Загружаем материалы…', 'Loading shared items…');
     const timeout = window.setTimeout(() => controller.abort(), 12000);
     try {
       let cursor = before, payload;
       for (let page = 0; page < 3; page += 1) {
         payload = await requestJson(`/api/chats/${chatId}/shared?kind=${kind}${cursor ? `&before=${cursor}` : ''}`, { signal: controller.signal });
-        if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
+        if (requestToken !== sharedRequestToken || !sharedDialog.open || Number(serverState?.current_user?.id) !== userId) return;
         if (payload.messages.length || !payload.next_before || payload.next_before === cursor) break;
         cursor = payload.next_before;
       }
-      payload.messages.forEach((message) => sharedResults.append(renderSharedMessage(message, kind, chatId)));
-      sharedBefore = payload.next_before;
+      let appendedItems = 0;
+      payload.messages.forEach((message) => {
+        if (sharedSeenMessages.has(Number(message.id))) return;
+        sharedSeenMessages.add(Number(message.id));
+        const items = renderSharedItems(message, kind, chatId);
+        appendedItems += items.length;
+        sharedResults.append(...items);
+      });
+      // Sparse links and malformed historical provider entries can yield an
+      // empty batch. Keep its cursor for the manual control, without an idle crawl.
+      sharedAutoPaused = !appendedItems;
+      sharedBefore = payload.next_before === before ? null : payload.next_before;
       sharedMore.dataset.append = 'true';
       sharedMore.hidden = !sharedBefore;
       sharedMore.textContent = tr('Показать ещё', 'Show more');
@@ -10681,7 +10865,8 @@
         ? tr('В этой части истории ничего не найдено. Можно продолжить поиск.', 'Nothing found in this part of the history. You can keep looking.')
         : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
     } catch (error) {
-      if (requestToken !== sharedRequestToken || !sharedDialog.open) return;
+      if (requestToken !== sharedRequestToken || !sharedDialog.open || Number(serverState?.current_user?.id) !== userId) return;
+      sharedLoadFailed = true;
       sharedStatus.textContent = tr('Не удалось загрузить материалы. Попробуйте ещё раз.', 'Could not load shared items. Please try again.');
       sharedMore.dataset.append = String(append);
       sharedMore.hidden = false; sharedMore.textContent = tr('Повторить', 'Retry');
@@ -10689,8 +10874,30 @@
       window.clearTimeout(timeout);
       if (requestToken === sharedRequestToken) {
         sharedMore.disabled = false; sharedResults.removeAttribute('aria-busy'); sharedController = null;
+        if (!sharedLoadFailed && !sharedAutoPaused) scheduleSharedMore();
       }
     }
+  };
+
+  let sharedLoadFailed = false;
+  let sharedAutoPaused = false;
+  let sharedOwnerUserId = null;
+  let sharedPrefetchFrame = 0;
+  const sharedSeenMessages = new Set();
+  const maybeLoadSharedMore = () => {
+    if (!sharedDialog.open || sharedController || sharedLoadFailed || sharedAutoPaused || !sharedBefore) return;
+    const shell = sharedDialog.querySelector('.dialog-shell');
+    if (!shell.clientHeight) return;
+    if (shell.scrollHeight - shell.scrollTop - shell.clientHeight <= Math.max(480, shell.clientHeight * 1.5)) {
+      void loadShared(true);
+    }
+  };
+  const scheduleSharedMore = () => {
+    if (sharedPrefetchFrame || !sharedDialog.open || !window.requestAnimationFrame) return;
+    sharedPrefetchFrame = window.requestAnimationFrame(() => {
+      sharedPrefetchFrame = 0;
+      maybeLoadSharedMore();
+    });
   };
 
   let retainedShared = null;
@@ -10699,24 +10906,52 @@
     if (event.newState === 'closed') sharedScrollTop = sharedDialog.querySelector('.dialog-shell').scrollTop;
   });
   sharedDialog.querySelector('.dialog-shell').addEventListener('scroll', (event) => {
-    if (sharedDialog.open) sharedScrollTop = event.target.scrollTop;
+    if (sharedDialog.open) { sharedScrollTop = event.target.scrollTop; scheduleSharedMore(); }
   }, { passive: true });
-  const openShared = () => {
-    if (!activeChatId) return;
+  const resetSharedContext = () => {
+    // Auth success/renewal has its own epoch, including a login to the same user.
+    // Do not let a delayed close relabel the previous user's cache as the new user.
+    ++sharedRequestToken; sharedController?.abort(); sharedController = null;
+    window.cancelAnimationFrame?.(sharedPrefetchFrame); sharedPrefetchFrame = 0;
+    sharedChatId = null; sharedBefore = null; sharedKind = 'media'; sharedOwnerUserId = null;
+    sharedLoadFailed = false; sharedAutoPaused = false; sharedSeenMessages.clear(); sharedScrollTop = 0;
+    retainedShared = null; sharedResults.replaceChildren(); sharedResults.removeAttribute('aria-busy');
+    sharedStatus.textContent = ''; sharedMore.hidden = true; sharedMore.disabled = false;
+    sharedMore.dataset.append = 'false';
+    if (mediaViewer.open && viewerSource?.closest('[data-shared-dialog], [data-peer-profile-dialog]')) closeMediaViewer();
+    if (sharedDialog.open) sharedDialog.close();
+    if (peerProfileDialog.open) peerProfileDialog.close();
+    peerProfileUser = null;
+    const entry = peerProfileDialog.querySelector('[data-peer-shared-materials]');
+    if (entry) { entry.hidden = true; entry.dataset.sharedChatId = ''; }
+  };
+  const openShared = (chatId = activeChatId) => {
+    const chat = serverState?.chats.find((item) => Number(item.id) === Number(chatId));
+    if (!chat || chat.trashed_at || chat.removed_at) return;
     closeFloatingMenus();
-    const reuse = retainedShared?.chatId === Number(activeChatId) && retainedShared?.userId === Number(serverState?.current_user?.id);
-    sharedChatId = Number(activeChatId); if (!reuse) sharedKind = 'media';
-    app.querySelector('[data-shared-chat-name]').textContent = serverState?.chats.find((chat) => Number(chat.id) === sharedChatId)?.title || '';
+    const reuse = retainedShared?.chatId === Number(chat.id) && retainedShared?.userId === Number(serverState?.current_user?.id);
+    sharedChatId = Number(chat.id); if (!reuse) sharedKind = 'media';
+    app.querySelector('[data-shared-chat-name]').textContent = chat.title || '';
     sharedDialog.querySelectorAll('[data-shared-kind]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.sharedKind === sharedKind)));
     openAppDialog(sharedDialog);
-    if (reuse) { sharedDialog.querySelector('.dialog-shell').scrollTop = retainedShared.scroll; sharedMore.disabled = false; }
+    if (reuse) {
+      sharedDialog.querySelector('.dialog-shell').scrollTop = retainedShared.scroll; sharedMore.disabled = false;
+      sharedMore.hidden = !sharedBefore && !sharedLoadFailed;
+      if (!sharedLoadFailed) sharedStatus.textContent = sharedResults.childElementCount ? '' : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
+      scheduleSharedMore();
+    }
     else void loadShared();
   };
 
   sharedDialog.addEventListener('close', () => {
     if (sharedDialog.open) return;
-    retainedShared = !sharedController ? { chatId: sharedChatId, userId: Number(serverState?.current_user?.id), scroll: sharedScrollTop } : null;
+    // Closing while the next page prefetches must retain the already visible list.
+    retainedShared = sharedChatId && sharedOwnerUserId === Number(serverState?.current_user?.id)
+      && (sharedResults.childElementCount || !sharedController)
+      ? { chatId: sharedChatId, userId: sharedOwnerUserId, scroll: sharedScrollTop } : null;
     ++sharedRequestToken; sharedController?.abort(); sharedController = null;
+    window.cancelAnimationFrame?.(sharedPrefetchFrame); sharedPrefetchFrame = 0;
+    sharedResults.removeAttribute('aria-busy'); sharedMore.disabled = false;
   });
   sharedMore.addEventListener('click', () => { void loadShared(sharedMore.dataset.append === 'true'); });
   sharedDialog.addEventListener('click', (event) => {
@@ -12006,6 +12241,7 @@
     if (action === 'search') openSearch();
     if (action === 'search-chat') openSearch(activeChatId);
     if (action === 'shared-materials') openShared();
+    if (action === 'peer-shared-materials') { peerProfileDialog.close(); openShared(Number(target.dataset.sharedChatId)); }
     if (action === 'latest-messages') { sourceResultsContext = null; void openChat(activeChatId, false, true, true, 0); }
     if (action === 'return-to-results' && sourceResultsContext?.kind === 'shared') openShared();
     if (action === 'return-to-results' && sourceResultsContext?.kind === 'search') openSearch();

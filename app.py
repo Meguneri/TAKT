@@ -3642,7 +3642,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         try:
             send_fcm_push(current_app.config, str(subscription["token"]), {
                 "title": "Такт", "body": "Тестовое фоновое уведомление работает",
-                "url": "/", "badge_count": 1, "force_show": "true",
+                "url": "/", "badge_count": 1, "force_show": "true", "user_id": int(current_user_id()),
             })
         except Exception as error:
             if error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}:

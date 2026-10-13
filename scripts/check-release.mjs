@@ -58,6 +58,7 @@ if (native.error || native.status !== 0) {
 }
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
+run('Android notification enable, FCM registration and per-chat mute audit', 'audit-native-notifications.mjs', { attempts: 2 });
 run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
@@ -67,6 +68,9 @@ run('Connection status line and authentic mark audit', 'audit-connection.mjs', {
 run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs', { attempts: 2 });
 run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { attempts: 2 });
 run('Video playback, compact shared media and summary source navigation audit', 'audit-video-player.mjs', { attempts: 2 });
+run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.mjs');
+run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
+run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
 
 if (process.env.TAKT_RELEASE_RECEIPT) {
   const receiptRoot = resolve(root, '.build-temp');

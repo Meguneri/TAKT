@@ -62,10 +62,12 @@ test('restored conversation snapshots renew native media credentials before the 
   assert.equal(context.conversationCache.get(2).messages[0].attachment.url,'current-launch');
 });
 
-test('attachment previews preserve native credentials, originals and legacy video fallback', () => {
-  const loads = [], nodes = [], captured = [];
+test('attachment previews preserve native credentials, originals and legacy video fallback', async () => {
+  const loads = [], nodes = [], captured = [], timers = [];
   const context = vm.createContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},
-    document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
+    document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},getAttribute(name){return this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
+    window:{setTimeout:callback=>{timers.push(callback);return callback;},clearTimeout:callback=>{const index=timers.indexOf(callback);if(index>=0)timers.splice(index,1);}},
+    fetch:async()=>({ok:false,status:404}),
     loadImageSource:(node,url,options)=>{node.src=url;loads.push({node,url,options});},
     prepareVideoThumbnail:node=>captured.push(node), previewableAttachmentKind:type=>type.startsWith('video/')?'video':'image',
   });
@@ -79,13 +81,16 @@ test('attachment previews preserve native credentials, originals and legacy vide
   assert.equal(new URL(context.api.attachmentDownloadUrl(url)).searchParams.get('download'),'1');
   context.api.attachmentPreviewImage({url,content_type:'video/mp4'},'display');
   assert.equal(nodes.filter(node=>node.tag==='video').length,0,'a ready poster does not fetch any video bytes');
-  loads[0].options.onError();
-  assert.equal(new URL(loads[1].url).searchParams.get('preview'),'display');
+  loads.at(-1).options.onError();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(new URL(loads.at(-1).url).searchParams.get('preview'),'display');
   assert.equal(captured.length,0,'a missing thumbnail must try the display poster before the full video');
-  loads[1].options.onError();
+  loads.at(-1).options.onError();
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(new URL(captured[0].src).searchParams.get('__takt_native_token'),'secret');
   assert.equal(new URL(captured[0].src).searchParams.get('playback'),'1');
   assert.equal(captured[0].preload,'metadata');
+  assert.equal(timers.length,0,'missing legacy posters keep their immediate video fallback');
 });
 
 test('windowing keeps every cached album and provider item in the media gallery', () => {

@@ -1,0 +1,98 @@
+// Complete album rows on narrow/wide screens; isolated messages only.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+import { resolveAuditPython, resolveAuditBrowser } from './audit-python.mjs';
+
+const root = process.cwd();
+const output = resolve(root, 'output/ui-audit', `media-albums-${Date.now()}`);
+mkdirSync(output, { recursive: true });
+const python = resolveAuditPython(root);
+const generated = spawnSync(python, ['-c', 'from PIL import Image; import sys; Image.new("RGB", (360, 540), "#697da0").save(sys.argv[1], "PNG")', resolve(output, 'photo.png')], { encoding: 'utf8', windowsHide: true });
+assert.equal(generated.status, 0, generated.stderr);
+const photo = readFileSync(resolve(output, 'photo.png'));
+const socket = createServer();
+await new Promise(done => socket.listen(0, '127.0.0.1', done));
+const port = socket.address().port;
+await new Promise(done => socket.close(done));
+const base = `http://127.0.0.1:${port}`;
+const log = openSync(resolve(output, 'server.log'), 'w');
+const server = spawn(python, ['scripts/run-audit-server.py'], { cwd: root, windowsHide: true, stdio: ['pipe', log, log], env: {
+  ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output, 'audit.sqlite3'), TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'),
+  TAKT_BACKUP_FOLDER: resolve(output, 'backups'), TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0', TAKT_HOST: '127.0.0.1', PORT: String(port),
+} });
+closeSync(log);
+const report = { scenarios: [], errors: [] };
+let browser;
+try {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    assert.equal(server.exitCode, null, 'Fixture exited');
+    try { if ((await fetch(`${base}/api/version`)).ok) break; } catch {}
+    await new Promise(done => setTimeout(done, 100));
+  }
+  browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
+  const setup = await browser.newContext();
+  const auth = await (await setup.request.post(`${base}/api/auth/demo`)).json();
+  const albums = [];
+  for (const count of [2, 5, 7, 8, 9, 10]) {
+    let message;
+    for (let index = 0; index < count; index++) {
+      const response = await setup.request.post(`${base}/api/chats/1/attachments`, { headers: { 'X-CSRF-Token': auth.csrf_token }, multipart: {
+        client_id: `album-${count}-${index}`, message_client_id: `album-${count}`, width: '360', height: '540', file: { name: `photo-${count}-${index}.png`, mimeType: 'image/png', buffer: photo },
+      } });
+      assert.equal(response.status(), 201, await response.text());
+      message = (await response.json()).message;
+    }
+    albums.push({ id: message.id, count });
+  }
+  await setup.close();
+  for (const [name, width, height] of [['mobile-small', 320, 740], ['mobile', 390, 844], ['desktop', 1280, 800]]) {
+    const mobile = name !== 'desktop';
+    const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
+    await context.request.post(`${base}/api/auth/demo`);
+    const page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    await page.goto(base);
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    for (const { id, count } of albums) {
+      const album = page.locator(`.message-row[data-message-id="${id}"] .message-media-album`);
+      await album.scrollIntoViewIfNeeded();
+      const geometry = await album.evaluate(album => {
+        const bounds = album.getBoundingClientRect();
+        const rows = [];
+        for (const item of album.children) {
+          const box = item.getBoundingClientRect();
+          let row = rows.find(row => Math.abs(row.top - box.top) < 1);
+          if (!row) { row = { top: box.top, left: box.left, right: box.right, count: 0 }; rows.push(row); }
+          row.left = Math.min(row.left, box.left); row.right = Math.max(row.right, box.right); row.count++;
+        }
+        return { width: bounds.width, left: bounds.left, right: bounds.right, count: album.children.length, rows,
+          overflow: document.documentElement.scrollWidth > innerWidth + 1,
+        };
+      });
+      assert.equal(geometry.count, count);
+      assert.equal(geometry.overflow, false);
+      assert.ok(geometry.rows.every(row => Math.abs(row.left - geometry.left) < 1 && Math.abs(row.right - geometry.right) < 1), `${name}/${count}: empty album cells ${JSON.stringify(geometry)}`);
+      assert.ok(geometry.width >= (mobile ? width - 120 : 350), `${name}: album does not use the available width`);
+      await page.waitForFunction(id => [...document.querySelectorAll(`.message-row[data-message-id="${id}"] .message-media-album img`)].every(image => image.complete && image.naturalWidth > 0), id, { timeout: 30000 });
+      const trigger = album.locator('[data-open-media]').first();
+      await trigger.click();
+      await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-media-viewer]').waitFor({ state: 'hidden' });
+      report.scenarios.push({ name, count, geometry, allLoaded: true, viewerReturn: true });
+      if (count === 9) await page.screenshot({ path: resolve(output, `${name}-nine-photos.png`) });
+    }
+    await context.close();
+  }
+  assert.deepEqual(report.errors, []);
+  console.log(JSON.stringify({ passed: true, output, scenarios: report.scenarios.length }));
+} catch (error) {
+  report.failure = error.stack; process.exitCode = 1; console.error(error);
+} finally {
+  writeFileSync(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
+  await browser?.close(); server.kill();
+}

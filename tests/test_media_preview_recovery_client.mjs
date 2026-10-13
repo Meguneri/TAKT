@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+
+const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+function harness({probeStatus = 503} = {}) {
+  const loads = [], timers = new Map();
+  const observers = [];
+  let nextTimer = 0;
+  class Image {
+    constructor() { this.dataset = {}; this.listeners = new Map(); this.isConnected = true; this.naturalWidth = 96; this.naturalHeight = 72; this.src = ''; }
+    addEventListener(type, callback, options) { const list = this.listeners.get(type) || []; list.push({callback, once: options?.once}); this.listeners.set(type, list); }
+    removeEventListener(type, callback) { this.listeners.set(type, (this.listeners.get(type) || []).filter(entry => entry.callback !== callback)); }
+    dispatch(type) { for (const entry of [...(this.listeners.get(type) || [])]) { if (entry.once) this.removeEventListener(type, entry.callback); entry.callback(); } }
+    getAttribute(name) { return this[name]; }
+    removeAttribute(name) { delete this[name]; }
+    decode() { return Promise.resolve(); }
+  }
+  const context = vm.createContext({Image, Date, URL, AbortController, location: {href: 'https://takt.test/'},
+    MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} disconnect() {} },
+    fetch: async () => ({ok: probeStatus === 200, status: probeStatus}),
+    document: {body: {}, createElement: () => new Image()}, performance: {getEntriesByName: () => []}, recordUiMetric() {},
+    previewableAttachmentKind: type => type.startsWith('video/') ? 'video' : 'image',
+    window: {setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, {callback, delay}); return id; }, clearTimeout: id => timers.delete(id)},
+    loadImageSource(image, url, options = {}) { image.src = url; loads.push({image, url, options}); },
+  });
+  const start = source.indexOf('  const attachmentPreviewUrl =');
+  vm.runInContext(source.slice(start, source.indexOf('  const prepareVideoThumbnail =', start))
+    + 'globalThis.api={attachmentPreviewImage,clearReadyMediaPreviews,cachedMediaPreview};', context);
+  const create = (id = 1, options = {}) => context.api.attachmentPreviewImage({url: `/api/attachments/${id}`, content_type: 'image/png', ...options.attachment}, 'display', undefined, options.onUnavailable);
+  const retry = () => {
+    const entry = [...timers].find(([, value]) => value.delay < 10000);
+    assert.ok(entry, 'a bounded preview retry was scheduled');
+    timers.delete(entry[0]); entry[1].callback();
+  };
+  return {api: context.api, create, loads, retry, timers, removed: () => observers.forEach(callback => callback())};
+}
+
+test('a cold album preview retries preparation before downloading the original', async () => {
+  const h = harness(); h.create();
+  h.loads[0].options.onError();
+  assert.equal(h.loads.length, 1, '503 must not immediately switch to another rendition or original');
+  await settle();
+  h.retry();
+  assert.equal(h.loads.length, 2);
+  assert.equal(new URL(h.loads[1].url).searchParams.get('preview'), 'thumb');
+});
+
+test('a nine-photo album limits clear-preview upgrades and recovers temporary errors', async () => {
+  const h = harness(); const images = Array.from({length: 9}, (_, i) => h.create(i + 1));
+  const thumbs = [...h.loads];
+  thumbs.forEach(load => load.image.dispatch('load'));
+  let display = h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display');
+  assert.equal(display.length, 4, 'at most four cold display previews may prepare together');
+  display[0].options.onError();
+  assert.equal(images[0].src, thumbs[0].url, 'the successful thumbnail remains visible');
+  await settle();
+  h.retry();
+  const seen = new Set();
+  for (let turn = 0; turn < 10; turn++) {
+    display = h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display');
+    for (const load of display) if (!seen.has(load) && load !== display[0]) { seen.add(load); load.image.dispatch('load'); }
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(images.every(image => new URL(image.src).searchParams.get('preview') === 'display'));
+  assert.ok(h.loads.every(load => new URL(load.url).searchParams.has('preview')), 'temporary preparation never downloads a full original');
+});
+
+test('logout prevents a scheduled preview retry from making another authenticated request', async () => {
+  const h = harness(); h.create(); h.loads[0].options.onError();
+  await settle();
+  h.api.clearReadyMediaPreviews();
+  h.retry();
+  assert.equal(h.loads.length, 1);
+});
+
+test('removed thumbnails release queued upgrades without issuing new requests', async () => {
+  const h = harness(); const images = Array.from({length: 9}, (_, i) => h.create(i + 1));
+  const thumbs = [...h.loads]; thumbs.forEach(load => load.image.dispatch('load'));
+  images.slice(4).forEach(image => { image.isConnected = false; });
+  const display = h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display');
+  display.forEach(load => load.image.dispatch('load'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display').length, 4);
+});
+
+test('a stalled clear preview releases its queue slot and cannot commit a late frame', async () => {
+  const h = harness(); const images = Array.from({length: 5}, (_, i) => h.create(i + 1));
+  const thumbs = [...h.loads]; thumbs.forEach(load => load.image.dispatch('load'));
+  const display = h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display');
+  const deadline = [...h.timers].find(([, value]) => value.delay === 20000);
+  h.timers.delete(deadline[0]); deadline[1].callback();
+  assert.equal(h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display').length, 5);
+  display[0].image.dispatch('load');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(images[0].src, thumbs[0].url);
+  assert.equal(h.api.cachedMediaPreview(display[0].url), null);
+});
+
+test('an animated original stays visible when its clear preview finishes later', async () => {
+  const h = harness(); const image = h.create(); h.loads[0].image.dispatch('load');
+  const display = h.loads.at(-1);
+  image.src = 'https://takt.test/api/attachments/1';
+  display.image.dispatch('load');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(image.src, 'https://takt.test/api/attachments/1');
+});
+
+test('thumbnail and display retries stop before preserving the original-image fallback', async () => {
+  const h = harness(); h.create();
+  for(let rendition=0;rendition<2;rendition++) for(let attempt=0;attempt<4;attempt++) {
+    h.loads.at(-1).options.onError();
+    await settle();
+    if(attempt<3) h.retry();
+  }
+  assert.equal(h.loads.length, 9);
+  assert.equal(h.loads.at(-1).url, '/api/attachments/1');
+  assert.equal(h.timers.size, 0, 'No unlimited retry loop remains after all preview attempts fail');
+});
+
+test('missing legacy previews reach the original without preparation backoff', async () => {
+  const h = harness({probeStatus: 404}); h.create();
+  h.loads[0].options.onError(); await settle();
+  assert.equal(new URL(h.loads[1].url).searchParams.get('preview'), 'display');
+  h.loads[1].options.onError(); await settle();
+  assert.equal(h.loads[2].url, '/api/attachments/1');
+  assert.equal(h.timers.size, 0);
+});
+
+test('a failed non-API original reports unavailable without making a preview probe', async () => {
+  let unavailable = 0;
+  const h = harness(); h.create(1, {attachment: {url: 'blob:https://takt.test/original'}, onUnavailable: () => unavailable++});
+  h.loads[0].options.onError(); await settle();
+  assert.equal(unavailable, 1);
+  assert.equal(h.loads.length, 1);
+  assert.equal(h.timers.size, 0);
+});
+
+test('removing active album images immediately releases slots for the next visible album', async () => {
+  const h = harness(); const images = Array.from({length: 5}, (_, i) => h.create(i + 1));
+  const thumbs = [...h.loads]; thumbs.forEach(load => load.image.dispatch('load'));
+  images.slice(0, 4).forEach(image => { image.isConnected = false; });
+  h.removed(); await settle();
+  assert.equal(h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display').length, 5);
+  assert.equal([...h.timers.values()].filter(timer => timer.delay === 20000).length, 1);
+});

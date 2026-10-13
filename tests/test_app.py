@@ -881,6 +881,7 @@ def test_native_fcm_registration_rotation_test_and_removal(tmp_path, monkeypatch
     assert sent == [(second_token, {
         "title": "Такт", "body": "Тестовое фоновое уведомление работает",
         "url": "/", "badge_count": 1, "force_show": "true",
+        "user_id": client.get('/api/state').get_json()['current_user']['id'],
     })]
     assert client.delete("/api/push/native", headers=headers, json={}).status_code == 200
     assert client.post("/api/push/native/test", headers=headers, json={}).status_code == 404

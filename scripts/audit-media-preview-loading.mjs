@@ -1,0 +1,97 @@
+// Actual Chromium image requests exercise the shared preview loader with cold
+// thumbnails and temporary server preparation responses. No user data is used.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {chromium} from 'playwright-core';
+import {resolveAuditBrowser} from './audit-python.mjs';
+
+const source = readFileSync(resolve('static/js/messenger.js'), 'utf8');
+const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const loader = `${section('  const isNativeApiImageSource =', '  const previewableAttachmentTypes =')}
+const previewableAttachmentKind = type => type.startsWith('video/') ? 'video' : 'image';
+const recordUiMetric = () => {};
+${section('  const attachmentPreviewUrl =', '  const prepareVideoThumbnail =')}
+window.createAlbum = () => {
+  const host = document.querySelector('main');
+  for(let index=1;index<=9;index++) host.append(attachmentPreviewImage({url:'/api/attachments/'+index,content_type:'image/png'},'display'));
+};
+window.createLegacy = () => {
+  const image=attachmentPreviewImage({url:'/api/attachments/10',content_type:'image/png'},'display');
+  image.dataset.legacy='true';document.querySelector('main').append(image);
+};
+window.createInvalidBlob = () => {
+  const url=URL.createObjectURL(new Blob(['invalid isolated image'],{type:'image/png'}));
+  document.querySelector('main').append(attachmentPreviewImage({url,content_type:'image/png'},'display',undefined,()=>{window.invalidBlobUnavailable=true;URL.revokeObjectURL(url);}));
+};`;
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYYsAAAAASUVORK5CYII=', 'base64');
+const output = resolve('output/ui-audit', `media-preview-loading-${Date.now()}`);
+mkdirSync(output, {recursive: true});
+const report = {scenarios: [], errors: []};
+let state;
+const server = createServer((request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  if(url.pathname === '/') {
+    response.setHeader('content-type', 'text/html; charset=utf-8');
+    response.end('<!doctype html><html><head><style>body{margin:8px}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;width:min(100%,390px)}img{width:100%;height:96px;object-fit:cover;background:#403060}</style></head><body><main></main></body></html>');
+    return;
+  }
+  if(!/^\/api\/attachments\/\d+$/.test(url.pathname)) { response.writeHead(404); response.end(); return; }
+  const id = Number(url.pathname.split('/').at(-1)), variant = url.searchParams.get('preview');
+  const key = `${id}:${variant}`;
+  state.attempts[key] = (state.attempts[key] || 0) + 1;
+  if(!variant) state.originals++;
+  if(variant === 'display' && request.method === 'GET') { state.active++; state.maximum = Math.max(state.maximum, state.active); response.on('close', () => state.active--); }
+  const cold = state.attempts[key] <= 2 && (variant === 'thumb' && id >= 8 && id <= 9 || variant === 'display' && [1,4,7].includes(id));
+  setTimeout(() => {
+    if(id === 10 && variant) { response.writeHead(404, {'cache-control': 'no-store'}); response.end(); }
+    else if(cold) { state.preparing++; response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '2'}); response.end('{"code":"PREVIEW_UNAVAILABLE"}'); }
+    else { response.writeHead(200, {'content-type': 'image/png', 'cache-control': 'private, max-age=86400'}); response.end(png); }
+  }, 70);
+});
+await new Promise(done => server.listen(0, '127.0.0.1', done));
+const base = `http://127.0.0.1:${server.address().port}`;
+let browser;
+try {
+  browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  for(const viewport of [{width: 390, height: 844}, {width: 1280, height: 800}]) {
+    state = {attempts: {}, active: 0, maximum: 0, originals: 0, preparing: 0};
+    const context = await browser.newContext({viewport});
+    const page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(error.message));
+    await page.goto(base);
+    await page.addScriptTag({content: loader});
+    await page.evaluate(() => window.createAlbum());
+    await page.waitForFunction(() => {
+      const images = [...document.querySelectorAll('main img')];
+      return images.length === 9 && images.every(image => image.dataset.previewQuality === 'display' && image.naturalWidth > 0 && new URL(image.src).searchParams.get('preview') === 'display');
+    }, null, {timeout: 20000});
+    assert.equal(state.preparing, 10, 'Both initial images and bodyless probes must exercise actual HTTP 503 recovery');
+    assert.equal(state.originals, 0, 'A temporary preparation response downloaded a full original');
+    assert.ok(state.maximum <= 4, `Clear-preview preparation concurrency exceeded four (${state.maximum})`);
+    const result = {viewport, loaded: 9, temporary503: state.preparing, maximumDisplayRequests: state.maximum, originalDownloads: state.originals};
+    report.scenarios.push(result);
+    await page.screenshot({path: resolve(output, `${viewport.width}-preview-recovery.png`)});
+    const beforeLegacy=Date.now();
+    await page.evaluate(()=>window.createLegacy());
+    await page.waitForFunction(()=>{
+      const image=document.querySelector('[data-legacy]');
+      return image.naturalWidth>0 && new URL(image.src).searchParams.get('preview')===null;
+    },null,{timeout:2500});
+    const legacyMs=Date.now()-beforeLegacy;
+    assert.equal(state.originals,1,'Only the legacy missing-preview case may fall back to the original');
+    await page.evaluate(()=>window.createInvalidBlob());
+    await page.waitForFunction(()=>window.invalidBlobUnavailable===true,null,{timeout:2500});
+    report.scenarios.push({viewport,legacyMissingPreviewMs:legacyMs,invalidLocalOriginalReportsUnavailable:true});
+    await context.close();
+  }
+  assert.deepEqual(report.errors, []);
+  report.status = 'passed';
+} catch(error) { report.status = 'failed'; report.failure = error.stack; throw error; }
+finally {
+  writeFileSync(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
+  await browser?.close();
+  await new Promise(done => server.close(done));
+}
+console.log(JSON.stringify({output, ...report}));

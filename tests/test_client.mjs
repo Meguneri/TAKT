@@ -699,7 +699,7 @@ test('preview loading/error/decoded pixels cannot participate in message layout'
   assert.doesNotMatch(css, /\.provider-media[^}]*min-height: (150|180|92)px/);
   assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open \{ aspect-ratio: var\(--album-tile-ratio\); \}/);
   assert.match(css, /\.message-row\.has-media \.message-media-album \.message-media-open > :where\(img, video\) \{ object-fit: cover; \}/);
-  assert.match(css, /\.message-media-album\.media-count-3 \{ --album-tile-ratio: \.76; grid-template-columns: repeat\(3,/);
+  assert.match(css, /\.message-media-album > \.message-media-album-item \{ grid-column: span var\(--album-item-span, 3\); \}/);
   assert.doesNotMatch(css, /\.message-media-album > :last-child:nth-child\(odd\)/);
 });
 
@@ -3464,7 +3464,7 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(css, /\.composer-attachment \{[^}]*margin: 0;/);
   assert.match(css, /\.message-media-album \{[^}]*gap: 2px;/);
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-media-album \{ --media-inset: 3px; padding-bottom: 5px; \}/);
-  assert.match(script, /media-count-\$\{Math\.min\(8, message\.attachments\.length\)\}/);
+  assert.match(script, /media-count-\$\{message\.attachments\.length\}/);
   assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
   assert.match(script, /body: messageContext\.body \|\|/);
   assert.match(script, /reply: messageContext\.reply \|\| null/);

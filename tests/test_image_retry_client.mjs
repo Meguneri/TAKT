@@ -81,8 +81,10 @@ test('avatar URLs retain the concrete user identity used by the P0 gate',()=>{
 test('retrying an album item preserves its position and album layout',()=>{
   let click, replacement;
   const classes=new Set();
-  const next={classList:{add:name=>classes.add(name)},dataset:{}};
+  const copiedStyle={};
+  const next={classList:{add:name=>classes.add(name)},dataset:{},style:{setProperty:(name,value)=>{copiedStyle[name]=value;}}};
   const figure={classList:{contains:name=>name==='message-media-album-item'},dataset:{albumPosition:'2'},
+    style:{getPropertyValue:name=>name==='--album-item-span'?'2':name==='--album-tile-ratio'?'.88':''},
     querySelectorAll:()=>[],append:()=>{},replaceWith:value=>{replacement=value;}};
   const context=vm.createContext({make:()=>({addEventListener:(_event,handler)=>{click=handler;}}),
     tr:ru=>ru,releaseObservedMedia:()=>{},messageAttachment:()=>next});
@@ -92,6 +94,7 @@ test('retrying an album item preserves its position and album layout',()=>{
   assert.equal(replacement,next);
   assert.ok(classes.has('message-media-album-item'));
   assert.equal(next.dataset.albumPosition,'2');
+  assert.deepEqual(copiedStyle,{'--album-item-span':'2','--album-tile-ratio':'.88'});
 });
 
 test('simultaneous copies of an avatar share one authenticated load until every image releases it',async()=>{

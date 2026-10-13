@@ -8,7 +8,9 @@ const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,sou
 const tick=()=>new Promise(r=>setImmediate(r));
 function fixture(){
   const remembered=[],stored=[],requests=[];
-  const ctx=vm.createContext({state:{currentUser:{id:1}},recordingOwnerEpoch:0,deviceId:'device',tr:ru=>ru,
+  // These are the real messenger session names. A fabricated `state.currentUser`
+  // used to hide the ReferenceError that prevented Android FCM registration.
+  const ctx=vm.createContext({serverState:{current_user:{id:1}},recordingOwnerEpoch:0,deviceId:'device',tr:ru=>ru,
     nativeFcmCanPost:()=>true,requestNativeFcmToken:async()=>'token',
     requestNotificationJson:async(path)=>{requests.push(path);return {registration_key:'key'};},
     nativeFcmBridge:()=>({supportsReadSync:()=>true,rememberRegistration:(...args)=>{remembered.push(args);return true;}}),
@@ -23,8 +25,30 @@ test('FCM registration retains its authenticated recipient',async()=>{
 test('account change before token resolution does not register the new user accidentally',async()=>{
   const h=fixture();let token;
   h.ctx.requestNativeFcmToken=()=>new Promise(r=>{token=r;});
-  const pending=h.ctx.sync({native_android_enabled:true});await tick();h.ctx.state.currentUser.id=2;token('token');
+  const pending=h.ctx.sync({native_android_enabled:true});await tick();h.ctx.serverState.current_user.id=2;token('token');
   assert.equal(await pending,false);assert.equal(h.requests.length,0);assert.equal(h.remembered.length,0);
+});
+
+test('logout while Firebase resolves a token does not recreate a native registration',async()=>{
+  const h=fixture();let token;
+  h.ctx.requestNativeFcmToken=()=>new Promise(r=>{token=r;});
+  const pending=h.ctx.sync({native_android_enabled:true});await tick();
+  h.ctx.serverState=null;h.ctx.recordingOwnerEpoch++;token('token');
+  assert.equal(await pending,false);assert.equal(h.requests.length,0);assert.equal(h.remembered.length,0);
+});
+
+test('an account switch while registration is in flight cannot persist the previous recipient',async()=>{
+  const h=fixture();let registration;
+  h.ctx.requestNotificationJson=()=>new Promise(r=>{registration=r;});
+  const pending=h.ctx.sync({native_android_enabled:true});await tick();
+  h.ctx.serverState={current_user:{id:2}};registration({registration_key:'old-key'});
+  assert.equal(await pending,false);assert.equal(h.remembered.length,0);assert.equal(h.stored.length,0);
+});
+
+test('no authenticated session gives a readable error before requesting Firebase or the server',async()=>{
+  const h=fixture();h.ctx.serverState=null;
+  await assert.rejects(h.ctx.sync({native_android_enabled:true}),/Сначала войдите в аккаунт/);
+  assert.equal(h.requests.length,0);assert.equal(h.remembered.length,0);
 });
 test('logout and re-login as the same user reject a stale registration response',async()=>{
   const h=fixture();let registration;
@@ -41,4 +65,15 @@ test('an old-account notification click cannot open a chat in the new account; d
   vm.runInContext(section("  window.addEventListener('takt-open-chat'","  window.addEventListener('online'"),ctx);
   handler({detail:{chatId:8,userId:1}});assert.deepEqual(navigated,[]);assert.equal(consumed,0);
   handler({detail:{chatId:8,userId:2}});handler({detail:{chatId:8}});assert.deepEqual(navigated,[8,8]);
+});
+
+test('a cancelled FCM registration cannot make the Enable button report success',async()=>{
+  const ctx=vm.createContext({notificationDeviceState:'disabled',notificationToggle:{},notificationStatusTitle:{},
+    notificationStatusCopy:{},notificationDeviceRequest:0,tr:ru=>ru,showToast(){},
+    syncPushSubscription:async()=>false,disablePushSubscription:async()=>{},
+    renderNotificationDeviceState:value=>{ctx.notificationDeviceState=value;}});
+  vm.runInContext(section('  let notificationOperation =','  const refreshNotificationDeviceState =')
+    +'globalThis.toggle=toggleDeviceNotifications;',ctx);
+  await ctx.toggle();
+  assert.equal(ctx.notificationDeviceState,'disabled');
 });

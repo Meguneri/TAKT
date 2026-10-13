@@ -17,8 +17,10 @@ function sharedHarness() {
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: { dataset: {} },
     sharedDialog: { open: true, addEventListener() {}, querySelector: () => ({ addEventListener() {} }) }, sharedRequestToken: 0, sharedController: null,
     sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
+    serverState: {current_user: {id: 1}},
     window: { setTimeout: () => 1, clearTimeout() {} }, tr: (ru) => ru,
     renderSharedMessage: (message, kind, chatId) => ({ ...message, kind, chatId }),
+    renderSharedItems: (message, kind, chatId) => [{ ...message, kind, chatId }],
     requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
   });
   vm.runInContext(`${section('  const loadShared =', '  const openShared =')} globalThis.load = loadShared;`, context);
@@ -177,6 +179,7 @@ test('summary excerpts retain the source chat and ignore navigation, account cha
 test('compact media distinguish every preview type without exposing provider wire text', () => {
   const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}, setAttribute() {}});
   const context = vm.createContext({make, tr: ru => ru, currentLocale: 'ru',
+    attachmentPreviewImage: () => make('img'), loadImageSource(image, url) {image.src = url;},
     attachmentPreviewUrl: item => item.url, attachmentPlaybackUrl: item => item.url + '?playback=1',
     previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
   vm.runInContext(`${section('  const sharedAttachments =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
