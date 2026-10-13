@@ -27,6 +27,7 @@ const server = spawn(python, ['scripts/run-audit-server.py'], { cwd: root, windo
 closeSync(log);
 const report = { scenarios: [], errors: [] };
 let browser;
+let currentPage;
 try {
   for (let attempt = 0; attempt < 100; attempt++) {
     assert.equal(server.exitCode, null, 'Fixture exited');
@@ -54,11 +55,18 @@ try {
     const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
     await context.request.post(`${base}/api/auth/demo`);
     const page = await context.newPage();
+    currentPage = page;
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     for (const { id, count } of albums) {
+      report.current = { name, id, count };
       const album = page.locator(`.message-row[data-message-id="${id}"] .message-media-album`);
+      // Enter history through the real upward-scroll path. A programmatic
+      // scroll alone intentionally leaves newest-message following enabled.
+      await page.locator('.message-area').hover({ position: { x: 8, y: 8 } });
+      await page.mouse.wheel(0, -50);
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       await album.scrollIntoViewIfNeeded();
       const geometry = await album.evaluate(album => {
         const bounds = album.getBoundingClientRect();
@@ -91,6 +99,15 @@ try {
   assert.deepEqual(report.errors, []);
   console.log(JSON.stringify({ passed: true, output, scenarios: report.scenarios.length }));
 } catch (error) {
+  if (currentPage) {
+    report.diagnostics = await currentPage.evaluate(({id}) => {
+      const area = document.querySelector('.message-area');
+      const album = document.querySelector(`.message-row[data-message-id="${id}"] .message-media-album`);
+      return {scrollTop:area?.scrollTop, scrollHeight:area?.scrollHeight, area:area?.getBoundingClientRect().toJSON(), album:album?.getBoundingClientRect().toJSON(),
+        images:[...album?.querySelectorAll('img') || []].map(image=>({src:image.getAttribute('src'), complete:image.complete, width:image.naturalWidth, quality:image.dataset.previewQuality, box:image.getBoundingClientRect().toJSON(), classes:image.closest('figure').className}))};
+    }, report.current).catch(()=>null);
+    await currentPage.screenshot({path:resolve(output,'failure.png')}).catch(()=>{});
+  }
   report.failure = error.stack; process.exitCode = 1; console.error(error);
 } finally {
   writeFileSync(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
