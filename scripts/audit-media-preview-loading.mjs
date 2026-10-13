@@ -24,6 +24,13 @@ window.createLegacy = () => {
 window.createInvalidBlob = () => {
   const url=URL.createObjectURL(new Blob(['invalid isolated image'],{type:'image/png'}));
   document.querySelector('main').append(attachmentPreviewImage({url,content_type:'image/png'},'display',undefined,()=>{window.invalidBlobUnavailable=true;URL.revokeObjectURL(url);}));
+};
+window.createBlocked = () => {
+  const figure=document.createElement('figure');
+  figure.append(attachmentPreviewImage({url:'/api/attachments/11',content_type:'image/png'},'display',undefined,()=>{
+    const retry=document.createElement('button');retry.textContent='Повторить загрузку';retry.dataset.retry='true';figure.append(retry);
+  }));
+  document.querySelector('main').append(figure);
 };`;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYYsAAAAASUVORK5CYII=', 'base64');
 const output = resolve('output/ui-audit', `media-preview-loading-${Date.now()}`);
@@ -46,7 +53,7 @@ const server = createServer((request, response) => {
   const cold = state.attempts[key] <= 2 && (variant === 'thumb' && id >= 8 && id <= 9 || variant === 'display' && [1,4,7].includes(id));
   setTimeout(() => {
     if(id === 10 && variant) { response.writeHead(404, {'cache-control': 'no-store'}); response.end(); }
-    else if(cold) { state.preparing++; response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '2'}); response.end('{"code":"PREVIEW_UNAVAILABLE"}'); }
+    else if(cold || id === 11 && variant) { state.preparing++; response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '2'}); response.end('{"code":"PREVIEW_UNAVAILABLE"}'); }
     else { response.writeHead(200, {'content-type': 'image/png', 'cache-control': 'private, max-age=86400'}); response.end(png); }
   }, 70);
 });
@@ -67,7 +74,7 @@ try {
       const images = [...document.querySelectorAll('main img')];
       return images.length === 9 && images.every(image => image.dataset.previewQuality === 'display' && image.naturalWidth > 0 && new URL(image.src).searchParams.get('preview') === 'display');
     }, null, {timeout: 20000});
-    assert.equal(state.preparing, 10, 'Both initial images and bodyless probes must exercise actual HTTP 503 recovery');
+    assert.equal(state.preparing, 8, 'Cold tiny failures must skip immediately to clear previews while display GET/HEAD failures recover');
     assert.equal(state.originals, 0, 'A temporary preparation response downloaded a full original');
     assert.ok(state.maximum <= 4, `Clear-preview preparation concurrency exceeded four (${state.maximum})`);
     const result = {viewport, loaded: 9, temporary503: state.preparing, maximumDisplayRequests: state.maximum, originalDownloads: state.originals};
@@ -84,6 +91,12 @@ try {
     await page.evaluate(()=>window.createInvalidBlob());
     await page.waitForFunction(()=>window.invalidBlobUnavailable===true,null,{timeout:2500});
     report.scenarios.push({viewport,legacyMissingPreviewMs:legacyMs,invalidLocalOriginalReportsUnavailable:true});
+    const beforeBlocked=Date.now();
+    await page.evaluate(()=>window.createBlocked());
+    await page.locator('[data-retry]').waitFor({state:'visible',timeout:15000});
+    const blockedMs=Date.now()-beforeBlocked;
+    assert.equal(state.originals,1,'Persistent preparation must offer Retry without downloading an original');
+    report.scenarios.push({viewport,persistent503RetryMs:blockedMs,persistent503OriginalDownloads:0});
     await context.close();
   }
   assert.deepEqual(report.errors, []);

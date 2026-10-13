@@ -10,6 +10,7 @@ function harness({probeStatus = 503} = {}) {
   const loads = [], timers = new Map();
   const observers = [];
   let nextTimer = 0;
+  let elapsed = 0;
   class Image {
     constructor() { this.dataset = {}; this.listeners = new Map(); this.isConnected = true; this.naturalWidth = 96; this.naturalHeight = 72; this.src = ''; }
     addEventListener(type, callback, options) { const list = this.listeners.get(type) || []; list.push({callback, once: options?.once}); this.listeners.set(type, list); }
@@ -34,19 +35,20 @@ function harness({probeStatus = 503} = {}) {
   const retry = () => {
     const entry = [...timers].find(([, value]) => value.delay < 10000);
     assert.ok(entry, 'a bounded preview retry was scheduled');
-    timers.delete(entry[0]); entry[1].callback();
+    timers.delete(entry[0]); elapsed += entry[1].delay; entry[1].callback();
   };
-  return {api: context.api, create, loads, retry, timers, removed: () => observers.forEach(callback => callback())};
+  return {api: context.api, create, loads, retry, timers, elapsed: () => elapsed, removed: () => observers.forEach(callback => callback())};
 }
 
-test('a cold album preview retries preparation before downloading the original', async () => {
-  const h = harness(); h.create();
+test('a failed tiny thumbnail immediately tries an available clear preview', async () => {
+  const h = harness(); const image = h.create();
   h.loads[0].options.onError();
-  assert.equal(h.loads.length, 1, '503 must not immediately switch to another rendition or original');
+  assert.equal(h.loads.length, 2, 'A failed thumbnail must immediately try the independently available display preview');
+  assert.equal(new URL(h.loads[1].url).searchParams.get('preview'), 'display');
+  h.loads[1].image.dispatch('load');
   await settle();
-  h.retry();
-  assert.equal(h.loads.length, 2);
-  assert.equal(new URL(h.loads[1].url).searchParams.get('preview'), 'thumb');
+  assert.equal(new URL(image.src).searchParams.get('preview'), 'display');
+  assert.equal(h.timers.size, 0);
 });
 
 test('a nine-photo album limits clear-preview upgrades and recovers temporary errors', async () => {
@@ -71,10 +73,11 @@ test('a nine-photo album limits clear-preview upgrades and recovers temporary er
 
 test('logout prevents a scheduled preview retry from making another authenticated request', async () => {
   const h = harness(); h.create(); h.loads[0].options.onError();
+  h.loads[1].options.onError();
   await settle();
   h.api.clearReadyMediaPreviews();
   h.retry();
-  assert.equal(h.loads.length, 1);
+  assert.equal(h.loads.length, 2);
 });
 
 test('removed thumbnails release queued upgrades without issuing new requests', async () => {
@@ -109,15 +112,19 @@ test('an animated original stays visible when its clear preview finishes later',
   assert.equal(image.src, 'https://takt.test/api/attachments/1');
 });
 
-test('thumbnail and display retries stop before preserving the original-image fallback', async () => {
-  const h = harness(); h.create();
-  for(let rendition=0;rendition<2;rendition++) for(let attempt=0;attempt<4;attempt++) {
+test('persistently unavailable previews expose Retry within fifteen seconds without downloading the original', async () => {
+  let unavailable = 0;
+  const h = harness(); h.create(1, {onUnavailable: () => unavailable++});
+  h.loads[0].options.onError();
+  for(let attempt=0;attempt<3;attempt++) {
     h.loads.at(-1).options.onError();
     await settle();
-    if(attempt<3) h.retry();
+    if(attempt<2) h.retry();
   }
-  assert.equal(h.loads.length, 9);
-  assert.equal(h.loads.at(-1).url, '/api/attachments/1');
+  assert.equal(unavailable, 1, 'The media figure receives the signal that exposes its existing Retry control');
+  assert.equal(h.loads.length, 4);
+  assert.ok(h.elapsed() <= 15000);
+  assert.ok(h.loads.every(load => new URL(load.url).searchParams.has('preview')));
   assert.equal(h.timers.size, 0, 'No unlimited retry loop remains after all preview attempts fail');
 });
 

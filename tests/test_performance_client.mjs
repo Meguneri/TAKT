@@ -65,12 +65,13 @@ test('restored conversation snapshots renew native media credentials before the 
 test('attachment previews preserve native credentials, originals and legacy video fallback', async () => {
   const loads = [], nodes = [], captured = [], timers = [];
   const context = vm.createContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},
-    document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},getAttribute(name){return this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
+    document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},getAttribute(name){return this[name];},removeAttribute(name){delete this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
     window:{setTimeout:callback=>{timers.push(callback);return callback;},clearTimeout:callback=>{const index=timers.indexOf(callback);if(index>=0)timers.splice(index,1);}},
     fetch:async()=>({ok:false,status:404}),
     loadImageSource:(node,url,options)=>{node.src=url;loads.push({node,url,options});},
     prepareVideoThumbnail:node=>captured.push(node), previewableAttachmentKind:type=>type.startsWith('video/')?'video':'image',
   });
+  context.Image=function(){return context.document.createElement('img');};
   vm.runInContext(section('  const attachmentPreviewUrl =','  const prepareVideoThumbnail =')
     + section('  const attachmentDownloadUrl =','  const attachmentUploadState =')
     + 'globalThis.api={attachmentPreviewUrl,attachmentPreviewImage,attachmentDownloadUrl};',context);

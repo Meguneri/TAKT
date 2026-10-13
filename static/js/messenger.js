@@ -1697,10 +1697,11 @@
     const previewUrl = attachmentPreviewUrl(attachment, variant);
     const initialUrl = variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
+    let thumbnailReady = false;
     const current = () => cacheEpoch === readyMediaPreviewEpoch && image.isConnected !== false;
     const originalVisible = () => previewUrl !== attachment.url && image.getAttribute('src')
       && new URL(image.getAttribute('src'), location.href).href === new URL(attachment.url, location.href).href;
-    const retryPreview = async (operation, attempt, exhausted, url) => {
+    const retryPreview = async (operation, attempt, exhausted, url, retryLimit = 3) => {
       if (!current() || originalVisible()) return;
       // Local/provider URLs already are originals; they have no server preview
       // to prepare and must keep the existing immediate unavailable/fallback.
@@ -1728,10 +1729,10 @@
       // The server keeps only eight preparation jobs and asks cold callers to
       // retry after two seconds. Preserve this bound instead of downloading a
       // large original immediately when a nine-photo album fills that queue.
-      if (attempt < 3) window.setTimeout(() => {
+      if (attempt < retryLimit) window.setTimeout(() => {
         if (current() && !originalVisible()) operation(attempt + 1);
       }, 2000 * (attempt + 1));
-      else exhausted?.();
+      else exhausted?.(true);
     };
     const upgradeDisplay = (attempt = 0) => queueAttachmentPreviewUpgrade((release) => {
       if (!current() || originalVisible()) { release(); return; }
@@ -1754,7 +1755,13 @@
         display.dataset.imageLoadToken = '';
         display.removeAttribute('src');
         // The already loaded thumbnail remains on screen throughout recovery.
-        void retryPreview(upgradeDisplay, attempt, undefined, previewUrl);
+        void retryPreview(upgradeDisplay, attempt, (temporary) => {
+          if (thumbnailReady) return;
+          // A cold queue stays retryable without downloading a full original.
+          // Existing figure controls provide the explicit next attempt.
+          if (temporary) onUnavailable?.();
+          else useOriginal();
+        }, previewUrl, thumbnailReady ? 3 : 2);
       };
       const deadline = window.setTimeout(failed, 20000);
       stopObserving = observeAttachmentPreviewConsumer(image, failed);
@@ -1771,6 +1778,7 @@
       loadImageSource(display, previewUrl, { retries: 0, onError: failed });
     });
     image.addEventListener('load', () => {
+      thumbnailReady = true;
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
       onLoad?.(image);
@@ -1792,7 +1800,13 @@
       } else loadImageSource(image, attachment.url, { onError: onUnavailable });
     };
     const loadPreview = (url, attempt = 0) => loadImageSource(image, url, { retries: 0, onError: () => {
-      void retryPreview((next) => loadPreview(url, next), attempt, () => {
+      if (url !== previewUrl) {
+        // Display previews may already be available even when the tiny file
+        // failed. Try them immediately, using the same four-request queue.
+        upgradeDisplay(); return;
+      }
+      void retryPreview((next) => loadPreview(url, next), attempt, (temporary) => {
+        if (temporary) { onUnavailable?.(); return; }
         if (url === attachment.url && previewableAttachmentKind(attachment.content_type) !== 'video') {
           onUnavailable?.(); return;
         }
@@ -1801,7 +1815,7 @@
         // Try that bounded image before downloading a potentially huge original.
         if (url !== previewUrl) loadPreview(previewUrl);
         else useOriginal();
-      }, url);
+      }, url, 2);
     } });
     loadPreview(initialUrl);
     return image;
