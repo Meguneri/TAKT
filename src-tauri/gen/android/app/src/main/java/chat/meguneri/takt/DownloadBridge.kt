@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
@@ -117,6 +118,22 @@ class DownloadBridge(private val activity: ComponentActivity) {
       runCatching { appContext.contentResolver.delete(uri, null, null) }
       source.delete(); results[id] = "failed"
     }
+  }
+
+  @JavascriptInterface
+  fun saveStickerPng(encoded: String, fileName: String): String {
+    if (closed || encoded.length > StickerPng.MAX_BASE64) return ""
+    return try {
+      val bytes = Base64.decode(encoded, Base64.DEFAULT)
+      if (!StickerPng.accepts(bytes)) return ""
+      val id = Base64.encodeToString(java.security.SecureRandom().generateSeed(32), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+      val root = File(appContext.cacheDir, "takt-downloads").canonicalFile
+      if (!root.isDirectory && !root.mkdirs()) return ""
+      val source = File(root, "$id.download")
+      source.writeBytes(bytes)
+      if (publish(id, fileName.removeSuffix(".png") + ".png", "image/png")) id
+      else { source.delete(); "" }
+    } catch (_: Exception) { "" }
   }
 
   @JavascriptInterface

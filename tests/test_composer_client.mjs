@@ -95,7 +95,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     waitForClientOperation: (promise) => promise,
     indexedRequest: (request) => new Promise((resolve, reject) => { request.addEventListener('success', () => resolve(request.result)); request.addEventListener('error', reject); }),
     composerDraftAttachments: (chatId) => context.composerAttachmentDrafts.get(chatId) || [],
-    releaseComposerAttachment() {}, syncComposerState() {}, renderComposerAttachments() {},
+    releaseComposerAttachment() {}, syncComposerState() {}, syncHotsComposerPreview() {}, renderComposerAttachments() {},
     clearComposerAttachments: (chatId) => context.composerAttachmentDrafts.delete(chatId),
     clearReply: () => { context.replyTarget = null; }, showReplyTarget: (reply) => { context.replyTarget = reply; }, Event: class {},
     enqueueOutboxOperation: async (item) => { context.lastDraftOperation = item; },

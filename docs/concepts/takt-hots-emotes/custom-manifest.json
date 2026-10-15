@@ -1,0 +1,86 @@
+{
+  "kind": "generated-fan-art-concept",
+  "gameInspiration": "Heroes of the Storm",
+  "generation": "built-in image_gen",
+  "image": "assets/custom/heroes-atlas.png",
+  "width": 1536,
+  "height": 1024,
+  "sourceCopiedWithoutChanges": true,
+  "sha256": "d9c65084e024b8cb66dd0fac96a389d975376306801abc528e7f6bc747b78ded",
+  "prompt": "PROMPT.txt",
+  "reference": "reference.html",
+  "frames": [
+    {
+      "hero": "murky",
+      "x": 56,
+      "y": 68,
+      "width": 447,
+      "height": 414,
+      "rowBoundary": 488,
+      "id": "murky",
+      "name": "Мурчаль",
+      "english": "Murky",
+      "emotion": "Смех"
+    },
+    {
+      "hero": "abathur",
+      "x": 551,
+      "y": 62,
+      "width": 411,
+      "height": 438,
+      "rowBoundary": 512,
+      "id": "abathur",
+      "name": "Абатур",
+      "english": "Abathur",
+      "emotion": "Думаю"
+    },
+    {
+      "hero": "lili",
+      "x": 1044,
+      "y": 70,
+      "width": 444,
+      "height": 418,
+      "rowBoundary": 512,
+      "id": "lili",
+      "name": "Ли Ли",
+      "english": "Li Li",
+      "emotion": "Поддержка"
+    },
+    {
+      "hero": "arthas",
+      "x": 107,
+      "y": 488,
+      "width": 324,
+      "height": 484,
+      "rowBoundary": 488,
+      "id": "arthas",
+      "name": "Артас",
+      "english": "Arthas",
+      "emotion": "Покерфейс"
+    },
+    {
+      "hero": "diablo",
+      "x": 512,
+      "y": 545,
+      "width": 512,
+      "height": 411,
+      "rowBoundary": 512,
+      "id": "diablo",
+      "name": "Диабло",
+      "english": "Diablo",
+      "emotion": "Злость"
+    },
+    {
+      "hero": "illidan",
+      "x": 1024,
+      "y": 527,
+      "width": 496,
+      "height": 445,
+      "rowBoundary": 512,
+      "id": "illidan",
+      "name": "Иллидан",
+      "english": "Illidan",
+      "emotion": "Уверенность"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+Original Heroes of the Storm emoji artwork: Blizzard Entertainment.
+Unmodified PNGs extracted by HeroesToolChest/HeroesDataParser.
+Source: https://github.com/HeroesToolChest/heroes-images/tree/ea99cc6327291e6354770f458ab06c52812b9a61/heroesimages/emoticons
+Takt hero stickers: generated fan art selected by the user; original transparent atlas embedded without changes.

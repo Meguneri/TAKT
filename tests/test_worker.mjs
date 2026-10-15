@@ -13,6 +13,34 @@ const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const databaseSchema = readFileSync(new URL('../db/schema.ts', import.meta.url), 'utf8');
 
+test('Worker hero sticker codec accepts only bundled IDs and retains legacy GIPHY messages', () => {
+  const context = vm.createContext({URL, hotsCatalog: JSON.parse(readFileSync(new URL('../static/packs/hots/catalog.json', import.meta.url), 'utf8'))});
+  vm.runInContext(workerSource.slice(workerSource.indexOf('const PROVIDER_MEDIA_PREFIX ='), workerSource.indexOf('const MLS_CIPHER_SUITE ='))
+    + workerSource.slice(workerSource.indexOf('const validGiphyUrl ='), workerSource.indexOf('const normalizeReminder ='))
+    + ';globalThis.decode = providerMediaFromBody;', context);
+  for (const hero of ['murky', 'abathur', 'lili', 'arthas', 'diablo', 'illidan']) {
+    const media = context.decode('__TAKT_STICKER__:1:hots-' + hero);
+    assert.equal(media.provider, 'takt'); assert.equal(media.kind, 'sticker');
+    assert.equal(media.url, '/api/packs/hots/stickers-v1.svg#' + hero);
+  }
+  for (const id of ['hots-unknown', '../murky', 'hots-murky#diablo', 'hots-murky:evil']) assert.equal(context.decode('__TAKT_STICKER__:1:' + id), null);
+  assert.equal(context.decode('__TAKT_GIPHY__:1:gif:abc:https://media.giphy.com/abc.gif').provider, 'giphy');
+  assert.equal(context.decode('__TAKT_GIPHY__:2:' + JSON.stringify({kind: 'sticker', provider_id: 'abc', url: 'https://media.giphy.com/abc.gif'})).provider, 'giphy');
+  assert.equal(context.decode('__TAKT_GIPHY__:1:gif:abc:https://evil.example/abc.gif'), null);
+});
+
+test('Worker serves byte-identical bundled sprites at browser and legacy native URLs', async () => {
+  const expected = readFileSync(new URL('../static/packs/hots/stickers-v1.svg', import.meta.url));
+  for (const prefix of ['/api/', '/static/', '/assets/']) {
+    const response = await worker.fetch(new Request('https://takt.test' + prefix + 'packs/hots/stickers-v1.svg'), {});
+    assert.equal(response.status, 200); assert.equal(response.headers.get('content-type'), 'image/svg+xml');
+    assert.match(response.headers.get('cache-control'), /immutable/);
+    assert.equal(Buffer.compare(Buffer.from(await response.arrayBuffer()), expected), 0);
+  }
+  const catalog = await worker.fetch(new Request('https://takt.test/assets/js/hots-catalog.js?v=test'), {});
+  assert.equal(catalog.status, 200); assert.match(await catalog.text(), /window.TaktHotsCatalog/);
+});
+
 test('large Worker drafts carry a bounded refresh hint instead of a shortened body', () => {
   const start = workerSource.indexOf('const eventPayload = ');
   const end = workerSource.indexOf('async function chatEventStatements(', start);
@@ -418,7 +446,9 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       chatForUser: async (_db, row) => row, URL,
       pinnedMessagesForChat: async () => [],
     });
-    vm.runInContext(`${sourceSection('const messageSql =', 'const messageJson =')}
+    vm.runInContext(`const hotsCatalog = ${readFileSync(new URL('../static/packs/hots/catalog.json', import.meta.url), 'utf8')};
+      ${sourceSection('const STICKER_PREFIX =', 'const MLS_CIPHER_SUITE =')}
+      ${sourceSection('const messageSql =', 'const messageJson =')}
       ${sourceSection('async function isMember(', 'async function blockState(')}
       ${sourceSection('  const trimMessageUrl =', 'async function sendMessage(')}
       ${sourceSection('async function search(', 'async function handleRequest(')}
@@ -445,6 +475,11 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     const stickers = await context.api.sharedMessages(db, 1, {id: 1}, new URLSearchParams('kind=stickers'));
     assert.deepEqual(Array.from(gifs.data.messages, item => item.id), [621]);
     assert.deepEqual(Array.from(stickers.data.messages, item => item.id), [622]);
+    insert.run(624, '__TAKT_STICKER__:1:hots-murky');
+    const heroes = await context.api.sharedMessages(db, 1, {id: 1}, new URLSearchParams('kind=stickers'));
+    assert.deepEqual(Array.from(heroes.data.messages, item => item.id), [624, 622]);
+    const mediaSearch = await context.api.search(db, '', {id: 1}, new URLSearchParams('kind=media&chat_id=1'));
+    assert.ok(mediaSearch.data.results.some(item => item.id === 624));
     sqlite.exec('DELETE FROM messages WHERE id > 620');
     const latest = await context.api.messages(db, 1, { id: 1 });
     assert.equal(latest.data.messages.length, 500);

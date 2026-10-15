@@ -15,15 +15,33 @@ test('the download command is registered in both the native handler and its loca
 
 function bridge({handoff=false,status='saved',failure=false,clockStep=0}={}) {
   let time=0;
-  const calls=[];const context=vm.createContext({URL,Date:clockStep?{now:()=>{const now=time;time+=clockStep;return now;}}:Date,location:{href:'https://tauri.localhost/',origin:'https://tauri.localhost'},
+  const calls=[];const context=vm.createContext({URL,Blob,btoa,Date:clockStep?{now:()=>{const now=time;time+=clockStep;return now;}}:Date,location:{href:'https://tauri.localhost/',origin:'https://tauri.localhost'},
     window:{setTimeout:callback=>queueMicrotask(callback),__TAURI__:{core:{Channel:class {},invoke:async(command,args)=>{
       calls.push({command,args});if(failure)throw new Error('Denied');
       args.onProgress.onmessage({received:65536,total:131072});
       return {fileName:'original.bin',mime:'application/octet-stream',handoffId:handoff?'handoff':null};
     }}},TaktDownloads:{publish:(...args)=>{calls.push(args);return true;},takeStatus:()=>status}}});
   vm.runInContext(source,context);
-  return {download:context.window.TaktNativeDownloads.download,calls};
+  return {download:context.window.TaktNativeDownloads.download,saveStickerPng:context.window.TaktNativeDownloads.saveStickerPng,context,calls};
 }
+
+test('Android sticker export publishes exact generated PNG bytes and preserves cancel/error states',async()=>{
+  for(const status of ['saved','cancelled','failed']) {
+    const h=bridge();
+    h.context.window.TaktDownloads.saveStickerPng=(...args)=>{h.calls.push(args);return 'sticker-handoff';};
+    h.context.window.TaktDownloads.takeStatus=()=>status;
+    const bytes=new Uint8Array([0,255,13,10,128]);
+    const task=h.saveStickerPng(new Blob([bytes],{type:'image/png'}),'Артас.png');
+    if(status==='failed')await assert.rejects(task,/saved/);else assert.equal((await task).status,status);
+    assert.deepEqual([...Buffer.from(h.calls[0][0],'base64')],[...bytes]);
+    assert.equal(h.calls[0][1],'Артас.png');
+  }
+  const h=bridge();
+  assert.equal(await h.saveStickerPng(new Blob(['x'],{type:'image/png'}),'hero.png'),null);
+  h.context.window.TaktDownloads.saveStickerPng=()=>{throw new Error('Must not receive oversized payload');};
+  await assert.rejects(h.saveStickerPng(new Blob([new Uint8Array(2*1024*1024+1)],{type:'image/png'}),'hero.png'),/Invalid/);
+  await assert.rejects(h.saveStickerPng(new Blob(['x'],{type:'text/plain'}),'hero.png'),/Invalid/);
+});
 test('all bundled platforms download the original by ID without sending credentials or file bytes to JavaScript',async()=>{
   for(const origin of ['https://takt-api.localhost','http://takt-api.localhost','takt-api://localhost']) {
     const h=bridge(),progress=[];

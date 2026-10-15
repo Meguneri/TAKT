@@ -3,6 +3,8 @@ const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
 const spellingAssets = __SPELLING_ASSETS_JSON__;
+const hotsAssets = __HOTS_ASSETS_JSON__;
+const hotsCatalog = __HOTS_CATALOG_JSON__;
 const bootScript = __BOOT_SCRIPT_JSON__;
 const serviceWorker = __SERVICE_WORKER_JSON__;
 const favicon = __FAVICON_JSON__;
@@ -105,6 +107,16 @@ const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'light']);
 const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
+const STICKER_PREFIX = '__TAKT_STICKER__:1:';
+const heroStickers = new Map(hotsCatalog.heroes.map(hero => [`hots-${hero.id}`, hero]));
+const heroStickerSql = `m.body IN (${[...heroStickers.keys()].map(id => `'${STICKER_PREFIX}${id}'`).join(',')})`;
+const heroStickerMedia = (providerId) => {
+  const hero = heroStickers.get(providerId);
+  if (!hero) return null;
+  const url = `/api/packs/hots/stickers-v1.svg#${hero.id}`;
+  return {provider: 'takt', provider_id: providerId, kind: 'sticker', url, preview_url: url,
+    title: `${hero.ru} · ${hero.emotion}`, width: 512, height: 512};
+};
 const MLS_CIPHER_SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
 const AUTOMATIC_FEEDS = [
   { key: 'news', title: 'Новости', avatar: '📰', accent: 'blue', source_name: 'Коммерсантъ',
@@ -780,6 +792,7 @@ const validGiphyUrl = (value) => {
 
 const providerMediaFromBody = (body) => {
   const value = String(body || '');
+  if (value.startsWith(STICKER_PREFIX)) return heroStickerMedia(value.slice(STICKER_PREFIX.length));
   let kind;
   let providerId;
   let mediaUrl;
@@ -1961,6 +1974,7 @@ async function sharedMessages(db, chatId, user, params) {
       category = `(${category} OR (substr(m.body, 1, 15) = '__TAKT_GIPHY__:' AND (${providerKind}) = '${kind === 'gifs' ? 'gif' : 'sticker'}'))`;
     }
   }
+  if (['media', 'stickers'].includes(kind)) category = `(${category} OR ${heroStickerSql})`;
   const rows = await db.prepare(`${messageSql(`m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND ${category}`)} ORDER BY m.id DESC LIMIT ?`)
     .bind(chatId, before, before, kind === 'links' ? 501 : limit + 1).all();
   if (kind === 'links') {
@@ -2145,8 +2159,10 @@ async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   const blocked = await blockedResponse(db, chatId, user.id);
   if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
-  if (payload.provider !== 'giphy') return json({ error: 'Неизвестный каталог медиа' }, 400);
-  const body = providerMediaBody(
+  if (!['giphy', 'takt'].includes(payload.provider)) return json({ error: 'Неизвестный каталог медиа' }, 400);
+  const body = payload.provider === 'takt'
+    ? payload.kind === 'sticker' && heroStickerMedia(String(payload.provider_id || '')) ? STICKER_PREFIX + payload.provider_id : null
+    : providerMediaBody(
     String(payload.kind || ''), String(payload.provider_id || ''), String(payload.url || ''),
     payload.preview_url, payload.title, payload.width, payload.height,
   );
@@ -3591,7 +3607,7 @@ async function search(db, query, user, params = new URLSearchParams(), feedsEnab
     if (kind === 'files') type = `NOT ${type}`;
     if (kind === 'audio') type = "shared.content_type LIKE 'audio/%'";
     let condition = `EXISTS (SELECT 1 FROM attachments shared WHERE (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id)) AND ${type})`;
-    if (kind === 'media') condition = `(${condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')`;
+    if (kind === 'media') condition = `(${condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:' OR ${heroStickerSql})`;
     where.push(condition);
   } else if (kind === 'links') where.push("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'");
   const rows = await db.prepare(`${messageSql(where.join(' AND '))} ORDER BY m.id DESC LIMIT 501`).bind(...args).all();
@@ -3621,6 +3637,10 @@ async function handleRequest(request, env, context) {
     const assetCache = url.searchParams.has('v')
       ? 'public, max-age=31536000, immutable'
       : 'public, max-age=3600';
+    const hotsAsset = hotsAssets[url.pathname.replace(/^\/(?:assets|static|api)\//, '')];
+    if (/^\/(?:assets|static|api)\//.test(url.pathname) && typeof hotsAsset?.data === 'string') return new Response(Uint8Array.from(atob(hotsAsset.data), c => c.charCodeAt(0)), {headers: {
+      'content-type': hotsAsset.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
+    }});
     const spellingAsset = spellingAssets[url.pathname.replace(/^\/assets\//, '')];
     if (url.pathname.startsWith('/assets/') && typeof spellingAsset === 'string') return new Response(Uint8Array.from(atob(spellingAsset), c => c.charCodeAt(0)), {headers: {
       'content-type': url.pathname.endsWith('.js') ? 'application/javascript; charset=utf-8' : url.pathname.endsWith('.txt') ? 'text/plain; charset=utf-8' : 'application/octet-stream',

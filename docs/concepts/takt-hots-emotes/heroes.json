@@ -1,0 +1,38 @@
+[
+  {
+    "id": "murky",
+    "name": "Мурчаль",
+    "english": "Murky",
+    "emotion": "Смех"
+  },
+  {
+    "id": "abathur",
+    "name": "Абатур",
+    "english": "Abathur",
+    "emotion": "Думаю"
+  },
+  {
+    "id": "lili",
+    "name": "Ли Ли",
+    "english": "Li Li",
+    "emotion": "Поддержка"
+  },
+  {
+    "id": "arthas",
+    "name": "Артас",
+    "english": "Arthas",
+    "emotion": "Покерфейс"
+  },
+  {
+    "id": "diablo",
+    "name": "Диабло",
+    "english": "Diablo",
+    "emotion": "Злость"
+  },
+  {
+    "id": "illidan",
+    "name": "Иллидан",
+    "english": "Illidan",
+    "emotion": "Уверенность"
+  }
+]

@@ -71,6 +71,7 @@ run('Video playback, compact shared media and summary source navigation audit', 
 run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.mjs');
 run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
 run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
+run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
 
 if (process.env.TAKT_RELEASE_RECEIPT) {
   const receiptRoot = resolve(root, '.build-temp');

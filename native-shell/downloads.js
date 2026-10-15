@@ -3,6 +3,23 @@
   const Channel = window.__TAURI__?.core?.Channel;
   if (typeof invoke !== 'function' || typeof Channel !== 'function') return;
   window.TaktNativeDownloads = {
+    async saveStickerPng(blob, fileName) {
+      if (typeof window.TaktDownloads?.saveStickerPng !== 'function') return null;
+      if (blob.type !== 'image/png' || blob.size > 2 * 1024 * 1024) throw new Error('Invalid sticker export');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+      const id = window.TaktDownloads.saveStickerPng(btoa(binary), fileName);
+      if (!id) throw new Error('Sticker destination unavailable');
+      const deadline = Date.now() + 10 * 60 * 1000;
+      while (true) {
+        const status = window.TaktDownloads.takeStatus(id);
+        if (status === 'saved' || status === 'cancelled') return {status, fileName};
+        if (status !== 'pending') throw new Error('Sticker could not be saved');
+        if (Date.now() >= deadline) throw new Error('Sticker destination timed out');
+        await new Promise(resolve => window.setTimeout(resolve, 500));
+      }
+    },
     async download(value, fileName, onProgress) {
       const url = new URL(value, location.href);
       const local = url.origin === location.origin

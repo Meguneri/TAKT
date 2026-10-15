@@ -35,6 +35,7 @@ try {
 await mkdir(resolve(dist, 'server'), { recursive: true });
 await mkdir(resolve(dist, '.openai'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
+await mkdir(resolve(dist, 'assets', 'js'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'images'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'data'), { recursive: true });
@@ -46,6 +47,7 @@ html = html
   .replaceAll('__APP_SHELL_ATTRIBUTE__', '')
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
+  .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/spelling(-worker)?\.js'\) \}\}\?v=([^\"']+)/g, '/assets/spelling$1.js?v=$2')
@@ -81,6 +83,8 @@ const stylesheet = rawStylesheet
 
 await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
+await cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
+await cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});
 await cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
 await cp(resolve(root, 'static/js/spelling-worker.js'), resolve(dist, 'assets/spelling-worker.js'));
 await cp(resolve(root, 'static/data/spelling'), resolve(dist, 'assets/data/spelling'), {recursive: true});
@@ -117,6 +121,12 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
+  .replace('__HOTS_CATALOG_JSON__', await readFile(resolve(root, 'static/packs/hots/catalog.json'), 'utf8'))
+  .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
+    ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
+    ['packs/hots/emojis-v1.svg', 'image/svg+xml'], ['packs/hots/stickers-v1.svg', 'image/svg+xml'],
+    ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
+  ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))
   .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
     ['spelling.js', 'static/js/spelling.js'], ['spelling-worker.js', 'static/js/spelling-worker.js'],
     ['data/spelling/ru.bin', 'static/data/spelling/ru.bin'], ['data/spelling/en.bin', 'static/data/spelling/en.bin'],

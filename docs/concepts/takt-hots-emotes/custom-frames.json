@@ -1,0 +1,58 @@
+{
+  "sourceSize": [
+    1536,
+    1024
+  ],
+  "analysisOnly": true,
+  "sourceImageModified": false,
+  "frames": [
+    {
+      "hero": "murky",
+      "x": 56,
+      "y": 68,
+      "width": 447,
+      "height": 414,
+      "rowBoundary": 488
+    },
+    {
+      "hero": "abathur",
+      "x": 551,
+      "y": 62,
+      "width": 411,
+      "height": 438,
+      "rowBoundary": 512
+    },
+    {
+      "hero": "lili",
+      "x": 1044,
+      "y": 70,
+      "width": 444,
+      "height": 418,
+      "rowBoundary": 512
+    },
+    {
+      "hero": "arthas",
+      "x": 107,
+      "y": 488,
+      "width": 324,
+      "height": 484,
+      "rowBoundary": 488
+    },
+    {
+      "hero": "diablo",
+      "x": 512,
+      "y": 545,
+      "width": 512,
+      "height": 411,
+      "rowBoundary": 512
+    },
+    {
+      "hero": "illidan",
+      "x": 1024,
+      "y": 527,
+      "width": 496,
+      "height": 445,
+      "rowBoundary": 512
+    }
+  ]
+}

@@ -3180,7 +3180,7 @@ test('media favorites update in place without confirmation noise or closing the 
   assert.match(favoriteLoad, /visibleFavoriteIds\.forEach\(syncFavoriteButtons\)/);
   assert.match(outsideClick, /const path = typeof event\.composedPath === 'function' \? event\.composedPath\(\) : \[\]/);
   assert.match(outsideClick, /clickedWithin\('\[data-media-picker\], \[data-action="emoji"\], \[data-action="media-picker"\]'\)/);
-  assert.match(css, /grid-template-columns: minmax\(0, \.9fr\) minmax\(0, \.55fr\) minmax\(0, 1\.1fr\) minmax\(0, 1\.45fr\)/);
+  assert.match(css, /\.media-picker-tabs \{ display: flex; flex: 0 0 auto;/);
   assert.match(css, /\.media-picker-tabs button \{[^}]*padding: 0 4px;[^}]*text-overflow: clip;/);
 });
 

@@ -35,6 +35,9 @@
       const relative = string.startsWith('/api/') || string === '/api' || string.startsWith('/api?');
       if (!relative && !string.startsWith(`${apiOrigin}/api/`) && !string.startsWith(`${apiOrigin}/api?`) && string !== `${apiOrigin}/api`) return string;
       const url = new URL(string, `${apiOrigin}/`);
+      // New clients use bundled artwork even offline. Older clients keep the
+      // API resource URL and fetch the compatible server copy.
+      if (url.pathname === '/api/packs/hots/stickers-v1.svg') return `/static/packs/hots/stickers-v1.svg${url.hash}`;
       // Snapshots survive process restarts; their local resource token does not.
       if (includeQueryToken) url.searchParams.set('__takt_native_token', token);
       return url.href;

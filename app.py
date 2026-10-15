@@ -60,6 +60,7 @@ from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 import takt_search
 import takt_feeds
+import takt_hero_packs
 
 
 # IANA IDN root-zone snapshot 2026-09-30, shared with the client/Worker.
@@ -898,6 +899,8 @@ def valid_giphy_url(value: object) -> str | None:
 
 def provider_media_from_body(body: str) -> dict[str, Any] | None:
     value = str(body or "")
+    if value.startswith(takt_hero_packs.STICKER_PREFIX):
+        return takt_hero_packs.sticker_from_body(value)
     preview_url: str | None = None
     title = ""
     width: int | None = None
@@ -2726,13 +2729,22 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     production_mode = env_flag("TAKT_PRODUCTION")
     bind_host = os.getenv("TAKT_HOST", "127.0.0.1")
     app = Flask(__name__, instance_relative_config=True)
+    @app.get('/api/packs/hots/stickers-v1.svg')
+    def bundled_hero_stickers():
+        # A fixed public asset also lets an older native bundle display new stickers.
+        return compressed_static('packs/hots/stickers-v1.svg')
+
     app.extensions['event_wakeups'] = EventWakeups()
     app.extensions['feed_poller_start_lock'] = threading.Lock()
     original_static = app.view_functions['static']
 
     def compressed_static(filename: str) -> Response:
         response = original_static(filename=filename)
-        if Path(filename).suffix not in {'.js', '.css'}:
+        hero_pack = filename in {'packs/hots/emojis-v1.svg', 'packs/hots/stickers-v1.svg'}
+        if hero_pack:
+            response.cache_control.max_age = 31536000
+            response.cache_control.immutable = True
+        if Path(filename).suffix not in {'.js', '.css'} and not hero_pack:
             return response
         response.vary.add('Accept-Encoding')
         if (request.method == 'GET' and response.status_code == 200 and 'Range' not in request.headers
@@ -4577,6 +4589,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             category = f"({category} OR (substr(m.body, 1, 15) = '__TAKT_GIPHY__:' AND ({provider_kind}) = '{'gif' if kind == 'gifs' else 'sticker'}'))"
         elif kind == "links":
             category += " AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'"
+        if kind in ('media', 'stickers'):
+            category = f"({category} OR {takt_hero_packs.STICKER_SQL})"
         rows = connection.execute(
             message_select(f"m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND {category}")
             + " ORDER BY m.id DESC LIMIT ?", (chat_id, before, before, 501 if kind == 'links' else limit + 1),
@@ -4873,7 +4887,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
         payload = request.get_json(silent=True) or {}
-        if payload.get("provider") != "giphy":
+        if payload.get("provider") not in ("giphy", "takt"):
             return jsonify({"error": "Неизвестный каталог медиа"}), 400
         media_body = provider_media_body(
             str(payload.get("kind", "")),
@@ -4884,6 +4898,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             payload.get("width"),
             payload.get("height"),
         )
+        if payload.get("provider") == "takt":
+            provider_id = str(payload.get("provider_id", ""))
+            media_body = (takt_hero_packs.STICKER_PREFIX + provider_id
+                          if payload.get("kind") == "sticker" and takt_hero_packs.sticker_media(provider_id) else None)
         if media_body is None:
             return jsonify({"error": "Некорректная ссылка на GIF или стикер"}), 400
         client_id = str(payload.get("client_id", "")).strip()[:80] or None
@@ -6132,7 +6150,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 media_type = "shared.content_type LIKE 'audio/%'"
             condition = f"EXISTS (SELECT 1 FROM attachments shared WHERE (shared.id = m.attachment_id OR shared.id IN (SELECT attachment_id FROM message_attachments WHERE message_id = m.id)) AND {media_type})"
             if kind == "media":
-                condition = f"({condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')"
+                condition = f"({condition} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:' OR {takt_hero_packs.STICKER_SQL})"
             where.append(condition)
         elif kind == "links":
             where.append("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'")

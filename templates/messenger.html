@@ -242,12 +242,17 @@
           <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
             <header class="media-picker-tabs" role="tablist" aria-label="Тип содержимого">
               <button class="is-active" type="button" role="tab" aria-selected="true" data-media-tab="emoji">Эмодзи</button>
+              <button type="button" role="tab" aria-selected="false" data-media-tab="hots">HoTS</button>
               <button type="button" role="tab" aria-selected="false" data-media-tab="gif">GIF</button>
               <button type="button" role="tab" aria-selected="false" data-media-tab="sticker">Стикеры</button>
               <button type="button" role="tab" aria-selected="false" data-media-tab="favorite">Избранное</button>
             </header>
             <label class="media-search"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" maxlength="50" autocomplete="off" placeholder="Найти эмодзи" aria-label="Поиск эмодзи, GIF и стикеров" data-media-search></label>
             <nav class="emoji-categories" aria-label="Категории эмодзи" data-emoji-categories></nav>
+            <nav class="sticker-sources" hidden data-sticker-sources aria-label="Наборы стикеров">
+              <button type="button" class="is-active" data-sticker-source="heroes" aria-pressed="true">Герои HoTS</button>
+              <button type="button" data-sticker-source="giphy" aria-pressed="false">GIPHY</button>
+            </nav>
             <div class="media-results" data-media-results></div>
             <p class="giphy-attribution" hidden data-giphy-attribution><span aria-hidden="true"><i></i><i></i><i></i><i></i></span>Powered by <strong>GIPHY</strong></p>
           </section>
@@ -843,6 +848,7 @@
     </div>
   </div>
   <script defer src="{{ url_for('static', filename='js/spelling.js') }}?v=__RELEASE_VERSION__" data-spelling-worker="{{ url_for('static', filename='js/spelling-worker.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/hots-catalog.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

@@ -110,6 +110,7 @@
     ['Отпустите файлы, чтобы отправить', 'Drop files to send'],
     ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
+    ['Наборы стикеров', 'Sticker packs'], ['Герои HoTS', 'HoTS heroes'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
     ['Поиск сообщений', 'Search messages'], ['Область поиска', 'Search scope'], ['Этот чат', 'This chat'],
@@ -276,6 +277,7 @@
   const mediaResults = app.querySelector('[data-media-results]');
   const mediaTabs = [...app.querySelectorAll('[data-media-tab]')];
   const emojiCategories = app.querySelector('[data-emoji-categories]');
+  const stickerSources = app.querySelector('[data-sticker-sources]');
   const giphyAttribution = app.querySelector('[data-giphy-attribution]');
   const profilePopover = app.querySelector('[data-profile-popover]');
   const settingsDialog = app.querySelector('[data-settings-dialog]');
@@ -500,6 +502,7 @@
   let mediaRequestToken = 0;
   let mediaSearchTimer = 0;
   let mediaTab = 'emoji';
+  let stickerSource = 'heroes';
   let emojiGroup = 'recent';
   let mediaConfig = null;
   let giphyResults = new Map();
@@ -4359,6 +4362,81 @@
     return `${(bytes / 1024 / 1024).toFixed(1)} ${tr('МБ', 'MB')}`;
   };
 
+  // Stable shortcodes are ordinary message text, so drafts, editing, search,
+  // forwarding and the existing outbox keep their original behavior.
+  const hotsCatalog = window.TaktHotsCatalog;
+  const hotsEmojis = new Map((hotsCatalog?.heroes || []).flatMap((hero) => hotsCatalog.emotions.map(([emotion, ru, en], index) => {
+    const token = `:hots_${hero.id}_${emotion}:`;
+    return [token, {token, hero: hero.id, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
+      url: `/static/packs/hots/emojis-v1.svg#${hero.id}-${index}`}];
+  })));
+  const hotsEmojiImage = (emoji) => {
+    const image = make('img', 'hots-emoji');
+    image.src = emoji.url; image.alt = emoji.token; image.title = currentLocale === 'en' ? emoji.en : emoji.ru;
+    image.setAttribute('aria-label', image.title);
+    image.width = 48; image.height = 32; image.decoding = 'async'; image.draggable = false;
+    return image;
+  };
+  const appendHotsText = (node, text) => {
+    let cursor = 0;
+    for (const match of text.matchAll(/:hots_[a-z]+_[a-z]+:/g)) {
+      const emoji = hotsEmojis.get(match[0]);
+      if (!emoji) continue;
+      if (match.index > cursor) node.append(document.createTextNode(text.slice(cursor, match.index)));
+      node.append(hotsEmojiImage(emoji)); cursor = match.index + match[0].length;
+    }
+    if (cursor < text.length) node.append(document.createTextNode(text.slice(cursor)));
+  };
+  const hotsSticker = (hero) => ({
+    provider: 'takt', provider_id: `hots-${hero.id}`, kind: 'sticker',
+    url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/stickers-v1.svg#${hero.id}`) || `/api/packs/hots/stickers-v1.svg#${hero.id}`,
+    preview_url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/stickers-v1.svg#${hero.id}`) || `/api/packs/hots/stickers-v1.svg#${hero.id}`,
+    title: `${currentLocale === 'en' ? hero.en : hero.ru} · ${hero.emotion}`, width: 512, height: 512,
+  });
+  const heroStickerBlob = async (url) => {
+    // Export only the selected view. Downloading the source SVG would save the
+    // entire atlas and lose the fragment that selected this hero.
+    const image = new Image(); image.src = url; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
+    canvas.getContext('2d').drawImage(image, 0, 0, 512, 512);
+    return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(tr('Не удалось сохранить стикер', 'Could not save sticker'))), 'image/png'));
+  };
+  const renderHotsResults = () => {
+    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
+    mediaResults.replaceChildren(); mediaResults.className = 'media-results emoji-sections';
+    mediaResults.append(make('p', 'hots-pack-note', tr('Оригинальные эмодзи из Heroes of the Storm', 'Original Heroes of the Storm emoji')));
+    (hotsCatalog?.heroes || []).forEach((hero) => {
+      const items = [...hotsEmojis.values()].filter((emoji) => emoji.hero === hero.id
+        && (!query || `${emoji.ru} ${emoji.en} ${emoji.token}`.toLocaleLowerCase(currentLocale).includes(query)));
+      if (!items.length) return;
+      const section = make('section', 'emoji-section');
+      section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? hero.en : hero.ru));
+      const grid = make('div', 'emoji-grid');
+      items.forEach((emoji) => {
+        const button = make('button', 'emoji-option'); button.type = 'button'; button.dataset.emojiValue = emoji.token;
+        button.setAttribute('aria-label', currentLocale === 'en' ? emoji.en : emoji.ru);
+        button.append(hotsEmojiImage(emoji)); grid.append(button);
+      });
+      section.append(grid); mediaResults.append(section);
+    });
+    if (mediaResults.childElementCount === 1) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
+  };
+  const renderHeroStickers = () => {
+    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
+    mediaResults.replaceChildren(); mediaResults.className = 'media-results';
+    mediaResults.append(make('p', 'hots-pack-note', tr('Герои HoTS · авторские стикеры Такта', 'HoTS heroes · Takt fan-art stickers')));
+    const grid = make('div', 'hero-sticker-grid');
+    (hotsCatalog?.heroes || []).filter((hero) => !query || `${hero.ru} ${hero.en} ${hero.emotion}`.toLocaleLowerCase(currentLocale).includes(query)).forEach((hero) => {
+      const button = make('button', 'hero-sticker-option'); button.type = 'button'; button.dataset.heroSticker = hero.id;
+      const label = currentLocale === 'en' ? hero.en : hero.ru;
+      button.setAttribute('aria-label', `${tr('Отправить стикер', 'Send sticker')}: ${label}`);
+      const image = make('img'); image.src = hotsSticker(hero).url; image.alt = ''; image.decoding = 'async'; image.width = 128; image.height = 128;
+      button.append(image, make('span', '', label)); grid.append(button);
+    });
+    mediaResults.append(grid);
+    if (!grid.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
+  };
+
   const emojiGroups = [
     { id: 'recent', icon: '◷', ru: 'Недавние', en: 'Recent', items: [] },
     { id: 'faces', icon: '😀', ru: 'Эмоции', en: 'Faces', items: '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 🤗 🤔 🫡 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😮 😲 🥱 😴 🤤 😪 😵 🤐 🤢 🤮 🤧 😷 🤒 🤕'.split(' ') },
@@ -4427,6 +4505,10 @@
       items.forEach((emoji) => {
         const button = make('button', 'emoji-option', emoji);
         button.type = 'button'; button.dataset.emojiValue = emoji; button.setAttribute('aria-label', emoji);
+        if (emoji.startsWith(':hots_') && hotsEmojis.has(emoji)) {
+          button.replaceChildren(hotsEmojiImage(hotsEmojis.get(emoji)));
+          button.setAttribute('aria-label', currentLocale === 'en' ? hotsEmojis.get(emoji).en : hotsEmojis.get(emoji).ru);
+        }
         grid.append(button);
       });
       section.append(grid);
@@ -4646,13 +4728,23 @@
       tab.setAttribute('aria-selected', String(active));
       tab.tabIndex = active ? 0 : -1;
     });
-    const providerTab = mediaTab !== 'emoji';
-    emojiCategories.hidden = providerTab;
+    const localStickers = mediaTab === 'sticker' && stickerSource === 'heroes';
+    const providerTab = ['gif', 'favorite'].includes(mediaTab) || (mediaTab === 'sticker' && !localStickers);
+    emojiCategories.hidden = mediaTab !== 'emoji';
     giphyAttribution.hidden = !providerTab;
+    stickerSources.hidden = mediaTab !== 'sticker';
+    stickerSources.querySelectorAll('[data-sticker-source]').forEach((button) => {
+      const active = button.dataset.stickerSource === stickerSource;
+      button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active));
+    });
     mediaSearch.placeholder = mediaTab === 'favorite'
       ? tr('Поиск в избранном', 'Search favorites')
-      : providerTab ? tr(`Найти ${mediaTab === 'sticker' ? 'стикеры' : 'GIF'}`, `Find ${mediaTab === 'sticker' ? 'stickers' : 'GIFs'}`) : tr('Найти эмодзи', 'Find emoji');
-    if (mediaTab === 'favorite') {
+      : mediaTab === 'sticker' ? tr('Найти стикер', 'Find sticker')
+      : providerTab ? tr('Найти GIF', 'Find GIF') : tr('Найти эмодзи', 'Find emoji');
+    if (mediaTab === 'hots' || localStickers) {
+      ++mediaRequestToken;
+      if (localStickers) renderHeroStickers(); else renderHotsResults();
+    } else if (mediaTab === 'favorite') {
       ++mediaRequestToken;
       const requestedTab = mediaTab;
       mediaResults.className = 'media-results is-loading';
@@ -4669,7 +4761,7 @@
   const openMediaPicker = (tab = 'emoji') => {
     const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
     if (chat?.read_only || chat?.feed_key) return;
-    mediaTab = ['emoji', 'gif', 'sticker', 'favorite'].includes(tab) ? tab : 'emoji';
+    mediaTab = ['emoji', 'hots', 'gif', 'sticker', 'favorite'].includes(tab) ? tab : 'emoji';
     dismissMobileKeyboard();
     hidePopover(attachmentPopover);
     showPopover(mediaPicker);
@@ -4699,6 +4791,20 @@
       createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
     });
     if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
+    if (!mobileLayoutPreference.matches) messageInput.focus();
+  };
+
+  const sendHeroSticker = async (id) => {
+    const hero = hotsCatalog?.heroes.find((item) => item.id === id);
+    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
+    if (!hero || !chat || chat.read_only || chat.feed_key) return;
+    const media = hotsSticker(hero);
+    hidePopover(mediaPicker);
+    await enqueueOutboxItem({
+      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId: Number(activeChatId), type: 'media',
+      body: tr('Стикер', 'Sticker'), media, mediaPayload: {provider: 'takt', provider_id: media.provider_id, kind: 'sticker'},
+      createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
+    });
     if (!mobileLayoutPreference.matches) messageInput.focus();
   };
 
@@ -5431,7 +5537,7 @@
     const open = make('button', 'message-media-open');
     open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.media.url;
     open.dataset.mediaPreviewUrl = message.media.preview_url || message.media.url;
-    open.dataset.mediaKind = message.media.kind || 'gif'; open.dataset.providerId = message.media.provider_id || '';
+    open.dataset.mediaKind = message.media.kind || 'gif'; open.dataset.providerId = message.media.provider === 'takt' ? '' : message.media.provider_id || '';
     open.dataset.mediaTitle = message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
     if (message.media.width) open.dataset.mediaWidth = message.media.width;
     if (message.media.height) open.dataset.mediaHeight = message.media.height;
@@ -5453,7 +5559,8 @@
       figure.classList.remove('is-loading');
       figure.classList.add('is-unavailable');
       image.hidden = true;
-      if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', tr('GIF пока не загрузилась', 'GIF is not available yet')));
+      if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', message.media.kind === 'sticker'
+        ? tr('Стикер пока не загрузился', 'Sticker is not available yet') : tr('GIF пока не загрузилась', 'GIF is not available yet')));
     });
     image.src = initialUrl;
     prepareAdaptiveMedia(figure, message, { sticker: message.media.kind === 'sticker' });
@@ -5504,7 +5611,7 @@
           kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
           width: attachment.width, height: attachment.height, mime: attachment.content_type, download: attachment.name || '' }));
       if (message.media) items.push({ url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
-        kind: message.media.kind, title: message.media.title || 'GIF', providerId: message.media.provider_id || '',
+        kind: message.media.kind, title: message.media.title || 'GIF', providerId: message.media.provider === 'takt' ? '' : message.media.provider_id || '',
         width: message.media.width, height: message.media.height, download: '' });
       return items.map((item) => visible.find((shown) => shown.url === item.url
         && shown.trigger.closest('.message-row')?.dataset.messageId === String(message.id)) || item);
@@ -6189,6 +6296,7 @@
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || viewerItems[viewerIndex];
     const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
+    const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-v1\.svg#/.test(item.url || '');
     if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
     const originalTitles = downloadButtons.map((button) => button.title);
     downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });
@@ -6230,18 +6338,25 @@
         showToast(tr('Файл передан системному загрузчику', 'File handed to the system download manager'));
         return;
       }
-      if (window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, guessedMime)) {
+      if (!bundledSticker && window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, guessedMime)) {
         showToast(tr('Скачивание началось', 'Download started'));
         return;
       }
       const controller = new AbortController();
-      const blob = await waitForClientOperation((async () => {
+      const blob = bundledSticker ? await waitForClientOperation(heroStickerBlob(item.url), 15000) : await waitForClientOperation((async () => {
         const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('download');
         return response.blob();
       })(), 60000, () => controller.abort());
       const extension = extensionByMime[blob.type] || existingExtension || guessedExtension;
       const fileName = `${safeBaseName}.${extension}`;
+      if (bundledSticker) {
+        const result = await window.TaktNativeDownloads?.saveStickerPng?.(blob, fileName);
+        if (result) {
+          if (result.status === 'saved') showToast(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'));
+          return;
+        }
+      }
       if (typeof File === 'function' && navigator.share && navigator.canShare) {
         const file = new File([blob], fileName, { type: blob.type || guessedMime });
         if (navigator.canShare({ files: [file] })) {
@@ -7062,7 +7177,10 @@
     const value = String(body || '');
     let cursor = 0;
     for (const match of extractMessageLinks(value)) {
-      if (match.index > cursor) paragraph.append(document.createTextNode(value.slice(cursor, match.index)));
+      if (match.index > cursor) {
+        const text = value.slice(cursor, match.index);
+        if (text.includes(':hots_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
+      }
       const link = make('a', 'message-link', match.text);
       link.href = match.href;
       link.target = '_blank';
@@ -7071,8 +7189,24 @@
       paragraph.append(link);
       cursor = match.end;
     }
-    if (cursor < value.length) paragraph.append(document.createTextNode(value.slice(cursor)));
+    if (cursor < value.length) {
+      const text = value.slice(cursor);
+      if (text.includes(':hots_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
+    }
     return paragraph;
+  };
+
+  const syncHotsComposerPreview = () => {
+    const composer = composerRow.closest('.composer');
+    let preview = composer.querySelector('[data-hots-composer-preview]');
+    const body = messageInput.value;
+    const active = [...body.matchAll(/:hots_[a-z]+_[a-z]+:/g)].some(([token]) => hotsEmojis.has(token));
+    if (!active) { preview?.remove(); return; }
+    if (!preview) {
+      preview = make('div', 'hots-composer-preview'); preview.dataset.hotsComposerPreview = '';
+      composer.querySelector('.composer-row').before(preview);
+    }
+    preview.replaceChildren(make('small', '', tr('Так будет выглядеть сообщение', 'Message preview')), messageBodyElement(body));
   };
 
   const messageLinkPreview = (body) => {
@@ -7148,7 +7282,8 @@
     reply: message.reply, forward: message.forward, transcript: message.transcript,
   });
 
-  const isSingleEmoji = (value) => /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(String(value || '').trim());
+  const isSingleEmoji = (value) => /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(String(value || '').trim())
+    || (typeof hotsEmojis !== 'undefined' && hotsEmojis.has(String(value || '').trim()));
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
     && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
     && !message.transcript && !message.reactions?.length && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
@@ -7265,6 +7400,7 @@
     row.classList.toggle('has-reactions', Boolean(message.reactions?.length));
     row.dataset.messageSignature = messageSignature(message);
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
+    row.classList.toggle('is-hero-sticker', !message.deleted && message.media?.provider === 'takt');
     row.classList.toggle('is-single-emoji', !message.deleted && !message.attachment && !message.attachments?.length && !message.media && !message.reply && !message.forward && isSingleEmoji(visibleBody));
     const bubble = row.querySelector('.message-bubble');
     const bubbleStack = row.querySelector('.message-bubble-stack');
@@ -7350,6 +7486,7 @@
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.reactions?.length ? ' has-reactions' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
     row.classList.toggle('is-single-emoji', !message.deleted && !message.attachment && !message.attachments?.length && !message.media && !message.reply && !message.forward && isSingleEmoji(visibleBody));
+    row.classList.toggle('is-hero-sticker', !message.deleted && message.media?.provider === 'takt');
     row.dataset.messageSignature = messageSignature(message);
     const senderName = message.mine ? tr('Вы', 'You') : (message.sender || tr('Собеседник', 'Contact'));
     row.dataset.messageSender = senderName;
@@ -9230,6 +9367,7 @@
     syncPinnedMessages([]);
     clearReply();
     messageInput.value = '';
+    app.querySelector('[data-hots-composer-preview]')?.remove?.();
     messageInput.style.height = 'auto';
     renderComposerAttachments(null);
     syncComposerState();
@@ -10259,6 +10397,7 @@
           const remaining = composerTextAfterSend(messageInput.value, sendingBody);
           messageInput.value = remaining;
           if (!remaining) { messageInput.style.height = 'auto'; clearReply(); }
+          syncHotsComposerPreview();
           app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
           if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
         }
@@ -10749,7 +10888,7 @@
       })) : message.media ? [{
         url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
         kind: message.media.kind === 'sticker' ? 'sticker' : 'gif', title: message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF'),
-        providerId: message.media.provider_id || message.media.id || '', width: message.media.width, height: message.media.height,
+        providerId: message.media.provider === 'takt' ? '' : message.media.provider_id || message.media.id || '', width: message.media.width, height: message.media.height,
       }] : [];
       const gallery = make('div', `shared-preview-grid count-${Math.min(mediaItems.length, 4)}`);
       mediaItems.slice(0, 4).forEach((item, index) => {
@@ -11258,8 +11397,8 @@
     pinAction.textContent = isPinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin');
     pinAction.setAttribute('aria-label', pinAction.textContent);
     const mediaAction = messageMenu.querySelector('[data-media-message]');
-    mediaAction.hidden = !message.media?.provider_id;
-    if (message.media?.provider_id) {
+    mediaAction.hidden = !message.media?.provider_id || message.media.provider === 'takt';
+    if (message.media?.provider_id && message.media.provider !== 'takt') {
       const active = favoriteMedia.has(String(message.media.provider_id));
       mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
     }
@@ -12576,7 +12715,7 @@
       if (message) void updatePinnedMessage(message, false);
     }
     if (action === 'menu-report') openReportMessage();
-    if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
+    if (action === 'menu-favorite' && menuMessage?.media?.provider_id && menuMessage.media.provider !== 'takt') {
       const stored = favoriteMedia.get(String(menuMessage.media.provider_id));
       const item = stored || {
         id: String(menuMessage.media.provider_id), title: menuMessage.media.title || menuMessage.body || 'GIF',
@@ -12867,6 +13006,13 @@
       mediaSearch.value = '';
       renderMediaPicker();
     }
+    const stickerSourceButton = event.target.closest('[data-sticker-source]');
+    if (stickerSourceButton) {
+      stickerSource = stickerSourceButton.dataset.stickerSource === 'giphy' ? 'giphy' : 'heroes';
+      mediaSearch.value = ''; renderMediaPicker();
+    }
+    const heroStickerButton = event.target.closest('[data-hero-sticker]');
+    if (heroStickerButton) void sendHeroSticker(heroStickerButton.dataset.heroSticker);
     const emojiCategory = event.target.closest('[data-emoji-group]');
     if (emojiCategory) {
       emojiGroup = emojiCategory.dataset.emojiGroup;
@@ -13201,10 +13347,12 @@
   mediaSearch.addEventListener('input', () => {
     window.clearTimeout(mediaSearchTimer);
     mediaSearchTimer = window.setTimeout(() => {
-      if (mediaTab === 'emoji') renderEmojiResults();
+      if (mediaTab === 'hots') renderHotsResults();
+      else if (mediaTab === 'sticker' && stickerSource === 'heroes') renderHeroStickers();
+      else if (mediaTab === 'emoji') renderEmojiResults();
       else if (mediaTab === 'favorite') renderFavoriteResults();
       else void loadGiphyResults();
-    }, mediaTab === 'emoji' || mediaTab === 'favorite' ? 80 : 360);
+    }, ['emoji', 'hots', 'favorite'].includes(mediaTab) || (mediaTab === 'sticker' && stickerSource === 'heroes') ? 80 : 360);
   });
   mediaResults.addEventListener('scroll', () => {
     if (mediaTab !== 'emoji' || mediaSearch.value.trim()) return;
@@ -13218,6 +13366,7 @@
     });
   }, { passive: true });
   messageInput.addEventListener('input', () => {
+    syncHotsComposerPreview();
     window.cancelAnimationFrame(textareaFrame);
     textareaFrame = window.requestAnimationFrame(() => {
       const probe = messageInput.cloneNode();
