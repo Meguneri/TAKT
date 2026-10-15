@@ -3862,6 +3862,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection = get_db()
         parameters: tuple[object, ...] = (int(current_user_id()),)
         condition = "user_id = ?"
+        # Older clients discard the provider and resend every favorite through
+        # GIPHY. They must keep their existing list until they opt into HoTS.
+        if request.args.get("include") != "takt":
+            condition += " AND provider = 'giphy'"
         if kind:
             condition += " AND kind = ?"
             parameters += (kind,)
@@ -3924,6 +3928,44 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         row = connection.execute(
             "SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?",
+            (user_id, provider_id),
+        ).fetchone()
+        return jsonify({"favorite": dict(row)})
+
+    @app.route("/api/media/favorites/takt/<provider_id>", methods=["PUT", "DELETE"])
+    @login_required
+    @csrf_required
+    def api_hero_sticker_favorite(provider_id: str) -> Response | tuple[Response, int]:
+        media = takt_hero_packs.sticker_media(provider_id)
+        if media is None:
+            return jsonify({"error": "Неизвестный стикер"}), 400
+        user_id, connection = int(current_user_id()), get_db()
+        if request.method == "DELETE":
+            cursor = connection.execute(
+                "DELETE FROM media_favorites WHERE user_id = ? AND provider = 'takt' AND provider_id = ?",
+                (user_id, provider_id),
+            )
+            connection.commit()
+            return jsonify({"ok": True, "deleted": bool(cursor.rowcount)})
+        payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict) or payload.get("kind") != "sticker":
+            return jsonify({"error": "Некорректный тип стикера"}), 400
+        # Resolve every artwork field from the trusted pack, exactly as sending
+        # does. Never persist a caller's URL, title or dimensions as a hero.
+        connection.execute(
+            """INSERT INTO media_favorites
+               (user_id, provider, provider_id, kind, url, preview_url, title, width, height, created_at)
+               VALUES (?, 'takt', ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, provider, provider_id) DO UPDATE SET
+                 kind = excluded.kind, url = excluded.url, preview_url = excluded.preview_url,
+                 title = excluded.title, width = excluded.width, height = excluded.height,
+                 created_at = excluded.created_at""",
+            (user_id, provider_id, media['kind'], media['url'], media['preview_url'], media['title'],
+             media['width'], media['height'], utc_now()),
+        )
+        connection.commit()
+        row = connection.execute(
+            "SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND provider = 'takt' AND provider_id = ?",
             (user_id, provider_id),
         ).fetchone()
         return jsonify({"favorite": dict(row)})

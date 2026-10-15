@@ -62,3 +62,49 @@ def test_hero_catalog_rejects_unknown_ids_and_preserves_giphy_validation(tmp_pat
     for version, body in [(1, '__TAKT_GIPHY__:1:gif:abc:https://media.giphy.com/abc.gif'),
                           (2, '__TAKT_GIPHY__:2:' + json.dumps(dict(kind='sticker', provider_id='abc', url='https://media.giphy.com/abc.gif')))]:
         assert app_module.provider_media_from_body(body)['provider'] == 'giphy', version
+
+
+def test_hero_favorites_persist_resend_and_are_scoped_without_changing_giphy(tmp_path):
+    app = make_test_app(tmp_path)
+    owner = app.test_client()
+    headers = {'X-CSRF-Token': demo_login(owner)}
+    path = '/api/media/favorites/takt/hots-arthas'
+    assert app.test_client().put(path, json={'kind': 'sticker'}).status_code == 401
+    assert owner.put(path, json={'kind': 'sticker'}).status_code == 403
+    untrusted = dict(kind='sticker', url='https://evil.example/fake.svg', preview_url='bad',
+                     title='wrong', width=99999, height=-1)
+    for _ in range(2):
+        response = owner.put(path, json=untrusted, headers=headers)
+        assert response.status_code == 200
+        favorite = response.get_json()['favorite']
+        assert {key: favorite[key] for key in packs.sticker_media('hots-arthas')} == packs.sticker_media('hots-arthas')
+    # The same provider_id can legitimately exist in GIPHY. Providers must not
+    # overwrite or delete each other's entries in the existing favorites table.
+    giphy_path = '/api/media/favorites/giphy/hots-arthas'
+    giphy = dict(kind='sticker', url='https://media.giphy.com/media/hots-arthas/giphy.gif')
+    assert owner.put(giphy_path, json=giphy, headers=headers).status_code == 200
+    favorites = owner.get('/api/media/favorites?kind=sticker&include=takt').get_json()['favorites']
+    assert {(item['provider'], item['provider_id']) for item in favorites} == {('takt', 'hots-arthas'), ('giphy', 'hots-arthas')}
+    assert [item['provider'] for item in owner.get('/api/media/favorites').get_json()['favorites']] == ['giphy']
+    hero = next(item for item in favorites if item['provider'] == 'takt')
+    assert owner.post('/api/chats/1/media', json=hero, headers=headers).get_json()['message']['media'] == packs.sticker_media('hots-arthas')
+    exported = owner.get('/api/export').get_json()['media_favorites']
+    assert len(exported) == 2
+    with app.app_context():
+        assert app_module.get_db().execute('SELECT COUNT(*) FROM media_favorites').fetchone()[0] == 2
+    assert owner.post('/api/auth/logout', headers=headers).status_code == 200
+    headers = {'X-CSRF-Token': demo_login(owner)}
+    assert len(owner.get('/api/media/favorites?include=takt').get_json()['favorites']) == 2
+    other = app.test_client()
+    assert other.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'}).status_code == 200
+    other_headers = {'X-CSRF-Token': other.get('/api/session').get_json()['csrf_token']}
+    assert other.get('/api/media/favorites?include=takt').get_json()['favorites'] == []
+    assert other.delete(path, headers=other_headers).get_json() == {'ok': True, 'deleted': False}
+    assert owner.delete(path, headers=headers).get_json() == {'ok': True, 'deleted': True}
+    assert owner.delete(path, headers=headers).get_json() == {'ok': True, 'deleted': False}
+    assert [item['provider'] for item in owner.get('/api/media/favorites').get_json()['favorites']] == ['giphy']
+    for provider_id in ('hots-unknown', 'hots-arthas:other'):
+        assert owner.put('/api/media/favorites/takt/' + provider_id, json={'kind': 'sticker'}, headers=headers).status_code == 400
+    assert owner.put(path, json={'kind': 'gif'}, headers=headers).status_code == 400
+    assert owner.put(path, json=['sticker'], headers=headers).status_code == 400
+    assert owner.put(giphy_path, json=untrusted, headers=headers).status_code == 400

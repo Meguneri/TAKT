@@ -41,10 +41,17 @@ try {
       Object.defineProperty(navigator, 'canShare', {value: undefined});
     });
     const auth = await (await context.request.post(`${base}/api/auth/demo`)).json();
+    const favoriteHeaders = {'X-CSRF-Token': auth.csrf_token};
+    assert.equal((await context.request.delete(`${base}/api/media/favorites/takt/hots-arthas`, {headers: favoriteHeaders})).status(), 200);
+    assert.equal((await context.request.put(`${base}/api/media/favorites/giphy/hots-arthas`, {headers: favoriteHeaders,
+      data: {kind: 'sticker', url: 'https://media.giphy.com/media/hots-arthas/giphy.gif', title: 'GIPHY regression'}})).status(), 200);
     page = await context.newPage();
+    await page.route('https://media.giphy.com/**', route => route.fulfill({contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jW5sAAAAASUVORK5CYII=', 'base64')}));
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.locator('[data-message-input]').fill('');
     await page.locator('[data-action="emoji"]').click();
     await page.locator('[data-media-tab="hots"]').click();
     assert.equal(await page.locator('[data-media-results] [data-emoji-value]').count(), 60);
@@ -61,6 +68,11 @@ try {
     assert.equal(overflow, false, name);
     assert.equal(await page.locator('[data-media-tab]').evaluateAll(tabs => tabs.some(tab => tab.scrollWidth > tab.clientWidth + 1)), false, 'Tab labels must fit');
     await page.screenshot({path: resolve(output, `${name}-stickers.png`)});
+    const catalogFavorite = page.locator('.hero-sticker-tile:has([data-hero-sticker="arthas"]) [data-favorite-id="takt:hots-arthas"]');
+    await catalogFavorite.locator('..').hover();
+    await catalogFavorite.click();
+    await page.waitForFunction(() => document.querySelector('[data-favorite-id="takt:hots-arthas"]')?.getAttribute('aria-pressed') === 'true');
+    assert.equal(await page.locator('[data-message-input]').inputValue(), ':hots_murky_happy:');
     await page.locator('[data-hero-sticker="arthas"]').click();
     const sticker = page.locator('.message-row [data-media-url$="#arthas"]').last();
     await sticker.waitFor();
@@ -68,7 +80,13 @@ try {
     assert.equal(await page.locator('[data-message-input]').inputValue(), ':hots_murky_happy:', 'Sending a sticker preserves the text draft');
     await sticker.click();
     await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
-    assert.equal(await page.locator('[data-viewer-favorite]').isVisible(), false, 'Bundled stickers must not be sent to GIPHY favorites');
+    assert.equal(await page.locator('[data-viewer-favorite]').isVisible(), true, 'HoTS supports the same favorite action as GIPHY');
+    assert.equal(await page.locator('[data-viewer-favorite]').getAttribute('aria-pressed'), 'true');
+    await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'DELETE'),
+      page.locator('[data-viewer-favorite]').click()]);
+    assert.equal(await page.locator('[data-viewer-favorite]').getAttribute('aria-pressed'), 'false');
+    await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'PUT'),
+      page.locator('[data-viewer-favorite]').click()]);
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-viewer-download]').click()]);
     assert.match(download.suggestedFilename(), /\.png$/);
     const png = readFileSync(await download.path());
@@ -86,6 +104,28 @@ try {
     if (name !== 'desktop') await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row .hots-emoji').last().waitFor();
     assert.ok(await page.locator('.message-row [data-media-url$="#arthas"]').count());
+    const menuSticker = page.locator('.message-row [data-media-url$="#arthas"]').last();
+    await menuSticker.click({button: 'right'});
+    const menuFavorite = page.locator('[data-action="menu-favorite"]');
+    assert.equal(await menuFavorite.isVisible(), true, 'HoTS favorites remain available in the message menu');
+    assert.match(await menuFavorite.innerText(), /Убрать из избранного/);
+    await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'DELETE'), menuFavorite.click()]);
+    await menuSticker.click({button: 'right'});
+    assert.match(await menuFavorite.innerText(), /В избранное/);
+    await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'PUT'), menuFavorite.click()]);
+    await page.locator('[data-action="emoji"]').click();
+    await page.locator('[data-media-tab="favorite"]').click();
+    await page.locator('[data-giphy-id="takt:hots-arthas"]').waitFor();
+    assert.equal(await page.locator('[data-giphy-id="hots-arthas"]').count(), 1, 'GIPHY and HoTS with the same ID remain distinct');
+    await page.screenshot({path: resolve(output, `${name}-favorites.png`)});
+    const previousStickerCount = await page.locator('.message-row [data-media-url$="#arthas"]').count();
+    await page.locator('[data-message-input]').fill('Сохранённый черновик');
+    await page.locator('[data-giphy-id="takt:hots-arthas"]').click();
+    await page.waitForFunction(previous => document.querySelectorAll('.message-row [data-media-url$="#arthas"]').length > previous, previousStickerCount);
+    await page.waitForFunction(() => !document.querySelector('.message-row.is-pending'));
+    assert.equal(await page.locator('[data-message-input]').inputValue(), 'Сохранённый черновик');
+    const persisted = await (await context.request.get(`${base}/api/chats/1/messages?peek=1`)).json();
+    assert.equal(persisted.messages.filter(message => message.media?.provider === 'takt').at(-1)?.media.provider_id, 'hots-arthas');
     await page.locator('[data-action="emoji"]').click();
     await page.locator('[data-media-tab="emoji"]').click();
     assert.ok(await page.locator('[data-emoji-section="faces"] .emoji-option').count() > 20);
@@ -99,7 +139,8 @@ try {
     assert.equal(await page.locator('[data-hero-sticker]').count(), 6);
     const shared = await (await context.request.get(`${base}/api/chats/1/shared?kind=stickers`)).json();
     assert.ok(shared.messages.some(message => message.media?.provider_id === 'hots-arthas'));
-    report.scenarios.push({name, emoji: 60, stickers: 6, sendsPersisted: true, draftPreserved: true, viewerEscape: true, overflow});
+    report.scenarios.push({name, emoji: 60, stickers: 6, sendsPersisted: true, draftPreserved: true, viewerEscape: true,
+      favoritesPersisted: true, favoriteResentAsSticker: true, giphyFavoritePreserved: true, overflow});
     await context.close();
   }
   assert.deepEqual(report.errors, []);

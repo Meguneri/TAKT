@@ -182,7 +182,8 @@ test('compact media distinguish every preview type without exposing provider wir
     attachmentPreviewImage: () => make('img'), loadImageSource(image, url) {image.src = url;},
     attachmentPreviewUrl: item => item.url, attachmentPlaybackUrl: item => item.url + '?playback=1',
     previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
-  vm.runInContext(`${section('  const sharedAttachments =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
+  vm.runInContext(`${section('  const mediaFavoriteKey =', '  const favoriteItem =')}
+    ${section('  const sharedAttachments =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
   const message = {id: 1, body: '', sender: 'Анна', created_at: '2026-09-05', attachments: [{name: 'a.png', content_type: 'image/png', url: '/1'}, {name: 'b.mp4', content_type: 'video/mp4', url: '/2'}, {name: 'c.gif', content_type: 'image/gif', url: '/3'}]};
   const card = context.render(message, 'media', 7);
   assert.deepEqual(card.children[0].children.map(preview => preview.children.at(-1).textContent), ['Фото', 'Видео', 'GIF']);

@@ -619,6 +619,8 @@ h1, h2, h3, p { margin-top: 0; }
 .hero-sticker-option:hover, .hero-sticker-option:focus-visible { background: var(--soft-blue); }
 .hero-sticker-option img { display: block; width: 100%; height: 82px; object-fit: contain; }
 .hero-sticker-option span { font-size: 11px; }
+.hero-sticker-tile { position: relative; min-width: 0; }
+.hero-sticker-tile .hero-sticker-option { width: 100%; }
 .hots-composer-preview { max-height: 100px; overflow: auto; margin: 6px 12px 2px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); overflow-wrap: anywhere; }
 .hots-composer-preview small { color: var(--muted); font-size: 10px; }
 .hots-composer-preview .message-body { margin: 4px 0 0; font-size: 16px; }
@@ -636,6 +638,8 @@ html .message-row.is-hero-sticker .message-meta { width: fit-content; margin-lef
   .giphy-favorite { opacity: 0; pointer-events: none; transform: translateY(-2px) scale(.96); }
   .giphy-tile:hover .giphy-favorite,
   .giphy-tile:focus-within .giphy-favorite { opacity: 1; pointer-events: auto; transform: none; }
+  .hero-sticker-tile:hover .giphy-favorite,
+  .hero-sticker-tile:focus-within .giphy-favorite { opacity: 1; pointer-events: auto; transform: none; }
 }
 .giphy-favorite .ui-icon { width: 17px; height: 17px; fill: transparent; stroke-width: 2; }
 .giphy-favorite.is-favorite { color: #ffd567; background: rgba(26,36,57,.78); }

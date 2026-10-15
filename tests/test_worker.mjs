@@ -597,9 +597,10 @@ class MemoryD1 {
         if (sql.includes('FROM users WHERE username = ?')) {
           return database.users.some((item) => item.username === this.args[0]) ? { ok: 1 } : null;
         }
-        if (sql.includes("FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?")) {
+        if (/FROM media_favorites WHERE user_id = \? AND provider = '(giphy|takt)' AND provider_id = \?/.test(sql)) {
           const [userId, providerId] = this.args;
-          return database.favorites.find((item) => item.user_id === userId && item.provider === 'giphy' && item.provider_id === providerId) || null;
+          const provider = sql.includes("provider = 'takt'") ? 'takt' : 'giphy';
+          return database.favorites.find((item) => item.user_id === userId && item.provider === provider && item.provider_id === providerId) || null;
         }
         throw new Error(`Unsupported MemoryD1 first(): ${sql}`);
       },
@@ -675,10 +676,11 @@ class MemoryD1 {
         }
         if (sql.startsWith('INSERT INTO media_favorites')) {
           const [userId, providerId, kind, url, previewUrl, title, width, height, createdAt] = this.args;
-          const existing = database.favorites.find((item) => item.user_id === userId && item.provider === 'giphy' && item.provider_id === providerId);
+          const provider = sql.includes("VALUES (?, 'takt'") ? 'takt' : 'giphy';
+          const existing = database.favorites.find((item) => item.user_id === userId && item.provider === provider && item.provider_id === providerId);
           const favorite = {
             user_id: userId,
-            provider: 'giphy',
+            provider,
             provider_id: providerId,
             kind,
             url,
@@ -694,8 +696,9 @@ class MemoryD1 {
         }
         if (sql.startsWith('DELETE FROM media_favorites')) {
           const [userId, providerId] = this.args;
+          const provider = sql.includes("provider = 'takt'") ? 'takt' : 'giphy';
           const previousLength = database.favorites.length;
-          database.favorites = database.favorites.filter((item) => !(item.user_id === userId && item.provider === 'giphy' && item.provider_id === providerId));
+          database.favorites = database.favorites.filter((item) => !(item.user_id === userId && item.provider === provider && item.provider_id === providerId));
           return { meta: { changes: previousLength - database.favorites.length } };
         }
         throw new Error(`Unsupported MemoryD1 run(): ${sql}`);
@@ -1447,6 +1450,38 @@ test('built Sites worker persists media favorites with D1 user scoping and idemp
   assert.deepEqual(await removedAgain.json(), { ok: true, deleted: false });
 });
 
+
+test('Worker HoTS favorites persist beside GIPHY, trust only the catalog and remain private', async () => {
+  const database = new MemoryD1();
+  const request = (path, method = 'GET', body, user = 'hero-owner') => worker.fetch(new Request(`https://takt.test${path}`, {
+    method, headers: {'oai-authenticated-user-id': user, 'oai-authenticated-user-email': `${user}@example.test`,
+      'oai-authenticated-user-full-name': user, 'content-type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }), {DB: database});
+  const path = '/api/media/favorites/takt/hots-arthas';
+  const payload = {kind: 'sticker', url: 'https://evil.example/x.svg', width: -1, title: 'wrong'};
+  for (let index = 0; index < 2; index++) {
+    const response = await request(path, 'PUT', payload);
+    assert.equal(response.status, 200);
+    const favorite = (await response.json()).favorite;
+    assert.equal(favorite.provider, 'takt'); assert.equal(favorite.width, 512);
+    assert.equal(favorite.url, '/api/packs/hots/stickers-v1.svg#arthas');
+    assert.notEqual(favorite.title, 'wrong');
+  }
+  assert.equal((await request('/api/media/favorites/giphy/hots-arthas', 'PUT', {
+    kind: 'sticker', url: 'https://media.giphy.com/media/hots-arthas/giphy.gif',
+  })).status, 200);
+  assert.equal((await (await request('/api/media/favorites?include=takt')).json()).favorites.length, 2);
+  assert.deepEqual((await (await request('/api/media/favorites')).json()).favorites.map(item => item.provider), ['giphy']);
+  assert.deepEqual((await (await request('/api/media/favorites?include=takt', 'GET', undefined, 'other-owner')).json()).favorites, []);
+  assert.deepEqual(await (await request(path, 'DELETE', undefined, 'other-owner')).json(), {ok: true, deleted: false});
+  assert.equal((await request('/api/media/favorites/takt/hots-unknown', 'PUT', payload)).status, 400);
+  assert.equal((await request(path, 'PUT', {kind: 'gif'})).status, 400);
+  assert.equal((await request('/api/media/favorites/giphy/hots-arthas', 'PUT', payload)).status, 400);
+  assert.deepEqual(await (await request(path, 'DELETE')).json(), {ok: true, deleted: true});
+  assert.deepEqual(await (await request(path, 'DELETE')).json(), {ok: true, deleted: false});
+  assert.deepEqual((await (await request('/api/media/favorites')).json()).favorites.map(item => item.provider), ['giphy']);
+});
 
 test('built Sites worker returns 404 for unknown browser routes', async () => {
   const response = await worker.fetch(new Request('https://takt.test/unknown'), {});

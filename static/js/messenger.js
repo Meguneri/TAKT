@@ -511,6 +511,7 @@
   let favoritesUserId = null;
   let favoriteLoadPromise = null;
   let favoriteRequestToken = 0;
+  let favoritesAccountVersion = 0;
   const favoriteMutations = new Set();
   let peopleRequestToken = 0;
   let profilePreviewUrl = '';
@@ -4426,12 +4427,20 @@
     mediaResults.replaceChildren(); mediaResults.className = 'media-results';
     mediaResults.append(make('p', 'hots-pack-note', tr('Герои HoTS · авторские стикеры Такта', 'HoTS heroes · Takt fan-art stickers')));
     const grid = make('div', 'hero-sticker-grid');
+    giphyResults = new Map();
     (hotsCatalog?.heroes || []).filter((hero) => !query || `${hero.ru} ${hero.en} ${hero.emotion}`.toLocaleLowerCase(currentLocale).includes(query)).forEach((hero) => {
       const button = make('button', 'hero-sticker-option'); button.type = 'button'; button.dataset.heroSticker = hero.id;
       const label = currentLocale === 'en' ? hero.en : hero.ru;
       button.setAttribute('aria-label', `${tr('Отправить стикер', 'Send sticker')}: ${label}`);
       const image = make('img'); image.src = hotsSticker(hero).url; image.alt = ''; image.decoding = 'async'; image.width = 128; image.height = 128;
-      button.append(image, make('span', '', label)); grid.append(button);
+      const item = favoriteItem(hotsSticker(hero));
+      const key = mediaFavoriteKey(item);
+      giphyResults.set(key, item);
+      const tile = make('div', 'hero-sticker-tile');
+      const favorite = make('button', 'giphy-favorite'); favorite.type = 'button';
+      favorite.dataset.favoriteId = key; favorite.innerHTML = iconMarkup('star');
+      button.append(image, make('span', '', label)); tile.append(button, favorite); grid.append(tile);
+      syncFavoriteButtons(key);
     });
     mediaResults.append(grid);
     if (!grid.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
@@ -4572,17 +4581,27 @@
     };
   };
 
+  const mediaFavoriteKey = (item) => {
+    const id = String(item?.provider_id || item?.id || '');
+    return id && item?.provider === 'takt' ? `takt:${id}` : id;
+  };
   const favoriteItem = (item) => ({
+    provider: item.provider === 'takt' ? 'takt' : 'giphy',
     id: String(item.provider_id), title: String(item.title || ''), url: String(item.url || ''),
     previewUrl: String(item.preview_url || item.url || ''), kind: item.kind === 'sticker' ? 'sticker' : 'gif',
     width: Number(item.width) || null, height: Number(item.height) || null, analytics: '',
   });
+  const heroFavoriteItem = (key) => {
+    const hero = hotsCatalog?.heroes.find((entry) => key === `takt:hots-${entry.id}`);
+    return hero ? favoriteItem(hotsSticker(hero)) : null;
+  };
 
   const favoriteItemFromControl = (control) => {
     const id = String(control?.dataset.favoriteId || '');
     if (!id) return null;
     const known = giphyResults.get(id) || favoriteMedia.get(id);
     if (known) return known;
+    if (id.startsWith('takt:')) return heroFavoriteItem(id);
     const media = control.closest('.provider-media')?.querySelector('[data-open-media]');
     if (!media?.dataset.mediaUrl) return null;
     return {
@@ -4619,16 +4638,17 @@
     mediaResults.className = `media-results giphy-grid${items.every((item) => item.kind === 'sticker') && items.length ? ' is-stickers' : ''}`;
     items.forEach((item) => {
       if (!item?.previewUrl || !item?.url || !item.id) return;
-      giphyResults.set(String(item.id), item);
+      const key = mediaFavoriteKey(item);
+      giphyResults.set(key, item);
       const tile = make('div', `giphy-tile${item.kind === 'sticker' ? ' is-sticker' : ''}`);
       const button = make('button', 'giphy-option');
-      button.type = 'button'; button.dataset.giphyId = String(item.id); button.setAttribute('aria-label', item.title || tr('Отправить', 'Send'));
+      button.type = 'button'; button.dataset.giphyId = key; button.setAttribute('aria-label', item.title || tr('Отправить', 'Send'));
       const image = document.createElement('img');
       image.src = item.catalogPreviewUrl || item.previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
       if (item.width && item.height) image.style.aspectRatio = `${item.width} / ${item.height}`;
       const favorite = make('button', 'giphy-favorite');
-      favorite.type = 'button'; favorite.dataset.favoriteId = String(item.id); favorite.innerHTML = iconMarkup('star');
-      button.append(image); tile.append(button, favorite); mediaResults.append(tile); syncFavoriteButtons(item.id);
+      favorite.type = 'button'; favorite.dataset.favoriteId = key; favorite.innerHTML = iconMarkup('star');
+      button.append(image); tile.append(button, favorite); mediaResults.append(tile); syncFavoriteButtons(key);
     });
     if (!mediaResults.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
   };
@@ -4640,9 +4660,9 @@
     if (favoriteLoadPromise && !force) return favoriteLoadPromise;
     const userId = favoritesUserId;
     const token = ++favoriteRequestToken;
-    const promise = requestJson('/api/media/favorites').then((payload) => {
+    const promise = requestJson('/api/media/favorites?include=takt').then((payload) => {
       if (token !== favoriteRequestToken || userId !== favoritesUserId) return favoriteMedia;
-      const nextFavorites = new Map((payload.favorites || []).map((item) => [String(item.provider_id), favoriteItem(item)]));
+      const nextFavorites = new Map((payload.favorites || []).map((item) => [mediaFavoriteKey(item), favoriteItem(item)]));
       favoriteMutations.forEach((id) => {
         if (favoriteMedia.has(id)) nextFavorites.set(id, favoriteMedia.get(id));
         else nextFavorites.delete(id);
@@ -4662,8 +4682,9 @@
 
   const renderFavoriteResults = () => {
     const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    const items = [...favoriteMedia.values()].filter((item) => !query || `${item.title} ${item.kind}`.toLocaleLowerCase(currentLocale).includes(query));
+    const items = [...favoriteMedia.values()].filter((item) => !query || `${item.title} ${item.kind} ${item.id}`.toLocaleLowerCase(currentLocale).includes(query));
     renderGiphyTiles(items);
+    giphyAttribution.hidden = !items.some((item) => item.provider !== 'takt');
     if (!items.length) {
       const empty = make('div', 'media-empty favorite-empty');
       empty.innerHTML = iconMarkup('star');
@@ -4673,31 +4694,40 @@
   };
 
   const toggleMediaFavorite = async (item) => {
-    if (!item?.id || favoriteMutations.has(String(item.id))) return;
+    if (!item?.id) return;
+    const id = mediaFavoriteKey(item);
+    if (favoriteMutations.has(id)) return;
+    const accountVersion = favoritesAccountVersion;
+    const sameAccount = () => accountVersion === favoritesAccountVersion;
     try { await loadFavoriteMedia(); }
-    catch (error) { showToast(error.message); return; }
-    const id = String(item.id);
+    catch (error) { if (sameAccount()) showToast(error.message); return; }
+    if (!sameAccount() || favoriteMutations.has(id)) return;
     const previous = favoriteMedia.get(id) || null;
     favoriteMutations.add(id);
     if (previous) favoriteMedia.delete(id); else favoriteMedia.set(id, item);
     syncFavoriteButtons(id);
     if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
+    const provider = item.provider === 'takt' ? 'takt' : 'giphy';
+    const endpoint = `/api/media/favorites/${provider}/${encodeURIComponent(item.id)}`;
     try {
-      if (previous) await requestJson(`/api/media/favorites/giphy/${id}`, { method: 'DELETE' });
+      if (previous) await requestJson(endpoint, { method: 'DELETE' });
       else {
-        const payload = await requestJson(`/api/media/favorites/giphy/${id}`, {
+        const payload = await requestJson(endpoint, {
           method: 'PUT',
           body: JSON.stringify({ kind: item.kind, url: item.url, preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160), width: item.width, height: item.height }),
         });
+        if (!sameAccount()) return;
         favoriteMedia.set(id, favoriteItem(payload.favorite));
       }
+      if (!sameAccount()) return;
       syncFavoriteButtons(id);
     } catch (error) {
+      if (!sameAccount()) return;
       if (previous) favoriteMedia.set(id, previous); else favoriteMedia.delete(id);
       syncFavoriteButtons(id);
       if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
       showToast(error.message);
-    } finally { favoriteMutations.delete(id); }
+    } finally { if (sameAccount()) favoriteMutations.delete(id); }
   };
 
   const loadGiphyResults = async () => {
@@ -4806,6 +4836,13 @@
       createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
     });
     if (!mobileLayoutPreference.matches) messageInput.focus();
+  };
+  const sendCatalogMedia = (item) => {
+    if (item?.provider === 'takt') {
+      const hero = hotsCatalog?.heroes.find((entry) => `hots-${entry.id}` === item.id);
+      return hero ? sendHeroSticker(hero.id) : undefined;
+    }
+    return sendGiphyMedia(item);
   };
 
   const formatReminder = (value) => {
@@ -5537,7 +5574,7 @@
     const open = make('button', 'message-media-open');
     open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.media.url;
     open.dataset.mediaPreviewUrl = message.media.preview_url || message.media.url;
-    open.dataset.mediaKind = message.media.kind || 'gif'; open.dataset.providerId = message.media.provider === 'takt' ? '' : message.media.provider_id || '';
+    open.dataset.mediaKind = message.media.kind || 'gif'; open.dataset.providerId = mediaFavoriteKey(message.media);
     open.dataset.mediaTitle = message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
     if (message.media.width) open.dataset.mediaWidth = message.media.width;
     if (message.media.height) open.dataset.mediaHeight = message.media.height;
@@ -5611,7 +5648,7 @@
           kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
           width: attachment.width, height: attachment.height, mime: attachment.content_type, download: attachment.name || '' }));
       if (message.media) items.push({ url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
-        kind: message.media.kind, title: message.media.title || 'GIF', providerId: message.media.provider === 'takt' ? '' : message.media.provider_id || '',
+        kind: message.media.kind, title: message.media.title || 'GIF', providerId: mediaFavoriteKey(message.media),
         width: message.media.width, height: message.media.height, download: '' });
       return items.map((item) => visible.find((shown) => shown.url === item.url
         && shown.trigger.closest('.message-row')?.dataset.messageId === String(message.id)) || item);
@@ -5621,6 +5658,7 @@
   const viewerFavoriteItem = () => {
     const item = viewerItems[viewerIndex];
     if (!item?.providerId) return null;
+    if (item.providerId.startsWith('takt:')) return heroFavoriteItem(item.providerId);
     return {
       id: item.providerId, title: item.title, url: item.url, previewUrl: item.previewUrl,
       kind: item.kind === 'sticker' ? 'sticker' : 'gif', width: item.width, height: item.height,
@@ -6161,7 +6199,7 @@
       ? tr('Сведите или разведите пальцы, чтобы изменить масштаб', 'Pinch to zoom')
       : isVideo
         ? tr('Двойное нажатие — полноэкранный режим', 'Double click for fullscreen')
-        : item.providerId
+        : item.providerId && !item.providerId.startsWith('takt:')
           ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
           : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
     mediaViewerOpen.href = item.originalUrl || item.url;
@@ -10221,6 +10259,7 @@
     if (!serverState) beginInitialBoot();
     const state = await loadState(true);
     if (favoritesUserId !== state.current_user.id) {
+      ++favoritesAccountVersion; favoriteMutations.clear();
       ++favoriteRequestToken; favoriteLoadPromise = null;
       favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
     }
@@ -10888,7 +10927,7 @@
       })) : message.media ? [{
         url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
         kind: message.media.kind === 'sticker' ? 'sticker' : 'gif', title: message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF'),
-        providerId: message.media.provider === 'takt' ? '' : message.media.provider_id || message.media.id || '', width: message.media.width, height: message.media.height,
+        providerId: mediaFavoriteKey(message.media), width: message.media.width, height: message.media.height,
       }] : [];
       const gallery = make('div', `shared-preview-grid count-${Math.min(mediaItems.length, 4)}`);
       mediaItems.slice(0, 4).forEach((item, index) => {
@@ -11397,9 +11436,9 @@
     pinAction.textContent = isPinned ? tr('Открепить', 'Unpin') : tr('Закрепить', 'Pin');
     pinAction.setAttribute('aria-label', pinAction.textContent);
     const mediaAction = messageMenu.querySelector('[data-media-message]');
-    mediaAction.hidden = !message.media?.provider_id || message.media.provider === 'takt';
-    if (message.media?.provider_id && message.media.provider !== 'takt') {
-      const active = favoriteMedia.has(String(message.media.provider_id));
+    mediaAction.hidden = !message.media?.provider_id;
+    if (message.media?.provider_id) {
+      const active = favoriteMedia.has(mediaFavoriteKey(message.media));
       mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
     }
     if (mobileLayoutPreference.matches) {
@@ -12578,6 +12617,7 @@
         appearanceSyncUserId = null; appearanceDirty = false; appearanceSaveRunning = false;
         window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationWindows.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); conversationCacheUserId = null;
+        ++favoritesAccountVersion; favoriteMutations.clear();
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
@@ -12715,13 +12755,9 @@
       if (message) void updatePinnedMessage(message, false);
     }
     if (action === 'menu-report') openReportMessage();
-    if (action === 'menu-favorite' && menuMessage?.media?.provider_id && menuMessage.media.provider !== 'takt') {
-      const stored = favoriteMedia.get(String(menuMessage.media.provider_id));
-      const item = stored || {
-        id: String(menuMessage.media.provider_id), title: menuMessage.media.title || menuMessage.body || 'GIF',
-        url: menuMessage.media.url, previewUrl: menuMessage.media.preview_url || menuMessage.media.url,
-        kind: menuMessage.media.kind || 'gif', width: menuMessage.media.width || null, height: menuMessage.media.height || null,
-      };
+    if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
+      const stored = favoriteMedia.get(mediaFavoriteKey(menuMessage.media));
+      const item = stored || favoriteItem(menuMessage.media);
       closeFloatingMenus(); void toggleMediaFavorite(item);
     }
     if (action === 'menu-edit') openEditMessage();
@@ -13027,7 +13063,7 @@
     const emojiOption = event.target.closest('[data-emoji-value]');
     if (emojiOption) insertEmoji(emojiOption.dataset.emojiValue);
     const giphyOption = event.target.closest('[data-giphy-id]');
-    if (giphyOption) void sendGiphyMedia(giphyResults.get(giphyOption.dataset.giphyId));
+    if (giphyOption) void sendCatalogMedia(giphyResults.get(giphyOption.dataset.giphyId));
     const person = event.target.closest('[data-person-username]');
     if (person) addPerson(person.dataset.personUsername);
   });

@@ -108,7 +108,8 @@ test('windowing keeps every cached album and provider item in the media gallery'
     attachmentPreviewUrl:attachment=>attachment.url+'?preview=display',tr:value=>value,
     attachmentPlaybackUrl:attachment=>attachment.url+'?playback=1',
   });
-  vm.runInContext(section('  const mediaItemsInConversation =','  const viewerFavoriteItem =')+'globalThis.items=mediaItemsInConversation();',context);
+  vm.runInContext(section('  const mediaFavoriteKey =','  const favoriteItem =')
+    + section('  const mediaItemsInConversation =','  const viewerFavoriteItem =')+'globalThis.items=mediaItemsInConversation();',context);
   assert.equal(context.items.length,4);
   assert.equal(context.items[0].posterUrl,'/api/attachments/1?preview=display');
   assert.equal(context.items[2],visible);

@@ -2201,7 +2201,7 @@ async function mediaFavorites(db, url, user) {
     ? db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND kind = ? ORDER BY created_at DESC").bind(user.id, kind)
     : db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? ORDER BY created_at DESC").bind(user.id);
   const rows = await query.all();
-  return json({ favorites: rows.results });
+  return json({ favorites: url.searchParams.get('include') === 'takt' ? rows.results : rows.results.filter(item => item.provider === 'giphy') });
 }
 
 async function updateMediaFavorite(request, db, providerId, user) {
@@ -2238,6 +2238,28 @@ async function updateMediaFavorite(request, db, providerId, user) {
   `).bind(user.id, providerId, kind, mediaUrl, previewUrl, title, width, height, createdAt).run();
   const favorite = await db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND provider = 'giphy' AND provider_id = ?").bind(user.id, providerId).first();
   return json({ favorite });
+}
+
+async function updateHeroStickerFavorite(request, db, providerId, user) {
+  const media = heroStickerMedia(providerId);
+  if (!media) return json({error: 'Неизвестный стикер'}, 400);
+  if (request.method === 'DELETE') {
+    const result = await db.prepare("DELETE FROM media_favorites WHERE user_id = ? AND provider = 'takt' AND provider_id = ?").bind(user.id, providerId).run();
+    return json({ok: true, deleted: Boolean(result.meta.changes)});
+  }
+  const payload = await request.json().catch(() => ({}));
+  if (payload?.kind !== 'sticker') return json({error: 'Некорректный тип стикера'}, 400);
+  await db.prepare(`
+    INSERT INTO media_favorites
+      (user_id, provider, provider_id, kind, url, preview_url, title, width, height, created_at)
+    VALUES (?, 'takt', ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, provider, provider_id) DO UPDATE SET
+      kind = excluded.kind, url = excluded.url, preview_url = excluded.preview_url,
+      title = excluded.title, width = excluded.width, height = excluded.height,
+      created_at = excluded.created_at
+  `).bind(user.id, providerId, media.kind, media.url, media.preview_url, media.title, media.width, media.height, new Date().toISOString()).run();
+  const favorite = await db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND provider = 'takt' AND provider_id = ?").bind(user.id, providerId).first();
+  return json({favorite});
 }
 
 const validPushKey = (value, maxLength = 256) => /^[A-Za-z0-9_-]+$/.test(value) && value.length <= maxLength;
@@ -3771,6 +3793,8 @@ async function handleRequest(request, env, context) {
       if (request.method === 'GET' && url.pathname === '/api/export') return exportUserData(env.DB, user);
       const mediaFavoriteMatch = url.pathname.match(/^\/api\/media\/favorites\/giphy\/([a-zA-Z0-9_-]+)$/);
       if (mediaFavoriteMatch && ['PUT', 'DELETE'].includes(request.method)) return updateMediaFavorite(request, env.DB, mediaFavoriteMatch[1], user);
+      const heroFavoriteMatch = url.pathname.match(/^\/api\/media\/favorites\/takt\/([a-zA-Z0-9_-]+)$/);
+      if (heroFavoriteMatch && ['PUT', 'DELETE'].includes(request.method)) return updateHeroStickerFavorite(request, env.DB, heroFavoriteMatch[1], user);
       const sessionMatch = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
       if (sessionMatch && request.method === 'DELETE') return revokeSession(env.DB, sessionMatch[1], user);
       const profileAvatarMatch = url.pathname.match(/^\/api\/users\/(\d+)\/avatar$/);

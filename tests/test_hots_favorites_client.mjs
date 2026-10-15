@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const catalog = JSON.parse(readFileSync(new URL('../static/packs/hots/catalog.json', import.meta.url), 'utf8'));
+const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const hero = {provider: 'takt', provider_id: 'hots-arthas', kind: 'sticker', url: '/api/packs/hots/stickers-v1.svg#arthas',
+  preview_url: '/api/packs/hots/stickers-v1.svg#arthas', title: 'Артас', width: 512, height: 512};
+
+function harness(overrides = {}) {
+  const stored = new Map(), requests = [], errors = [];
+  const context = vm.createContext({
+    hotsCatalog: catalog, hotsSticker: entry => ({...hero, provider_id: `hots-${entry.id}`}),
+    favoriteMedia: new Map(), favoriteMutations: new Set(), favoritesAccountVersion: 0,
+    mediaTab: 'favorite', mediaPicker: {hidden: false},
+    syncFavoriteButtons() {}, renderFavoriteResults() {}, showToast: error => errors.push(error),
+    loadFavoriteMedia: async () => {},
+    requestJson: async (path, options) => {
+      requests.push([path, options.method]);
+      const provider = path.includes('/takt/') ? 'takt' : 'giphy';
+      if (options.method === 'DELETE') {stored.delete(provider); return {ok: true};}
+      const item = provider === 'takt' ? hero : {...JSON.parse(options.body), provider, provider_id: 'hots-arthas'};
+      stored.set(provider, item); return {favorite: item};
+    }, ...overrides,
+  });
+  vm.runInContext(section('  const mediaFavoriteKey =', '  const favoriteItemFromControl =')
+    + section('  const toggleMediaFavorite = async', '  const loadGiphyResults = async')
+    + ';globalThis.api = {mediaFavoriteKey, favoriteItem, heroFavoriteItem, toggleMediaFavorite};', context);
+  return {context, api: context.api, requests, errors};
+}
+
+test('HoTS and GIPHY with the same ID can be favorited and removed independently', async () => {
+  const {context, api, requests} = harness();
+  const local = api.favoriteItem(hero);
+  const giphy = api.favoriteItem({...hero, provider: 'giphy', url: 'https://media.giphy.com/same.gif'});
+  await api.toggleMediaFavorite(local); await api.toggleMediaFavorite(giphy);
+  assert.deepEqual([...context.favoriteMedia.keys()].sort(), ['hots-arthas', 'takt:hots-arthas']);
+  assert.deepEqual(requests, [['/api/media/favorites/takt/hots-arthas', 'PUT'], ['/api/media/favorites/giphy/hots-arthas', 'PUT']]);
+  await api.toggleMediaFavorite(local);
+  assert.deepEqual([...context.favoriteMedia.keys()], ['hots-arthas']);
+  assert.equal(context.favoriteMutations.size, 0);
+  assert.equal(api.heroFavoriteItem('takt:hots-arthas').provider, 'takt');
+  assert.equal(api.heroFavoriteItem('takt:hots-unknown'), null);
+});
+
+test('a failed favorite operation restores the previous state', async () => {
+  const {context, api, errors} = harness({requestJson: async () => {throw new Error('offline');}});
+  await api.toggleMediaFavorite(api.favoriteItem(hero));
+  assert.equal(context.favoriteMedia.size, 0);
+  assert.equal(context.favoriteMutations.size, 0);
+  const previous = api.favoriteItem(hero);
+  context.favoriteMedia.set('takt:hots-arthas', previous);
+  await api.toggleMediaFavorite(previous);
+  assert.equal(context.favoriteMedia.get('takt:hots-arthas'), previous);
+  assert.deepEqual(errors, ['offline', 'offline']);
+});
+
+test('reloading favorites explicitly opts into HoTS and preserves both providers', async () => {
+  const paths = [];
+  const {context} = harness({favoritesLoaded: false, favoriteLoadPromise: null,
+    favoritesUserId: 1, favoriteRequestToken: 0, app: {querySelectorAll: () => []},
+    requestJson: async path => {paths.push(path); return {favorites: [hero, {...hero, provider: 'giphy'}]};}});
+  vm.runInContext(section('  const loadFavoriteMedia =', '  const renderFavoriteResults =')
+    + ';globalThis.loadFavorites = loadFavoriteMedia;', context);
+  await context.loadFavorites();
+  assert.deepEqual(paths, ['/api/media/favorites?include=takt']);
+  assert.deepEqual([...context.favoriteMedia.keys()].sort(), ['hots-arthas', 'takt:hots-arthas']);
+  assert.equal(context.favoritesLoaded, true);
+});
+
+test('late favorite success or failure cannot modify a different account', async () => {
+  for (const failure of [false, true]) {
+    let finish, started;
+    const ready = new Promise(resolve => {started = resolve;});
+    const {context, api, errors} = harness({requestJson: () => new Promise((resolve, reject) => {
+      finish = () => failure ? reject(new Error('late error')) : resolve({favorite: hero}); started();
+    })});
+    const operation = api.toggleMediaFavorite(api.favoriteItem(hero));
+    await ready;
+    ++context.favoritesAccountVersion;
+    context.favoriteMedia = new Map([['other', {id: 'other'}]]);
+    context.favoriteMutations.clear(); context.favoriteMutations.add('takt:hots-arthas');
+    finish(); await operation;
+    assert.deepEqual([...context.favoriteMedia.keys()], ['other']);
+    assert.equal(context.favoriteMutations.has('takt:hots-arthas'), true);
+    assert.deepEqual(errors, []);
+  }
+});
+
+test('sending a HoTS favorite retains its trusted provider and the existing outbox path', () => {
+  const calls = [];
+  const {context, api} = harness({sendHeroSticker: id => calls.push(['takt', id]), sendGiphyMedia: item => calls.push(['giphy', item.id])});
+  vm.runInContext(section('  const sendCatalogMedia =', '  const formatReminder =') + ';globalThis.sendCatalogMedia = sendCatalogMedia;', context);
+  context.sendCatalogMedia(api.favoriteItem(hero));
+  context.sendCatalogMedia(api.favoriteItem({...hero, provider: 'giphy'}));
+  context.sendCatalogMedia({...api.favoriteItem(hero), id: 'hots-unknown'});
+  assert.deepEqual(calls, [['takt', 'arthas'], ['giphy', 'hots-arthas']]);
+});
