@@ -559,6 +559,8 @@ class MemoryD1 {
   constructor() {
     this.users = [];
     this.favorites = [];
+    this.emojiFavorites = [];
+    this.emojiFavorites = [];
     this.rateLimits = [];
     this.operationalMetrics = [];
     this.nextUserId = 1;
@@ -605,6 +607,12 @@ class MemoryD1 {
         throw new Error(`Unsupported MemoryD1 first(): ${sql}`);
       },
       async all() {
+        if (sql.includes('FROM emoji_favorites WHERE user_id = ?')) {
+          return {results:database.emojiFavorites.filter(item=>item.user_id===this.args[0]).map(({emoji,created_at})=>({emoji,created_at}))};
+        }
+        if (sql.includes('FROM emoji_favorites WHERE user_id = ?')) {
+          return {results:database.emojiFavorites.filter(item=>item.user_id===this.args[0]).map(({emoji,created_at})=>({emoji,created_at}))};
+        }
         if (sql.includes('FROM media_favorites WHERE user_id = ?')) {
           const [userId, kind] = this.args;
           const favorites = database.favorites
@@ -622,6 +630,26 @@ class MemoryD1 {
         throw new Error(`Unsupported MemoryD1 all(): ${sql}`);
       },
       async run() {
+        if (sql.startsWith('INSERT INTO emoji_favorites')) {
+          const [user_id,emoji,created_at]=this.args;
+          database.emojiFavorites=database.emojiFavorites.filter(item=>!(item.user_id===user_id&&item.emoji===emoji));
+          database.emojiFavorites.push({user_id,emoji,created_at});return {meta:{changes:1}};
+        }
+        if (sql.startsWith('DELETE FROM emoji_favorites')) {
+          const [user_id,emoji]=this.args, before=database.emojiFavorites.length;
+          database.emojiFavorites=database.emojiFavorites.filter(item=>!(item.user_id===user_id&&item.emoji===emoji));
+          return {meta:{changes:before-database.emojiFavorites.length}};
+        }
+        if (sql.startsWith('INSERT INTO emoji_favorites')) {
+          const [user_id,emoji,created_at]=this.args;
+          database.emojiFavorites=database.emojiFavorites.filter(item=>!(item.user_id===user_id&&item.emoji===emoji));
+          database.emojiFavorites.push({user_id,emoji,created_at});return {meta:{changes:1}};
+        }
+        if (sql.startsWith('DELETE FROM emoji_favorites')) {
+          const [user_id,emoji]=this.args, before=database.emojiFavorites.length;
+          database.emojiFavorites=database.emojiFavorites.filter(item=>!(item.user_id===user_id&&item.emoji===emoji));
+          return {meta:{changes:before-database.emojiFavorites.length}};
+        }
         if (sql.startsWith('DELETE FROM api_rate_limits')) {
           const [scope, subjectHash, cutoff] = this.args;
           const previousLength = database.rateLimits.length;
@@ -1481,6 +1509,29 @@ test('Worker HoTS favorites persist beside GIPHY, trust only the catalog and rem
   assert.deepEqual(await (await request(path, 'DELETE')).json(), {ok: true, deleted: true});
   assert.deepEqual(await (await request(path, 'DELETE')).json(), {ok: true, deleted: false});
   assert.deepEqual((await (await request('/api/media/favorites')).json()).favorites.map(item => item.provider), ['giphy']);
+});
+
+test('Worker emoji favorites are canonical, idempotent, private and opt-in for older clients',async()=>{
+  const database=new MemoryD1();
+  const request=(path,method='GET',body,user='emoji-owner')=>worker.fetch(new Request(`https://takt.test${path}`,{
+    method,headers:{'oai-authenticated-user-id':user,'oai-authenticated-user-email':`${user}@example.test`,
+      'oai-authenticated-user-full-name':user,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
+  }),{DB:database});
+  for(const emoji of ['❤️',':hots_fenix_happy:']) for(let i=0;i<2;i++) {
+    const response=await request('/api/emoji/favorites','PUT',{emoji,title:'untrusted',url:'https://evil.example'});
+    assert.equal(response.status,200);const item=(await response.json()).favorite;
+    assert.equal(item.provider_id,emoji);assert.equal(item.provider,'emoji');assert.equal(item.kind,'emoji');assert.notEqual(item.title,'untrusted');
+  }
+  assert.deepEqual((await(await request('/api/media/favorites?include=takt')).json()).favorites,[]);
+  assert.equal((await(await request('/api/media/favorites?include=takt&emoji=1')).json()).favorites.length,2);
+  assert.deepEqual((await(await request('/api/media/favorites?emoji=1','GET',undefined,'other-emoji-owner')).json()).favorites,[]);
+  assert.equal((await(await request('/api/export')).json()).emoji_favorites.length,2);
+  for(const emoji of ['text',':hots_unknown_happy:',':hots_fenix_unknown:',null,{},[]]) assert.equal((await request('/api/emoji/favorites','PUT',{emoji})).status,400);
+  assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'},'other-emoji-owner')).json(),{ok:true,deleted:false});
+  assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'})).json(),{ok:true,deleted:true});
+  assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'})).json(),{ok:true,deleted:false});
+  const pack=await worker.fetch(new Request('https://takt.test/api/packs/hots/stickers-heroes-v2-01.svg'),{});
+  assert.equal(pack.status,200);assert.ok((await pack.text()).includes('id="fenix"'));
 });
 
 test('built Sites worker returns 404 for unknown browser routes', async () => {

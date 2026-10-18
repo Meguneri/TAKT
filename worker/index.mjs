@@ -5,6 +5,7 @@ const clientScript = __CLIENT_SCRIPT_JSON__;
 const spellingAssets = __SPELLING_ASSETS_JSON__;
 const hotsAssets = __HOTS_ASSETS_JSON__;
 const hotsCatalog = __HOTS_CATALOG_JSON__;
+const unicodeEmojis = new Set(__UNICODE_EMOJIS_JSON__);
 const bootScript = __BOOT_SCRIPT_JSON__;
 const serviceWorker = __SERVICE_WORKER_JSON__;
 const favicon = __FAVICON_JSON__;
@@ -113,7 +114,7 @@ const heroStickerSql = `m.body IN (${[...heroStickers.keys()].map(id => `'${STIC
 const heroStickerMedia = (providerId) => {
   const hero = heroStickers.get(providerId);
   if (!hero) return null;
-  const url = `/api/packs/hots/stickers-v1.svg#${hero.id}`;
+  const url = `/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`;
   return {provider: 'takt', provider_id: providerId, kind: 'sticker', url, preview_url: url,
     title: `${hero.ru} · ${hero.emotion}`, width: 512, height: 512};
 };
@@ -2194,6 +2195,22 @@ async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
 }
 
+const hotsEmojiNames = new Map(hotsCatalog.heroes.flatMap(hero => hotsCatalog.emotions.map(([id, ru]) => [`:hots_${hero.id}_${id}:`, `${hero.ru} · ${ru}`])));
+const emojiFavorite = value => typeof value === 'string' && (unicodeEmojis.has(value) || hotsEmojiNames.has(value))
+  ? {provider: 'emoji', provider_id: value, kind: 'emoji', title: hotsEmojiNames.get(value) || value} : null;
+async function updateEmojiFavorite(request, db, user) {
+  const payload = await request.json().catch(() => null);
+  const item = emojiFavorite(payload?.emoji);
+  if (!item) return json({error: 'Неизвестный эмодзи'}, 400);
+  if (request.method === 'DELETE') {
+    const result = await db.prepare('DELETE FROM emoji_favorites WHERE user_id = ? AND emoji = ?').bind(user.id, item.provider_id).run();
+    return json({ok: true, deleted: Boolean(result.meta.changes)});
+  }
+  await db.prepare('INSERT INTO emoji_favorites (user_id, emoji, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id, emoji) DO UPDATE SET created_at=excluded.created_at')
+    .bind(user.id, item.provider_id, new Date().toISOString()).run();
+  return json({favorite: item});
+}
+
 async function mediaFavorites(db, url, user) {
   const kind = String(url.searchParams.get('kind') || '').trim();
   if (kind && !['gif', 'sticker'].includes(kind)) return json({ error: 'Неизвестный тип медиа' }, 400);
@@ -2201,7 +2218,13 @@ async function mediaFavorites(db, url, user) {
     ? db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? AND kind = ? ORDER BY created_at DESC").bind(user.id, kind)
     : db.prepare("SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE user_id = ? ORDER BY created_at DESC").bind(user.id);
   const rows = await query.all();
-  return json({ favorites: url.searchParams.get('include') === 'takt' ? rows.results : rows.results.filter(item => item.provider === 'giphy') });
+  const favorites = url.searchParams.get('include') === 'takt' ? rows.results : rows.results.filter(item => item.provider === 'giphy');
+  if (!kind && url.searchParams.get('emoji') === '1') {
+    const emojis = await db.prepare('SELECT emoji, created_at FROM emoji_favorites WHERE user_id = ? ORDER BY created_at DESC').bind(user.id).all();
+    emojis.results.forEach(row => {const item = emojiFavorite(row.emoji); if (item) favorites.push({...item, created_at: row.created_at});});
+    favorites.sort((a,b) => b.created_at.localeCompare(a.created_at));
+  }
+  return json({favorites});
 }
 
 async function updateMediaFavorite(request, db, providerId, user) {
@@ -3499,10 +3522,11 @@ async function exportUserData(db, user) {
   const inbox = await db.prepare('SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id').bind(user.id).all();
   const drafts = await db.prepare('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at').bind(user.id).all();
   const favorites = await db.prepare('SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at').bind(user.id).all();
+  const emojiFavorites = await db.prepare('SELECT emoji, created_at FROM emoji_favorites WHERE user_id = ? ORDER BY created_at').bind(user.id).all();
   const pinnedMessages = await db.prepare(`SELECT pinned.* FROM chat_pinned_messages pinned
     JOIN chat_members membership ON membership.chat_id = pinned.chat_id
     WHERE membership.user_id = ? AND membership.removed_at IS NULL AND membership.trashed_at IS NULL ORDER BY pinned.chat_id, pinned.pinned_at`).bind(user.id).all();
-  return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results, pinned_messages: pinnedMessages.results });
+  return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results, emoji_favorites: emojiFavorites.results, pinned_messages: pinnedMessages.results });
 }
 
 const summaryItem = (row) => ({ message_id: row.id, text: String(row.transcript || row.body || row.original_name || '').slice(0, 240), sender: row.display_name, created_at: row.created_at });
@@ -3791,6 +3815,7 @@ async function handleRequest(request, env, context) {
       if (request.method === 'GET' && url.pathname === '/api/search') return search(env.DB, url.searchParams.get('q') || '', user, url.searchParams, supportsFeeds(request));
       if (request.method === 'GET' && url.pathname === '/api/sessions') return sessions(request, env.DB, user);
       if (request.method === 'GET' && url.pathname === '/api/export') return exportUserData(env.DB, user);
+      if (['PUT', 'DELETE'].includes(request.method) && url.pathname === '/api/emoji/favorites') return updateEmojiFavorite(request, env.DB, user);
       const mediaFavoriteMatch = url.pathname.match(/^\/api\/media\/favorites\/giphy\/([a-zA-Z0-9_-]+)$/);
       if (mediaFavoriteMatch && ['PUT', 'DELETE'].includes(request.method)) return updateMediaFavorite(request, env.DB, mediaFavoriteMatch[1], user);
       const heroFavoriteMatch = url.pathname.match(/^\/api\/media\/favorites\/takt\/([a-zA-Z0-9_-]+)$/);

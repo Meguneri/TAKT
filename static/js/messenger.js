@@ -4369,7 +4369,7 @@
   const hotsEmojis = new Map((hotsCatalog?.heroes || []).flatMap((hero) => hotsCatalog.emotions.map(([emotion, ru, en], index) => {
     const token = `:hots_${hero.id}_${emotion}:`;
     return [token, {token, hero: hero.id, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
-      url: `/static/packs/hots/emojis-v1.svg#${hero.id}-${index}`}];
+      url: `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`}];
   })));
   const hotsEmojiImage = (emoji) => {
     const image = make('img', 'hots-emoji');
@@ -4390,8 +4390,8 @@
   };
   const hotsSticker = (hero) => ({
     provider: 'takt', provider_id: `hots-${hero.id}`, kind: 'sticker',
-    url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/stickers-v1.svg#${hero.id}`) || `/api/packs/hots/stickers-v1.svg#${hero.id}`,
-    preview_url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/stickers-v1.svg#${hero.id}`) || `/api/packs/hots/stickers-v1.svg#${hero.id}`,
+    url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`) || `/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`,
+    preview_url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`) || `/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`,
     title: `${currentLocale === 'en' ? hero.en : hero.ru} · ${hero.emotion}`, width: 512, height: 512,
   });
   const heroStickerBlob = async (url) => {
@@ -4414,9 +4414,7 @@
       section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? hero.en : hero.ru));
       const grid = make('div', 'emoji-grid');
       items.forEach((emoji) => {
-        const button = make('button', 'emoji-option'); button.type = 'button'; button.dataset.emojiValue = emoji.token;
-        button.setAttribute('aria-label', currentLocale === 'en' ? emoji.en : emoji.ru);
-        button.append(hotsEmojiImage(emoji)); grid.append(button);
+        grid.append(emojiFavoriteTile(emoji.token));
       });
       section.append(grid); mediaResults.append(section);
     });
@@ -4432,7 +4430,7 @@
       const button = make('button', 'hero-sticker-option'); button.type = 'button'; button.dataset.heroSticker = hero.id;
       const label = currentLocale === 'en' ? hero.en : hero.ru;
       button.setAttribute('aria-label', `${tr('Отправить стикер', 'Send sticker')}: ${label}`);
-      const image = make('img'); image.src = hotsSticker(hero).url; image.alt = ''; image.decoding = 'async'; image.width = 128; image.height = 128;
+      const image = make('img'); image.src = hotsSticker(hero).url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.width = 128; image.height = 128;
       const item = favoriteItem(hotsSticker(hero));
       const key = mediaFavoriteKey(item);
       giphyResults.set(key, item);
@@ -4512,13 +4510,7 @@
       section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? group.en : group.ru));
       const grid = make('div', 'emoji-grid');
       items.forEach((emoji) => {
-        const button = make('button', 'emoji-option', emoji);
-        button.type = 'button'; button.dataset.emojiValue = emoji; button.setAttribute('aria-label', emoji);
-        if (emoji.startsWith(':hots_') && hotsEmojis.has(emoji)) {
-          button.replaceChildren(hotsEmojiImage(hotsEmojis.get(emoji)));
-          button.setAttribute('aria-label', currentLocale === 'en' ? hotsEmojis.get(emoji).en : hotsEmojis.get(emoji).ru);
-        }
-        grid.append(button);
+        grid.append(emojiFavoriteTile(emoji));
       });
       section.append(grid);
       mediaResults.append(section);
@@ -4583,17 +4575,43 @@
 
   const mediaFavoriteKey = (item) => {
     const id = String(item?.provider_id || item?.id || '');
+    if (item?.provider === 'emoji') return `emoji:${encodeURIComponent(id)}`;
     return id && item?.provider === 'takt' ? `takt:${id}` : id;
   };
   const favoriteItem = (item) => ({
-    provider: item.provider === 'takt' ? 'takt' : 'giphy',
+    provider: item.provider === 'emoji' ? 'emoji' : item.provider === 'takt' ? 'takt' : 'giphy',
     id: String(item.provider_id), title: String(item.title || ''), url: String(item.url || ''),
-    previewUrl: String(item.preview_url || item.url || ''), kind: item.kind === 'sticker' ? 'sticker' : 'gif',
+    previewUrl: String(item.preview_url || item.url || ''), kind: item.kind === 'emoji' ? 'emoji' : item.kind === 'sticker' ? 'sticker' : 'gif',
     width: Number(item.width) || null, height: Number(item.height) || null, analytics: '',
   });
   const heroFavoriteItem = (key) => {
     const hero = hotsCatalog?.heroes.find((entry) => key === `takt:hots-${entry.id}`);
     return hero ? favoriteItem(hotsSticker(hero)) : null;
+  };
+  const emojiFavoriteItem = (value) => {
+    const emoji = hotsEmojis.get(value);
+    if (!emoji && !emojiGroups.some((group) => group.items.includes(value))) return null;
+    return {provider: 'emoji', id: value, kind: 'emoji', title: emoji ? (currentLocale === 'en' ? emoji.en : emoji.ru) : value};
+  };
+  const emojiFavoriteTile = (value) => {
+    const item = emojiFavoriteItem(value);
+    const tile = make('div', 'emoji-tile');
+    const button = make('button', 'emoji-option', value);
+    button.type = 'button'; button.dataset.emojiValue = value;
+    button.setAttribute('aria-label', item?.title || value);
+    const emoji = hotsEmojis.get(value);
+    if (emoji) {const image = hotsEmojiImage(emoji); image.loading = 'lazy'; button.replaceChildren(image);}
+    tile.append(button);
+    if (item) {
+      const key = mediaFavoriteKey(item), active = favoriteMedia.has(key);
+      const favorite = make('button', `giphy-favorite emoji-favorite${active ? ' is-favorite' : ''}`);
+      favorite.type = 'button'; favorite.dataset.favoriteId = key; favorite.innerHTML = iconMarkup('star');
+      favorite.setAttribute('aria-pressed', String(active));
+      favorite.setAttribute('aria-label', `${active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites')}: ${item.title}`);
+      favorite.title = favorite.getAttribute('aria-label');
+      tile.append(favorite);
+    }
+    return tile;
   };
 
   const favoriteItemFromControl = (control) => {
@@ -4601,6 +4619,9 @@
     if (!id) return null;
     const known = giphyResults.get(id) || favoriteMedia.get(id);
     if (known) return known;
+    if (id.startsWith('emoji:')) {
+      try {return emojiFavoriteItem(decodeURIComponent(id.slice(6)));} catch {return null;}
+    }
     if (id.startsWith('takt:')) return heroFavoriteItem(id);
     const media = control.closest('.provider-media')?.querySelector('[data-open-media]');
     if (!media?.dataset.mediaUrl) return null;
@@ -4660,7 +4681,7 @@
     if (favoriteLoadPromise && !force) return favoriteLoadPromise;
     const userId = favoritesUserId;
     const token = ++favoriteRequestToken;
-    const promise = requestJson('/api/media/favorites?include=takt').then((payload) => {
+    const promise = requestJson('/api/media/favorites?include=takt&emoji=1').then((payload) => {
       if (token !== favoriteRequestToken || userId !== favoritesUserId) return favoriteMedia;
       const nextFavorites = new Map((payload.favorites || []).map((item) => [mediaFavoriteKey(item), favoriteItem(item)]));
       favoriteMutations.forEach((id) => {
@@ -4683,12 +4704,25 @@
   const renderFavoriteResults = () => {
     const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
     const items = [...favoriteMedia.values()].filter((item) => !query || `${item.title} ${item.kind} ${item.id}`.toLocaleLowerCase(currentLocale).includes(query));
-    renderGiphyTiles(items);
-    giphyAttribution.hidden = !items.some((item) => item.provider !== 'takt');
+    const emojis = items.filter((item) => item.kind === 'emoji');
+    const media = items.filter((item) => item.kind !== 'emoji');
+    renderGiphyTiles(media);
+    const mediaGrid = make('div', 'giphy-grid favorite-media-grid');
+    while (mediaResults.firstChild) mediaGrid.append(mediaResults.firstChild);
+    mediaResults.className = 'media-results favorite-results';
+    if (emojis.length) {
+      const section = make('section', 'emoji-section');
+      section.append(make('h3', 'emoji-section-title', tr('Эмодзи', 'Emoji')));
+      const grid = make('div', 'emoji-grid');
+      emojis.forEach((item) => grid.append(emojiFavoriteTile(item.id)));
+      section.append(grid); mediaResults.append(section);
+    }
+    if (media.length) mediaResults.append(mediaGrid);
+    giphyAttribution.hidden = !media.some((item) => item.provider !== 'takt');
     if (!items.length) {
       const empty = make('div', 'media-empty favorite-empty');
       empty.innerHTML = iconMarkup('star');
-      empty.append(make('strong', '', query ? tr('В избранном ничего не найдено', 'Nothing found in favorites') : tr('Здесь появятся любимые GIF и стикеры', 'Favorite GIFs and stickers will appear here')));
+      empty.append(make('strong', '', query ? tr('В избранном ничего не найдено', 'Nothing found in favorites') : tr('Здесь появятся любимые эмодзи, GIF и стикеры', 'Favorite emoji, GIFs and stickers will appear here')));
       mediaResults.replaceChildren(empty);
     }
   };
@@ -4708,13 +4742,14 @@
     syncFavoriteButtons(id);
     if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
     const provider = item.provider === 'takt' ? 'takt' : 'giphy';
-    const endpoint = `/api/media/favorites/${provider}/${encodeURIComponent(item.id)}`;
+    const endpoint = item.kind === 'emoji' ? '/api/emoji/favorites' : `/api/media/favorites/${provider}/${encodeURIComponent(item.id)}`;
+    const body = item.kind === 'emoji' ? JSON.stringify({emoji: item.id}) : undefined;
     try {
-      if (previous) await requestJson(endpoint, { method: 'DELETE' });
+      if (previous) await requestJson(endpoint, { method: 'DELETE', ...(body ? {body} : {}) });
       else {
         const payload = await requestJson(endpoint, {
           method: 'PUT',
-          body: JSON.stringify({ kind: item.kind, url: item.url, preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160), width: item.width, height: item.height }),
+          body: body || JSON.stringify({ kind: item.kind, url: item.url, preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160), width: item.width, height: item.height }),
         });
         if (!sameAccount()) return;
         favoriteMedia.set(id, favoriteItem(payload.favorite));
@@ -6334,7 +6369,7 @@
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || viewerItems[viewerIndex];
     const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
-    const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-v1\.svg#/.test(item.url || '');
+    const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-(?:v1|heroes-v2-0[1-7])\.svg#/.test(item.url || '');
     if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
     const originalTitles = downloadButtons.map((button) => button.title);
     downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });

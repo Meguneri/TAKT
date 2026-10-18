@@ -24,6 +24,7 @@ test('restored native resource URLs renew the launch token without leaking it to
     assert.equal(restored.searchParams.get('preview'),'display');
     assert.equal(resolve('/api/users/2/avatar?v=3'),`${apiOrigin}/api/users/2/avatar?v=3&__takt_native_token=current-launch`);
     assert.equal(resolve('/api/packs/hots/stickers-v1.svg#arthas'), '/static/packs/hots/stickers-v1.svg#arthas');
+    assert.equal(resolve('/api/packs/hots/stickers-heroes-v2-01.svg#fenix'), '/static/packs/hots/stickers-heroes-v2-01.svg#fenix');
     assert.equal(resolve(`${apiOrigin}/api/packs/hots/stickers-v1.svg?__takt_native_token=previous-launch#murky`), '/static/packs/hots/stickers-v1.svg#murky');
     for(const external of ['https://example.org/api/attachments/7',`${apiOrigin}.evil/api/7`,`${apiOrigin}/static/picture.png`,'//example.org/api/7','blob:https://takt.test/id']) {
       assert.equal(resolve(external),external);

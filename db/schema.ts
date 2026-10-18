@@ -231,6 +231,12 @@ export const schemaStatements = [
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, provider, provider_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS emoji_favorites (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, emoji)
+  )`,
   `CREATE TABLE IF NOT EXISTS realtime_events (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

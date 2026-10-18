@@ -6,7 +6,7 @@ from test_app import demo_login, make_test_app
 
 
 def test_hero_stickers_send_retry_forward_reply_gallery_and_history(tmp_path):
-    app = make_test_app(tmp_path)
+    app = make_test_app(tmp_path, RATE_LIMIT_MUTATIONS=1000)
     client = app.test_client()
     token = demo_login(client)
     headers = {'X-CSRF-Token': token}
@@ -24,7 +24,14 @@ def test_hero_stickers_send_retry_forward_reply_gallery_and_history(tmp_path):
         messages.append(message)
     ids = {message['id'] for message in messages}
     for kind in ('media', 'stickers'):
-        shared = client.get(f'/api/chats/1/shared?kind={kind}').get_json()['messages']
+        shared, before = [], 0
+        while True:
+            page = client.get(f'/api/chats/1/shared?kind={kind}&before={before}').get_json()
+            shared.extend(page['messages'])
+            if not page['next_before']:
+                break
+            assert page['next_before'] != before
+            before = page['next_before']
         assert ids <= {message['id'] for message in shared}
     for kind in ('photos', 'gifs', 'videos', 'files', 'links'):
         shared = client.get(f'/api/chats/1/shared?kind={kind}').get_json()['messages']

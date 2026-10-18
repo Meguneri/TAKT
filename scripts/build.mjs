@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import './build-spelling.mjs';
@@ -122,9 +122,10 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
   .replace('__HOTS_CATALOG_JSON__', await readFile(resolve(root, 'static/packs/hots/catalog.json'), 'utf8'))
+  .replace('__UNICODE_EMOJIS_JSON__', await readFile(resolve(root, 'static/packs/emoji.json'), 'utf8'))
   .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
     ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
-    ['packs/hots/emojis-v1.svg', 'image/svg+xml'], ['packs/hots/stickers-v1.svg', 'image/svg+xml'],
+    ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
     ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
   ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))
   .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([

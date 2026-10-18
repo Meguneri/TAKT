@@ -27,6 +27,7 @@ native-client-dist/
 private-relay/dist/
 artifacts/
 output/ui-audit/
+output/test-runs/
 .site-artifacts/
 instance/*.sqlite3
 instance/backups/

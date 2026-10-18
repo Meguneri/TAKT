@@ -12,7 +12,7 @@ const node = (tag, className = '', textContent = '') => ({
   tag, className, textContent, dataset: {}, children: [], scrollTop: 0,
   append(child) { this.children.push(child); },
   replaceChildren(...children) { this.children = children; },
-  setAttribute() {},
+  setAttribute(name,value) {this[name]=value;}, getAttribute(name) {return this[name];},
 });
 
 test('emoji picker shows every category as a scrollable section, not only the selected group', () => {
@@ -22,14 +22,19 @@ test('emoji picker shows every category as a scrollable section, not only the se
     mediaResults: results, mediaSearch: search, currentLocale: 'ru', emojiGroup: 'faces',
     localStorage: { getItem: () => JSON.stringify(['❤️']) },
     make: node, tr: (ru) => ru,
+    hotsEmojis: new Map(), favoriteMedia: new Map(), iconMarkup: () => '',
   });
   const start = source.indexOf('  const emojiGroups =');
   const end = source.indexOf('  const insertEmoji =', start);
-  vm.runInContext(source.slice(start, end) + 'globalThis.render=renderEmojiResults;', context);
+  const helperStart=source.indexOf('  const emojiFavoriteItem =');
+  vm.runInContext(source.slice(start, end)+source.slice(source.indexOf('  const mediaFavoriteKey ='),source.indexOf('  const favoriteItem ='))
+    +source.slice(helperStart,source.indexOf('  const favoriteItemFromControl =',helperStart))+'globalThis.render=renderEmojiResults;globalThis.groups=emojiGroups;', context);
+  const allowed=JSON.parse(readFileSync(new URL('../static/packs/emoji.json',import.meta.url),'utf8'));
+  assert.equal(JSON.stringify([...new Set(context.groups.flatMap(group=>group.items))]),JSON.stringify(allowed),'Server and picker must accept the same Unicode emoji');
   context.render();
   assert.deepEqual(results.children.map((item) => item.dataset.emojiSection),
     ['recent', 'faces', 'gestures', 'hearts', 'people', 'animals', 'food', 'activity', 'travel', 'objects', 'symbols']);
-  assert.equal(results.children[0].children[1].children[0].dataset.emojiValue, '❤️');
+  assert.equal(results.children[0].children[1].children[0].children[0].dataset.emojiValue, '❤️');
   assert.ok(results.children[1].children[1].children.length > 20);
   search.value = 'сердце';
   context.render();

@@ -644,6 +644,14 @@ html .message-row.is-hero-sticker .message-meta { width: fit-content; margin-lef
 .giphy-favorite .ui-icon { width: 17px; height: 17px; fill: transparent; stroke-width: 2; }
 .giphy-favorite.is-favorite { color: #ffd567; background: rgba(26,36,57,.78); }
 .giphy-favorite.is-favorite .ui-icon { fill: currentColor; }
+.emoji-grid:has(.emoji-tile) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.emoji-tile { position: relative; min-width: 0; padding-bottom: 30px; }
+.emoji-tile .emoji-option { width: 100%; min-height: 40px; }
+.emoji-tile .emoji-favorite { inset: auto 50% 0 auto; translate: 50% 0; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); background: var(--soft); box-shadow: none; backdrop-filter: none; }
+.emoji-tile .emoji-favorite.is-favorite { color: #d89516; background: var(--soft-blue); }
+.emoji-tile .emoji-favorite .ui-icon { width: 14px; height: 14px; }
+.emoji-tile:is(:hover, :focus-within) .emoji-favorite { opacity: 1; pointer-events: auto; transform: none; }
+.favorite-media-grid { margin-top: 12px; }
 .favorite-empty { display: grid; place-items: center; align-content: center; gap: 12px; min-height: 220px; }
 .favorite-empty .ui-icon { width: 34px; height: 34px; color: var(--blue); fill: color-mix(in srgb, var(--blue) 25%, transparent); }
 .favorite-empty strong { max-width: 250px; color: var(--text); font-size: 13px; }
@@ -1985,6 +1993,11 @@ html[data-theme="dark"] .notification-status[data-state="denied"] .notification-
 
 .app-shell { animation: app-enter var(--motion-panel) var(--ease-out); }
 .inbox-list, .message-area, .people-results, .dialog-shell { overscroll-behavior: contain; scrollbar-gutter: stable; }
+.inbox-list { scrollbar-gutter: stable both-edges; }
+@media (min-width: 821px) and (min-height: 521px) {
+  /* The reserved scrollbar space is already an inset: balance it on both sides. */
+  .inbox-list { padding-inline: 0; }
+}
 
 :where(
   .icon-button, .quiet-mode, .user-avatar, .rail-button,

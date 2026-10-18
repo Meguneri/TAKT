@@ -65,7 +65,7 @@ test('reloading favorites explicitly opts into HoTS and preserves both providers
   vm.runInContext(section('  const loadFavoriteMedia =', '  const renderFavoriteResults =')
     + ';globalThis.loadFavorites = loadFavoriteMedia;', context);
   await context.loadFavorites();
-  assert.deepEqual(paths, ['/api/media/favorites?include=takt']);
+  assert.deepEqual(paths, ['/api/media/favorites?include=takt&emoji=1']);
   assert.deepEqual([...context.favoriteMedia.keys()].sort(), ['hots-arthas', 'takt:hots-arthas']);
   assert.equal(context.favoritesLoaded, true);
 });
@@ -97,4 +97,35 @@ test('sending a HoTS favorite retains its trusted provider and the existing outb
   context.sendCatalogMedia(api.favoriteItem({...hero, provider: 'giphy'}));
   context.sendCatalogMedia({...api.favoriteItem(hero), id: 'hots-unknown'});
   assert.deepEqual(calls, [['takt', 'arthas'], ['giphy', 'hots-arthas']]);
+});
+
+test('ordinary and HoTS emoji favorites use their own endpoint and never enter the media send path',async()=>{
+  const calls=[];
+  const {context,api}=harness({requestJson:async(path,options)=>{
+    const {emoji}=JSON.parse(options.body); calls.push([path,options.method,emoji]);
+    return {favorite:{provider:'emoji',provider_id:emoji,kind:'emoji',title:emoji}};
+  }});
+  for(const value of ['❤️',':hots_fenix_happy:']) {
+    const item=api.favoriteItem({provider:'emoji',provider_id:value,kind:'emoji',title:value});
+    await api.toggleMediaFavorite(item);
+    assert.equal(context.favoriteMedia.get(`emoji:${encodeURIComponent(value)}`).kind,'emoji');
+    await api.toggleMediaFavorite(item);
+  }
+  assert.equal(context.favoriteMedia.size,0);
+  assert.deepEqual(calls,[['/api/emoji/favorites','PUT','❤️'],['/api/emoji/favorites','DELETE','❤️'],
+    ['/api/emoji/favorites','PUT',':hots_fenix_happy:'],['/api/emoji/favorites','DELETE',':hots_fenix_happy:']]);
+});
+
+test('a late emoji favorite result cannot leak into the next account',async()=>{
+  for(const fail of [false,true]) {
+    let finish,ready;
+    const started=new Promise(resolve=>{ready=resolve;});
+    const {context,api,errors}=harness({requestJson:()=>new Promise((resolve,reject)=>{
+      finish=()=>fail?reject(Error('late')):resolve({favorite:{provider:'emoji',provider_id:'❤️',kind:'emoji'}});ready();
+    })});
+    const operation=api.toggleMediaFavorite(api.favoriteItem({provider:'emoji',provider_id:'❤️',kind:'emoji'}));
+    await started; ++context.favoritesAccountVersion; context.favoriteMedia=new Map([['next',{}]]);context.favoriteMutations.clear();
+    finish(); await operation;
+    assert.deepEqual([...context.favoriteMedia.keys()],['next']);assert.deepEqual(errors,[]);
+  }
 });

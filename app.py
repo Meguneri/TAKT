@@ -127,7 +127,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 33
+DATABASE_SCHEMA_VERSION = 34
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -455,6 +455,12 @@ CREATE TABLE IF NOT EXISTS media_favorites (
     height INTEGER,
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, provider, provider_id)
+);
+CREATE TABLE IF NOT EXISTS emoji_favorites (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, emoji)
 );
 CREATE TABLE IF NOT EXISTS app_session_bindings (
     token_hash TEXT PRIMARY KEY,
@@ -1329,7 +1335,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0033_automatic_feeds", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0034_emoji_favorites", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -2729,10 +2735,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     production_mode = env_flag("TAKT_PRODUCTION")
     bind_host = os.getenv("TAKT_HOST", "127.0.0.1")
     app = Flask(__name__, instance_relative_config=True)
-    @app.get('/api/packs/hots/stickers-v1.svg')
-    def bundled_hero_stickers():
+    @app.get('/api/packs/hots/<filename>')
+    def bundled_hero_stickers(filename):
         # A fixed public asset also lets an older native bundle display new stickers.
-        return compressed_static('packs/hots/stickers-v1.svg')
+        if filename not in takt_hero_packs.PACK_FILES:
+            return Response(status=404)
+        return compressed_static(f'packs/hots/{filename}')
 
     app.extensions['event_wakeups'] = EventWakeups()
     app.extensions['feed_poller_start_lock'] = threading.Lock()
@@ -2740,7 +2748,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     def compressed_static(filename: str) -> Response:
         response = original_static(filename=filename)
-        hero_pack = filename in {'packs/hots/emojis-v1.svg', 'packs/hots/stickers-v1.svg'}
+        hero_pack = filename in {f'packs/hots/{name}' for name in takt_hero_packs.PACK_FILES}
         if hero_pack:
             response.cache_control.max_age = 31536000
             response.cache_control.immutable = True
@@ -3873,7 +3881,31 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             f"SELECT provider, provider_id, kind, url, preview_url, title, width, height, created_at FROM media_favorites WHERE {condition} ORDER BY created_at DESC",
             parameters,
         ).fetchall()
-        return jsonify({"favorites": [dict(row) for row in rows]})
+        favorites = [dict(row) for row in rows]
+        if not kind and request.args.get("emoji") == "1":
+            for row in connection.execute("SELECT emoji, created_at FROM emoji_favorites WHERE user_id = ? ORDER BY created_at DESC", (int(current_user_id()),)):
+                item = takt_hero_packs.emoji_favorite(row['emoji'])
+                if item:
+                    favorites.append({**item, 'created_at': row['created_at']})
+            favorites.sort(key=lambda item: item['created_at'], reverse=True)
+        return jsonify({"favorites": favorites})
+
+    @app.route("/api/emoji/favorites", methods=["PUT", "DELETE"])
+    @login_required
+    @csrf_required
+    def api_emoji_favorite() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True)
+        item = takt_hero_packs.emoji_favorite(payload.get('emoji') if isinstance(payload, dict) else None)
+        if item is None:
+            return jsonify({"error": "Неизвестный эмодзи"}), 400
+        user_id, connection = int(current_user_id()), get_db()
+        if request.method == 'DELETE':
+            cursor = connection.execute("DELETE FROM emoji_favorites WHERE user_id = ? AND emoji = ?", (user_id, item['provider_id']))
+            connection.commit()
+            return jsonify({'ok': True, 'deleted': bool(cursor.rowcount)})
+        connection.execute("INSERT INTO emoji_favorites (user_id, emoji, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id, emoji) DO UPDATE SET created_at=excluded.created_at", (user_id, item['provider_id'], utc_now()))
+        connection.commit()
+        return jsonify({'favorite': item})
 
     @app.route("/api/media/favorites/giphy/<provider_id>", methods=["PUT", "DELETE"])
     @login_required
@@ -6019,13 +6051,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         inbox = connection.execute("SELECT * FROM inbox_items WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
         drafts = connection.execute("SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at", (user_id,)).fetchall()
         favorites = connection.execute("SELECT * FROM media_favorites WHERE user_id = ? ORDER BY created_at", (user_id,)).fetchall()
+        emoji_favorites = connection.execute("SELECT emoji, created_at FROM emoji_favorites WHERE user_id = ? ORDER BY created_at", (user_id,)).fetchall()
         pinned_messages = connection.execute(
             """SELECT pinned.* FROM chat_pinned_messages pinned
                JOIN chat_members membership ON membership.chat_id = pinned.chat_id
                WHERE membership.user_id = ? AND membership.removed_at IS NULL AND membership.trashed_at IS NULL ORDER BY pinned.chat_id, pinned.pinned_at""",
             (user_id,),
         ).fetchall()
-        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts], "media_favorites": [dict(row) for row in favorites], "pinned_messages": [dict(row) for row in pinned_messages]})
+        return jsonify({"exported_at": utc_now(), "user": dict(user), "chats": [dict(row) for row in chats], "messages": [serialize_message(row, user_id) for row in messages], "inbox": [dict(row) for row in inbox], "drafts": [dict(row) for row in drafts], "media_favorites": [dict(row) for row in favorites], "emoji_favorites": [dict(row) for row in emoji_favorites], "pinned_messages": [dict(row) for row in pinned_messages]})
 
     @app.get("/api/chats/<int:chat_id>/summary")
     @login_required

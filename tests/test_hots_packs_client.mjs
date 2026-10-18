@@ -12,13 +12,20 @@ const source = read('static/js/messenger.js');
 const packBlock = source.slice(source.indexOf('  const hotsCatalog ='), source.indexOf('  const emojiGroups ='));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-test('bundled HoTS sprites contain the exact 60 game PNGs and the selected sticker atlas', () => {
+test('bundled HoTS sprites contain all 900 exact game PNGs and preserve every generated atlas', () => {
   const originals = JSON.parse(read('docs/concepts/takt-hots-emotes/original-manifest.json'));
-  const pngs = [...read('static/packs/hots/emojis-v1.svg').matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)/g)];
-  assert.equal(pngs.length, 60);
+  const pngs = [...(read('static/packs/hots/emojis-v1.svg')+read('static/packs/hots/emojis-heroes-v2.svg')).matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)/g)];
+  assert.equal(pngs.length, 900);
   assert.deepEqual(pngs.map(([,data]) => digest(Buffer.from(data, 'base64'))), originals.files.map(item => item.sha256));
   const atlas = read('static/packs/hots/stickers-v1.svg').match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)[1];
   assert.equal(digest(Buffer.from(atlas, 'base64')), JSON.parse(read('docs/concepts/takt-hots-emotes/custom-manifest.json')).sha256);
+  const extension = JSON.parse(read('docs/concepts/takt-hots-emotes/custom-heroes-manifest.json'));
+  for (const item of extension.atlases) {
+    const bytes = read('static/packs/hots/'+item.pack).match(/data:image\/(?:png|webp);base64,([A-Za-z0-9+/=]+)/)[1];
+    assert.equal(digest(Buffer.from(bytes,'base64')),item.packedSha256 || item.sha256);
+  }
+  assert.equal(catalog.heroes.length,90);
+  assert.equal(new Set(catalog.heroes.map(hero=>hero.id)).size,90);
   const context = vm.createContext({window: {}});
   vm.runInContext(read('static/js/hots-catalog.js'), context);
   assert.equal(JSON.stringify(context.window.TaktHotsCatalog), JSON.stringify(catalog));
@@ -35,7 +42,8 @@ test('all HoTS shortcodes are unique, unknown codes stay text, links keep their 
   vm.runInContext(packBlock + source.slice(bodyStart, source.indexOf('  const syncHotsComposerPreview =', bodyStart))
     + source.slice(singleStart, source.indexOf('  const isCompactMessage =', singleStart))
     + ';globalThis.api = {hotsEmojis, messageBodyElement, isSingleEmoji, hotsSticker};', context);
-  assert.equal(context.api.hotsEmojis.size, 60);
+  assert.equal(context.api.hotsEmojis.size, 900);
+  assert.ok(context.api.hotsEmojis.has(':hots_fenix_happy:'));
   const token = ':hots_murky_happy:';
   const mixed = context.api.messageBodyElement('Привет ' + token + ' ❤️ :hots_unknown_happy: <script>');
   assert.equal(mixed.children[0], 'Привет ');
@@ -50,7 +58,7 @@ test('all HoTS shortcodes are unique, unknown codes stay text, links keep their 
   assert.equal(context.api.messageBodyElement(url).children[0].href, url);
 });
 
-test('SVG views show six distinct complete stickers and emoji without additional image requests', async () => {
+test('SVG views show 90 distinct complete stickers and original emoji using only bundled atlas requests', async () => {
   const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
   try {
     const page = await browser.newPage();
@@ -60,13 +68,14 @@ test('SVG views show six distinct complete stickers and emoji without additional
       requests.push(name);
       await route.fulfill({contentType: 'image/svg+xml', body: read('static/packs/hots/' + name)});
     });
-    await page.setContent(catalog.heroes.map(hero => `<img width="128" height="128" src="http://hots.test/stickers-v1.svg#${hero.id}">`).join('')
+    await page.setContent(catalog.heroes.map(hero => `<img width="128" height="128" src="http://hots.test/${hero.stickerPack||'stickers-v1.svg'}#${hero.id}">`).join('')
       + '<img width="48" height="32" src="http://hots.test/emojis-v1.svg#murky-0">'
-      + '<img width="48" height="32" src="http://hots.test/emojis-v1.svg#arthas-3">');
+      + '<img width="48" height="32" src="http://hots.test/emojis-v1.svg#arthas-3">'
+      + '<img width="48" height="32" src="http://hots.test/emojis-heroes-v2.svg#fenix-3">');
     await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
     const hashes = [];
     for (const image of await page.locator('img').all()) hashes.push(digest(await image.screenshot()));
-    assert.equal(new Set(hashes).size, 8, 'Every SVG fragment must select its own artwork');
-    assert.deepEqual([...new Set(requests)].sort(), ['emojis-v1.svg', 'stickers-v1.svg']);
+    assert.equal(new Set(hashes).size, 93, 'Every SVG fragment must select its own artwork');
+    assert.equal(new Set(requests).size,10);
   } finally {await browser.close();}
 });

@@ -1,0 +1,937 @@
+{
+  "generation": "built-in image_gen",
+  "sourceCopiedWithoutChanges": true,
+  "atlases": [
+    {
+      "image": "assets/custom/heroes-v2-01-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-01-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "d3d5e39a4f37a7c85a446171db384a5d04955833492bf98e6cd0a47d8b0cce36",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "b9f47fcebeb926a75f56ea71874905f0117b68233a1fc84cd3f36895f0f461e2",
+      "prompt": "PROMPT-v2-01-spaced.txt",
+      "pack": "stickers-heroes-v2-01.svg",
+      "frames": [
+        {
+          "hero": "fenix",
+          "name": "Феникс",
+          "english": "Fenix",
+          "emotion": "HotS",
+          "x": 86,
+          "y": 83,
+          "width": 226,
+          "height": 218
+        },
+        {
+          "hero": "alarak",
+          "name": "Аларак",
+          "english": "Alarak",
+          "emotion": "HotS",
+          "x": 442,
+          "y": 77,
+          "width": 206,
+          "height": 228
+        },
+        {
+          "hero": "alexstrasza",
+          "name": "Алекстраза",
+          "english": "Alexstrasza",
+          "emotion": "HotS",
+          "x": 781,
+          "y": 82,
+          "width": 236,
+          "height": 227
+        },
+        {
+          "hero": "ana",
+          "name": "Ана",
+          "english": "Ana",
+          "emotion": "HotS",
+          "x": 1158,
+          "y": 86,
+          "width": 205,
+          "height": 219
+        },
+        {
+          "hero": "anduin",
+          "name": "Андуин",
+          "english": "Anduin",
+          "emotion": "HotS",
+          "x": 78,
+          "y": 432,
+          "width": 221,
+          "height": 217
+        },
+        {
+          "hero": "anubarak",
+          "name": "Ануб'арак",
+          "english": "Anub'arak",
+          "emotion": "HotS",
+          "x": 420,
+          "y": 431,
+          "width": 238,
+          "height": 216
+        },
+        {
+          "hero": "artanis",
+          "name": "Артанис",
+          "english": "Artanis",
+          "emotion": "HotS",
+          "x": 777,
+          "y": 426,
+          "width": 239,
+          "height": 223
+        },
+        {
+          "hero": "auriel",
+          "name": "Ауриэль",
+          "english": "Auriel",
+          "emotion": "HotS",
+          "x": 1135,
+          "y": 433,
+          "width": 238,
+          "height": 219
+        },
+        {
+          "hero": "azmodan",
+          "name": "Азмодан",
+          "english": "Azmodan",
+          "emotion": "HotS",
+          "x": 76,
+          "y": 768,
+          "width": 228,
+          "height": 225
+        },
+        {
+          "hero": "firebat",
+          "name": "Блэйз",
+          "english": "Blaze",
+          "emotion": "HotS",
+          "x": 432,
+          "y": 772,
+          "width": 233,
+          "height": 222
+        },
+        {
+          "hero": "brightwing",
+          "name": "Светик",
+          "english": "Brightwing",
+          "emotion": "HotS",
+          "x": 777,
+          "y": 768,
+          "width": 254,
+          "height": 233
+        },
+        {
+          "hero": "cassia",
+          "name": "Кассия",
+          "english": "Cassia",
+          "emotion": "HotS",
+          "x": 1141,
+          "y": 756,
+          "width": 231,
+          "height": 245
+        }
+      ]
+    },
+    {
+      "image": "assets/custom/heroes-v2-02-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-02-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "8932ea5901054e2356a2251ace2de0cde580289cd9f2933643f09c0e079881f5",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "e48a686d2bff2d5251cba6cc9ee481a79e3185d9ad1cc76624afd1bb4f7a6303",
+      "prompt": "PROMPT-v2-02-spaced.txt",
+      "pack": "stickers-heroes-v2-02.svg",
+      "frames": [
+        {
+          "hero": "chen",
+          "name": "Чэнь",
+          "english": "Chen",
+          "emotion": "HotS",
+          "x": 75,
+          "y": 127,
+          "width": 256,
+          "height": 205
+        },
+        {
+          "hero": "cho",
+          "name": "Чо",
+          "english": "Cho",
+          "emotion": "HotS",
+          "x": 427,
+          "y": 108,
+          "width": 224,
+          "height": 231
+        },
+        {
+          "hero": "chromie",
+          "name": "Хроми",
+          "english": "Chromie",
+          "emotion": "HotS",
+          "x": 778,
+          "y": 128,
+          "width": 223,
+          "height": 208
+        },
+        {
+          "hero": "dva",
+          "name": "D.Va",
+          "english": "D.Va",
+          "emotion": "HotS",
+          "x": 1136,
+          "y": 122,
+          "width": 236,
+          "height": 212
+        },
+        {
+          "hero": "deathwing",
+          "name": "Смертокрыл",
+          "english": "Deathwing",
+          "emotion": "HotS",
+          "x": 71,
+          "y": 425,
+          "width": 256,
+          "height": 238
+        },
+        {
+          "hero": "deckard",
+          "name": "Декард",
+          "english": "Deckard",
+          "emotion": "HotS",
+          "x": 441,
+          "y": 441,
+          "width": 230,
+          "height": 225
+        },
+        {
+          "hero": "dehaka",
+          "name": "Дехака",
+          "english": "Dehaka",
+          "emotion": "HotS",
+          "x": 787,
+          "y": 439,
+          "width": 205,
+          "height": 219
+        },
+        {
+          "hero": "etc",
+          "name": "E.T.C.",
+          "english": "E.T.C.",
+          "emotion": "HotS",
+          "x": 1117,
+          "y": 435,
+          "width": 269,
+          "height": 228
+        },
+        {
+          "hero": "falstad",
+          "name": "Фалстад",
+          "english": "Falstad",
+          "emotion": "HotS",
+          "x": 72,
+          "y": 747,
+          "width": 254,
+          "height": 241
+        },
+        {
+          "hero": "gall",
+          "name": "Галл",
+          "english": "Gall",
+          "emotion": "HotS",
+          "x": 442,
+          "y": 747,
+          "width": 219,
+          "height": 236
+        },
+        {
+          "hero": "garrosh",
+          "name": "Гаррош",
+          "english": "Garrosh",
+          "emotion": "HotS",
+          "x": 777,
+          "y": 759,
+          "width": 237,
+          "height": 215
+        },
+        {
+          "hero": "gazlowe",
+          "name": "Газлоу",
+          "english": "Gazlowe",
+          "emotion": "HotS",
+          "x": 1140,
+          "y": 755,
+          "width": 243,
+          "height": 221
+        }
+      ]
+    },
+    {
+      "image": "assets/custom/heroes-v2-03-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-03-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "a6ec9453dd620a5fc118e5c9c3c5cfeb2849a0ca5a4b433a843d97dd77c9e059",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "330280ad76f5f3c91be6986b8cc0454c812325e2a9dc3b72f8c0db55f4b37362",
+      "prompt": "PROMPT-v2-03-spaced.txt",
+      "pack": "stickers-heroes-v2-03.svg",
+      "frames": [
+        {
+          "hero": "genji",
+          "name": "Гэндзи",
+          "english": "Genji",
+          "emotion": "HotS",
+          "x": 110,
+          "y": 129,
+          "width": 191,
+          "height": 212
+        },
+        {
+          "hero": "greymane",
+          "name": "Седогрив",
+          "english": "Greymane",
+          "emotion": "HotS",
+          "x": 455,
+          "y": 126,
+          "width": 207,
+          "height": 213
+        },
+        {
+          "hero": "guldan",
+          "name": "Гул'дан",
+          "english": "Gul'dan",
+          "emotion": "HotS",
+          "x": 783,
+          "y": 110,
+          "width": 222,
+          "height": 237
+        },
+        {
+          "hero": "hanzo",
+          "name": "Хандзо",
+          "english": "Hanzo",
+          "emotion": "HotS",
+          "x": 1149,
+          "y": 102,
+          "width": 198,
+          "height": 243
+        },
+        {
+          "hero": "hogger",
+          "name": "Дробитель",
+          "english": "Hogger",
+          "emotion": "HotS",
+          "x": 89,
+          "y": 425,
+          "width": 242,
+          "height": 224
+        },
+        {
+          "hero": "imperius",
+          "name": "Империй",
+          "english": "Imperius",
+          "emotion": "HotS",
+          "x": 452,
+          "y": 421,
+          "width": 215,
+          "height": 229
+        },
+        {
+          "hero": "jaina",
+          "name": "Джайна",
+          "english": "Jaina",
+          "emotion": "HotS",
+          "x": 789,
+          "y": 430,
+          "width": 216,
+          "height": 222
+        },
+        {
+          "hero": "johanna",
+          "name": "Джоанна",
+          "english": "Johanna",
+          "emotion": "HotS",
+          "x": 1149,
+          "y": 432,
+          "width": 214,
+          "height": 214
+        },
+        {
+          "hero": "junkrat",
+          "name": "Крысавчик",
+          "english": "Junkrat",
+          "emotion": "HotS",
+          "x": 90,
+          "y": 734,
+          "width": 229,
+          "height": 234
+        },
+        {
+          "hero": "kaelthas",
+          "name": "Кель'тас",
+          "english": "Kael'thas",
+          "emotion": "HotS",
+          "x": 447,
+          "y": 743,
+          "width": 228,
+          "height": 229
+        },
+        {
+          "hero": "kelthuzad",
+          "name": "Кел'Тузад",
+          "english": "Kel'Thuzad",
+          "emotion": "HotS",
+          "x": 788,
+          "y": 735,
+          "width": 226,
+          "height": 238
+        },
+        {
+          "hero": "kerrigan",
+          "name": "Керриган",
+          "english": "Kerrigan",
+          "emotion": "HotS",
+          "x": 1149,
+          "y": 741,
+          "width": 218,
+          "height": 229
+        }
+      ]
+    },
+    {
+      "image": "assets/custom/heroes-v2-04-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-04-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "4fd3976a287926a552f9938ebf10199fc7eeff0e79e58c83c468923362447551",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "f4afb5fc0d35dfc42f87ac4bc772ad814323e28098780a6e4ecb7c5d68d49b94",
+      "prompt": "PROMPT-v2-04-spaced.txt",
+      "pack": "stickers-heroes-v2-04.svg",
+      "frames": [
+        {
+          "hero": "kharazim",
+          "name": "Каразим",
+          "english": "Kharazim",
+          "emotion": "HotS",
+          "x": 95,
+          "y": 167,
+          "width": 183,
+          "height": 193
+        },
+        {
+          "hero": "leoric",
+          "name": "Леорик",
+          "english": "Leoric",
+          "emotion": "HotS",
+          "x": 458,
+          "y": 135,
+          "width": 199,
+          "height": 221
+        },
+        {
+          "hero": "liming",
+          "name": "Ли-Мин",
+          "english": "Li-Ming",
+          "emotion": "HotS",
+          "x": 791,
+          "y": 158,
+          "width": 219,
+          "height": 206
+        },
+        {
+          "hero": "lostvikings",
+          "name": "Потерявшиеся викинги",
+          "english": "The Lost Vikings",
+          "emotion": "HotS",
+          "x": 1125,
+          "y": 133,
+          "width": 220,
+          "height": 221
+        },
+        {
+          "hero": "lucio",
+          "name": "Лусио",
+          "english": "Lúcio",
+          "emotion": "HotS",
+          "x": 87,
+          "y": 449,
+          "width": 228,
+          "height": 209
+        },
+        {
+          "hero": "lunara",
+          "name": "Лунара",
+          "english": "Lunara",
+          "emotion": "HotS",
+          "x": 448,
+          "y": 447,
+          "width": 222,
+          "height": 216
+        },
+        {
+          "hero": "maiev",
+          "name": "Майев",
+          "english": "Maiev",
+          "emotion": "HotS",
+          "x": 790,
+          "y": 452,
+          "width": 222,
+          "height": 204
+        },
+        {
+          "hero": "malfurion",
+          "name": "Малфурион",
+          "english": "Malfurion",
+          "emotion": "HotS",
+          "x": 1144,
+          "y": 449,
+          "width": 213,
+          "height": 213
+        },
+        {
+          "hero": "malganis",
+          "name": "Мал'Ганис",
+          "english": "Mal'Ganis",
+          "emotion": "HotS",
+          "x": 92,
+          "y": 757,
+          "width": 217,
+          "height": 216
+        },
+        {
+          "hero": "malthael",
+          "name": "Малтаэль",
+          "english": "Malthael",
+          "emotion": "HotS",
+          "x": 442,
+          "y": 752,
+          "width": 227,
+          "height": 227
+        },
+        {
+          "hero": "medivh",
+          "name": "Медив",
+          "english": "Medivh",
+          "emotion": "HotS",
+          "x": 790,
+          "y": 760,
+          "width": 233,
+          "height": 220
+        },
+        {
+          "hero": "mei",
+          "name": "Мэй",
+          "english": "Mei",
+          "emotion": "HotS",
+          "x": 1164,
+          "y": 766,
+          "width": 201,
+          "height": 210
+        }
+      ]
+    },
+    {
+      "image": "assets/custom/heroes-v2-05-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-05-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "9ebf9637595a94f9315123939b7e62bb2686dfae4bf2a060c91d3870d84dd444",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "c7e812ee85f9b2c178651516dbc219178706b60a9647fc0424b9ad4009a50c52",
+      "prompt": "PROMPT-v2-05-spaced.txt",
+      "pack": "stickers-heroes-v2-05.svg",
+      "frames": [
+        {
+          "hero": "mephisto",
+          "name": "Мефисто",
+          "english": "Mephisto",
+          "emotion": "HotS",
+          "x": 101,
+          "y": 105,
+          "width": 224,
+          "height": 235
+        },
+        {
+          "hero": "morales",
+          "name": "Лейтенант Моралес",
+          "english": "Lt. Morales",
+          "emotion": "HotS",
+          "x": 448,
+          "y": 124,
+          "width": 207,
+          "height": 209
+        },
+        {
+          "hero": "muradin",
+          "name": "Мурадин",
+          "english": "Muradin",
+          "emotion": "HotS",
+          "x": 771,
+          "y": 115,
+          "width": 229,
+          "height": 231
+        },
+        {
+          "hero": "nazeebo",
+          "name": "Назибо",
+          "english": "Nazeebo",
+          "emotion": "HotS",
+          "x": 1122,
+          "y": 104,
+          "width": 235,
+          "height": 237
+        },
+        {
+          "hero": "nova",
+          "name": "Нова",
+          "english": "Nova",
+          "emotion": "HotS",
+          "x": 96,
+          "y": 431,
+          "width": 215,
+          "height": 220
+        },
+        {
+          "hero": "orphea",
+          "name": "Орфея",
+          "english": "Orphea",
+          "emotion": "HotS",
+          "x": 436,
+          "y": 421,
+          "width": 230,
+          "height": 230
+        },
+        {
+          "hero": "probius",
+          "name": "Пробиус",
+          "english": "Probius",
+          "emotion": "HotS",
+          "x": 774,
+          "y": 437,
+          "width": 247,
+          "height": 200
+        },
+        {
+          "hero": "nexushunter",
+          "name": "Кахира",
+          "english": "Qhira",
+          "emotion": "HotS",
+          "x": 1136,
+          "y": 424,
+          "width": 216,
+          "height": 221
+        },
+        {
+          "hero": "ragnaros",
+          "name": "Рагнарос",
+          "english": "Ragnaros",
+          "emotion": "HotS",
+          "x": 94,
+          "y": 733,
+          "width": 232,
+          "height": 242
+        },
+        {
+          "hero": "raynor",
+          "name": "Рейнор",
+          "english": "Raynor",
+          "emotion": "HotS",
+          "x": 435,
+          "y": 742,
+          "width": 231,
+          "height": 228
+        },
+        {
+          "hero": "rehgar",
+          "name": "Регар",
+          "english": "Rehgar",
+          "emotion": "HotS",
+          "x": 775,
+          "y": 733,
+          "width": 254,
+          "height": 243
+        },
+        {
+          "hero": "rexxar",
+          "name": "Рексар",
+          "english": "Rexxar",
+          "emotion": "HotS",
+          "x": 1119,
+          "y": 733,
+          "width": 242,
+          "height": 238
+        }
+      ]
+    },
+    {
+      "image": "assets/custom/heroes-v2-06-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-06-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "c5e19d7fc029cfc95a30079c6e785a886308ec1fb4c83d88e79a4fd1fee2b2e2",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "bb33a1a43413b74c01f1471f49aac9205e5b7aa50a3633cd452826b2d9f0a6ec",
+      "prompt": "PROMPT-v2-06-spaced.txt",
+      "pack": "stickers-heroes-v2-06.svg",
+      "frames": [
+        {
+          "hero": "samuro",
+          "name": "Самуро",
+          "english": "Samuro",
+          "emotion": "HotS",
+          "x": 82,
+          "y": 92,
+          "width": 225,
+          "height": 253
+        },
+        {
+          "hero": "hammer",
+          "name": "Сержант Кувалда",
+          "english": "Sgt. Hammer",
+          "emotion": "HotS",
+          "x": 440,
+          "y": 124,
+          "width": 217,
+          "height": 201
+        },
+        {
+          "hero": "sonya",
+          "name": "Соня",
+          "english": "Sonya",
+          "emotion": "HotS",
+          "x": 771,
+          "y": 123,
+          "width": 242,
+          "height": 208
+        },
+        {
+          "hero": "stitches",
+          "name": "Стежок",
+          "english": "Stitches",
+          "emotion": "HotS",
+          "x": 1142,
+          "y": 120,
+          "width": 236,
+          "height": 204
+        },
+        {
+          "hero": "stukov",
+          "name": "Стуков",
+          "english": "Stukov",
+          "emotion": "HotS",
+          "x": 78,
+          "y": 427,
+          "width": 229,
+          "height": 215
+        },
+        {
+          "hero": "sylvanas",
+          "name": "Сильвана",
+          "english": "Sylvanas",
+          "emotion": "HotS",
+          "x": 436,
+          "y": 427,
+          "width": 239,
+          "height": 229
+        },
+        {
+          "hero": "tassadar",
+          "name": "Тассадар",
+          "english": "Tassadar",
+          "emotion": "HotS",
+          "x": 788,
+          "y": 435,
+          "width": 222,
+          "height": 226
+        },
+        {
+          "hero": "butcher",
+          "name": "Мясник",
+          "english": "The Butcher",
+          "emotion": "HotS",
+          "x": 1136,
+          "y": 434,
+          "width": 243,
+          "height": 220
+        },
+        {
+          "hero": "thrall",
+          "name": "Тралл",
+          "english": "Thrall",
+          "emotion": "HotS",
+          "x": 80,
+          "y": 745,
+          "width": 238,
+          "height": 243
+        },
+        {
+          "hero": "tracer",
+          "name": "Трейсер",
+          "english": "Tracer",
+          "emotion": "HotS",
+          "x": 439,
+          "y": 759,
+          "width": 221,
+          "height": 224
+        },
+        {
+          "hero": "tychus",
+          "name": "Тайкус",
+          "english": "Tychus",
+          "emotion": "HotS",
+          "x": 777,
+          "y": 770,
+          "width": 241,
+          "height": 209
+        },
+        {
+          "hero": "tyrael",
+          "name": "Тираэль",
+          "english": "Tyrael",
+          "emotion": "HotS",
+          "x": 1147,
+          "y": 765,
+          "width": 247,
+          "height": 224
+        }
+      ]
+    },
+    {
+      "image": "assets/custom/heroes-v2-07-spaced.png",
+      "packedImage": "assets/custom/heroes-v2-07-spaced.lossless.webp",
+      "packedType": "image/webp",
+      "packedSha256": "fdb26e2ac800564cc315cbc18c943cd4ad961c2cedd65927b65cd23e6d19ffcb",
+      "width": 1448,
+      "height": 1086,
+      "sha256": "db141e76a396b132bc41c4e0bf3d4782a155a4e9cdf6fc72f4b2f3cc435d7c8b",
+      "prompt": "PROMPT-v2-07-spaced.txt",
+      "pack": "stickers-heroes-v2-07.svg",
+      "frames": [
+        {
+          "hero": "tyrande",
+          "name": "Тиранда",
+          "english": "Tyrande",
+          "emotion": "HotS",
+          "x": 75,
+          "y": 89,
+          "width": 242,
+          "height": 240
+        },
+        {
+          "hero": "uther",
+          "name": "Утер",
+          "english": "Uther",
+          "emotion": "HotS",
+          "x": 431,
+          "y": 87,
+          "width": 246,
+          "height": 238
+        },
+        {
+          "hero": "valeera",
+          "name": "Валира",
+          "english": "Valeera",
+          "emotion": "HotS",
+          "x": 775,
+          "y": 87,
+          "width": 252,
+          "height": 242
+        },
+        {
+          "hero": "valla",
+          "name": "Валла",
+          "english": "Valla",
+          "emotion": "HotS",
+          "x": 1132,
+          "y": 83,
+          "width": 241,
+          "height": 247
+        },
+        {
+          "hero": "varian",
+          "name": "Вариан",
+          "english": "Varian",
+          "emotion": "HotS",
+          "x": 68,
+          "y": 414,
+          "width": 259,
+          "height": 251
+        },
+        {
+          "hero": "whitemane",
+          "name": "Вайтмейн",
+          "english": "Whitemane",
+          "emotion": "HotS",
+          "x": 433,
+          "y": 405,
+          "width": 249,
+          "height": 262
+        },
+        {
+          "hero": "xul",
+          "name": "Зул",
+          "english": "Xul",
+          "emotion": "HotS",
+          "x": 782,
+          "y": 422,
+          "width": 242,
+          "height": 238
+        },
+        {
+          "hero": "yrel",
+          "name": "Ирель",
+          "english": "Yrel",
+          "emotion": "HotS",
+          "x": 1126,
+          "y": 414,
+          "width": 256,
+          "height": 249
+        },
+        {
+          "hero": "zagara",
+          "name": "Загара",
+          "english": "Zagara",
+          "emotion": "HotS",
+          "x": 67,
+          "y": 738,
+          "width": 265,
+          "height": 258
+        },
+        {
+          "hero": "zarya",
+          "name": "Заря",
+          "english": "Zarya",
+          "emotion": "HotS",
+          "x": 447,
+          "y": 742,
+          "width": 231,
+          "height": 258
+        },
+        {
+          "hero": "zeratul",
+          "name": "Зератул",
+          "english": "Zeratul",
+          "emotion": "HotS",
+          "x": 778,
+          "y": 741,
+          "width": 255,
+          "height": 257
+        },
+        {
+          "hero": "zuljin",
+          "name": "Зул'джин",
+          "english": "Zul'jin",
+          "emotion": "HotS",
+          "x": 1136,
+          "y": 741,
+          "width": 250,
+          "height": 266
+        }
+      ]
+    }
+  ]
+}
