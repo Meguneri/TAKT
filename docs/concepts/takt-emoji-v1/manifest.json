@@ -1,0 +1,94 @@
+{
+  "name": "Такт · Свои эмоции",
+  "version": 1,
+  "status": "concept",
+  "format": "SVG",
+  "viewBox": "0 0 128 128",
+  "license": "Original artwork created for the Takt project. No third-party emoji artwork.",
+  "assets": [
+    {
+      "id": "smile",
+      "label": "Улыбка",
+      "unicode": "😄",
+      "file": "assets/smile.svg",
+      "sha256": "b5e1d2ff9c08aea700859ac7bfc891d81df7769b8c5d820221e9e3ef9d96b709"
+    },
+    {
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/laugh.svg",
+      "sha256": "2e02760d80514b3530fd75065cd4c3fc008ed2aa6ba1b5a718f050377fe54947"
+    },
+    {
+      "id": "love",
+      "label": "Влюблён",
+      "unicode": "😍",
+      "file": "assets/love.svg",
+      "sha256": "c710f51dda90871cd3c816126ec410b0f85d687fb45a5a9bc6f9c3467adf119b"
+    },
+    {
+      "id": "wink",
+      "label": "Подмигнул",
+      "unicode": "😉",
+      "file": "assets/wink.svg",
+      "sha256": "05a4cce85b44be0fe479bf0c62a841e233447410eb0877a37faf929f15bce840"
+    },
+    {
+      "id": "cool",
+      "label": "Круто",
+      "unicode": "😎",
+      "file": "assets/cool.svg",
+      "sha256": "5b8d3a147a36e8c7e50b599e1542c7001e3efb2404a31b49d98ffdefe99719e1"
+    },
+    {
+      "id": "think",
+      "label": "Думаю",
+      "unicode": "🤔",
+      "file": "assets/think.svg",
+      "sha256": "14fb67646128b44bccd9757d8a59e29713a2fca88d3514877fc143bebf63be28"
+    },
+    {
+      "id": "plead",
+      "label": "Пожалуйста",
+      "unicode": "🥺",
+      "file": "assets/plead.svg",
+      "sha256": "b48de35da1c150a4923537784a393ee6771d17dc00a399f759f003b15a2b15e9"
+    },
+    {
+      "id": "cry",
+      "label": "Слёзы",
+      "unicode": "😭",
+      "file": "assets/cry.svg",
+      "sha256": "5678b86f1c8ab4c48bf239a927a94de5723fe3b5e46c37ae48ca1c60e54dc7b3"
+    },
+    {
+      "id": "angry",
+      "label": "Злюсь",
+      "unicode": "😡",
+      "file": "assets/angry.svg",
+      "sha256": "001583bff8fb8d8b929f902dd2ca37b3bd9959c2f56c7e07d39f1e6b820f347a"
+    },
+    {
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/wow.svg",
+      "sha256": "d1ed0120aeee0fec1a7f6b27985e74dc5e83b23604054a1e31ed6503f226a73f"
+    },
+    {
+      "id": "sleep",
+      "label": "Сплю",
+      "unicode": "😴",
+      "file": "assets/sleep.svg",
+      "sha256": "27a76635b5bd02e5cab2406240bea0ea78c369eab2d3c1b62e21c786cbc9fc47"
+    },
+    {
+      "id": "upside-down",
+      "label": "Ну конечно",
+      "unicode": "🙃",
+      "file": "assets/upside-down.svg",
+      "sha256": "f04c343b43f171daa728e922b18b479a829656da26029f685b0fdb0afd4aa605"
+    }
+  ]
+}

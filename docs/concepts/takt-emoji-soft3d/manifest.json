@@ -1,0 +1,76 @@
+{
+  "name": "Такт — мягкие объёмные эмодзи",
+  "version": 1,
+  "status": "concept",
+  "generation": "built-in image_gen",
+  "format": "PNG sprite atlas",
+  "image": "assets/emoji-atlas.png",
+  "width": 1536,
+  "height": 1024,
+  "columns": 3,
+  "rows": 2,
+  "sha256": "b9919cc6cbf6847f015f594db2cacd76b9974a38faf952351878013e32704083",
+  "sourceCopiedWithoutChanges": true,
+  "transparentPixels": 771061,
+  "alphaExtrema": [
+    0,
+    254
+  ],
+  "prompt": "PROMPT.txt",
+  "frames": [
+    {
+      "id": "smile",
+      "label": "Улыбка",
+      "unicode": "😄",
+      "x": 0,
+      "y": 0,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "x": 512,
+      "y": 0,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "love",
+      "label": "Любовь",
+      "unicode": "😍",
+      "x": 1024,
+      "y": 0,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "wink",
+      "label": "Подмигивание",
+      "unicode": "😉",
+      "x": 0,
+      "y": 512,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "plead",
+      "label": "Пожалуйста",
+      "unicode": "🥺",
+      "x": 512,
+      "y": 512,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "x": 1024,
+      "y": 512,
+      "width": 512,
+      "height": 512
+    }
+  ]
+}

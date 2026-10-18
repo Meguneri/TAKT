@@ -1,0 +1,201 @@
+{
+  "name": "Такт — ещё три варианта смайликов",
+  "version": 1,
+  "status": "concept",
+  "format": "SVG",
+  "viewBox": "0 0 128 128",
+  "assets": [
+    {
+      "style": "warm",
+      "id": "smile",
+      "label": "Улыбка",
+      "unicode": "😄",
+      "file": "assets/warm/smile.svg",
+      "sha256": "410942c49ac59c06361f8024cd8cf1c096847d04436dc2e1903fb1270cb21f77"
+    },
+    {
+      "style": "warm",
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/warm/laugh.svg",
+      "sha256": "6b43afed95fb6224de82914d93da78e46c5b172769aabaf6be146a914b693b44"
+    },
+    {
+      "style": "warm",
+      "id": "love",
+      "label": "Влюблён",
+      "unicode": "😍",
+      "file": "assets/warm/love.svg",
+      "sha256": "1f0e1f17f6744034d86c94def18ec71e3255bed1294cb0af085b11f2720bd99c"
+    },
+    {
+      "style": "warm",
+      "id": "think",
+      "label": "Думаю",
+      "unicode": "🤔",
+      "file": "assets/warm/think.svg",
+      "sha256": "7fcb5e8dbc2ff6ae501add96df7df9b7eb644edad6b81f8cc70bf3cc5e6b9bb2"
+    },
+    {
+      "style": "warm",
+      "id": "cool",
+      "label": "Круто",
+      "unicode": "😎",
+      "file": "assets/warm/cool.svg",
+      "sha256": "b9739dba8b04b54d873159f5526fa1ea93c4aa58c942314176f6d1563b72e601"
+    },
+    {
+      "style": "warm",
+      "id": "angry",
+      "label": "Злюсь",
+      "unicode": "😡",
+      "file": "assets/warm/angry.svg",
+      "sha256": "b63a60b138bd805be3c453ee7f75d0f30bf78fc2b254a183957c2ea9ec974c50"
+    },
+    {
+      "style": "warm",
+      "id": "cry",
+      "label": "Слёзы",
+      "unicode": "😭",
+      "file": "assets/warm/cry.svg",
+      "sha256": "757999b497005e59984299076e003751bd86ca1a56b23334322032ba576eb725"
+    },
+    {
+      "style": "warm",
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/warm/wow.svg",
+      "sha256": "559e1ea42e701be1c80ac8240504b8739ff747e451ff52edd3aa5265d5827069"
+    },
+    {
+      "style": "graphic",
+      "id": "smile",
+      "label": "Улыбка",
+      "unicode": "😄",
+      "file": "assets/graphic/smile.svg",
+      "sha256": "f4e43ce12a224faf2872f7af5329663738817078678c94c1d26c396b68f1e521"
+    },
+    {
+      "style": "graphic",
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/graphic/laugh.svg",
+      "sha256": "12ce67e67eeb3343ef2286b01ed2bb86cebda6d59d3f22d1b6c95127c94174c7"
+    },
+    {
+      "style": "graphic",
+      "id": "love",
+      "label": "Влюблён",
+      "unicode": "😍",
+      "file": "assets/graphic/love.svg",
+      "sha256": "3e1f6a9f9e8d167072fe4aff4fbbfe84452ce44adc2f6a22a361e9d950708daa"
+    },
+    {
+      "style": "graphic",
+      "id": "think",
+      "label": "Думаю",
+      "unicode": "🤔",
+      "file": "assets/graphic/think.svg",
+      "sha256": "1102bce702e439d67d514b459d57762c762284605bd5af1c815856cd933fff27"
+    },
+    {
+      "style": "graphic",
+      "id": "cool",
+      "label": "Круто",
+      "unicode": "😎",
+      "file": "assets/graphic/cool.svg",
+      "sha256": "fd5524a01ff68db29535fd026da75866e3d062f49ec175d6762dfc34d3a449e5"
+    },
+    {
+      "style": "graphic",
+      "id": "angry",
+      "label": "Злюсь",
+      "unicode": "😡",
+      "file": "assets/graphic/angry.svg",
+      "sha256": "2afeed3884af1bd8fa3cc4b15ce0d55cc6b0ad4fd9bfe1fc06c568c608ccd1eb"
+    },
+    {
+      "style": "graphic",
+      "id": "cry",
+      "label": "Слёзы",
+      "unicode": "😭",
+      "file": "assets/graphic/cry.svg",
+      "sha256": "d576181ef670164b4c720e9748658425a0f315517f2446b807794fa4cac3f2c8"
+    },
+    {
+      "style": "graphic",
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/graphic/wow.svg",
+      "sha256": "05f1508c16d095993d41ab4ab6cb46a124ca8665516e9cc2b219a341b176c966"
+    },
+    {
+      "style": "takt-mark",
+      "id": "smile",
+      "label": "Улыбка",
+      "unicode": "😄",
+      "file": "assets/takt-mark/smile.svg",
+      "sha256": "37776a57cfbb308cbdf10159b21416dc27151da211b5f6e954f5248254db76b5"
+    },
+    {
+      "style": "takt-mark",
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/takt-mark/laugh.svg",
+      "sha256": "19290e258a15e4c0cc47f2226339b22e8957718efd959db51d50bb17200652d8"
+    },
+    {
+      "style": "takt-mark",
+      "id": "love",
+      "label": "Влюблён",
+      "unicode": "😍",
+      "file": "assets/takt-mark/love.svg",
+      "sha256": "6b7fd3eef89547d3bc10b127493ccaf82206eaa65be65b7272973adcdf572c7f"
+    },
+    {
+      "style": "takt-mark",
+      "id": "think",
+      "label": "Думаю",
+      "unicode": "🤔",
+      "file": "assets/takt-mark/think.svg",
+      "sha256": "733c41bf72d557e29c9727ece6d282a51ed061f2659aba4202beb2ac9da96bd2"
+    },
+    {
+      "style": "takt-mark",
+      "id": "cool",
+      "label": "Круто",
+      "unicode": "😎",
+      "file": "assets/takt-mark/cool.svg",
+      "sha256": "fd09621206a41ec20807f1b68bb225c3e30d1f9add6889817cc9f6260ec18dd5"
+    },
+    {
+      "style": "takt-mark",
+      "id": "angry",
+      "label": "Злюсь",
+      "unicode": "😡",
+      "file": "assets/takt-mark/angry.svg",
+      "sha256": "ca9a1311065d6e5c0083dc9291a05309d028156b92fe255c19cf4f68e5fe48e2"
+    },
+    {
+      "style": "takt-mark",
+      "id": "cry",
+      "label": "Слёзы",
+      "unicode": "😭",
+      "file": "assets/takt-mark/cry.svg",
+      "sha256": "5f707c188bdff817d063584a2e8688c1fd37f0bc81b4b21b97603864b88f81e8"
+    },
+    {
+      "style": "takt-mark",
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/takt-mark/wow.svg",
+      "sha256": "771fb7644bcc22c9e5cad2fcb5ecbd9bf7adf9aa2dc2189dbfc5919bc7d8e179"
+    }
+  ]
+}

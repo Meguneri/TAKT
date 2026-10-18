@@ -1,0 +1,63 @@
+{
+  "assets": 18,
+  "totalSvgBytes": 24294,
+  "manifestHashesMatched": true,
+  "externalEmojiDependencies": false,
+  "layouts": [
+    {
+      "name": "desktop",
+      "width": 1360,
+      "scrollWidth": 1360,
+      "imageCount": 37,
+      "heroCount": 18,
+      "svgSources": [
+        "assets/creature/laugh.svg",
+        "assets/creature/love.svg",
+        "assets/creature/angry.svg",
+        "assets/creature/sad.svg",
+        "assets/creature/wow.svg",
+        "assets/creature/calm.svg",
+        "assets/forms/laugh.svg",
+        "assets/forms/love.svg",
+        "assets/forms/angry.svg",
+        "assets/forms/sad.svg",
+        "assets/forms/wow.svg",
+        "assets/forms/calm.svg",
+        "assets/words/laugh.svg",
+        "assets/words/love.svg",
+        "assets/words/angry.svg",
+        "assets/words/sad.svg",
+        "assets/words/wow.svg",
+        "assets/words/calm.svg"
+      ]
+    },
+    {
+      "name": "mobile",
+      "width": 390,
+      "scrollWidth": 390,
+      "imageCount": 37,
+      "heroCount": 18,
+      "svgSources": [
+        "assets/creature/laugh.svg",
+        "assets/creature/love.svg",
+        "assets/creature/angry.svg",
+        "assets/creature/sad.svg",
+        "assets/creature/wow.svg",
+        "assets/creature/calm.svg",
+        "assets/forms/laugh.svg",
+        "assets/forms/love.svg",
+        "assets/forms/angry.svg",
+        "assets/forms/sad.svg",
+        "assets/forms/wow.svg",
+        "assets/forms/calm.svg",
+        "assets/words/laugh.svg",
+        "assets/words/love.svg",
+        "assets/words/angry.svg",
+        "assets/words/sad.svg",
+        "assets/words/wow.svg",
+        "assets/words/calm.svg"
+      ]
+    }
+  ],
+  "errors": []
+}

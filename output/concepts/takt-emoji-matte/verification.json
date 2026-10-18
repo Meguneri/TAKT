@@ -1,0 +1,27 @@
+{
+  "format": "original PNG sprite atlas",
+  "originalSha256": "ba142de5d3ae59a39d59fc5232d6184c39d44c3b04e9ceb860b6760a98dd45e2",
+  "originalUnmodified": true,
+  "frames": 6,
+  "layouts": [
+    {
+      "name": "desktop",
+      "width": 1200,
+      "scrollWidth": 1200,
+      "heroes": 6,
+      "backgrounds": [
+        "url(\"file:///C:/Programming/Aestryon.Talk/docs/concepts/takt-emoji-matte/assets/emoji-atlas.png\")"
+      ]
+    },
+    {
+      "name": "mobile",
+      "width": 390,
+      "scrollWidth": 390,
+      "heroes": 6,
+      "backgrounds": [
+        "url(\"file:///C:/Programming/Aestryon.Talk/docs/concepts/takt-emoji-matte/assets/emoji-atlas.png\")"
+      ]
+    }
+  ],
+  "errors": []
+}

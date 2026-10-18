@@ -1,0 +1,76 @@
+{
+  "name": "Такт — матовые эмоции",
+  "version": 1,
+  "status": "concept",
+  "generation": "built-in image_gen",
+  "format": "PNG sprite atlas",
+  "image": "assets/emoji-atlas.png",
+  "width": 1536,
+  "height": 1024,
+  "columns": 3,
+  "rows": 2,
+  "sha256": "ba142de5d3ae59a39d59fc5232d6184c39d44c3b04e9ceb860b6760a98dd45e2",
+  "sourceCopiedWithoutChanges": true,
+  "transparentPixels": 852173,
+  "alphaExtrema": [
+    0,
+    254
+  ],
+  "prompt": "PROMPT.txt",
+  "frames": [
+    {
+      "id": "smile",
+      "label": "Улыбка",
+      "unicode": "😄",
+      "x": 0,
+      "y": 0,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "x": 512,
+      "y": 0,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "love",
+      "label": "Любовь",
+      "unicode": "😍",
+      "x": 1024,
+      "y": 0,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "wink",
+      "label": "Подмигивание",
+      "unicode": "😉",
+      "x": 0,
+      "y": 512,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "shy",
+      "label": "Смущение",
+      "unicode": "😊",
+      "x": 512,
+      "y": 512,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "x": 1024,
+      "y": 512,
+      "width": 512,
+      "height": 512
+    }
+  ]
+}

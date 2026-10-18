@@ -1,0 +1,40 @@
+{
+  "originalCount": 60,
+  "customCount": 6,
+  "originalFilesUnmodified": true,
+  "customAtlasUnmodified": true,
+  "sourceCommit": "ea99cc6327291e6354770f458ab06c52812b9a61",
+  "layouts": [
+    {
+      "name": "desktop",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "customHeroCount": 6,
+      "gameImageCount": 23,
+      "viewBoxes": [
+        "56 68 447 414",
+        "551 62 411 438",
+        "1044 70 444 418",
+        "107 488 324 484",
+        "512 545 512 411",
+        "1024 527 496 445"
+      ]
+    },
+    {
+      "name": "mobile",
+      "width": 390,
+      "scrollWidth": 390,
+      "customHeroCount": 6,
+      "gameImageCount": 23,
+      "viewBoxes": [
+        "56 68 447 414",
+        "551 62 411 438",
+        "1044 70 444 418",
+        "107 488 324 484",
+        "512 545 512 411",
+        "1024 527 496 445"
+      ]
+    }
+  ],
+  "errors": []
+}

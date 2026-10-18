@@ -1,0 +1,51 @@
+{
+  "assets": 12,
+  "totalSvgBytes": 26766,
+  "manifestHashesMatched": true,
+  "externalEmojiDependencies": false,
+  "layouts": [
+    {
+      "name": "desktop",
+      "width": 1360,
+      "scrollWidth": 1360,
+      "imageCount": 30,
+      "heroCount": 12,
+      "svgSources": [
+        "assets/smile.svg",
+        "assets/laugh.svg",
+        "assets/love.svg",
+        "assets/wink.svg",
+        "assets/cool.svg",
+        "assets/think.svg",
+        "assets/plead.svg",
+        "assets/cry.svg",
+        "assets/angry.svg",
+        "assets/wow.svg",
+        "assets/sleep.svg",
+        "assets/upside-down.svg"
+      ]
+    },
+    {
+      "name": "mobile",
+      "width": 390,
+      "scrollWidth": 390,
+      "imageCount": 30,
+      "heroCount": 12,
+      "svgSources": [
+        "assets/smile.svg",
+        "assets/laugh.svg",
+        "assets/love.svg",
+        "assets/wink.svg",
+        "assets/cool.svg",
+        "assets/think.svg",
+        "assets/plead.svg",
+        "assets/cry.svg",
+        "assets/angry.svg",
+        "assets/wow.svg",
+        "assets/sleep.svg",
+        "assets/upside-down.svg"
+      ]
+    }
+  ],
+  "errors": []
+}

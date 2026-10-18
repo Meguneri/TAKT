@@ -1,0 +1,153 @@
+{
+  "name": "Такт — другой принцип эмоций",
+  "version": 1,
+  "status": "concept",
+  "format": "SVG",
+  "viewBox": "0 0 128 128",
+  "assets": [
+    {
+      "direction": "creature",
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/creature/laugh.svg",
+      "sha256": "3b31bd8bf6c4f95b759b75239d7f0ff7fb6a063f9431e1d7c945bd0b1fbf5fc7"
+    },
+    {
+      "direction": "creature",
+      "id": "love",
+      "label": "Любовь",
+      "unicode": "😍",
+      "file": "assets/creature/love.svg",
+      "sha256": "e48944135420e64e11723b258bf7badedbba451cc98d62b429597fa121ad212d"
+    },
+    {
+      "direction": "creature",
+      "id": "angry",
+      "label": "Злость",
+      "unicode": "😡",
+      "file": "assets/creature/angry.svg",
+      "sha256": "9af2f337675c83cf10e1467216db898a5cc7e2766e4577a3b8d47410ef91c32f"
+    },
+    {
+      "direction": "creature",
+      "id": "sad",
+      "label": "Грусть",
+      "unicode": "😢",
+      "file": "assets/creature/sad.svg",
+      "sha256": "c689f9c3949bb1241777af5e774cc6be8003260c0cbf6d6ad5575b1eb4e2e551"
+    },
+    {
+      "direction": "creature",
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/creature/wow.svg",
+      "sha256": "72eec0d0bada9773af9261dcfb8798b1547708d03bab75c7ace8b722dfc98bb1"
+    },
+    {
+      "direction": "creature",
+      "id": "calm",
+      "label": "Выдох",
+      "unicode": "😌",
+      "file": "assets/creature/calm.svg",
+      "sha256": "92aff3709add8790fc84ff1b1252723627b3ef5f0a5e4e5582849455c3a6be30"
+    },
+    {
+      "direction": "forms",
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/forms/laugh.svg",
+      "sha256": "419448a0b8eab348d53e570489d2f67daf7750db7048ece33033e555921daf3d"
+    },
+    {
+      "direction": "forms",
+      "id": "love",
+      "label": "Любовь",
+      "unicode": "😍",
+      "file": "assets/forms/love.svg",
+      "sha256": "0d9dce430393d7fa11574be23f792f7ce1775aaec2a3d3b9e8126115415ac08a"
+    },
+    {
+      "direction": "forms",
+      "id": "angry",
+      "label": "Злость",
+      "unicode": "😡",
+      "file": "assets/forms/angry.svg",
+      "sha256": "04f95bc6b1e3078445fc8d37424cb4ef83c4dc5da486e55173a9e1d37bb04e17"
+    },
+    {
+      "direction": "forms",
+      "id": "sad",
+      "label": "Грусть",
+      "unicode": "😢",
+      "file": "assets/forms/sad.svg",
+      "sha256": "1037cb0378eabb3e7b92268208c591ec06d398804d0afe2a9ccf87306153be3f"
+    },
+    {
+      "direction": "forms",
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/forms/wow.svg",
+      "sha256": "6fe7fec55696ef083a1877780d5c8c01fd5aa2b2888991a128ba192f1b46988e"
+    },
+    {
+      "direction": "forms",
+      "id": "calm",
+      "label": "Выдох",
+      "unicode": "😌",
+      "file": "assets/forms/calm.svg",
+      "sha256": "0c2a65c9db478e1d0e260f3da0722b4b00276d6dc16d11cbb35f5d7d62649bee"
+    },
+    {
+      "direction": "words",
+      "id": "laugh",
+      "label": "Смех",
+      "unicode": "😂",
+      "file": "assets/words/laugh.svg",
+      "sha256": "3c0d42c32a1029ae7d4602d701d284548ddc0ddba41c3eee79e53923d56307ed"
+    },
+    {
+      "direction": "words",
+      "id": "love",
+      "label": "Любовь",
+      "unicode": "😍",
+      "file": "assets/words/love.svg",
+      "sha256": "377d30d87f69a10adbdb4e7dfbce1e7a2b213cc4d89392c80317242034d0f140"
+    },
+    {
+      "direction": "words",
+      "id": "angry",
+      "label": "Злость",
+      "unicode": "😡",
+      "file": "assets/words/angry.svg",
+      "sha256": "3b1d54689fdb30b00f2faea1cd730f6adaea59bf9259bb282c0f63705b25baae"
+    },
+    {
+      "direction": "words",
+      "id": "sad",
+      "label": "Грусть",
+      "unicode": "😢",
+      "file": "assets/words/sad.svg",
+      "sha256": "705e665a43bfb9532da7237a81a31e609a103b116be975df7272829e150d5d11"
+    },
+    {
+      "direction": "words",
+      "id": "wow",
+      "label": "Ого",
+      "unicode": "😮",
+      "file": "assets/words/wow.svg",
+      "sha256": "560d60d5b3ec169b2448e1c5e5de9f2fb0d7943408f832fa1caf48e16c9e11b0"
+    },
+    {
+      "direction": "words",
+      "id": "calm",
+      "label": "Выдох",
+      "unicode": "😌",
+      "file": "assets/words/calm.svg",
+      "sha256": "d2b934ea2c7b16cc906d1907815766d9013dba437a9b3060e95a14010b2f0098"
+    }
+  ]
+}
