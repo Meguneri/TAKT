@@ -221,6 +221,85 @@ async function overnight(layout, count) {
   }
 }
 
+async function interruptedNetwork(layout) {
+  const h = await receiver(layout, true);
+  const releaseState = await holdRequests(h.page, '**/api/state');
+  let releaseHistory, firstRequested, requests = 0;
+  const first = new Promise(done => { firstRequested = done; });
+  const held = new Promise(done => { releaseHistory = done; });
+  await h.page.route('**/api/chats/1/messages?*', async route => {
+    if (++requests === 1) { firstRequested(); await held; }
+    await route.continue().catch(() => {});
+  });
+  const fixture = seed(10, `${layout.name}-network`);
+  const draft = `Network interruption draft ${layout.name}`;
+  await h.page.locator('[data-message-input]').fill(draft);
+  const result = { name: `${layout.name}-interrupted-network` };
+  report.scenarios.push(result);
+  try {
+    await h.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await Promise.race([first, delay(3000).then(() => { throw new Error('Foreground history did not start'); })]);
+    const started = Date.now();
+    await h.page.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await h.page.waitForFunction(({ id, body }) => document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent === body,
+      { id: fixture.lastMessageId, body: fixture.latestBody }, { timeout: 3000 });
+    result.latestVisibleMs = Date.now() - started;
+    assert.equal(await h.page.locator('[data-message-input]').inputValue(), draft);
+    assert.ok(requests >= 2 && requests <= 3, `Network recovery must replace the stalled request without a request storm: ${requests}`);
+    result.historyRequests = requests;
+    result.oldRequestHeld = true;
+    result.draftPreserved = true;
+  } finally {
+    releaseHistory(); await releaseState(); await h.releaseEvents(); await h.context.close();
+  }
+}
+
+async function coldSlowCache(layout) {
+  const h = await receiver(layout, true);
+  const draft = `Draft before cold reload ${layout.name}`;
+  await h.page.locator('[data-message-input]').fill(draft);
+  await h.page.addInitScript(() => {
+    const getAll = IDBIndex.prototype.getAll;
+    window.auditHeldCache = [];
+    window.auditReleaseCache = () => window.auditHeldCache.splice(0).forEach(callback => callback());
+    IDBIndex.prototype.getAll = function (...args) {
+      const request = getAll.apply(this, args);
+      if (this.objectStore.transaction.db.name !== 'takt-conversations') return request;
+      const addListener = request.addEventListener.bind(request);
+      request.addEventListener = (type, callback, options) => addListener(type, type === 'success'
+        ? event => window.auditHeldCache.push(() => callback.call(request, event)) : callback, options);
+      return request;
+    };
+  });
+  const fixture = seed(1000, `${layout.name}-cold-cache`);
+  const result = { name: `${layout.name}-cold-slow-cache`, backlog: 1000 };
+  report.scenarios.push(result);
+  try {
+    const started = Date.now();
+    await h.page.reload({ waitUntil: 'load' });
+    await h.page.waitForFunction(() => !document.querySelector('.messenger-app')?.classList.contains('is-booting'), null, { timeout: 3000 });
+    await h.page.locator('.view-card[data-chat-id="1"]').click({ timeout: 3000 });
+    await h.page.waitForFunction(({ id, body }) => document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent === body,
+      { id: fixture.lastMessageId, body: fixture.latestBody }, { timeout: 3000 });
+    result.latestVisibleMs = Date.now() - started;
+    assert.equal(await h.page.locator('[data-message-input]').inputValue(), draft);
+    const held = await h.page.evaluate(() => window.auditHeldCache.length);
+    assert.ok(held >= 2, `Archive and media reads must both still be withheld: ${held}`);
+    result.archiveAndMediaReadsHeld = held;
+    result.draftPreserved = true;
+    await h.page.evaluate(() => window.auditReleaseCache());
+    await delay(150);
+    assert.equal(await h.page.locator(`.message-row[data-message-id="${fixture.lastMessageId}"] .message-body`).textContent(), fixture.latestBody);
+    await h.page.screenshot({ path: resolve(output, `${result.name}.png`) });
+  } finally {
+    await h.releaseEvents(); await h.context.close();
+  }
+}
+
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -234,6 +313,8 @@ try {
   for (const layout of [{ name: 'mobile', width: 390, height: 844, cpu: 4 }, { name: 'desktop', width: 1440, height: 900, cpu: 1 }]) {
     await liveOwnSession(layout);
     for (const count of [1000, 2500]) await overnight(layout, count);
+    await interruptedNetwork(layout);
+    await coldSlowCache(layout);
   }
   assert.deepEqual(report.errors, []);
   assert.doesNotMatch(readFileSync(resolve(output, 'server.log'), 'utf8'), /"event":"server_error"|Traceback/);

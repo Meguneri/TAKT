@@ -98,6 +98,10 @@ def message_links(body: str | None) -> list[str]:
             zone = ascii_host.rsplit('.', 1)[-1]
             if not explicit and zone.startswith('xn--') and zone not in MESSAGE_IDN_ZONES:
                 continue
+            # Match client intent detection for ambiguous Cyrillic «Название.Ком».
+            if (not explicit and zone == 'xn--j1aef' and not text.isascii()
+                    and not text.lower().startswith('www.') and not re.search(r'[:/?#]', text)):
+                continue
             if not explicit and not text.lower().startswith('www.') and host.rsplit('.', 1)[-1].lower() in file_extensions:
                 continue
         except (ValueError, UnicodeError):

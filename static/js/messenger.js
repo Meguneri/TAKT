@@ -550,6 +550,7 @@
   const mediaPreviewLayoutCache = new Map();
   const reportedMediaDimensions = new Set();
   let conversationCacheUserId = null;
+  let conversationHydrationGeneration = 0;
   let conversationDatabasePromise = null;
   let pendingConversationViewport = null;
   let conversationEndFrame = 0;
@@ -2922,9 +2923,10 @@
     database.transaction('mediaDimensions', 'readwrite').objectStore('mediaDimensions').delete(`${userId}:${key}`);
   };
 
-  const hydrateConversationCache = async (userId, chats) => {
+  const hydrateConversationCache = async (userId, chats, { priorityChatId = null } = {}) => {
     const normalizedUserId = Number(userId);
-    if (!normalizedUserId) return;
+    if (!normalizedUserId || Number(serverState?.current_user?.id) !== normalizedUserId) return;
+    const generation = ++conversationHydrationGeneration;
     if (conversationCacheUserId !== normalizedUserId) {
       clearReadyMediaPreviews(); revealedSpoilers.clear();
       clearConversationViewCache();
@@ -2937,34 +2939,70 @@
       reportedMediaDimensions.clear();
       conversationCacheUserId = normalizedUserId;
     }
+    const current = () => generation === conversationHydrationGeneration
+      && conversationCacheUserId === normalizedUserId && Number(serverState?.current_user?.id) === normalizedUserId;
     const database = await openConversationDatabase();
-    if (!database) return;
+    if (!database || !current()) return;
     const chatIds = new Set((chats || []).map((chat) => Number(chat.id)));
-    const snapshotsRequest = database.transaction('snapshots').objectStore('snapshots').index('userId').getAll(normalizedUserId);
-    const dimensionsRequest = database.transaction('mediaDimensions').objectStore('mediaDimensions').index('userId').getAll(normalizedUserId);
-    const [snapshots, dimensions] = await Promise.all([
-      indexedRequest(snapshotsRequest).catch(() => []),
-      indexedRequest(dimensionsRequest).catch(() => []),
-    ]);
-    snapshots
-      .filter((record) => chatIds.has(Number(record.chatId)) && record.payload?.chat?.id)
-      .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
-      .slice(-conversationCacheLimit)
-      .forEach((record) => conversationCache.set(Number(record.chatId), window.taktNativeNormalizeApiUrls?.(record.payload) || record.payload));
-    const recentDimensions = dimensions
-      .filter((record) => record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0)
-      .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
-      .slice(-mediaDimensionCacheLimit);
-    recentDimensions.forEach((record) => {
-      if (record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0) {
-        mediaDimensionCache.set(record.mediaKey, { width: Number(record.width), height: Number(record.height) });
+    const eligible = (record) => record && chatIds.has(Number(record.chatId))
+      && Number(record.payload?.chat?.id) === Number(record.chatId)
+      && serverState.chats.some((chat) => Number(chat.id) === Number(record.chatId))
+      && !conversationCache.has(Number(record.chatId)) && !conversationDirty.has(Number(record.chatId));
+    const restoreSnapshot = (record) => {
+      if (current() && eligible(record) && conversationCache.size < conversationCacheLimit) {
+        conversationCache.set(Number(record.chatId), window.taktNativeNormalizeApiUrls?.(record.payload) || record.payload);
       }
-    });
-    if (dimensions.length > recentDimensions.length) {
-      const retained = new Set(recentDimensions.map((record) => record.key));
-      const prune = database.transaction('mediaDimensions', 'readwrite');
-      dimensions.forEach((record) => { if (!retained.has(record.key)) prune.objectStore('mediaDimensions').delete(record.key); });
+    };
+    const restoreRemaining = async () => {
+      if (!current()) return;
+      const snapshotsRequest = database.transaction('snapshots').objectStore('snapshots').index('userId').getAll(normalizedUserId);
+      const dimensionsRequest = database.transaction('mediaDimensions').objectStore('mediaDimensions').index('userId').getAll(normalizedUserId);
+      await Promise.all([
+        indexedRequest(snapshotsRequest).then((snapshots) => {
+          if (!current()) return;
+          const slots = Math.max(0, conversationCacheLimit - conversationCache.size);
+          if (!slots) return;
+          const recentEntries = [...conversationCache];
+          snapshots.filter(eligible)
+            .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
+            .slice(-slots).forEach(restoreSnapshot);
+          // Old disk snapshots must stay behind already-used chats in the LRU.
+          recentEntries.forEach(([key, payload]) => { conversationCache.delete(key); conversationCache.set(key, payload); });
+        }).catch(() => {}),
+        indexedRequest(dimensionsRequest).then((dimensions) => {
+          if (!current()) return;
+          const recentDimensions = dimensions
+            .filter((record) => record.mediaKey && Number(record.width) > 0 && Number(record.height) > 0)
+            .sort((left, right) => Number(left.updatedAt || 0) - Number(right.updatedAt || 0))
+            .slice(-mediaDimensionCacheLimit);
+          // Dimensions learned from newly loaded media take precedence over disk.
+          const slots = Math.max(0, mediaDimensionCacheLimit - mediaDimensionCache.size);
+          const recentEntries = [...mediaDimensionCache];
+          if (slots) recentDimensions.filter((record) => !mediaDimensionCache.has(record.mediaKey)).slice(-slots).forEach((record) => {
+            mediaDimensionCache.set(record.mediaKey, { width: Number(record.width), height: Number(record.height) });
+          });
+          recentEntries.forEach(([key, dimensions]) => { mediaDimensionCache.delete(key); mediaDimensionCache.set(key, dimensions); });
+          if (dimensions.length > recentDimensions.length) {
+            const retained = new Set(recentDimensions.map((record) => record.key));
+            const prune = database.transaction('mediaDimensions', 'readwrite');
+            dimensions.forEach((record) => {
+              if (!retained.has(record.key) && !mediaDimensionCache.has(record.mediaKey)) prune.objectStore('mediaDimensions').delete(record.key);
+            });
+          }
+        }).catch(() => {}),
+      ]);
+    };
+    if (priorityChatId !== null) {
+      // A point read lets the visible conversation and realtime start before a
+      // large archive or image metadata has finished loading on a slow device.
+      if (chatIds.has(Number(priorityChatId))) {
+        const request = database.transaction('snapshots').objectStore('snapshots').get(conversationSnapshotKey(normalizedUserId, priorityChatId));
+        restoreSnapshot(await indexedRequest(request).catch(() => null));
+      }
+      void restoreRemaining().catch(() => {});
+      return;
     }
+    await restoreRemaining();
   };
 
   const knownMediaDimensions = (message) => {
@@ -6599,6 +6637,11 @@
       if (!parsed) continue;
       const zone = parsed.hostname.split('.').at(-1).toLowerCase();
       if (!explicit && zone.startsWith('xn--') && !messageIdnZones.has(zone)) continue;
+      // A bare Cyrillic «Название.Ком» is also ordinary prose/branding. Only
+      // auto-link it when the author supplies an address marker. ASCII/punycode
+      // domains and established .рф/.рус recognition keep their behavior.
+      if (!explicit && zone === 'xn--j1aef' && /[^\x00-\x7f]/u.test(url)
+          && !/^www\./iu.test(url) && !/[:/?#]/.test(url)) continue;
       if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
       links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
     }
@@ -6606,6 +6649,21 @@
   };
 
   const firstMessageUrl = (body) => safeMessageUrl(extractMessageLinks(body)[0]?.href);
+  const replyLinkPresentation = (message) => {
+    // Only a standalone URL gets a compact representation. Captions and normal
+    // quotes remain complete; the original message/address is never rewritten.
+    if (message?.attachment || message?.attachments?.length || message?.media) return null;
+    const body = String(message?.body || '').trim();
+    const links = extractMessageLinks(body);
+    if (links.length !== 1 || links[0].index !== 0 || links[0].end !== body.length) return null;
+    const url = safeMessageUrl(links[0].href);
+    if (!url) return null;
+    let path = url.pathname.split('/').filter(Boolean).at(-1) || '';
+    try { path = decodeURIComponent(path); } catch {}
+    const label = path.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\.(?:html?|php|aspx?)$/i, '')
+      .replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return {host: url.host.replace(/^www\./, ''), label: label || tr('Ссылка', 'Link'), original: body};
+  };
   const safeInlineVideoUrl = (value) => {
     const web = safeMessageUrl(value);
     if (web) return web;
@@ -7600,14 +7658,30 @@
       const quoteWrap = make('div', 'message-quote-wrap');
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
-      quote.setAttribute('aria-label', tr('Перейти к исходному сообщению', 'Go to original message'));
+      const replySender = message.reply.sender || tr('Сообщение', 'Message');
       const replyBody = message.reply.body;
       const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
       const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
+      quoteIcon.setAttribute('aria-hidden', 'true');
       const quoteCopy = make('span', 'message-quote-copy');
       const quoteText = compactMessagePreviewText({ ...message.reply, body: replyBody });
-      quoteCopy.append(make('strong', '', `${tr('Ответ', 'Reply')} · ${message.reply.sender || tr('Сообщение', 'Message')}`), make('span', '', quoteText));
-      quote.append(quotePreview || quoteIcon, quoteCopy);
+      const quoteHeading = make('strong', 'message-quote-heading');
+      const quoteAuthor = make('span', 'message-quote-author', replySender);
+      quoteAuthor.title = replySender;
+      quoteHeading.append(quoteIcon, quoteAuthor);
+      const quoteContent = make('span', 'message-quote-text', quoteText);
+      const quoteLink = replyLinkPresentation(message.reply);
+      if (quoteLink) {
+        quote.classList.add('is-link-quote');
+        quote.title = quoteLink.original;
+        quoteContent.classList.add('message-quote-link');
+        quoteContent.replaceChildren(make('span', 'message-quote-link-host', quoteLink.host),
+          make('span', 'message-quote-link-label', quoteLink.label));
+      }
+      quote.setAttribute('aria-label', `${tr('Перейти к исходному сообщению', 'Go to original message')}. ${replySender}: ${quoteLink?.original || quoteText}`);
+      quoteCopy.append(quoteHeading, quoteContent);
+      quote.append(quoteCopy);
+      if (quotePreview) quote.append(quotePreview);
       quoteWrap.append(quote);
       bubble.append(quoteWrap);
     }
@@ -10298,12 +10372,12 @@
       ++favoriteRequestToken; favoriteLoadPromise = null;
       favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
     }
-    // Local drafts can take longer to restore after Android wakes. Hydrate
-    // snapshots first so incoming events cannot be overwritten by old disk
-    // data, then subscribe while the independent outbox/drafts finish.
+    // Restore the selected snapshot first; the remaining optional cache must
+    // not hold realtime or the UI behind a slow archive/media-metadata read.
+    // Drafts and the durable outbox still finish before enabling the composer.
     const localRestore = Promise.all([restoreOutbox(), restoreComposerDrafts()])
       .then(() => null, (error) => error);
-    await waitForClientOperation(hydrateConversationCache(state.current_user.id, state.chats));
+    await waitForClientOperation(hydrateConversationCache(state.current_user.id, state.chats, { priorityChatId: Number(activeChatId) || 0 }));
     startRealtime();
     try {
       const restoreError = await waitForClientOperation(localRestore);
@@ -14187,7 +14261,7 @@
     if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
   });
   window.addEventListener('online', () => { void resumeForegroundSync(); void checkConnection(); void flushOperationalMetrics(); });
-  window.addEventListener('offline', () => { void checkConnection(); });
+  window.addEventListener('offline', () => { suspendForegroundSync(); void checkConnection(); });
   window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 10000);
   let brandMessageTimer = 0;
   const animateBrandMessage = () => {

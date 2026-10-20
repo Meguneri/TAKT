@@ -32,6 +32,7 @@ test('startup retains only a bounded recent media-dimension cache and prunes old
   };
   const database={transaction:name=>({objectStore:()=>stores[name]})};
   const context=vm.createContext({
+    serverState:{current_user:{id:1},chats:[]},conversationHydrationGeneration:0,
     conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
     conversationCache:new Map(),conversationRenderStart:new Map(),conversationWindows:new Map(),conversationDirty:new Set(),
     mediaDimensionCache:new Map(),mediaPreviewLayoutCache:new Map(),reportedMediaDimensions:new Set(),
@@ -53,8 +54,10 @@ test('restored conversation snapshots renew native media credentials before the 
     mediaDimensions:{index:()=>({getAll:()=>Promise.resolve([])})}};
   const context=vm.createContext({window:{taktNativeNormalizeApiUrls:value=>{
     normalized++;value.messages[0].attachment.url='current-launch';return value;
-  }},conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
-    conversationCache:new Map(),openConversationDatabase:async()=>({transaction:name=>({objectStore:()=>stores[name]})}),
+  }},serverState:{current_user:{id:1},chats:[{id:2}]},conversationHydrationGeneration:0,
+    conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
+    conversationCache:new Map(),conversationDirty:new Set(),mediaDimensionCache:new Map(),
+    openConversationDatabase:async()=>({transaction:name=>({objectStore:()=>stores[name]})}),
     indexedRequest:request=>request});
   vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
   await context.hydrate(1,[{id:2}]);

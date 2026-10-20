@@ -12,12 +12,12 @@ test('cold startup subscribes to messages after cache hydration without waiting 
     serverState: { current_user: { id: 1 }, chats: [] }, favoritesUserId: 1, activeChatId: null,
     loadState: async () => ({ current_user: { id: 1 }, chats: [] }),
     waitForClientOperation: promise => promise,
-    hydrateConversationCache: async () => { calls.push('cache'); },
+    hydrateConversationCache: async (userId, chats, options) => { assert.equal(options.priorityChatId, 0); calls.push('cache'); },
     restoreOutbox: () => new Promise(resolve => { releaseOutbox = resolve; }),
     restoreComposerDrafts: () => new Promise(resolve => { releaseDrafts = resolve; }),
     loadFavoriteMedia: async () => {}, renderNoActiveChat() {}, scheduleConversationWarm() {},
     startRealtime: () => calls.push('realtime'), heartbeatPresence() {},
-    nativeNotificationsSupported: () => false, window: {}, completeInitialBoot() {},
+    nativeNotificationsSupported: () => false, window: {}, completeInitialBoot() { calls.push('ready'); },
     focusComposer() {}, scheduleOutboxFlush() {},
   });
   vm.runInContext(section('  const bootAuthenticated =', '  const prepareComposerItems =') + 'globalThis.boot=bootAuthenticated;', context);
@@ -25,6 +25,7 @@ test('cold startup subscribes to messages after cache hydration without waiting 
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['cache', 'realtime']);
   releaseOutbox(); releaseDrafts(); await boot;
+  assert.deepEqual(calls, ['cache', 'realtime', 'ready'], 'Composer readiness must still wait for the durable outbox and drafts');
 });
 
 test('overnight resume starts the selected conversation before slow state resolves and coalesces wake events', async () => {
@@ -56,6 +57,31 @@ test('a suspended refresh cannot block the next wake or clear its replacement ta
   states[0]({ chats: [{ id: 7 }] }); await abandoned;
   assert.equal(context.resume(), current, 'old completion must not clear the new refresh');
   states[1]({ chats: [{ id: 7 }] }); await current;
+});
+
+test('offline cancels a stalled refresh so online can fetch immediately and still coalesces focus', async () => {
+  const listeners = new Map(), pending = [];
+  let cancellations = 0;
+  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
+    retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
+    loadState: () => new Promise(resolve => pending.push(resolve)), openChat: async () => {},
+    cancelStartupJson: () => cancellations++, checkConnection() {}, flushOperationalMetrics() {},
+    app: { classList: { contains: () => true } },
+    window: { addEventListener: (name, callback) => listeners.set(name, callback) },
+  });
+  vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
+    + section("  window.addEventListener('online', () => { void resumeForegroundSync();", '  window.setInterval(() => { if (!document.hidden) void checkConnection();')
+    + 'globalThis.resume=resumeForegroundSync;', context);
+  const abandoned = context.resume();
+  listeners.get('offline')();
+  assert.equal(cancellations, 1, 'Disconnected history/state requests must not hold the next network until their timeout');
+  listeners.get('online')();
+  const replacement = context.resume();
+  assert.notEqual(replacement, abandoned);
+  assert.equal(pending.length, 2, 'Online and focus must share one new refresh');
+  pending[0](); await abandoned;
+  assert.equal(context.resume(), replacement);
+  pending[1](); await replacement;
 });
 
 function previewHarness() {

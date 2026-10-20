@@ -1941,6 +1941,11 @@ async function state(db, user, feedsEnabled = false) {
       if (!parsed) continue;
       const zone = parsed.hostname.split('.').at(-1).toLowerCase();
       if (!explicit && zone.startsWith('xn--') && !messageIdnZones.has(zone)) continue;
+      // A bare Cyrillic «Название.Ком» is also ordinary prose/branding. Only
+      // auto-link it when the author supplies an address marker. ASCII/punycode
+      // domains and established .рф/.рус recognition keep their behavior.
+      if (!explicit && zone === 'xn--j1aef' && /[^\x00-\x7f]/u.test(url)
+          && !/^www\./iu.test(url) && !/[:/?#]/.test(url)) continue;
       if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
       links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
     }
