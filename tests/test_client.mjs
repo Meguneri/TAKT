@@ -58,7 +58,7 @@ test('three separate header typing dots remain centered with a fixed in-chat ove
   assert.match(css, /\.view-card-copy > \.chat-card-status\.is-typing, \.chat-person span\.is-typing \{ color: var\(--primary\); font-weight: 750; \}/);
 });
 test('sending keeps the Android composer enabled and preserves text typed during upload', () => {
-  assert.match(script, /messageInput\.disabled = contactBlocked \|\| readOnly;/);
+  assert.match(script, /messageInput\.disabled = contactBlocked \|\| readOnly \|\| !cachedStartupLocalReady;/);
   assert.match(script, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
   assert.match(script, /const sendingBody = messageInput\.value;/);
   assert.match(script, /const remaining = composerTextAfterSend\(messageInput\.value, sendingBody\);/);
@@ -88,7 +88,7 @@ test('Windows wake-up sends only the last stale message across separate event re
     payload: { sender_id: 2, sender: 'Peer', body: `Message ${id}` } }], cursor: id, latest_cursor: id });
   const responses = [response(1, old), response(2, old), response(3, old)];
   const context = vm.createContext({
-    Date, Number, Boolean, AbortController, Math, Promise,
+    Date, Number, Boolean, AbortController, Math, Promise, cachedStartupPending: false,
     packagedDesktop: true, packagedMac: false,
     serverState: { current_user: { id: 1 } }, realtimeRunning: false, realtimeCursor: 0,
     realtimeConnected: false, realtimeReconnectPending: false, realtimeEverConnected: false,
@@ -1408,7 +1408,7 @@ test('the tab stays named Takt after locale changes and unread notifications cle
   const serverState = { chats: [{ unread_count: 0 }] };
   const context = vm.createContext({ document, serverState, tr: (ru, en) => english ? en : ru });
   vm.runInContext(`let latestTabSender = '';
-    ${section('  const syncTabNotification =', '  const prepareDeviceKey =')}
+    ${section('  const syncTabNotification =', '  const waitForClientOperation =')}
     globalThis.sync = syncTabNotification;`, context);
   context.sync();
   assert.equal(document.title, 'Такт');
@@ -1702,7 +1702,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\),/);
   assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, incomingNotification\.body, incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, messageSummaryText\(incomingNotification\), incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
@@ -1717,11 +1717,12 @@ test('packaged apps use native notification permission and FCM delivery outside 
 });
 
 test('Android message notifications show the sender avatar with a Takt app badge', () => {
-  assert.match(androidPushService, /Person\.Builder\(\)\s*\.setName\(title\)/);
+  assert.match(androidPushService, /Person\.Builder\(\)\s*\.setName\(senderName\)/);
   assert.match(androidPushService, /IconCompat\.createWithAdaptiveBitmap\(it\)/);
   assert.match(androidPushService, /NotificationCompat\.MessagingStyle\(localUser\)/);
-  assert.match(androidPushService, /\.addMessage\(body, postedAt, sender\)/);
-  assert.match(androidPushService, /\.setGroupConversation\(false\)/);
+  assert.match(androidPushService, /MessagingStyle\.Message\(body, postedAt, sender\)/);
+  assert.match(androidPushService, /\.setGroupConversation\(group\)/);
+  assert.match(androidPushService, /history\.forEach\(messageStyle::addMessage\)/);
   assert.match(androidPushService, /\.setSubText\("Такт"\)/);
   assert.match(androidPushService, /\.setSmallIcon\(R\.drawable\.ic_takt_notification\)/);
   assert.match(androidPushService, /ShortcutInfoCompat\.Builder\(this, shortcutId\)/);
@@ -1942,7 +1943,7 @@ test('failed settings cannot overwrite preferences and stale responses cannot re
 test('startup failures keep valid sessions and provide retry without opening the login dialog', () => {
   const children = [];
   const context = vm.createContext({
-    authDialog: { open: false }, serverState: null,
+    authDialog: { open: false }, serverState: null, cachedStartupPending: false,
     beginInitialBoot: () => {}, completeInitialBoot: () => {}, showToast: () => {},
     document: { createElement: () => ({ dataset: {} }) },
     bootScreen: { replaceChildren: (...items) => children.push(...items) },
@@ -2183,6 +2184,7 @@ test('optimistic deletion removes the message and deleted reply preview from loc
   let rendered; let discarded = 0;
   const context = vm.createContext({
     menuMessage: original, activeChatId: 1, tr: (ru) => ru,
+    markInlineMessageDraftDeleted() {}, restoreInlineMessageDraft() {},
     requestAppConfirmation: async (options) => { confirmations.push(options); return true; },
     closeFloatingMenus: () => {}, messagesById: messages,
     conversationCache: cache, discardConversationView: () => { discarded += 1; },
@@ -2352,6 +2354,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
     playSound: (kind) => sounds.push(kind),
     playIncomingRealtimeSound: () => nativeSounds.push('standalone'),
     animateBrandMessage() {},
+    messageSummaryText: message => message.body,
     showNativeNotification: async (...args) => {
       notifications.push(args);
       if (notificationResult && args[4]) nativeSounds.push('toast');
@@ -2526,7 +2529,7 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
   assert.match(section('  const openMessageMenu =', '  const closeMessageMenu ='),
     /\[data-edit-own-message\]'\)\.hidden = !isEditableOwnMessage\(message\)/);
   assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
-    /if \(!isEditableOwnMessage\(message\)\) return false/);
+    /if \(!isEditableOwnMessage\(message\) && !recovery\) return false/);
   assert.match(section('  const latestEditableOwnMessage =', '  const openEditMessage ='),
     /\.find\(isEditableOwnMessage\)/);
   assert.match(css, /\.inline-message-editor \{/);
@@ -3363,7 +3366,7 @@ test('responsive audit fixes keep tablet chrome clear and mobile controls usable
 
 test('authentication mode and compact close controls keep their visible meaning', () => {
   const authSource = section('  const setAuthMode =', '  const establishFrontendSession =');
-  assert.match(authSource, /querySelector\('#auth-title'\)\.textContent = mode === 'register'/);
+  assert.match(authSource, /mode === 'register' \? tr\('Создать аккаунт', 'Create account'\)/);
   assert.match(authSource, /authForm\.scrollTop = 0/);
   assert.match(html, /data-action="cancel-reply" aria-label="Отменить ответ"><svg class="ui-icon"><use href="#icon-close"\/>/);
   assert.match(html, /data-action="close-native-update" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"\/>/);

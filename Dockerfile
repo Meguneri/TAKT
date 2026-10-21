@@ -22,9 +22,12 @@ COPY takt_search.py ./
 COPY takt_media.py ./
 COPY takt_realtime.py ./
 COPY takt_push_delivery.py ./
+COPY takt_push_queue.py ./
+COPY takt_account.py ./
 COPY takt_feeds.py ./
 COPY takt_hero_packs.py ./
 COPY scripts/takt-data.py ./scripts/takt-data.py
+COPY scripts/export-operational-metrics.py ./scripts/export-operational-metrics.py
 COPY static ./static
 COPY templates ./templates
 

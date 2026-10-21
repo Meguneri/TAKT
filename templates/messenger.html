@@ -23,6 +23,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}?v=20260905meeting">
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/app-icon-180.png') }}?v=20260905meeting">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/messenger.css') }}?v=__RELEASE_VERSION__">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/account-security.css') }}?v=__RELEASE_VERSION__">
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -90,8 +91,8 @@
           <span class="brand-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="42" height="42"><defs><linearGradient id="takt-mark-2-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-2-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-2-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-2-1)"/></svg></span>
           <span class="brand-name">Такт</span>
         </a>
-        <nav class="rail-nav">
-          <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
+        <nav class="rail-nav" aria-label="Основная навигация">
+          <button class="rail-button is-active" type="button" data-view="chats" aria-label="Чаты" aria-current="page"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-chat"/></svg></span><small>Чаты</small></button>
           <button class="rail-button" type="button" data-view="spaces" aria-label="Группы"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-grid"/></svg></span><small>Группы</small></button>
           <button class="rail-button" type="button" data-view="feeds" aria-label="Ленты"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-feed"/></svg></span><small>Ленты</small></button>
           <button class="rail-button" type="button" data-view="calls" aria-label="Звонки"><span class="rail-icon"><svg class="ui-icon"><use href="#icon-phone"/></svg></span><small>Звонки</small></button>
@@ -236,7 +237,7 @@
             <label class="attachment-compression">
               <input type="checkbox" checked data-compress-uploads>
               <span aria-hidden="true"></span>
-              <div><strong>Сжимать изображения</strong><small>Быстрее отправка, оригинал не изменится</small></div>
+              <div><strong>Оптимизировать фотографии</strong><small>Высокое качество, меньше размер. Выключите, чтобы отправлять фото без изменений.</small></div>
             </label>
           </div>
           <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
@@ -270,6 +271,20 @@
         </footer>
       </main>
     </div>
+
+    <section class="voice-recording" data-voice-recording hidden aria-label="Запись голосового сообщения">
+      <div class="voice-recording-heading">
+        <span class="voice-recording-dot" aria-hidden="true"></span>
+        <div><strong data-voice-status role="status">Идёт запись</strong><span data-voice-destination></span></div>
+        <time data-voice-time aria-label="Длительность записи">0:00</time>
+      </div>
+      <audio class="voice-recording-preview" data-voice-preview controls preload="metadata" hidden aria-label="Прослушать запись перед отправкой"></audio>
+      <div class="voice-recording-actions">
+        <button type="button" data-voice-cancel>Отмена</button>
+        <button type="button" data-voice-stop aria-label="Остановить запись и прослушать"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mic"/></svg>Прослушать</button>
+        <button type="button" data-voice-send>Отправить</button>
+      </div>
+    </section>
 
     <dialog class="search-dialog" data-search-dialog aria-labelledby="search-title">
       <form method="dialog" class="dialog-shell search-shell">
@@ -716,9 +731,14 @@
         </div>
         <label class="form-field auth-name" hidden data-auth-name><span>Ваше имя</span><input name="display_name" maxlength="60" autocomplete="name" placeholder="Алексей Соколов"></label>
         <label class="form-field"><span>Логин</span><input name="username" maxlength="32" autocomplete="username" placeholder="alexey"></label>
-        <label class="form-field"><span>Пароль</span><input name="password" minlength="8" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
+        <label class="form-field"><span data-auth-password-label>Пароль</span><input name="password" minlength="8" maxlength="1024" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
+        <div data-auth-recovery hidden>
+          <p class="auth-recovery-copy">Нужен код, который вы заранее сохранили в настройках безопасности. Если кода нет, но вход сохранился на другом устройстве, создайте код там.</p>
+          <label class="form-field"><span>Код восстановления</span><input name="recovery_code" maxlength="200" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled></label>
+        </div>
         <p class="form-error" hidden data-auth-error></p>
         <button class="primary-action" type="submit" data-auth-submit>Войти</button>
+        <button class="demo-action" type="button" data-auth-mode="recover" data-auth-recover-link>Забыли пароль?</button>
         <button class="demo-action" type="button" data-action="cancel-account-switch" data-cancel-account-switch hidden>Остаться в текущем аккаунте</button>
         <button class="demo-action" type="button" hidden data-action="renew-session" data-renew-session>Начать новый сеанс</button>
         <div hidden data-demo-auth>
@@ -743,6 +763,7 @@
       <p class="settings-section-label">Аккаунт</p>
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
+      <button type="button" data-action="account-security"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Безопасность аккаунта</button>
       <button type="button" data-action="switch-account"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Сменить аккаунт</button>
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
       <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Проверить обновления <b data-native-update-version></b></button>
@@ -849,6 +870,8 @@
   </div>
   <script defer src="{{ url_for('static', filename='js/spelling.js') }}?v=__RELEASE_VERSION__" data-spelling-worker="{{ url_for('static', filename='js/spelling-worker.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/hots-catalog.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/account-security.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/startup-cache.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

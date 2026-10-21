@@ -13,6 +13,7 @@ function harness(){
  const notice={hidden:true,dataset:{},querySelector:s=>({'button':retry,'[data-connection-copy]':copy,'[data-connection-detail]':detail,'[data-connection-icon]':icon})[s],classList:{contains:name=>noticeClasses.has(name),toggle:(name,force)=>force?noticeClasses.add(name):noticeClasses.delete(name)}};
  let pending;let timeout;let now=0;let nextTimer=0;const timers=new Map();
  const context=vm.createContext({AbortController,activeAnimations:new WeakMap(),playMotion:()=>null,window:{clearTimeout:id=>timers.delete(id),setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,at:now+delay});return id;}},navigator:{onLine:true},serverState:null,app:{classList:{toggle(name,on){if(on)appClasses.add(name);else appClasses.delete(name);}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
+ context.cachedStartupPending = false;
  vm.runInContext(section("  let connectionState =","  const requestJson =")+'globalThis.api={checkConnection,renderConnectionState,get:()=>connectionState};',context);
  const advance=ms=>{now+=ms;for(const [id,timer] of timers){if(timer.at<=now){timers.delete(id);timer.callback();}}};
  return {context,notice,copy,detail,retry,advance,classes:noticeClasses,appClasses,render:state=>context.api.renderConnectionState(state),probe:()=>context.api.checkConnection(),get:()=>context.api.get(),pending:()=>pending,timeout:()=>timeout()};

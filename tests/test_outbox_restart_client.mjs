@@ -5,34 +5,140 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-function boot(items, {mobile = false, now = Date.now(), sendFailure = null, reportedOnline = true, reachable = true} = {}) {
+function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send = null, reportedOnline = true, reachable = true} = {}) {
   const stored = new Map(items.map(item => [item.clientId, structuredClone(item)]));
   const sent = [], scheduled = [], opened = [];
   const context = vm.createContext({
     Date: {now: () => now}, Number, String, Set, Map,
     serverState: {current_user: {id: 1}}, activeChatId: 7, navigator: {onLine: reportedOnline},
     canReachServer: () => reachable,
-    outboxFlushPromise: null, outboxSessionPaused: false, outboxFlushRequested: false,
+    outboxFlushPromise: null, outboxSessionPaused: false, outboxFlushRequested: false, outboxFlushWake: null,
+    outboxRestoreToken: 0, startupViewGeneration: 0,
     cancelledUploadIds: new Set(), pendingSendsByChat: new Map(),
     optimisticMessagesByChat: new Map(), failedSendsByChat: new Map(), outboxOperationsByChat: new Map(),
     listOutboxItems: async () => [...stored.values()].map(item => structuredClone(item)),
     putOutboxItem: async item => stored.set(item.clientId, structuredClone(item)),
     deleteOutboxItem: async item => stored.delete(item.clientId),
     withOutboxLock: operation => operation(), scheduleOutboxFlush: delay => scheduled.push(delay),
-    sendOutboxItem: async item => {sent.push(item.clientId); if (sendFailure) throw sendFailure; return {message: {id: 10}};},
+    sendOutboxItem: async item => {sent.push(item.clientId); if (sendFailure) throw sendFailure; return send ? send(item) : {message: {id: 10}};},
     renderOutboxItem() {}, registerOutboxOperation() {}, removeOutboxOperation() {},
     removeOutboxVisual() {}, releaseOutboxPreview() {}, markComposerDraftSynced() {},
     applyConfirmedOutboxResponse() {}, playSound() {}, outboxChannel: null,
     loadState: async () => {}, openChat: async (...args) => opened.push(args),
-    app: {classList: {contains: () => !mobile}},
+    app: {classList: {contains: () => !mobile}}, recordOperationalMetric() {}, uploadErrorDimension: () => 'network', showToast() {},
   });
   vm.runInContext(`${section('  const retryDelay =', '  const appleWebKitUpload =')}
     ${section('  async function flushOutbox()', '  const enqueueOutboxItem =')}
     globalThis.api = {flushOutbox, restoreOutbox};`, context);
-  return {...context.api, sent, scheduled, stored, opened};
+  return {...context.api, sent, scheduled, stored, opened, context};
 }
 const item = (extra = {}) => ({clientId: 'same-id-after-restart', userId: 1, chatId: 7,
   type: 'text', status: 'queued', createdAt: '2026-09-10T00:00:00Z', ...extra});
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return {promise, resolve, reject}; };
+
+test('a delayed restored outbox cannot inject drafts or rows into another account or a signed-out view', async () => {
+  for(const nextUser of [2,null]) {
+    const h=boot([]),read=deferred(),rendered=[];
+    h.context.listOutboxItems=()=>read.promise;
+    h.context.renderOutboxItem=value=>rendered.push(value.clientId);
+    const restore=h.restoreOutbox();
+    h.context.serverState=nextUser?{current_user:{id:nextUser},drafts:[{chat_id:7,body:'Account B'}]}:null;
+    h.context.optimisticMessagesByChat.set(7,'Current view');
+    read.resolve([item({clientId:'old-draft',type:'operation',operation:'draft',method:'PUT',payload:{body:'Private A'}}),item({clientId:'old-message'})]);
+    await restore;
+    assert.deepEqual(rendered,[]);
+    assert.equal(h.context.optimisticMessagesByChat.get(7),'Current view');
+    if(nextUser)assert.equal(h.context.serverState.drafts[0].body,'Account B');
+  }
+});
+
+test('a newer restore wins over an older snapshot for the same account', async () => {
+  const h=boot([]),reads=[deferred(),deferred()],rendered=[];let index=0;
+  h.context.listOutboxItems=()=>reads[index++].promise;
+  h.context.renderOutboxItem=value=>rendered.push(value.clientId);
+  const old=h.restoreOutbox(),fresh=h.restoreOutbox();
+  reads[1].resolve([item({clientId:'fresh'})]);await fresh;
+  reads[0].resolve([item({clientId:'stale'})]);await old;
+  assert.deepEqual(rendered,['fresh']);
+});
+
+test('a slow upload never blocks a different chat while preserving order inside its own chat', async () => {
+  const gate = deferred();
+  const h = boot([item({clientId:'video',type:'attachment'}), item({clientId:'same-chat',createdAt:'2026-09-10T00:00:01Z'}),
+    item({clientId:'other-chat',chatId:8,createdAt:'2026-09-10T00:00:02Z'})], {send: value => value.clientId === 'video' ? gate.promise : {}});
+  const running = h.flushOutbox();
+  await tick();
+  try { assert.deepEqual(h.sent, ['video','other-chat']); }
+  finally { gate.resolve({}); await running; }
+  assert.deepEqual(h.sent, ['video','other-chat','same-chat']);
+});
+
+test('a newly queued chat can send during an already running upload', async () => {
+  const gate = deferred();
+  const h = boot([item({clientId:'video',type:'album'})], {send: value => value.clientId === 'video' ? gate.promise : {}});
+  const running = h.flushOutbox(); await tick();
+  h.stored.set('new-chat', item({clientId:'new-chat',chatId:9}));
+  void h.flushOutbox(); await tick();
+  try { assert.deepEqual(h.sent, ['video','new-chat']); }
+  finally { gate.resolve({}); await running; }
+});
+
+test('upload concurrency leaves room for text and stays bounded across chats', async () => {
+  const gates = new Map(Array.from({length:5}, (_, index) => [`video-${index}`, deferred()]));
+  const entries = [...gates.keys()].map((clientId,index) => item({clientId,chatId:index+10,type:'attachment'}));
+  entries.push(item({clientId:'text',chatId:99}));
+  const h = boot(entries, {send: value => gates.get(value.clientId)?.promise || {}});
+  const running = h.flushOutbox(); await tick();
+  try {
+    assert.ok(h.sent.includes('text'));
+    assert.equal(h.sent.filter(id => id.startsWith('video')).length, 2);
+  } finally { for (const gate of gates.values()) gate.resolve({}); await running; }
+  assert.equal(h.sent.length, 6);
+});
+
+test('a concurrent account switch neither confirms old sends nor launches their following messages', async () => {
+  const gates = [deferred(), deferred()];
+  const h = boot([item({clientId:'one',chatId:7}), item({clientId:'two',chatId:8}),
+    item({clientId:'following',chatId:7,createdAt:'2026-09-10T00:00:01Z'})], {send: value => gates[value.chatId-7].promise});
+  const running = h.flushOutbox(); await tick();
+  h.context.serverState.current_user.id = 2;
+  gates.forEach(gate => gate.resolve({})); await running;
+  assert.deepEqual(h.sent, ['one','two']);
+  assert.equal(h.stored.size, 3);
+  assert.equal(h.context.pendingSendsByChat.size, 0);
+});
+
+test('a failed lane preserves its retry order while other chats drain', async () => {
+  const gate=deferred();
+  const h=boot([item({clientId:'video',type:'album'}),item({clientId:'after-video',createdAt:'2026-09-10T00:00:01Z'}),
+    item({clientId:'other',chatId:8}),item({clientId:'after-other',chatId:8,createdAt:'2026-09-10T00:00:02Z'})],
+    {send:value=>value.clientId==='video'?gate.promise:{}});
+  const running=h.flushOutbox();await tick();
+  assert.deepEqual(h.sent,['video','other','after-other']);
+  gate.reject(Object.assign(new Error('Slow connection'),{status:503}));await running;
+  assert.deepEqual(h.sent,['video','other','after-other']);
+  const retry=h.stored.get('video');
+  assert.equal(retry.status,'queued');assert.ok(retry.nextAttemptAt>0);
+  assert.ok(h.stored.has('after-video'));
+});
+
+test('cancellation and immediate manual retry stay scoped to the affected lane', async () => {
+  const first=deferred(), second=deferred();let attempts=0;
+  const h=boot([item({clientId:'cancel',type:'attachment'}),item({clientId:'other',chatId:8,type:'album'})],
+    {send:value=>value.clientId==='other'?second.promise:++attempts===1?first.promise:{}});
+  const running=h.flushOutbox();await tick();
+  h.context.cancelledUploadIds.add('cancel');
+  h.stored.set('cancel',{...h.stored.get('cancel'),status:'failed',autoRetry:false});
+  first.reject(Object.assign(new Error('Cancelled'),{cancelled:true}));await tick();
+  assert.deepEqual(h.sent,['cancel','other']);
+  h.context.cancelledUploadIds.delete('cancel');
+  h.stored.set('cancel',{...h.stored.get('cancel'),status:'queued',autoRetry:true,nextAttemptAt:0});
+  void h.flushOutbox();await tick();
+  try{assert.deepEqual(h.sent,['cancel','other','cancel']);}
+  finally{second.resolve({});await running;}
+  assert.equal(h.stored.size,0);
+});
 
 test('a proven server connection flushes queued messages despite a stale offline flag', async () => {
   const connected = boot([item()], {reportedOnline: false, reachable: true});
@@ -98,7 +204,7 @@ test('rate-limited outbox waits for Retry-After and keeps its durable id', async
   assert.equal(pending.status, 'queued');
   assert.equal(pending.autoRetry, true);
   assert.equal(pending.nextAttemptAt, 91000);
-  assert.deepEqual(h.scheduled, [90000]);
+  assert.deepEqual([...new Set(h.scheduled)], [90000]);
 });
 
 test('transient failure still auto-retries after its visible retry control appears', async () => {

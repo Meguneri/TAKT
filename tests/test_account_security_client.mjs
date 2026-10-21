@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {chromium} from 'playwright-core';
+import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
+
+const component = readFileSync(new URL('../static/js/account-security.js', import.meta.url), 'utf8');
+
+test('account UI protects pending secrets, clears one-time codes and applies rotated CSRF before refresh', async () => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<main></main>');
+    await page.addScriptTag({content: component});
+    await page.evaluate(() => {
+      window.calls = []; window.csrf = 'old';
+      window.ui = window.TaktAccountUI({root:document.querySelector('main'),user:()=>({id:1,username:'test_user'}),tr:ru=>ru,
+        openDialog:dialog=>dialog.showModal(),confirm:async()=>false,setCsrf:value=>{window.csrf=value;},
+        request:async(path,options)=>{
+          window.calls.push([path,window.csrf]);
+          if(path==='/api/account/security') return {password_auth:true,recovery_ready:false,service_moderator:false};
+          if(path==='/api/account/recovery-code') return new Promise(resolve=>{window.issue=()=>resolve({recovery_code:'ONE-TIME-SECRET'});});
+          if(path==='/api/account/password') return {csrf_token:'rotated',recovery_code_invalidated:true};
+          throw new Error('Unexpected request');
+        }});
+    });
+    await page.evaluate(()=>window.ui.open());
+    assert.equal(await page.getByRole('button',{name:'Модерация сервиса',exact:false}).count(),0);
+    await page.getByRole('button',{name:'Код восстановления',exact:false}).click();
+    await page.locator('[name=current_password]').fill('initial-password');
+    await page.getByRole('button',{name:'Создать код',exact:true}).click();
+    assert.equal(await page.locator('.dialog-header button').isDisabled(),true);
+    assert.equal(await page.evaluate(()=>document.querySelector('dialog').dispatchEvent(new Event('cancel',{cancelable:true}))),false);
+    await page.evaluate(()=>window.issue());
+    assert.equal(await page.locator('.account-recovery-code').inputValue(),'ONE-TIME-SECRET');
+    await page.locator('.dialog-header button').click();
+    assert.equal(await page.locator('.account-recovery-code').count(),0);
+    await page.evaluate(()=>window.ui.open());
+    assert.ok(!(await page.locator('main').innerText()).includes('ONE-TIME-SECRET'));
+    await page.getByRole('button',{name:/Пароль.*Сменить пароль/}).click();
+    await page.locator('[name=current_password]').fill('initial-password');
+    await page.locator('[name=new_password]').fill('new-password');
+    await page.locator('[name=repeat_password]').fill('new-password');
+    await page.getByRole('button',{name:'Сохранить пароль',exact:true}).click();
+    await page.getByText('Пароль изменён. Другие сеансы завершены. Создайте новый код восстановления.',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.calls.slice(-2)),[
+      ['/api/account/password','old'],['/api/account/security','rotated'],
+    ]);
+  } finally { await browser.close(); }
+});
+
+test('account and moderation confirmations cannot act on a closed or replaced account screen', async () => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  try {
+    for (const action of ['delete', 'review']) for (const transition of ['close', 'same-account', 'other-account']) {
+      const page = await browser.newPage();
+      await page.setContent('<main></main>');
+      await page.addScriptTag({content: component});
+      await page.evaluate(() => {
+        window.calls = []; window.effects = []; window.activeUser = {id:1, username:'test_user'};
+        window.ui = window.TaktAccountUI({root:document.querySelector('main'), user:()=>window.activeUser, tr:ru=>ru,
+          openDialog:dialog=>dialog.showModal(), confirm:()=>new Promise(resolve=>{window.confirmResolve=resolve;}),
+          setCsrf:()=>window.effects.push('csrf'), beforeDelete:()=>window.effects.push('before'),
+          afterDelete:()=>window.effects.push('after'), deleteFailed:()=>window.effects.push('failed'),
+          request:async(path,options)=>{
+            window.calls.push([path,options?.method || 'GET']);
+            if(path==='/api/account/security') return {password_auth:true,service_moderator:true};
+            if(path.startsWith('/api/moderation/reports')) return {reports:[{id:7,status:'open',reason:'spam',created_at:'2026-01-01',message_excerpt:'Reported message',reporter_name:'Reporter'}]};
+            return {ok:true,status:'actioned'};
+          }});
+      });
+      await page.evaluate(()=>window.ui.open());
+      if (action === 'delete') {
+        await page.getByRole('button',{name:'Удалить аккаунт',exact:false}).click();
+        await page.locator('[name=confirmation]').fill('test_user');
+        await page.locator('[name=current_password]').fill('original-password');
+        await page.getByRole('button',{name:'Удалить мой аккаунт',exact:true}).click();
+      } else {
+        await page.getByRole('button',{name:'Модерация сервиса',exact:false}).click();
+        await page.getByRole('button',{name:'Удалить сообщение',exact:true}).click();
+      }
+      assert.equal(await page.evaluate(()=>typeof window.confirmResolve), 'function');
+      await page.evaluate(()=>new Promise(resolve=>{
+        document.querySelector('dialog').addEventListener('close',resolve,{once:true}); window.ui.reset();
+      }));
+      if (transition !== 'close') await page.evaluate(async transition=>{
+        if(transition==='other-account') window.activeUser={id:2,username:'other_user'};
+        await window.ui.open();
+      },transition);
+      await page.evaluate(async()=>{window.confirmResolve(true); await new Promise(resolve=>setTimeout(resolve,0));});
+      assert.deepEqual(await page.evaluate(()=>window.effects), [], `${action}/${transition} must not affect another screen`);
+      assert.deepEqual(await page.evaluate(()=>window.calls.filter(([,method])=>method!=='GET')), [], `${action}/${transition} must not send a stale mutation`);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('account changes during deletion preparation cannot issue a request for the next user', async () => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  try {
+    const page = await browser.newPage(); await page.setContent('<main></main>');
+    await page.addScriptTag({content:component});
+    await page.evaluate(()=>{
+      window.calls=[]; window.activeUser={id:1,username:'test_user'};
+      window.ui=window.TaktAccountUI({root:document.querySelector('main'),user:()=>window.activeUser,tr:ru=>ru,
+        openDialog:dialog=>dialog.showModal(),confirm:async()=>true,setCsrf:()=>{},
+        beforeDelete:()=>new Promise(resolve=>{window.prepared=resolve;}),afterDelete:()=>{},deleteFailed:()=>{},
+        request:async(path,options)=>{window.calls.push([path,options?.method||'GET']);return{password_auth:true};}});
+    });
+    await page.evaluate(()=>window.ui.open());
+    await page.getByRole('button',{name:'Удалить аккаунт',exact:false}).click();
+    await page.locator('[name=confirmation]').fill('test_user');
+    await page.locator('[name=current_password]').fill('original-password');
+    await page.getByRole('button',{name:'Удалить мой аккаунт',exact:true}).click();
+    await page.waitForFunction(()=>typeof window.prepared==='function');
+    await page.evaluate(()=>new Promise(resolve=>{document.querySelector('dialog').addEventListener('close',resolve,{once:true});window.ui.reset();}));
+    await page.evaluate(async()=>{window.activeUser={id:2,username:'other_user'};await window.ui.open();window.prepared();await new Promise(resolve=>setTimeout(resolve,0));});
+    assert.deepEqual(await page.evaluate(()=>window.calls.filter(([,method])=>method!=='GET')),[]);
+  } finally { await browser.close(); }
+});
+
+test('a late password response cannot replace the next account CSRF token', async () => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  try {
+    const page = await browser.newPage(); await page.setContent('<main></main>');
+    await page.addScriptTag({content:component});
+    await page.evaluate(()=>{
+      window.csrf='first-token'; window.activeUser={id:1,username:'first_user'};
+      window.ui=window.TaktAccountUI({root:document.querySelector('main'),user:()=>window.activeUser,tr:ru=>ru,
+        openDialog:dialog=>dialog.showModal(),confirm:async()=>false,setCsrf:token=>{window.csrf=token;},
+        request:async path=>path==='/api/account/password'
+          ? new Promise(resolve=>{window.passwordResponse=resolve;}) : {password_auth:true}});
+    });
+    await page.evaluate(()=>window.ui.open());
+    await page.getByRole('button',{name:/Пароль.*Сменить пароль/}).click();
+    await page.locator('[name=current_password]').fill('initial-password');
+    await page.locator('[name=new_password]').fill('new-password');
+    await page.locator('[name=repeat_password]').fill('new-password');
+    await page.getByRole('button',{name:'Сохранить пароль',exact:true}).click();
+    await page.waitForFunction(()=>typeof window.passwordResponse==='function');
+    await page.evaluate(()=>new Promise(resolve=>{document.querySelector('dialog').addEventListener('close',resolve,{once:true});window.ui.reset();}));
+    await page.evaluate(async()=>{
+      window.activeUser={id:2,username:'next_user'};window.csrf='next-account-token';await window.ui.open();
+      window.passwordResponse({csrf_token:'late-old-account-token'});await new Promise(resolve=>setTimeout(resolve,0));
+    });
+    assert.equal(await page.evaluate(()=>window.csrf),'next-account-token');
+    assert.equal(await page.locator('#account-security-title').innerText(),'Безопасность аккаунта');
+  } finally { await browser.close(); }
+});

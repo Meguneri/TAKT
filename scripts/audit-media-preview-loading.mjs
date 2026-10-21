@@ -6,6 +6,7 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from './audit-python.mjs';
+import {generateAuditPhoto, assertVisiblePhoto} from './audit-photo-fixture.mjs';
 
 const source = readFileSync(resolve('static/js/messenger.js'), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
@@ -15,7 +16,19 @@ const recordUiMetric = () => {};
 ${section('  const attachmentPreviewUrl =', '  const prepareVideoThumbnail =')}
 window.createAlbum = () => {
   const host = document.querySelector('main');
-  for(let index=1;index<=9;index++) host.append(attachmentPreviewImage({url:'/api/attachments/'+index,content_type:'image/png'},'display'));
+  window.decodedUpgrades = [];
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.classList?.contains('attachment-preview-upgrade')) window.decodedUpgrades.push(node.complete && node.naturalWidth > 0);
+    }
+  }).observe(host, {childList:true, subtree:true});
+  for(let index=1;index<=9;index++) {
+    const row=document.createElement('div');row.className='message-row has-media';
+    const figure=document.createElement('figure');figure.className='message-media attachment-image is-loading';
+    const button=document.createElement('button');button.className='message-media-open';
+    button.append(attachmentPreviewImage({url:'/api/attachments/'+index,content_type:'image/png'},'display',()=>figure.classList.remove('is-loading')));
+    figure.append(button);row.append(figure);host.append(row);
+  }
 };
 window.createLegacy = () => {
   const image=attachmentPreviewImage({url:'/api/attachments/10',content_type:'image/png'},'display');
@@ -32,16 +45,16 @@ window.createBlocked = () => {
   }));
   document.querySelector('main').append(figure);
 };`;
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYYsAAAAASUVORK5CYII=', 'base64');
 const output = resolve('output/ui-audit', `media-preview-loading-${Date.now()}`);
 mkdirSync(output, {recursive: true});
+const png = generateAuditPhoto(process.cwd(), resolve(output, 'photo.png'), 320, 240);
 const report = {scenarios: [], errors: []};
 let state;
 const server = createServer((request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   if(url.pathname === '/') {
     response.setHeader('content-type', 'text/html; charset=utf-8');
-    response.end('<!doctype html><html><head><style>body{margin:8px}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;width:min(100%,390px)}img{width:100%;height:96px;object-fit:cover;background:#403060}</style></head><body><main></main></body></html>');
+    response.end('<!doctype html><html><head><style>body{margin:8px}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;width:min(100%,390px)}figure{margin:0}button{position:relative;display:block;width:100%;height:96px;border:0;padding:0}.is-loading img{opacity:0}img{width:100%;height:96px;object-fit:cover;background:#403060}.attachment-preview-upgrade{position:absolute;inset:0;pointer-events:none;transition:opacity 220ms ease-out}</style></head><body><main></main></body></html>');
     return;
   }
   if(!/^\/api\/attachments\/\d+$/.test(url.pathname)) { response.writeHead(404); response.end(); return; }
@@ -71,13 +84,21 @@ try {
     await page.addScriptTag({content: loader});
     await page.evaluate(() => window.createAlbum());
     await page.waitForFunction(() => {
+      if (document.querySelector('.attachment-preview-upgrade')) return false;
       const images = [...document.querySelectorAll('main img')];
       return images.length === 9 && images.every(image => image.dataset.previewQuality === 'display' && image.naturalWidth > 0 && new URL(image.src).searchParams.get('preview') === 'display');
     }, null, {timeout: 20000});
     assert.equal(state.preparing, 8, 'Cold tiny failures must skip immediately to clear previews while display GET/HEAD failures recover');
     assert.equal(state.originals, 0, 'A temporary preparation response downloaded a full original');
     assert.ok(state.maximum <= 4, `Clear-preview preparation concurrency exceeded four (${state.maximum})`);
-    const result = {viewport, loaded: 9, temporary503: state.preparing, maximumDisplayRequests: state.maximum, originalDownloads: state.originals};
+    const decoded = await page.evaluate(() => window.decodedUpgrades);
+    assert.equal(decoded.length, 9, 'Every cold photo crossfades a clear preview');
+    assert.ok(decoded.every(Boolean), 'A partial/undecoded image was made visible');
+    const visiblePhotos=[];
+    for(const index of [0,7,8]) visiblePhotos.push(await assertVisiblePhoto(process.cwd(),page.locator('main img').nth(index),resolve(output,`${viewport.width}-photo-${index+1}.png`)));
+    const allOpaque=await page.locator('main img').evaluateAll(images=>images.every(image=>getComputedStyle(image).opacity==='1' && !image.closest('.is-loading')));
+    assert.ok(allOpaque,'All final photos must remain opaque after decode/crossfade');
+    const result = {viewport, loaded: 9, decodedCrossfades: decoded.length, temporary503: state.preparing, maximumDisplayRequests: state.maximum, originalDownloads: state.originals, allOpaque, visiblePhotos};
     report.scenarios.push(result);
     await page.screenshot({path: resolve(output, `${viewport.width}-preview-recovery.png`)});
     const beforeLegacy=Date.now();

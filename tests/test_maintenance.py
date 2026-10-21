@@ -158,8 +158,57 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-        ).fetchone()[0] == "0034_emoji_favorites"
+        ).fetchone()[0] == "0036_native_push_refresh_ordering"
     connection.close()
+
+
+def test_reliability_migration_preserves_v34_messages_and_favorites(tmp_path):
+    application = make_app(tmp_path)
+    path = tmp_path / 'takt.sqlite3'
+    tables = ('account_security', 'moderation_audit', 'push_deliveries', 'operational_latency_histograms')
+    with sqlite3.connect(path) as db:
+        for table in tables:
+            db.execute(f'DROP TABLE {table}')
+        db.execute("INSERT INTO users(id,username,display_name,avatar,created_at) VALUES(1,'migration','Миграция','M','now')")
+        db.execute("INSERT INTO chats(id,kind,title,avatar,created_at) VALUES(1,'direct','История','H','now')")
+        db.execute("INSERT INTO messages(id,chat_id,sender_id,body,kind,created_at) VALUES(1,1,1,':hots_brightwing_happy:','text','now')")
+        db.execute("INSERT INTO emoji_favorites(user_id,emoji,created_at) VALUES(1,'❤️','now')")
+        db.execute('DELETE FROM schema_migrations WHERE version>=35')
+        db.execute('PRAGMA user_version=34')
+    app_module.init_database(application)
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT body FROM messages WHERE id=1').fetchone() == (':hots_brightwing_happy:',)
+        assert db.execute('SELECT emoji FROM emoji_favorites WHERE user_id=1').fetchone() == ('❤️',)
+        assert db.execute('PRAGMA user_version').fetchone()[0] == DATABASE_SCHEMA_VERSION
+        with sqlite3.connect(':memory:') as migration:
+            migration.execute('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT,applied_at TEXT)')
+            migration.executescript((Path(__file__).resolve().parents[1] / 'drizzle/0035_reliability_account_safety.sql').read_text(encoding='utf-8'))
+            for table in tables:
+                assert migration.execute(f'PRAGMA table_info({table})').fetchall() == db.execute(f'PRAGMA table_info({table})').fetchall()
+    assert len(list((tmp_path / 'backups').glob(f'pre-migration-v34-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3'))) == 1
+
+
+def test_push_refresh_migration_preserves_v35_registration_and_defaults_sequence(tmp_path):
+    application = make_app(tmp_path)
+    path = tmp_path / 'takt.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.execute('ALTER TABLE native_push_subscriptions DROP COLUMN refresh_version')
+        db.execute("INSERT INTO users(id,username,display_name,avatar,created_at) VALUES(1,'refresh','Refresh','R','now')")
+        db.execute("INSERT INTO native_push_subscriptions(user_id,device_id,platform,token,refresh_secret_hash,created_at,last_used_at) VALUES(1,'device','android','token','hash','now','now')")
+        db.execute('DELETE FROM schema_migrations WHERE version>=36')
+        db.execute('PRAGMA user_version=35')
+    app_module.init_database(application)
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT token,refresh_secret_hash,refresh_version FROM native_push_subscriptions').fetchone() == ('token', 'hash', 0)
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 36
+        with sqlite3.connect(':memory:') as migration:
+            migration.execute('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT,applied_at TEXT)')
+            migration.execute('CREATE TABLE native_push_subscriptions(id INTEGER PRIMARY KEY)')
+            migration.executescript((Path(__file__).resolve().parents[1] / 'drizzle/0036_native_push_refresh_ordering.sql').read_text(encoding='utf-8'))
+            migrated = migration.execute('PRAGMA table_info(native_push_subscriptions)').fetchall()[-1]
+            current = db.execute('PRAGMA table_info(native_push_subscriptions)').fetchall()[-1]
+            assert migrated[1:] == current[1:]
+    assert len(list((tmp_path / 'backups').glob('pre-migration-v35-to-v36-*.sqlite3'))) == 1
 
 
 def test_failed_sqlite_migration_rolls_back_without_touching_legacy_data(tmp_path, monkeypatch):

@@ -228,7 +228,7 @@ def test_private_previews_keep_original_and_download_bytes(tmp_path):
     })
     assert sent.status_code == 201
     url = sent.get_json()['message']['attachment']['url']
-    for variant, limit in [('display', 960), ('thumb', 96)]:
+    for variant, limit in [('display', 1280), ('thumb', 160)]:
         response = client.get(url + '?preview=' + variant)
         assert response.status_code == 200
         assert response.mimetype == 'image/webp'

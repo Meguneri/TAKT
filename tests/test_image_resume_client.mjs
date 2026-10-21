@@ -35,7 +35,7 @@ test('image recovery trusts a successful server probe over a stale offline flag'
 });
 test('foreground image recovery starts even when a previous state refresh is still pending',()=>{
  let retries=0;const pending=new Promise(()=>{});
- const context=vm.createContext({serverState:{current_user:{id:1}},presenceSurfaceActive:()=>true,
+ const context=vm.createContext({cachedStartupPending:false,serverState:{current_user:{id:1}},presenceSurfaceActive:()=>true,
   retryVisibleImages:()=>retries++,restartRealtime(){},schedulePoll(){},scheduleOutboxFlush(){},activeChatId:0,
   loadState:()=>pending,checkConnection(){}});
  const start=source.indexOf('  let foregroundSyncTask =');

@@ -786,6 +786,9 @@ def test_message_push_never_holds_sqlite_write_lock_during_provider_io(tmp_path,
             """
         ).fetchone()
         assert message is not None
+        # Seeded demo history is marked read; exercise an eligible unread push.
+        db.execute("UPDATE chat_read_state SET last_read_message_id=0 WHERE user_id=? AND chat_id=?",
+                   (message["recipient_id"], message["chat_id"]))
         for index in range(2):
             db.execute(
                 """
@@ -1944,6 +1947,7 @@ def test_cross_device_author_events_do_not_send_self_push(tmp_path, monkeypatch)
     token = demo_login(sender)
     monkeypatch.setattr(app_module, 'schedule_push_for_message', lambda *_args: None)
     monkeypatch.setattr(app_module, 'fcm_configured', lambda _config: True)
+    monkeypatch.setattr(app_module, 'push_configured', lambda _config: True)
     pushes = []
     monkeypatch.setattr(app_module, 'send_web_push', lambda _config, _subscription, payload: pushes.append(('web', payload['user_id'])))
     monkeypatch.setattr(app_module, 'send_fcm_push', lambda _config, _token, payload: pushes.append(('android', payload['user_id'])))

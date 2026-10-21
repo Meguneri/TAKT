@@ -116,7 +116,7 @@ for (const nextUserId of [1, 2]) {
     const pending = context.load(true);
     const entry = {hidden: false, dataset: {sharedChatId: '7'}};
     let closedMedia = 0;
-    Object.assign(context, {recordingOwnerEpoch: 0, recorder: null, realtimeCursor: 91,
+    Object.assign(context, {startupViewGeneration: 0, recordingOwnerEpoch: 0, recorder: null, cancelVoiceRecording() {}, realtimeCursor: 91,
       catchupNotification: {body: 'private old account'}, catchupNotificationTimer: 1,
       remoteTypingByChat: new Map(), typingReadConfirmed: new Map(), typingReadPending: new Map(),
       typingIndicatorLabel: {textContent: ''}, chatPanel: {classList: {remove() {}}},

@@ -72,6 +72,7 @@ test('mobile double tap hearts immediately and cancels the single-tap menu', () 
     clearMobileMessageSelection: () => { selected = false; },
     toggleReaction: (id, emoji) => { calls.push({ id, emoji }); },
     openMessageMenu: (...args) => { calls.push({ menu: args[0] }); },
+    pressMobileMessage() {}, clearMobileMessagePress() {},
     window: {
       setTimeout: (callback) => { const id = ++nextTimer; timers.set(id, callback); return id; },
       clearTimeout: (id) => timers.delete(id),

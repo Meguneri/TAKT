@@ -41,6 +41,11 @@ object NotificationReadState {
       // Untagged notifications may belong to calls, updates or native diagnostics.
       // Only an exact message watermark is safe to dismiss automatically.
       if (matches) manager.cancel(item.tag, item.id)
+      else if (extras.getLong(USER, 0) == user && extras.getLong(CHAT, 0) == chat) {
+        val remaining = ConversationNotifications.removeRead(context, notification, watermark)
+        if (remaining != null) manager.notify(item.tag, item.id, remaining)
+        else manager.cancel(item.tag, item.id)
+      }
     }
   }
 }

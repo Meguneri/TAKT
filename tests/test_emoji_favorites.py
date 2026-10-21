@@ -66,7 +66,7 @@ def test_v33_upgrade_keeps_media_favorites_and_takes_a_recoverable_snapshot(tmp_
     headers = {'X-CSRF-Token': demo_login(client)}
     assert client.get('/api/media/favorites?include=takt').get_json()['favorites'][0]['provider_id'] == 'hots-arthas'
     assert client.put('/api/emoji/favorites', json={'emoji': '❤️'}, headers=headers).status_code == 200
-    snapshots = list((tmp_path / 'backups').glob('pre-migration-v33-to-v34-*.sqlite3'))
+    snapshots = list((tmp_path / 'backups').glob(f'pre-migration-v33-to-v{app_module.DATABASE_SCHEMA_VERSION}-*.sqlite3'))
     assert len(snapshots) == 1
     with sqlite3.connect(f'file:{snapshots[0].as_posix()}?mode=ro', uri=True) as backup:
         assert backup.execute('PRAGMA user_version').fetchone()[0] == 33

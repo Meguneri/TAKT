@@ -35,20 +35,23 @@ def preview_directory(source: Path) -> Path:
     return source.parent.parent / 'media-previews' / identity
 
 
-def _write_previews(image: Image.Image, directory: Path) -> None:
+def _write_previews(image: Image.Image, directory: Path, *, display_bytes: bytes | None = None) -> None:
     # Decode JPEGs near the target size and release large pixel buffers before
     # copying, rotating or encoding the two small variants.
-    image.draft('RGB', (960, 960))
-    image.thumbnail((960, 960), Image.Resampling.LANCZOS, reducing_gap=3.0)
+    image.draft('RGB', (1280, 1280))
+    image.thumbnail((1280, 1280), Image.Resampling.LANCZOS, reducing_gap=3.0)
     image = ImageOps.exif_transpose(image)
     image = image.convert('RGBA' if 'A' in image.getbands() or image.mode == 'P' else 'RGB')
     directory.mkdir(parents=True, exist_ok=True)
-    for name, size, quality in [('display', 960, 76), ('thumb', 96, 66)]:
+    for name, size, quality in [('display', 1280, 88), ('thumb', 160, 76)]:
         target = directory / f'{name}.webp'
         copy = image.copy()
         copy.thumbnail((size, size), Image.Resampling.LANCZOS, reducing_gap=3.0)
         temporary = target.with_suffix(f'.{uuid.uuid4().hex}.next')
-        copy.save(temporary, format='WEBP', quality=quality, method=3)
+        if name == 'display' and display_bytes is not None:
+            temporary.write_bytes(display_bytes)
+        else:
+            copy.save(temporary, format='WEBP', quality=quality, method=3)
         os.replace(temporary, target)
     _prune(directory.parent)
 
@@ -258,7 +261,14 @@ def _normalize_uploaded_preview(source: Path, data: bytes) -> bool:
         with Image.open(BytesIO(data)) as image:
             if image.format not in {'PNG', 'JPEG', 'WEBP'} or image.width * image.height > MAX_PREVIEW_PIXELS:
                 return False
-            _write_previews(image, preview_directory(source))
+            # Canvas already produced a bounded WebP poster. Decode/validate it,
+            # but avoid a second lossy encode. Untrusted metadata, animations or
+            # larger images still take the normal sanitizing conversion path.
+            clean_webp = (image.format == 'WEBP' and max(image.size) <= 1280
+                          and getattr(image, 'n_frames', 1) == 1
+                          and not any(image.info.get(key) for key in ('exif', 'xmp', 'icc_profile')))
+            image.load()
+            _write_previews(image, preview_directory(source), display_bytes=data if clean_webp else None)
         return True
     except (OSError, ValueError, Image.DecompressionBombError):
         return False

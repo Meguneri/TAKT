@@ -22,7 +22,6 @@ import unicodedata
 import uuid
 import warnings
 from io import BytesIO
-from itertools import zip_longest
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -59,6 +58,8 @@ from takt_media import video_playback_options, video_playback_status, attachment
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 import takt_search
+import takt_account
+import takt_push_queue
 import takt_feeds
 import takt_hero_packs
 
@@ -131,7 +132,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 34
+DATABASE_SCHEMA_VERSION = 36
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -331,6 +332,7 @@ CREATE TABLE IF NOT EXISTS native_push_subscriptions (
     token TEXT NOT NULL UNIQUE,
     refresh_secret_hash TEXT NOT NULL,
     read_sync INTEGER NOT NULL DEFAULT 0,
+    refresh_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     last_used_at TEXT NOT NULL,
     UNIQUE(device_id, platform)
@@ -405,6 +407,14 @@ CREATE TABLE IF NOT EXISTS app_sessions (
     last_seen TEXT NOT NULL,
     revoked_at TEXT
 );
+CREATE TABLE IF NOT EXISTS moderation_audit (
+    id INTEGER PRIMARY KEY,
+    report_id INTEGER NOT NULL REFERENCES abuse_reports(id) ON DELETE CASCADE,
+    actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action TEXT NOT NULL CHECK (action IN ('submitted', 'dismiss', 'remove_message')),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moderation_audit_report ON moderation_audit(report_id, id);
 CREATE TABLE IF NOT EXISTS e2ee_devices (
     device_id TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -494,6 +504,18 @@ CREATE TABLE IF NOT EXISTS operational_metrics (
     value_total INTEGER NOT NULL DEFAULT 0 CHECK (value_total >= 0),
     value_max INTEGER NOT NULL DEFAULT 0 CHECK (value_max >= 0),
     PRIMARY KEY (bucket_start, metric, dimension)
+);
+CREATE TABLE IF NOT EXISTS operational_latency_histograms (
+    bucket_start INTEGER NOT NULL,
+    metric TEXT NOT NULL CHECK (metric IN ('delivery_latency_ms', 'ui_render_ms', 'ui_long_task_ms', 'chat_open_ms', 'media_preview_ms')),
+    dimension TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'unknown',
+    release TEXT NOT NULL DEFAULT 'unknown',
+    upper_bound_ms INTEGER NOT NULL CHECK (upper_bound_ms > 0),
+    sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
+    value_total INTEGER NOT NULL DEFAULT 0 CHECK (value_total >= 0),
+    value_max INTEGER NOT NULL DEFAULT 0 CHECK (value_max >= 0),
+    PRIMARY KEY (bucket_start, metric, dimension, platform, release, upper_bound_ms)
 );
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
@@ -679,6 +701,8 @@ OPERATIONAL_METRIC_DIMENSIONS = {
 }
 CLIENT_OPERATIONAL_METRICS = {"realtime_reconnect", "upload_error", "ui_render_ms", "ui_long_task_ms", "chat_open_ms", "media_preview_ms"}
 OPERATIONAL_METRIC_RETENTION_SECONDS = 90 * 24 * 60 * 60
+OPERATIONAL_LATENCY_BOUNDS_MS = (16, 33, 50, 100, 200, 350, 500, 750, 1000, 1500, 2500, 5000, 10000, 30000, 60000, 300000, 3600000, 86400000)
+OPERATIONAL_METRIC_PLATFORMS = {'android', 'windows', 'macos', 'linux', 'web-mobile', 'web-desktop', 'server', 'unknown'}
 _last_operational_metric_cleanup_bucket: int | None = None
 
 
@@ -693,14 +717,45 @@ def normalize_operational_metric(sample: object, client_only: bool = False) -> t
         return None
     try:
         value = int(sample.get("value", 1))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     maximum = 24 * 60 * 60 * 1000 if metric == "delivery_latency_ms" else 60000 if metric.endswith('_ms') else 1
     return metric, dimension, max(0, min(maximum, value))
 
 
+def operational_metric_cohort(platform: object, release: object) -> tuple[str, str]:
+    safe_platform = platform if isinstance(platform, str) and platform in OPERATIONAL_METRIC_PLATFORMS else 'unknown'
+    safe_release = release if isinstance(release, str) and re.fullmatch(r'(?:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,6}|sha256-[a-f0-9]{64})', release) else 'unknown'
+    return safe_platform, safe_release
+
+
+def record_latency_histogram(connection: sqlite3.Connection, bucket_start: int, metric: str, dimension: str,
+                             values: list[int], platform: str = 'server', release: str = 'unknown') -> None:
+    """Bound writes by fixed duration buckets, including when replaying a large backlog."""
+    if not metric.endswith('_ms') or not values:
+        return
+    platform, release = operational_metric_cohort(platform, release)
+    buckets: dict[int, list[int]] = {}
+    for value in values:
+        upper = next((bound for bound in OPERATIONAL_LATENCY_BOUNDS_MS if value <= bound), OPERATIONAL_LATENCY_BOUNDS_MS[-1])
+        counters = buckets.setdefault(upper, [0, 0, 0])
+        counters[0] += 1
+        counters[1] += value
+        counters[2] = max(counters[2], value)
+    connection.executemany('''
+        INSERT INTO operational_latency_histograms
+          (bucket_start,metric,dimension,platform,release,upper_bound_ms,sample_count,value_total,value_max)
+        VALUES (?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(bucket_start,metric,dimension,platform,release,upper_bound_ms) DO UPDATE SET
+          sample_count = operational_latency_histograms.sample_count + excluded.sample_count,
+          value_total = operational_latency_histograms.value_total + excluded.value_total,
+          value_max = MAX(operational_latency_histograms.value_max,excluded.value_max)
+    ''', [(bucket_start,metric,dimension,platform,release,upper,*counters) for upper,counters in buckets.items()])
+
+
 def record_operational_metric(
-    connection: sqlite3.Connection, metric: str, dimension: str, value: int = 1, now_seconds: int | None = None
+    connection: sqlite3.Connection, metric: str, dimension: str, value: int = 1, now_seconds: int | None = None,
+    *, platform: str = 'server', release: str = 'unknown'
 ) -> bool:
     global _last_operational_metric_cleanup_bucket
     normalized = normalize_operational_metric({"metric": metric, "dimension": dimension, "value": value})
@@ -714,6 +769,8 @@ def record_operational_metric(
             "DELETE FROM operational_metrics WHERE bucket_start < ?",
             (now - OPERATIONAL_METRIC_RETENTION_SECONDS,),
         )
+        connection.execute('DELETE FROM operational_latency_histograms WHERE bucket_start < ?',
+                           (now - OPERATIONAL_METRIC_RETENTION_SECONDS,))
         _last_operational_metric_cleanup_bucket = bucket_start
     connection.execute(
         """
@@ -726,6 +783,7 @@ def record_operational_metric(
         """,
         (bucket_start, metric, dimension, value, value),
     )
+    record_latency_histogram(connection, bucket_start, metric, dimension, [value], platform, release)
     return True
 
 
@@ -770,6 +828,8 @@ def record_delivery_latency_batch(connection: sqlite3.Connection, created_values
                 "DELETE FROM operational_metrics WHERE bucket_start < ?",
                 (now - OPERATIONAL_METRIC_RETENTION_SECONDS,),
             )
+            connection.execute('DELETE FROM operational_latency_histograms WHERE bucket_start < ?',
+                               (now - OPERATIONAL_METRIC_RETENTION_SECONDS,))
             _last_operational_metric_cleanup_bucket = bucket_start
         connection.execute(
             """
@@ -782,6 +842,7 @@ def record_delivery_latency_batch(connection: sqlite3.Connection, created_values
             """,
             (bucket_start, len(samples), sum(samples), max(samples)),
         )
+        record_latency_histogram(connection, bucket_start, 'delivery_latency_ms', 'realtime', samples)
     except sqlite3.Error:
         pass
     return len(samples)
@@ -1137,6 +1198,7 @@ def get_db() -> sqlite3.Connection:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.create_function("takt_casefold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         takt_search.register(connection)
         connection.watch_events(current_app.extensions['event_wakeups'])
         g.db = connection
@@ -1169,6 +1231,8 @@ def sql_statements(script: str) -> list[str]:
 
 
 def migrate_database(connection: sqlite3.Connection) -> None:
+    if "refresh_version" not in table_columns(connection, "native_push_subscriptions"):
+        connection.execute("ALTER TABLE native_push_subscriptions ADD COLUMN refresh_version INTEGER NOT NULL DEFAULT 0")
     if "read_sync" not in table_columns(connection, "native_push_subscriptions"):
         connection.execute("ALTER TABLE native_push_subscriptions ADD COLUMN read_sync INTEGER NOT NULL DEFAULT 0")
     metrics_schema = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='operational_metrics'").fetchone()
@@ -1313,9 +1377,10 @@ def init_database(app: Flask) -> None:
             "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
         ).fetchone() is not None
         connection.execute("BEGIN IMMEDIATE")
-        for statement in sql_statements(SCHEMA):
+        for statement in sql_statements(SCHEMA + takt_account.SCHEMA):
             connection.execute(statement)
         migrate_database(connection)
+        takt_push_queue.ensure_schema(connection)
         had_search_index = connection.execute("SELECT 1 FROM sqlite_schema WHERE name = 'message_search'").fetchone()
         for statement in sql_statements(takt_search.SCHEMA):
             connection.execute(statement)
@@ -1339,7 +1404,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0034_emoji_favorites", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0036_native_push_refresh_ordering", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1398,7 +1463,7 @@ def seed_database(connection: sqlite3.Connection) -> None:
     now = utc_now()
     if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
         connection.execute(
-            "UPDATE users SET password_hash = COALESCE(password_hash, ?), last_seen = COALESCE(last_seen, ?) WHERE platform_user_id IS NULL",
+            "UPDATE users SET password_hash = COALESCE(password_hash, ?), last_seen = COALESCE(last_seen, ?) WHERE platform_user_id IS NULL AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)",
             (generate_password_hash("demo12345"), now),
         )
         return
@@ -1456,12 +1521,12 @@ def current_user_id() -> int | None:
     return value if isinstance(value, int) and session.get("auth_version") == 1 else None
 
 
-def establish_session(user_id: int) -> str:
+def establish_session(user_id: int, device_id: str | None = None) -> str:
     # Only an actual successful login can reactivate a revoked device. Old cookies stay revoked.
     connection = get_db()
     if not connection.in_transaction:
         connection.execute("BEGIN IMMEDIATE")
-    device_id = request.headers.get("X-Takt-Device-Id", "")
+    device_id = request.headers.get("X-Takt-Device-Id", "") if device_id is None else device_id
     owner = connection.execute("SELECT user_id FROM app_sessions WHERE id = ?", (device_id,)).fetchone()
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id) or (owner and owner["user_id"] != user_id):
         device_id = "session-" + secrets.token_urlsafe(24)
@@ -1606,11 +1671,24 @@ def reactivate_next_session_inbox(connection: sqlite3.Connection, user_id: int) 
     return superseded.rowcount + reactivated.rowcount
 
 
+def session_credentials_revoked(connection: sqlite3.Connection, user_id: int) -> bool:
+    """Recheck an in-flight request without renewing or changing its session."""
+    token_hash = hashlib.sha256(str(session.get("csrf_token", "")).encode()).hexdigest()
+    return connection.execute(
+        """SELECT 1 FROM account_security WHERE user_id=? AND deleted_at IS NOT NULL
+           UNION ALL SELECT 1 FROM app_session_bindings WHERE token_hash=? AND user_id=? AND revoked_at IS NOT NULL
+           UNION ALL SELECT 1 FROM app_sessions WHERE id=? AND user_id=? AND revoked_at IS NOT NULL LIMIT 1""",
+        (user_id, token_hash, user_id, request_device_id(), user_id),
+    ).fetchone() is not None
+
+
 def login_required(view: F) -> F:
     @wraps(view)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         if current_user_id() is None:
             return jsonify({"error": "Войдите в Такт", "code": "AUTH_REQUIRED"}), 401
+        if get_db().execute("SELECT 1 FROM account_security WHERE user_id=? AND deleted_at IS NOT NULL", (int(current_user_id()),)).fetchone():
+            return jsonify({"error": "Аккаунт удалён", "code": "SESSION_REVOKED"}), 401
         device_id = request_device_id()
         if device_id:
             connection = get_db()
@@ -1654,6 +1732,12 @@ def require_group_admin(connection: sqlite3.Connection, chat_id: int, user_id: i
         """,
         (chat_id, user_id),
     ).fetchone() is not None
+
+
+def is_service_moderator(user_id: int) -> bool:
+    # Stable numeric IDs avoid privilege transfer when a username changes or is reused.
+    allowed = str(current_app.config.get("SERVICE_MODERATOR_IDS", ""))
+    return str(int(user_id)) in {item.strip() for item in allowed.split(",") if item.strip().isdigit()}
 
 
 def serialize_user(row: sqlite3.Row) -> dict[str, Any]:
@@ -1712,6 +1796,11 @@ def direct_chat_block(connection: sqlite3.Connection, chat_id: int, user_id: int
 
 
 def blocked_response(connection: sqlite3.Connection, chat_id: int, user_id: int) -> tuple[Response, int] | None:
+    if connection.execute("""SELECT 1 FROM chats c JOIN chat_members member ON member.chat_id=c.id
+        JOIN account_security security ON security.user_id=member.user_id
+        WHERE c.id=? AND c.kind='direct' AND member.user_id!=? AND security.deleted_at IS NOT NULL LIMIT 1""",
+        (chat_id, user_id)).fetchone():
+        return jsonify({"error": "Собеседник удалил аккаунт", "code": "ACCOUNT_DELETED"}), 409
     state = direct_chat_block(connection, chat_id, user_id)
     if state and (state["blocked_by_me"] or state["blocked_me"]):
         return jsonify({"error": "Переписка недоступна из-за блокировки", "code": "USER_BLOCKED", **state}), 409
@@ -1901,6 +1990,7 @@ def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row],
             result["attachments"].update({int(row["message_id"]): row for row in attachments})
         peers = connection.execute(f"""
             SELECT cm.chat_id, u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen,
+                   EXISTS(SELECT 1 FROM account_security s WHERE s.user_id=u.id AND s.deleted_at IS NOT NULL) AS account_deleted,
                    EXISTS(SELECT 1 FROM user_presence_sessions p WHERE p.user_id=u.id AND p.active_until>?) AS online,
                    EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id=? AND b.blocked_id=u.id) AS blocked_by_me,
                    EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id=u.id AND b.blocked_id=?) AS blocked_me
@@ -2008,7 +2098,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
         result["member_count"] = 1
     elif result["kind"] == "direct":
         other = summaries["peers"].get(int(result["id"])) if summaries is not None else connection.execute(
-            "SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
+            "SELECT u.id, u.username, u.display_name, u.avatar, u.bio, u.platform_user_id, u.last_seen, EXISTS(SELECT 1 FROM account_security s WHERE s.user_id=u.id AND s.deleted_at IS NOT NULL) AS account_deleted FROM users u JOIN chat_members cm ON cm.user_id = u.id WHERE cm.chat_id = ? AND u.id != ? LIMIT 1",
             (result["id"], user_id),
         ).fetchone()
         if other:
@@ -2017,6 +2107,10 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
             result["peer_user_id"] = int(other["id"])
             result["peer_username"] = other["username"]
             result["peer_bio"] = other["bio"]
+            result["peer_deleted"] = bool(other["account_deleted"])
+            if result["peer_deleted"]:
+                result["peer_username"] = ""
+                result["read_only"] = True
             result["last_seen"] = other["last_seen"]
             result["online"] = result["test_companion"] or (bool(other["online"]) if summaries is not None else user_is_online(connection, int(other["id"])))
             result.update({"blocked_by_me": bool(other["blocked_by_me"]), "blocked_me": bool(other["blocked_me"])} if summaries is not None else block_state(connection, user_id, int(other["id"])))
@@ -2322,7 +2416,7 @@ def unread_count_for_user(connection: sqlite3.Connection, user_id: int) -> int:
         FROM messages message
         JOIN chat_members membership ON membership.chat_id = message.chat_id AND membership.user_id = ?
           AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
-        WHERE message.sender_id != ?
+        WHERE message.sender_id != ? AND message.deleted_at IS NULL
           AND message.id > COALESCE((
             SELECT state.last_read_message_id FROM chat_read_state state
             WHERE state.user_id = ? AND state.chat_id = message.chat_id
@@ -2376,7 +2470,7 @@ def firebase_app_for_config(config: dict[str, Any]) -> Any:
             return cached
         application = firebase_admin.initialize_app(
             firebase_credentials.Certificate(account),
-            {"projectId": str(account["project_id"])},
+            {"projectId": str(account["project_id"]), "httpTimeout": 6},
             name=f"takt-fcm-{fingerprint}",
         )
         _firebase_apps[fingerprint] = application
@@ -2396,7 +2490,7 @@ def send_fcm_push(config: dict[str, Any], token: str, payload: dict[str, Any]) -
         data=data,
         android=firebase_messaging.AndroidConfig(
             priority="high",
-            ttl=timedelta(hours=24),
+            ttl=timedelta(seconds=max(0, min(86400, int(config.get("PUSH_TTL_SECONDS", 86400))))),
             collapse_key=f"{'read' if data.get('type') == 'read_sync' else 'chat'}-{data.get('chat_id', 'general')}",
         ),
     )
@@ -2414,159 +2508,167 @@ def send_web_push(config: dict[str, Any], subscription: sqlite3.Row | dict[str, 
         data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         vapid_private_key=str(config["VAPID_PRIVATE_KEY"]),
         vapid_claims={"sub": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com")},
-        ttl=60,
+        ttl=max(0, min(60, int(config.get("PUSH_TTL_SECONDS", 60)))),
         timeout=6,
         headers={"Urgency": "high"},
     )
 
 
-def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> None:
-    connection = sqlite3.connect(str(config["DATABASE"]))
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA busy_timeout = 5000")
+def message_push_targets(connection, message_id: int, channel: str, subscription_id: int | None = None):
+    # Re-check privacy and read state both when accepting a job and just before
+    # sending it. The queue stores identifiers, never a stale message payload.
+    table = "native_push_subscriptions" if channel == "native" else "push_subscriptions"
+    return connection.execute(f"""
+        SELECT ps.*, users.username, message.body,
+               COALESCE(preference.mode, 'all') AS notification_mode,
+               COALESCE(settings.quiet_enabled, 0) AS quiet_enabled,
+               COALESCE(settings.quiet_start, '22:00') AS quiet_start,
+               COALESCE(settings.quiet_end, '08:00') AS quiet_end,
+               COALESCE(settings.timezone, 'UTC') AS timezone
+        FROM {table} ps
+        JOIN users ON users.id = ps.user_id
+        JOIN messages message ON message.id = ? AND message.deleted_at IS NULL
+        JOIN chat_members membership ON membership.user_id = ps.user_id
+          AND membership.chat_id = message.chat_id
+          AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
+        LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
+        LEFT JOIN chat_notification_settings preference
+          ON preference.user_id = ps.user_id AND preference.chat_id = message.chat_id
+        WHERE ps.user_id != message.sender_id AND (? IS NULL OR ps.id = ?)
+          AND message.id > COALESCE((SELECT last_read_message_id FROM chat_read_state
+              WHERE user_id = ps.user_id AND chat_id = message.chat_id), 0)
+          AND NOT EXISTS (SELECT 1 FROM user_blocks block WHERE
+              (block.blocker_id = ps.user_id AND block.blocked_id = message.sender_id)
+              OR (block.blocked_id = ps.user_id AND block.blocker_id = message.sender_id))
+        """, (message_id, subscription_id, subscription_id)).fetchall()
+
+
+def push_target_enabled(subscription) -> bool:
+    return (subscription["notification_mode"] != "muted" and not quiet_hours_active(subscription)
+            and (subscription["notification_mode"] != "mentions"
+                 or mentions_username(str(subscription["body"]), str(subscription["username"]))))
+
+
+def enqueue_message_push(connection, config, message_id: int) -> None:
+    # Called before the message transaction commits. Android enters the queue
+    # first so a batch of browser subscriptions cannot delay the phone wakeup.
+    for channel, enabled in (("native", fcm_configured(config)), ("web", push_configured(config))):
+        if enabled:
+            for subscription in message_push_targets(connection, message_id, channel):
+                if push_target_enabled(subscription):
+                    takt_push_queue.enqueue(connection, message_id, channel, subscription)
+
+
+def plain_message_summary(raw_body, attachment=None, attachment_count=1):
+    """Human-readable labels for notifications; never rewrite stored bodies/events."""
+    body = str(raw_body or "")
+    media = provider_media_from_body(body)
+    event_label = system_event_label(body)
+    if event_label:
+        return event_label
+    if media:
+        return "Стикер" if media["kind"] == "sticker" else "GIF"
+    if attachment:
+        name = str(attachment["original_name"] or "")
+        if not body or body in (name, name[:240]) or re.fullmatch(r"(?:Медиа|Media) · \d+", body):
+            content_type = str(attachment["content_type"] or "")
+            return (f"Медиа · {attachment_count}" if attachment_count > 1 else
+                    "Фото" if content_type.startswith("image/") else
+                    "Видео" if content_type.startswith("video/") else
+                    "Голосовое сообщение" if attachment["kind"] == "voice" else
+                    "Аудио" if content_type.startswith("audio/") else "Файл")
+    tokens = re.compile(r":hots_[a-z0-9_-]+:")
+    if tokens.search(body):
+        body = tokens.sub("Эмодзи", body) if tokens.sub("", body).strip() else "Эмодзи"
+    return body or "Новое сообщение"
+
+
+def deliver_queued_push(config, job):
+    channel = job["channel"]
+    if time.time() >= job["expires_at"]:
+        return takt_push_queue.Outcome("skipped", "expired")
+    connection = takt_push_queue.connect(config["DATABASE"])
     try:
-        message = connection.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()
-        chat = connection.execute("SELECT title, kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
-        sender = connection.execute("SELECT display_name FROM users WHERE id = ?", (sender_id,)).fetchone()
-        web_subscriptions = connection.execute(
-            """
-            SELECT ps.id, ps.user_id, ps.endpoint, ps.p256dh, ps.auth, users.username,
-                   COALESCE(preference.mode, 'all') AS notification_mode,
-                   COALESCE(settings.quiet_enabled, 0) AS quiet_enabled,
-                   COALESCE(settings.quiet_start, '22:00') AS quiet_start,
-                   COALESCE(settings.quiet_end, '08:00') AS quiet_end,
-                   COALESCE(settings.timezone, 'UTC') AS timezone
-            FROM push_subscriptions ps
-            JOIN chat_members membership ON membership.user_id = ps.user_id AND membership.chat_id = ?
-              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
-            JOIN users ON users.id = ps.user_id
-            LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
-            LEFT JOIN chat_notification_settings preference
-              ON preference.user_id = ps.user_id AND preference.chat_id = ?
-            WHERE ps.user_id != ?
-            """,
-            (chat_id, chat_id, sender_id),
-        ).fetchall()
-        native_subscriptions = connection.execute(
-            """
-            SELECT ps.id, ps.user_id, ps.token, users.username,
-                   COALESCE(preference.mode, 'all') AS notification_mode,
-                   COALESCE(settings.quiet_enabled, 0) AS quiet_enabled,
-                   COALESCE(settings.quiet_start, '22:00') AS quiet_start,
-                   COALESCE(settings.quiet_end, '08:00') AS quiet_end,
-                   COALESCE(settings.timezone, 'UTC') AS timezone
-            FROM native_push_subscriptions ps
-            JOIN chat_members membership ON membership.user_id = ps.user_id AND membership.chat_id = ?
-              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
-            JOIN users ON users.id = ps.user_id
-            LEFT JOIN notification_settings settings ON settings.user_id = ps.user_id
-            LEFT JOIN chat_notification_settings preference
-              ON preference.user_id = ps.user_id AND preference.chat_id = ?
-            WHERE ps.user_id != ? AND ps.platform = 'android'
-            """,
-            (chat_id, chat_id, sender_id),
-        ).fetchall()
-        raw_body = str(message["body"] if message else "")
-        media = provider_media_from_body(raw_body)
-        body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240] or "Новое сообщение")
-        sender_name = str(sender["display_name"] if sender else "Такт")
-        title = f"{sender_name} · {chat['title']}" if chat and chat["kind"] == "group" else sender_name
-        unread_counts: dict[int, int] = {}
+        candidates = message_push_targets(connection, job["message_id"], channel, job["subscription_id"])
+        subscription = dict(candidates[0]) if candidates else None
+        if (not subscription or int(subscription["user_id"]) != job["user_id"]
+                or subscription["device_id"] != job["device_id"]
+                or takt_push_queue.subscription_key(channel, subscription) != job["subscription_key"]
+                or not push_target_enabled(subscription)):
+            return takt_push_queue.Outcome("skipped", "ineligible")
+        message = connection.execute("""SELECT m.chat_id, m.sender_id, m.body, c.title, c.kind,
+            sender.display_name FROM messages m JOIN chats c ON c.id=m.chat_id
+            JOIN users sender ON sender.id=m.sender_id WHERE m.id=? AND m.deleted_at IS NULL""",
+            (job["message_id"],)).fetchone()
+        if not message:
+            return takt_push_queue.Outcome("skipped", "deleted")
+        raw_body = str(message["body"])
+        attachment = connection.execute('''SELECT a.original_name, a.content_type, a.kind,
+            (SELECT COUNT(*) FROM message_attachments WHERE message_id=?) AS attachment_count
+            FROM message_attachments link JOIN attachments a ON a.id=link.attachment_id
+            WHERE link.message_id=? ORDER BY link.position, a.id LIMIT 1''',
+            (job["message_id"], job["message_id"])).fetchone()
+        body = plain_message_summary(raw_body, attachment, int(attachment["attachment_count"]) if attachment else 0)[:240]
+        sender_name = str(message["display_name"])
+        title = f"{sender_name} · {message['title']}" if message["kind"] == "group" else sender_name
         payload = {
-            "title": title, "body": body, "chat_id": chat_id, "message_id": message_id,
-            "url": f"/#chat={chat_id}",
-            "avatar_url": notification_avatar_url(str(config["SECRET_KEY"]), sender_id),
+            "title": title, "body": body, "chat_id": message["chat_id"], "message_id": job["message_id"],
+            "sender_id": message["sender_id"], "sender_name": sender_name,
+            "chat_kind": message["kind"], "chat_title": message["title"],
+            "user_id": job["user_id"], "url": f"/#chat={message['chat_id']}",
+            "avatar_url": notification_avatar_url(str(config["SECRET_KEY"]), int(message["sender_id"])),
+            "badge_count": unread_count_for_user(connection, job["user_id"]),
         }
-        eligible_web_subscriptions = []
-        for subscription in web_subscriptions:
-            if subscription["notification_mode"] != "muted" and not quiet_hours_active(subscription) and (
-                subscription["notification_mode"] != "mentions" or mentions_username(raw_body, str(subscription["username"]))
-            ):
-                user_id = int(subscription["user_id"])
-                unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
-                eligible_web_subscriptions.append(subscription)
-        eligible_native_subscriptions = []
-        if fcm_configured(config):
-            for subscription in native_subscriptions:
-                if subscription["notification_mode"] != "muted" and not quiet_hours_active(subscription) and (
-                    subscription["notification_mode"] != "mentions" or mentions_username(raw_body, str(subscription["username"]))
-                ):
-                    user_id = int(subscription["user_id"])
-                    unread_counts.setdefault(user_id, unread_count_for_user(connection, user_id))
-                    eligible_native_subscriptions.append(subscription)
     finally:
-        # Never retain even a read transaction while a push provider performs
-        # network I/O. A slow or stale subscription must not block messaging.
+        # A stalled provider never retains a SQLite read/write transaction.
         connection.close()
-
-    completed_at = utc_now()
-    successful_web_ids: list[int] = []
-    expired_web_ids: list[int] = []
-    successful_native_ids: list[int] = []
-    expired_native_ids: list[int] = []
-    failure_dimensions: list[str] = []
-    def deliver_subscription(channel, subscription):
-        user_id = int(subscription["user_id"])
-        recipient_payload = payload | {"badge_count": unread_counts[user_id], "user_id": user_id}
-        try:
-            if channel == "web":
-                send_web_push(config, subscription, recipient_payload)
-            else:
-                send_fcm_push(config, str(subscription["token"]), recipient_payload)
-            return channel, int(subscription["id"]), None
-        except Exception as error:
-            if channel == "web":
-                response = getattr(error, "response", None)
-                status = int(getattr(response, "status_code", 0) or 0)
-                dimension = "expired" if status in {404, 410} else "rejected" if status else "network"
-            else:
-                expired = error.__class__.__name__ in {"UnregisteredError", "NotFoundError"}
-                dimension = "expired" if expired else "rejected"
-            return channel, int(subscription["id"]), dimension
-
-    # Interleave providers so Android is not queued behind every browser device.
-    deliveries = [push_delivery_pool.submit(deliver_subscription, channel, dict(subscription))
-                  for web, native in zip_longest(eligible_web_subscriptions, eligible_native_subscriptions)
-                  for channel, subscription in (("web", web), ("native", native)) if subscription is not None]
-    for delivery in as_completed(deliveries):
-        channel, subscription_id, dimension = delivery.result()
-        successful = successful_web_ids if channel == "web" else successful_native_ids
-        expired = expired_web_ids if channel == "web" else expired_native_ids
-        if dimension is None:
-            successful.append(subscription_id)
-        else:
-            failure_dimensions.append(dimension)
-            if dimension == "expired":
-                expired.append(subscription_id)
-
-    if not any((successful_web_ids, expired_web_ids, successful_native_ids, expired_native_ids, failure_dimensions)):
-        return
-    connection = sqlite3.connect(str(config["DATABASE"]), timeout=15)
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA busy_timeout = 5000")
     try:
-        connection.executemany(
-            "UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?",
-            ((completed_at, subscription_id) for subscription_id in successful_web_ids),
-        )
-        connection.executemany(
-            "DELETE FROM push_subscriptions WHERE id = ?",
-            ((subscription_id,) for subscription_id in expired_web_ids),
-        )
-        connection.executemany(
-            "UPDATE native_push_subscriptions SET last_used_at = ? WHERE id = ?",
-            ((completed_at, subscription_id) for subscription_id in successful_native_ids),
-        )
-        connection.executemany(
-            "DELETE FROM native_push_subscriptions WHERE id = ?",
-            ((subscription_id,) for subscription_id in expired_native_ids),
-        )
-        for dimension in failure_dimensions:
+        provider_config = dict(config) | {"PUSH_TTL_SECONDS": max(0, int(job["expires_at"] - time.time()))}
+        if channel == "native":
+            send_fcm_push(provider_config, subscription["token"], payload)
+        else:
+            send_web_push(provider_config, subscription, payload)
+        outcome = takt_push_queue.Outcome("sent")
+    except Exception as error:
+        outcome = takt_push_queue.provider_failure(error, channel)
+    connection = takt_push_queue.connect(config["DATABASE"])
+    try:
+        table = "native_push_subscriptions" if channel == "native" else "push_subscriptions"
+        identity = "token = ?" if channel == "native" else "endpoint = ? AND p256dh = ? AND auth = ?"
+        identity_values = (subscription["token"],) if channel == "native" else (
+            subscription["endpoint"], subscription["p256dh"], subscription["auth"])
+        # An expired response for an old registration must not revoke a token
+        # rotated or rebound to another account while the provider was running.
+        where = f"id = ? AND user_id = ? AND device_id = ? AND {identity}"
+        values = (job["subscription_id"], job["user_id"], job["device_id"], *identity_values)
+        if outcome.status == "sent":
+            connection.execute(f"UPDATE {table} SET last_used_at = ? WHERE {where}", (utc_now(), *values))
+        elif outcome.reason == "expired":
+            connection.execute(f"DELETE FROM {table} WHERE {where}", values)
+        if outcome.status != "sent":
+            dimension = "expired" if outcome.reason == "expired" else "network" if outcome.reason == "network" else "rejected"
             record_operational_metric(connection, "push_failure", dimension, 1)
         connection.commit()
     finally:
         connection.close()
+    return outcome
+
+
+def deliver_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> None:
+    """Drain a message synchronously for administrative checks and isolated tests."""
+    connection = takt_push_queue.connect(config["DATABASE"])
+    try:
+        if not connection.execute("SELECT 1 FROM messages WHERE id=? AND chat_id=? AND sender_id=?",
+                                  (message_id, chat_id, sender_id)).fetchone():
+            return
+        enqueue_message_push(connection, config, message_id)
+        connection.commit()
+    finally:
+        connection.close()
+    while jobs := takt_push_queue.claim(config["DATABASE"], message_id=message_id):
+        deliveries = {push_delivery_pool.submit(deliver_queued_push, config, job): job for job in jobs}
+        for future in as_completed(deliveries):
+            takt_push_queue.finish(config["DATABASE"], deliveries[future], future.result())
 
 
 def deliver_notification_read_sync(config: dict[str, Any], user_id: int, chat_id: int, read_through: int) -> None:
@@ -2618,24 +2720,21 @@ def schedule_notification_read_sync(config: dict[str, Any], user_id: int, chat_i
                      name=f"takt-read-sync-{chat_id}", daemon=True).start()
 
 
-def schedule_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> bool:
-    if not push_configured(config) and not fcm_configured(config):
+def start_push_queue(config, *, wake=False):
+    if config.get("TESTING") or (not push_configured(config) and not fcm_configured(config)):
         return False
-    snapshot = {
-        "DATABASE": str(config["DATABASE"]),
-        "VAPID_PUBLIC_KEY": str(config["VAPID_PUBLIC_KEY"]),
-        "VAPID_PRIVATE_KEY": str(config["VAPID_PRIVATE_KEY"]),
-        "VAPID_SUBJECT": str(config.get("VAPID_SUBJECT") or "mailto:notifications@aestryon.com"),
-        "FCM_SERVICE_ACCOUNT_B64": str(config.get("FCM_SERVICE_ACCOUNT_B64") or ""),
-        "SECRET_KEY": str(config["SECRET_KEY"]),
-    }
-    threading.Thread(
-        target=deliver_push_for_message,
-        args=(snapshot, chat_id, message_id, sender_id),
-        name=f"takt-push-{message_id}",
-        daemon=True,
-    ).start()
+    snapshot = {key: config.get(key) for key in (
+        "DATABASE", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT",
+        "FCM_SERVICE_ACCOUNT_B64", "SECRET_KEY",
+    )}
+    takt_push_queue.start(str(config["DATABASE"]), lambda job: deliver_queued_push(snapshot, job), wake=wake)
     return True
+
+
+def schedule_push_for_message(config: dict[str, Any], chat_id: int, message_id: int, sender_id: int) -> bool:
+    # Work is already durable in the message transaction. This is only a prompt
+    # wakeup; the poller recovers it even if the process dies before this call.
+    return start_push_queue(config, wake=True)
 
 
 def ensure_test_companion(connection: sqlite3.Connection, user_id: int) -> int:
@@ -2788,6 +2887,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         VAPID_SUBJECT=os.getenv("TAKT_VAPID_SUBJECT", "mailto:notifications@aestryon.com").strip(),
         FCM_SERVICE_ACCOUNT_B64=os.getenv("TAKT_FCM_SERVICE_ACCOUNT_B64", "").strip(),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
+        SERVICE_MODERATOR_IDS=os.getenv("TAKT_SERVICE_MODERATOR_IDS", ""),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=UPLOAD_REQUEST_MAX_BYTES,
         ATTACHMENT_MAX_BYTES=ATTACHMENT_MAX_BYTES,
@@ -2827,6 +2927,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             get_db(), scope, subject, max(1, int(limit)), max(1, int(window_seconds))
         )
         return None if allowed else rate_limit_response(limit, remaining, retry_after)
+
+    takt_account.register_routes(
+        app, get_db=get_db, login_required=login_required, csrf_required=csrf_required,
+        current_user_id=current_user_id, establish_session=establish_session,
+        request_device_id=request_device_id, utc_now=utc_now, enforce_request_limit=enforce_request_limit,
+        client_network_address=client_network_address, normalize_username=normalize_username,
+        is_service_moderator=is_service_moderator, emit_chat_event=emit_chat_event,
+        unlink_if_available=unlink_if_available, session_credentials_revoked=session_credentials_revoked,
+    )
 
     def private_downloads_enabled() -> bool:
         token_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
@@ -3606,6 +3715,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             VALUES (?, ?, 'android', ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, platform) DO UPDATE SET
               user_id = excluded.user_id, token = excluded.token, refresh_secret_hash = excluded.refresh_secret_hash, read_sync = excluded.read_sync,
+              refresh_version = 0,
               last_used_at = excluded.last_used_at
             """,
             (user_id, device_id, token, refresh_secret_hash, int(payload.get("read_sync") is True), now, now),
@@ -3619,20 +3729,32 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         token = str(payload.get("token") or "").strip()
         device_id = str(payload.get("device_id") or "").strip()
         refresh_secret = str(payload.get("registration_key") or "").strip()
+        refresh_version = payload.get("refresh_version", 0)
+        if type(refresh_version) is not int or not 0 <= refresh_version <= 9007199254740991:
+            return jsonify({"error": "Некорректная версия push-токена"}), 400
         if not valid_fcm_token(token) or not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id) or len(refresh_secret) > 160:
             return jsonify({"error": "Некорректное обновление push-токена"}), 400
         connection = get_db()
+        # Key rotation and refresh validation/write must be one transaction.
+        # Provider/client requests can arrive out of order after network loss.
+        connection.execute("BEGIN IMMEDIATE")
         subscription = connection.execute(
-            "SELECT id, refresh_secret_hash FROM native_push_subscriptions WHERE device_id = ? AND platform = 'android'",
+            "SELECT id, token, refresh_secret_hash, refresh_version FROM native_push_subscriptions WHERE device_id = ? AND platform = 'android'",
             (device_id,),
         ).fetchone()
         candidate = hashlib.sha256(refresh_secret.encode()).hexdigest()
         if not subscription or not hmac.compare_digest(str(subscription["refresh_secret_hash"]), candidate):
+            connection.rollback()
             return jsonify({"error": "Push-устройство не найдено", "code": "PUSH_DEVICE_NOT_FOUND"}), 404
+        previous_version = int(subscription["refresh_version"])
+        if (refresh_version < previous_version or
+                (refresh_version == previous_version and refresh_version > 0 and token != subscription["token"])):
+            connection.rollback()
+            return jsonify({"error": "Push-токен уже обновлён", "code": "PUSH_REFRESH_SUPERSEDED"}), 409
         connection.execute("DELETE FROM native_push_subscriptions WHERE token = ? AND id != ?", (token, int(subscription["id"])))
         connection.execute(
-            "UPDATE native_push_subscriptions SET token = ?, last_used_at = ? WHERE id = ?",
-            (token, utc_now(), int(subscription["id"])),
+            "UPDATE native_push_subscriptions SET token = ?, refresh_version = ?, last_used_at = ? WHERE id = ?",
+            (token, refresh_version, utc_now(), int(subscription["id"])),
         )
         connection.commit()
         return jsonify({"ok": True})
@@ -4055,11 +4177,24 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         limited = enforce_request_limit("auth-login-account", username or "invalid", 10, 300)
         if limited:
             return limited
-        user = get_db().execute("SELECT id, password_hash FROM users WHERE username = ?", (username,)).fetchone()
+        connection = get_db()
+        user = connection.execute("SELECT id, password_hash FROM users WHERE username = ? AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)", (username,)).fetchone()
         if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password):
             return jsonify({"error": "Неверный логин или пароль"}), 401
-        reactivate_next_session_inbox(get_db(), int(user["id"]))
-        get_db().commit()
+        # Keep the expensive password check outside SQLite's writer lock, then
+        # bind the new session only if that exact credential is still current.
+        # Recovery/password change/deletion and session creation must serialize;
+        # otherwise an in-flight old-password login can undo their revocation.
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute(
+            """SELECT password_hash FROM users WHERE id = ? AND username = ?
+               AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)""",
+            (int(user["id"]), username),
+        ).fetchone()
+        if not current or current["password_hash"] != user["password_hash"]:
+            connection.rollback()
+            return jsonify({"error": "Неверный логин или пароль"}), 401
+        reactivate_next_session_inbox(connection, int(user["id"]))
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
 
     @app.post("/api/auth/demo")
@@ -4163,6 +4298,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         # presence per item, which made the first sync after a long offline stretch slow.
         summaries = chat_summary_batch(connection, chats, user_id)
         chat_rows = fetch_chat_rows(connection, [int(item["chat_id"]) for item in inbox])
+        inbox_attachments = {}
+        for attachment in connection.execute('''SELECT link.message_id, a.original_name, a.content_type, a.kind
+            FROM message_attachments link JOIN attachments a ON a.id=link.attachment_id
+            WHERE link.message_id IN (SELECT message_id FROM inbox_items WHERE user_id=? AND status IN ('active','later'))
+            ORDER BY link.message_id, link.position, a.id''', (user_id,)):
+            inbox_attachments.setdefault(int(attachment["message_id"]), []).append(attachment)
         serialized_inbox = []
         for item in inbox:
             data = dict(item)
@@ -4181,6 +4322,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 data["body"] = item_label
             elif item_media:
                 data["body"] = "Стикер" if item_media["kind"] == "sticker" else "GIF"
+            else:
+                attachments = inbox_attachments.get(int(data.get("message_id") or 0), [])
+                data["body"] = plain_message_summary(data.get("body"), attachments[0] if attachments else None, len(attachments))
             serialized_inbox.append(data)
         drafts = connection.execute(
             """
@@ -4256,7 +4400,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     @app.get("/api/events")
     @login_required
-    def api_events() -> Response:
+    def api_events() -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
         supports_feeds = request_supports_feeds()
         after = max(0, request.args.get("after", default=0, type=int) or 0)
@@ -4265,6 +4409,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         rows: list[sqlite3.Row] = []
         with app.extensions['event_wakeups'].subscribe(user_id) as wakeup:
             while True:
+                # A long poll may have been waiting when another device revoked
+                # its credentials. Do not expose events that arrived afterwards.
+                if session_credentials_revoked(connection, user_id):
+                    return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
                 rows = connection.execute(
                     "SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at, "
                     "EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id "
@@ -4301,6 +4449,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 # 12 KB. Keep the cursor and chat so clients can reconcile it.
                 event.update(kind="chat", payload={"action": "resync", "requires_history": True})
             events.append(event)
+        if session_credentials_revoked(connection, user_id):
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
         delivered_at = utc_now()
         # Batch the delivery bookkeeping: a nightly backlog used to cost three
         # round-trips per message (update + select + insert) inside one long-poll.
@@ -4336,6 +4486,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         latest_row = connection.execute(
             "SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?", (user_id,)
         ).fetchone()
+        if session_credentials_revoked(connection, user_id):
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
         response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after,
                             "latest_cursor": int(latest_row["id"]), "connected": True})
         # Event cursors are user-specific and the same URL is intentionally
@@ -4357,8 +4509,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Неизвестная техническая метрика"}), 400
         connection = get_db()
         accepted = 0
+        platform, release = operational_metric_cohort(payload.get('platform'), payload.get('release'))
+        if release != 'unknown':
+            # Versions are client-supplied: bound cardinality even for an abusive authenticated client.
+            hour = int(time.time()) // 3600 * 3600
+            versions = {row['release'] for row in connection.execute(
+                "SELECT DISTINCT release FROM operational_latency_histograms WHERE bucket_start = ? AND platform = ? AND release != 'unknown' LIMIT 16",
+                (hour, platform))}
+            if len(versions) >= 16 and release not in versions:
+                release = 'unknown'
         for sample in samples:
-            if sample and record_operational_metric(connection, *sample):
+            if sample and record_operational_metric(connection, *sample, platform=platform, release=release):
                 accepted += 1
         connection.commit()
         return jsonify({"accepted": accepted})
@@ -4399,15 +4560,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_users() -> Response:
         user_id, query = int(current_user_id()), request.args.get("q", "").strip()
-        if not query:
+        needle = query.casefold().lstrip("@")[:100]
+        if not needle:
             return jsonify({"users": []})
         rows = get_db().execute(
-            "SELECT id, username, display_name, avatar FROM users WHERE id != ? AND COALESCE(platform_user_id,'') NOT LIKE 'takt:feed:%' ORDER BY display_name LIMIT 250",
-            (user_id,),
+            """SELECT id, username, display_name, avatar FROM users
+               WHERE id != ? AND COALESCE(platform_user_id,'') NOT LIKE 'takt:feed:%'
+                 AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)
+                 AND (instr(takt_casefold(username), ?) > 0 OR instr(takt_casefold(display_name), ?) > 0)
+               ORDER BY (takt_casefold(username) = ?) DESC, display_name, id LIMIT 12""",
+            (user_id, needle, needle, needle),
         ).fetchall()
-        needle = query.casefold().lstrip("@")
-        matches = [row for row in rows if needle in row["username"].casefold() or needle in row["display_name"].casefold()]
-        return jsonify({"users": [serialize_user(row) for row in matches[:12]]})
+        return jsonify({"users": [serialize_user(row) for row in rows]})
 
     @app.route("/api/users/<int:profile_user_id>/block", methods=["PUT", "DELETE"])
     @login_required
@@ -4468,7 +4632,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if (kind == "direct" and len(usernames) != 1) or (kind == "group" and not usernames):
             return jsonify({"error": "Выберите участников чата"}), 400
         placeholders = ",".join("?" for _ in usernames)
-        rows = connection.execute(f"SELECT id, username, display_name, avatar FROM users WHERE username IN ({placeholders})", usernames).fetchall()
+        rows = connection.execute(f"SELECT id, username, display_name, avatar FROM users WHERE username IN ({placeholders}) AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)", usernames).fetchall()
         if len(rows) != len(usernames) or any(row["id"] == user_id for row in rows):
             return jsonify({"error": "Один или несколько пользователей не найдены"}), 404
         if kind == "direct":
@@ -4845,33 +5009,60 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         return jsonify({"ok": True, "typing": typing, "expires_at": expires_at if typing else None})
 
+    def authorize_message_publication(connection: sqlite3.Connection, chat_id: int, user_id: int,
+                                      missing_message: str = "Диалог не найден") -> Response | tuple[Response, int] | None:
+        # Parse/validate the request before taking the writer lock, then keep
+        # authorization, deduplication, message and notification in one commit.
+        # An already-started request must not outlive revoked access.
+        connection.execute("BEGIN IMMEDIATE")
+        if session_credentials_revoked(connection, user_id):
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        if not require_membership(connection, chat_id, user_id):
+            connection.rollback()
+            return jsonify({"error": missing_message}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            connection.rollback()
+            return readonly
+        if blocked := blocked_response(connection, chat_id, user_id):
+            connection.rollback()
+            return blocked
+        return None
+
     @app.post("/api/chats/<int:chat_id>/messages")
     @login_required
     @csrf_required
     def api_send_message(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        # Preserve the existing API error precedence; publication repeats these
+        # checks under its writer lock after the request body has been parsed.
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
         if readonly := feed_write_response(connection, chat_id):
             return readonly
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
-        payload, created_at = request.get_json(silent=True) or {}, utc_now()
+        payload = request.get_json(silent=True) or {}
         body = str(payload.get("body", "")).strip()
         if not body:
             return jsonify({"error": "Сообщение не может быть пустым"}), 400
         if len(body) > MESSAGE_TEXT_MAX_CHARACTERS:
             return jsonify({"error": "Сообщение длиннее 12000 символов"}), 400
         client_id = str(payload.get("client_id", "")).strip()[:80] or None
+        reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
+        if denied := authorize_message_publication(connection, chat_id, user_id):
+            return denied
         if client_id:
             existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
             if existing:
+                connection.rollback()
                 return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
-        reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id is not None:
             reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
+                connection.rollback()
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
+        created_at = utc_now()
         cursor = connection.execute(
             "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)",
             (chat_id, user_id, body, reply_to_id, client_id, created_at),
@@ -4883,6 +5074,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, message_id, body) if cursor.rowcount else None
         if cursor.rowcount and companion_reply_id is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
+            enqueue_message_push(connection, current_app.config, message_id)
         connection.commit()
         if cursor.rowcount and companion_reply_id is None:
             schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
@@ -4904,12 +5096,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user_id, connection = int(current_user_id()), get_db()
         payload = request.get_json(silent=True) or {}
         target_chat_id = payload.get("chat_id") if isinstance(payload.get("chat_id"), int) else 0
-        if not target_chat_id or not require_membership(connection, target_chat_id, user_id):
-            return jsonify({"error": "Чат для пересылки не найден"}), 404
-        if readonly := feed_write_response(connection, target_chat_id):
-            return readonly
-        if blocked := blocked_response(connection, target_chat_id, user_id):
-            return blocked
+        client_id = str(payload.get("client_id", "")).strip()[:80] or None
+        if denied := authorize_message_publication(connection, target_chat_id, user_id, "Чат для пересылки не найден"):
+            return denied
         source = connection.execute(
             """
             SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id
@@ -4919,11 +5108,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             (message_id, user_id),
         ).fetchone()
         if not source:
+            connection.rollback()
             return jsonify({"error": "Сообщение для пересылки не найдено"}), 404
-        client_id = str(payload.get("client_id", "")).strip()[:80] or None
         if client_id:
             existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
             if existing:
+                connection.rollback()
                 return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
         created_at = utc_now()
         cursor = connection.execute(
@@ -4947,6 +5137,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 (forwarded_id, message_id),
             )
             notify_chat_members(connection, target_chat_id, forwarded_id, user_id, created_at)
+            enqueue_message_push(connection, current_app.config, forwarded_id)
         connection.commit()
         if cursor.rowcount:
             schedule_push_for_message(current_app.config, target_chat_id, forwarded_id, user_id)
@@ -4983,9 +5174,12 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if media_body is None:
             return jsonify({"error": "Некорректная ссылка на GIF или стикер"}), 400
         client_id = str(payload.get("client_id", "")).strip()[:80] or None
+        if denied := authorize_message_publication(connection, chat_id, user_id):
+            return denied
         if client_id:
             existing = connection.execute(message_select("m.sender_id = ? AND m.client_id = ?"), (user_id, client_id)).fetchone()
             if existing:
+                connection.rollback()
                 return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
         created_at = utc_now()
         cursor = connection.execute(
@@ -4999,6 +5193,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         companion_reply_id = respond_as_test_companion(connection, chat_id, user_id, message_id, "GIF") if cursor.rowcount else None
         if cursor.rowcount and companion_reply_id is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
+            enqueue_message_push(connection, current_app.config, message_id)
         connection.commit()
         if cursor.rowcount and companion_reply_id is None:
             schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
@@ -5101,6 +5296,44 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         media_height = media_dimension("height")
         transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
         created_at = utc_now()
+        # Streaming a large file or preparing its preview can outlive session
+        # revocation, removal from a group, or account deletion. Authorize again
+        # under the same write lock as publication so those operations cannot
+        # interleave between this check and the message commit.
+        connection.execute("BEGIN IMMEDIATE")
+        retired = connection.execute(
+            "SELECT 1 FROM account_security WHERE user_id=? AND deleted_at IS NOT NULL", (user_id,),
+        ).fetchone()
+
+        def abort_upload(response):
+            connection.rollback()
+            if retired:
+                # Other in-flight retries may still publish the same bytes.
+                # Keep their charged ownership reservation so each late writer
+                # can perform this check too. Never unlink an existing attached
+                # or forwarded original, including a concurrently committed one.
+                connection.execute("BEGIN IMMEDIATE")
+                private = connection.execute(
+                    """SELECT 1 FROM attachment_storage_reservations reservation
+                       JOIN account_security security ON security.user_id=reservation.user_id
+                       WHERE reservation.storage_key=? AND reservation.user_id=?
+                         AND security.deleted_at IS NOT NULL
+                         AND NOT EXISTS(SELECT 1 FROM attachments WHERE storage_key=reservation.storage_key)""",
+                    (storage_key, user_id),
+                ).fetchone()
+                if private:
+                    unlink_if_available(target)
+                connection.commit()
+            return response
+
+        if retired or session_credentials_revoked(connection, user_id):
+            return abort_upload((jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401))
+        if not require_membership(connection, chat_id, user_id):
+            return abort_upload((jsonify({"error": "Диалог не найден"}), 404))
+        if readonly := feed_write_response(connection, chat_id):
+            return abort_upload(readonly)
+        if blocked := blocked_response(connection, chat_id, user_id):
+            return abort_upload(blocked)
         attachment_cursor = connection.execute(
             "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at, int(request.form.get("spoiler") == "1" and content_type.startswith("image/"))),
@@ -5138,6 +5371,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         )
         if message_created and respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
             notify_chat_members(connection, chat_id, message_id, user_id, created_at)
+            enqueue_message_push(connection, current_app.config, message_id)
         elif not message_created and attachment_cursor.rowcount:
             emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True})
         connection.commit()
@@ -5427,6 +5661,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (user_id, int(message["chat_id"]), message_id, int(message["sender_id"]), excerpt, reason, details, utc_now()),
         )
+        connection.execute("INSERT INTO moderation_audit(report_id, actor_id, action, created_at) VALUES (?, ?, 'submitted', ?)",
+                           (cursor.lastrowid, user_id, utc_now()))
         connection.commit()
         return jsonify({"ok": True, "report_id": int(cursor.lastrowid), "status": "open", "duplicate": False}), 201
 
@@ -5503,6 +5739,18 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         body = str(payload.get("body", ""))
         if len(body) > MESSAGE_TEXT_MAX_CHARACTERS:
             return jsonify({"error": "Черновик длиннее 12000 символов"}), 400
+        # Parsing a delayed request body must not let an already retired
+        # account/session recreate private drafts or publish late draft events.
+        connection.execute("BEGIN IMMEDIATE")
+        if session_credentials_revoked(connection, user_id):
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        if not require_membership(connection, chat_id, user_id):
+            connection.rollback()
+            return jsonify({"error": "Диалог не найден"}), 404
+        if readonly := feed_write_response(connection, chat_id):
+            connection.rollback()
+            return readonly
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         if reply_to_id:
             reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
@@ -5529,9 +5777,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.delete("/api/chats/<int:chat_id>/draft")
     @login_required
     @csrf_required
-    def api_delete_draft(chat_id: int) -> Response:
+    def api_delete_draft(chat_id: int) -> Response | tuple[Response, int]:
         connection = get_db()
         user_id = int(current_user_id())
+        connection.execute("BEGIN IMMEDIATE")
+        if session_credentials_revoked(connection, user_id):
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
         connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
         event_cursor = emit_draft_event(connection, user_id, chat_id)
         connection.commit()
@@ -5568,7 +5820,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not membership or membership["role"] != "admin" or not chat or chat["kind"] != "group":
             return jsonify({"error": "Добавлять участников может администратор группы"}), 403
         username = normalize_username(str((request.get_json(silent=True) or {}).get("username", "")))
-        member = connection.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+        member = connection.execute("SELECT id FROM users WHERE username = ? AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)", (username,)).fetchone()
         if not member:
             return jsonify({"error": "Пользователь не найден"}), 404
         count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ? AND removed_at IS NULL", (chat_id,)).fetchone()["total"]
@@ -5674,15 +5926,54 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "invites": [dict(item) | {"url": f"/#invite={item['token']}"} for item in invites],
         })
 
+    @app.get("/api/reports")
+    @login_required
+    def api_own_reports() -> Response:
+        before = max(0, request.args.get("before", 0, type=int))
+        rows = get_db().execute(
+            """SELECT id, chat_id, message_id, reason, status, resolution, created_at, reviewed_at
+               FROM abuse_reports WHERE reporter_id = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT 101""",
+            (int(current_user_id()), before, before),
+        ).fetchall()
+        return jsonify({"reports": [dict(row) for row in rows[:100]],
+                        "next_before": int(rows[99]["id"]) if len(rows) > 100 else None})
+
+    @app.get("/api/moderation/reports")
+    @login_required
+    def api_service_reports() -> Response | tuple[Response, int]:
+        if not is_service_moderator(int(current_user_id())):
+            return jsonify({"error": "Очередь доступна модераторам сервиса"}), 403
+        status = request.args.get("status", "open")
+        if status not in {"open", "dismissed", "actioned"}:
+            return jsonify({"error": "Неизвестный статус"}), 400
+        after = max(0, request.args.get("after", 0, type=int))
+        rows = get_db().execute(
+            """SELECT report.id, report.chat_id, report.message_id, report.message_excerpt,
+                      report.reason, report.details, report.status, report.resolution,
+                      report.created_at, report.reviewed_at, chats.kind AS chat_kind,
+                      reporter.display_name AS reporter_name, reporter.username AS reporter_username,
+                      subject.display_name AS subject_name, subject.username AS subject_username,
+                      message.deleted_at AS message_deleted_at
+               FROM abuse_reports report JOIN chats ON chats.id = report.chat_id
+               JOIN users reporter ON reporter.id = report.reporter_id
+               LEFT JOIN users subject ON subject.id = report.subject_user_id
+               LEFT JOIN messages message ON message.id = report.message_id
+               WHERE report.status = ? AND report.id > ? ORDER BY report.id LIMIT 101""",
+            (status, after),
+        ).fetchall()
+        return jsonify({"reports": [dict(row) for row in rows[:100]],
+                        "next_after": int(rows[99]["id"]) if len(rows) > 100 else None})
+
     @app.patch("/api/reports/<int:report_id>")
     @login_required
     @csrf_required
     def api_review_report(report_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        connection.execute("BEGIN IMMEDIATE")
         report = connection.execute(
-            "SELECT id, chat_id, message_id, status FROM abuse_reports WHERE id = ?", (report_id,)
+            "SELECT id, chat_id, message_id, status, reporter_id FROM abuse_reports WHERE id = ?", (report_id,)
         ).fetchone()
-        if not report or not require_group_admin(connection, int(report["chat_id"]), user_id):
+        if not report or not (is_service_moderator(user_id) or require_group_admin(connection, int(report["chat_id"]), user_id)):
             return jsonify({"error": "Жалоба не найдена"}), 404
         if report["status"] != "open":
             return jsonify({"error": "Жалоба уже рассмотрена"}), 409
@@ -5702,6 +5993,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                     (reviewed_at, int(message["id"])),
                 )
                 connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (int(message["id"]),))
+                connection.execute("DELETE FROM chat_pinned_messages WHERE message_id = ?", (int(message["id"]),))
                 connection.execute(
                     "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?",
                     (int(message["id"]),),
@@ -5718,6 +6010,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """,
             (status, user_id, reviewed_at, resolution, report_id),
         )
+        connection.execute("INSERT INTO moderation_audit(report_id, actor_id, action, created_at) VALUES (?, ?, ?, ?)",
+                           (report_id, user_id, action, reviewed_at))
+        connection.execute("INSERT INTO realtime_events(user_id, kind, payload, created_at) VALUES (?, 'chat', ?, ?)",
+                           (report["reporter_id"], json.dumps({"action": "report-reviewed", "report_id": report_id, "status": status}), reviewed_at))
         connection.commit()
         return jsonify({"ok": True, "report_id": report_id, "status": status, "resolution": resolution})
 
@@ -6031,19 +6327,23 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection = get_db()
         now = utc_now()
         cursor = connection.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now, session_id, int(current_user_id())))
+        if not cursor.rowcount:
+            connection.rollback()
+            return jsonify({"error": "Сеанс не найден"}), 404
         connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
                            (now, session_id, int(current_user_id())))
         connection.execute(
             "UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'",
             (now, session_id, int(current_user_id())),
         )
-        connection.execute("DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL", (session_id,))
+        connection.execute("DELETE FROM mls_key_packages WHERE device_id = ? AND user_id = ? AND claimed_at IS NULL",
+                           (session_id, int(current_user_id())))
         connection.execute(
             "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
             (int(current_user_id()), session_id),
         )
         connection.commit()
-        return jsonify({"ok": True}) if cursor.rowcount else (jsonify({"error": "Сеанс не найден"}), 404)
+        return jsonify({"ok": True})
 
     @app.get("/api/export")
     @login_required
@@ -6266,6 +6566,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.errorhandler(413)
     def too_large(_: Exception) -> tuple[Response, int]:
         return jsonify({"error": "Файл больше 100 МБ"}), 413
+
+    @app.before_request
+    def start_push_background_work() -> None:
+        start_push_queue(app.config)
 
     @app.before_request
     def start_feed_background_work() -> None:

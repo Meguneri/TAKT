@@ -5,11 +5,12 @@ import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
-test('cold startup subscribes to messages after cache hydration without waiting for local drafts', async () => {
+test('verified startup skips a stalled optional snapshot read and subscribes before local drafts settle', async () => {
   const calls = [];
   let releaseOutbox, releaseDrafts;
   const context = vm.createContext({
     serverState: { current_user: { id: 1 }, chats: [] }, favoritesUserId: 1, activeChatId: null,
+    startupViewGeneration: 0, cachedStartupRestoreTask: new Promise(() => {}), cachedStartupLocalReady: true, authDialog: {open:false}, syncComposerState() {},
     loadState: async () => ({ current_user: { id: 1 }, chats: [] }),
     waitForClientOperation: promise => promise,
     hydrateConversationCache: async (userId, chats, options) => { assert.equal(options.priorityChatId, 0); calls.push('cache'); },
@@ -28,9 +29,44 @@ test('cold startup subscribes to messages after cache hydration without waiting 
   assert.deepEqual(calls, ['cache', 'realtime', 'ready'], 'Composer readiness must still wait for the durable outbox and drafts');
 });
 
+for (const change of ['session revocation', 'account switch']) {
+  test(`late local restoration after ${change} cannot resume the abandoned authenticated boot`, async () => {
+    const calls = [];
+    let releaseOutbox, releaseDrafts;
+    const context = vm.createContext({
+      serverState: { current_user: { id: 1 }, chats: [] }, favoritesUserId: 1, activeChatId: null,
+      startupViewGeneration: 0, cachedStartupRestoreTask: null, cachedStartupLocalReady: false,
+      outboxSessionPaused: true, authDialog: { open: false },
+      loadState: async () => ({ current_user: { id: 1 }, chats: [] }),
+      waitForClientOperation: promise => promise,
+      hydrateConversationCache: async () => calls.push('cache'),
+      restoreOutbox: () => new Promise(resolve => { releaseOutbox = resolve; }),
+      restoreComposerDrafts: () => new Promise(resolve => { releaseDrafts = resolve; }),
+      loadFavoriteMedia: async () => calls.push('favorites'),
+      renderNoActiveChat: () => calls.push('empty'), scheduleConversationWarm: () => calls.push('warm'),
+      startRealtime: () => calls.push('realtime'), heartbeatPresence: () => calls.push('presence'),
+      nativeNotificationsSupported: () => false, window: {},
+      completeInitialBoot: () => calls.push('ready'), focusComposer: () => calls.push('focus'),
+      syncComposerState: () => calls.push('composer'), scheduleOutboxFlush: () => calls.push('flush'),
+    });
+    vm.runInContext(section('  const bootAuthenticated =', '  const prepareComposerItems =') + 'globalThis.boot=bootAuthenticated;', context);
+    const boot = context.boot();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['cache', 'realtime'], 'The test must pause specifically while restoring local drafts and outbox');
+    context.startupViewGeneration++;
+    if (change === 'session revocation') context.authDialog.open = true;
+    else context.serverState = { current_user: { id: 2 }, chats: [] };
+    calls.length = 0;
+    releaseOutbox(); releaseDrafts(); await boot;
+    assert.deepEqual(calls, [], 'Stale completion must not restart realtime, render, announce ready or schedule delivery');
+    assert.equal(context.outboxSessionPaused, true);
+    assert.equal(context.cachedStartupLocalReady, false, 'The old account cannot enable the replacement composer');
+  });
+}
+
 test('overnight resume starts the selected conversation before slow state resolves and coalesces wake events', async () => {
   let finishState; const calls = [];
-  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
+  const context = vm.createContext({ cachedStartupPending: false, serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => { finishState = () => resolve({ chats: [{ id: 7 }] }); }),
     openChat: async id => calls.push(id), checkConnection() {}, app: { classList: { contains: () => true } } });
@@ -44,7 +80,7 @@ test('overnight resume starts the selected conversation before slow state resolv
 
 test('a suspended refresh cannot block the next wake or clear its replacement task', async () => {
   const states = [], chats = [];
-  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
+  const context = vm.createContext({ cachedStartupPending: false, serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => states.push(resolve)), openChat: async id => chats.push(id),
     checkConnection() {}, cancelStartupJson() {}, app: { classList: { contains: () => true } } });
@@ -62,7 +98,7 @@ test('a suspended refresh cannot block the next wake or clear its replacement ta
 test('offline cancels a stalled refresh so online can fetch immediately and still coalesces focus', async () => {
   const listeners = new Map(), pending = [];
   let cancellations = 0;
-  const context = vm.createContext({ serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
+  const context = vm.createContext({ cachedStartupPending: false, serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => pending.push(resolve)), openChat: async () => {},
     cancelStartupJson: () => cancellations++, checkConnection() {}, flushOperationalMetrics() {},

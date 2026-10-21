@@ -61,9 +61,12 @@ class NativePushBridge(private val context: Context) {
         dispatchToken(null, "Не удалось получить FCM-токен")
         return@addOnCompleteListener
       }
-      TaktFirebaseMessagingService.preferences(context).edit()
-        .putString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, task.result)
-        .apply()
+      synchronized(NotificationReadState) {
+        TaktFirebaseMessagingService.preferences(context).edit()
+          .putString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, task.result)
+          .commit()
+        PushTokenRefreshJob.enqueue(context)
+      }
       dispatchToken(task.result, null)
     }
     return true
@@ -77,6 +80,8 @@ class NativePushBridge(private val context: Context) {
     }
     synchronized(NotificationReadState) {
       val preferences = TaktFirebaseMessagingService.preferences(context)
+      val currentToken = preferences.getString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, null) ?: token
+      PushTokenRefreshJob.cancel(context)
       if (preferences.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0) != user) {
         NotificationReadState.clearAccountNotifications(context)
         preferences.edit().remove(KEY_PENDING_CHAT_ID).apply()
@@ -84,9 +89,11 @@ class NativePushBridge(private val context: Context) {
       preferences.edit()
         .putLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, user)
         .putString(TaktFirebaseMessagingService.KEY_DEVICE_ID, deviceId)
-        .putString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, token)
+        .putString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, currentToken)
         .putString(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY, registrationKey)
-        .apply()
+        .commit()
+      // onNewToken may have raced the authenticated registration response.
+      if (currentToken != token) PushTokenRefreshJob.enqueue(context)
     }
     return true
   }
@@ -94,6 +101,7 @@ class NativePushBridge(private val context: Context) {
   @JavascriptInterface
   fun clearRegistration(): Boolean {
     synchronized(NotificationReadState) {
+      PushTokenRefreshJob.cancel(context)
       TaktFirebaseMessagingService.preferences(context).edit()
         .remove(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID)
         .remove(TaktFirebaseMessagingService.KEY_VISIBLE_USER_ID)

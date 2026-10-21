@@ -25,6 +25,7 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     downloadBridge.onCreate()
     TaktFirebaseMessagingService.createNotificationChannel(this)
+    PushTokenRefreshJob.resume(this)
     nativePushBridge.captureIntent(intent)
     installSystemBarInsets()
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {

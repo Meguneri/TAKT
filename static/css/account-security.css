@@ -1,0 +1,37 @@
+.account-security-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); background: var(--surface-solid); }
+.account-security-shell { width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.account-security-shell .dialog-header { align-items: center; gap: 16px; }
+.account-security-shell .dialog-header h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
+.account-security-shell .dialog-header > button { flex: 0 0 44px; min-height: 44px; font-size: 1.75rem; }
+.account-security-content, .account-security-content form { display: grid; gap: 16px; min-width: 0; }
+.account-security-content .form-field { margin: 0; min-width: 0; }
+.account-security-content input { width: 100%; min-width: 0; font-size: 1rem; }
+.account-security-copy { margin: 0; color: var(--text); opacity: .8; line-height: 1.55; overflow-wrap: anywhere; }
+.account-security-status { padding: 12px 14px; border-radius: 12px; background: var(--soft); color: var(--text); line-height: 1.5; overflow-wrap: anywhere; }
+.account-security-status.is-error { border-inline-start: 3px solid #e57484; }
+.account-security-row { position: relative; display: grid; gap: 5px; width: 100%; min-height: 76px; padding: 16px 40px 16px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--soft); color: var(--text); text-align: start; }
+.account-security-row strong { font-size: 1rem; }
+.account-security-row small { color: inherit; opacity: .72; font-size: .84rem; line-height: 1.4; }
+.account-security-row.danger-action { color: #a42d44 !important; }
+:is([data-theme="dark"], [data-theme="graphite"], [data-theme="cosmos"]) .account-security-row.danger-action { color: #ff9aaa !important; }
+.account-security-chevron { position: absolute; inset-inline-end: 16px; top: 50%; transform: translateY(-50%); font-size: 1.4rem; }
+.account-security-back { justify-self: start; min-height: 44px; color: var(--primary); background: transparent; border: 0; text-align: start; }
+.account-security-action { padding: 12px 16px; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--soft); font-weight: 600; }
+.account-security-row:hover, .account-security-action:hover { border-color: var(--primary); }
+.account-security-content button:focus-visible, .account-security-content textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.account-security-content .primary-action { min-height: 48px; white-space: normal; }
+.account-security-danger { background: #a83246 !important; color: #fff !important; }
+.account-recovery-code { width: 100%; min-width: 0; padding: 18px; border: 1px solid var(--primary); border-radius: 14px; background: var(--soft); color: var(--text); font-family: ui-monospace, monospace; font-size: 1.05rem; line-height: 1.65; resize: none; overflow-wrap: anywhere; }
+.account-report-list { display: grid; gap: 14px; }
+.account-report-card { display: grid; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; min-width: 0; }
+.account-report-card small { color: var(--text); opacity: .7; line-height: 1.5; }
+.account-report-status { color: var(--primary); font-size: .9rem; }
+.account-report-excerpt { margin: 4px 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.account-report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.account-report-actions > button { flex: 1 1 160px; }
+.auth-recovery-copy { margin: 0; color: var(--text); opacity: .75; font-size: .9rem; line-height: 1.5; }
+@media (max-width: 580px) {
+  .account-security-dialog { max-width: calc(100vw - 16px); width: calc(100vw - 16px); }
+  .account-security-shell { padding: 20px 16px; }
+  .account-security-row { padding-inline-start: 14px; }
+}

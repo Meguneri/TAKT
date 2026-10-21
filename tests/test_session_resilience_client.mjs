@@ -7,7 +7,7 @@ const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.inde
 test('album stops before its next file when the signed-in account changes',async()=>{
  let finish;let uploads=0;
  const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,uploadOutboxAttachment:()=>{uploads++;return uploads===1?new Promise(resolve=>finish=resolve):Promise.resolve({});},putOutboxItem:async()=>{},renderOutboxItem(){}});
- vm.runInContext(section('  const sendOutboxItem =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
+ vm.runInContext(section('  const albumUploadProgress =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
  const sending=context.send({type:'album',userId:1,attachments:[{},{}]});context.serverState={current_user:{id:2}};finish({});await assert.rejects(sending,e=>e.cancelled===true);assert.equal(uploads,1);
 });
 test('album retry skips confirmed photos and persists each newly completed position',async()=>{
@@ -15,7 +15,7 @@ test('album retry skips confirmed photos and persists each newly completed posit
  const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,
   uploadOutboxAttachment:async (_item,_progress,attachment,position)=>{uploaded.push({id:attachment.clientId,position});return {message:{id:42}};},
   putOutboxItem:async item=>persisted.push(item.attachments.map(attachment=>attachment.uploadState)),renderOutboxItem(){}});
- vm.runInContext(section('  const sendOutboxItem =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
+ vm.runInContext(section('  const albumUploadProgress =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
  const item={type:'album',userId:1,attachments:[
   {clientId:'photo-1',uploadState:'sent'},
   {clientId:'photo-2',uploadState:'queued'},
@@ -42,13 +42,13 @@ test('closing search during debounce cannot retain old results under the new que
  vm.runInContext(section("  searchDialog.addEventListener('close',", "  searchDialog.addEventListener('keydown',"),context);close();assert.equal(context.retainedSearch,null);
 });
 test('an old realtime loop cannot clear the controller of its replacement',async()=>{
- const requests=[];const context=vm.createContext({AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:0,realtimeAbort:null,realtimeConnected:false,waitForClientOperation:operation=>operation,requestJson:()=>new Promise((_resolve,reject)=>requests.push(reject))});
+ const requests=[];const context=vm.createContext({cachedStartupPending:false,AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:0,realtimeAbort:null,realtimeConnected:false,waitForClientOperation:operation=>operation,requestJson:()=>new Promise((_resolve,reject)=>requests.push(reject))});
  vm.runInContext(section('  let realtimeGeneration =','  const composerKey =')+'globalThis.start=startRealtime;',context);
  context.start();context.realtimeRunning=false;context.start();const replacement=context.realtimeAbort;const error=Error('aborted');error.name='AbortError';requests[0](error);await new Promise(setImmediate);assert.equal(context.realtimeAbort,replacement);context.realtimeRunning=false;requests[1](error);await new Promise(setImmediate);
 });
 test('an unrequested realtime AbortError reconnects instead of silently falling back to polling',async()=>{
  let requests=0;const aborted=Error('transport suspended');aborted.name='AbortError';
- const context=vm.createContext({AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:4,realtimeAbort:null,realtimeConnected:true,realtimeEverConnected:true,realtimeReconnectPending:false,realtimeRetryMs:500,
+ const context=vm.createContext({cachedStartupPending:false,AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:4,realtimeAbort:null,realtimeConnected:true,realtimeEverConnected:true,realtimeReconnectPending:false,realtimeRetryMs:500,
   document:{hidden:false},navigator:{onLine:true},schedulePoll(){},poll(){},waitForClientOperation:operation=>operation,requestJson:()=>{requests++;return requests===1?Promise.reject(aborted):new Promise(()=>{});},wait:async()=>{},recordOperationalMetric(){},handleRealtimeEvents:async()=>{}});
  vm.runInContext(section('  let realtimeGeneration =','  const composerKey =')+'globalThis.start=startRealtime;',context);
  context.start();await new Promise(setImmediate);assert.equal(requests,2);assert.equal(context.realtimeRunning,true);
@@ -56,7 +56,7 @@ test('an unrequested realtime AbortError reconnects instead of silently falling 
 });
 test('a failed realtime render retries from the previous cursor',async()=>{
  const urls=[];let processing=0;
- const context=vm.createContext({AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:4,realtimeAbort:null,realtimeConnected:false,realtimeEverConnected:false,realtimeReconnectPending:false,realtimeRetryMs:500,
+ const context=vm.createContext({cachedStartupPending:false,AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:4,realtimeAbort:null,realtimeConnected:false,realtimeEverConnected:false,realtimeReconnectPending:false,realtimeRetryMs:500,
   packagedDesktop:false,catchupNotification:null,catchupNotificationTimer:0,
   document:{hidden:false},navigator:{onLine:true},waitForClientOperation:operation=>operation,requestJson:url=>{urls.push(url);return urls.length===1?Promise.resolve({cursor:9,events:[{id:9}]}):new Promise(()=>{});},wait:async()=>{},recordOperationalMetric(){},handleRealtimeEvents:async()=>{processing++;throw Error('render failed');}});
  vm.runInContext(section('  let realtimeGeneration =','  const composerKey =')+'globalThis.start=startRealtime;',context);
@@ -65,7 +65,7 @@ test('a failed realtime render retries from the previous cursor',async()=>{
 });
 test('a stalled realtime long poll is aborted and replaced',async()=>{
  let requests=0,cancellations=0,watchdogs=0;
- const context=vm.createContext({AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:2,realtimeAbort:null,realtimeConnected:true,realtimeEverConnected:true,realtimeReconnectPending:false,realtimeRetryMs:500,
+ const context=vm.createContext({cachedStartupPending:false,AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:2,realtimeAbort:null,realtimeConnected:true,realtimeEverConnected:true,realtimeReconnectPending:false,realtimeRetryMs:500,
   document:{hidden:false},navigator:{onLine:true},schedulePoll(){},poll(){},requestJson:()=>{requests++;return new Promise(()=>{});},waitForClientOperation:(operation,timeout,cancel)=>{assert.equal(timeout,30000);watchdogs++;if(watchdogs===1){cancel();cancellations++;return Promise.reject(Error('timeout'));}return operation;},wait:async()=>{},recordOperationalMetric(){},handleRealtimeEvents:async()=>{}});
  vm.runInContext(section('  let realtimeGeneration =','  const composerKey =')+'globalThis.start=startRealtime;',context);
  context.start();await new Promise(setImmediate);assert.equal(requests,2);assert.equal(cancellations,1);assert.equal(context.realtimeRunning,true);
@@ -74,7 +74,7 @@ test('a stalled realtime long poll is aborted and replaced',async()=>{
 
 test('the first realtime failure immediately enables fallback sync and keeps visible recovery prompt',async()=>{
  let requests=0,pollSchedules=0,polls=0,retryDelay=0;
- const context=vm.createContext({AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:12,realtimeAbort:null,realtimeConnected:true,realtimeEverConnected:true,realtimeReconnectPending:false,realtimeRetryMs:8000,
+ const context=vm.createContext({cachedStartupPending:false,AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:12,realtimeAbort:null,realtimeConnected:true,realtimeEverConnected:true,realtimeReconnectPending:false,realtimeRetryMs:8000,
   document:{hidden:false},navigator:{onLine:true},schedulePoll:()=>pollSchedules++,poll:()=>{polls++;},requestJson:()=>{requests++;return requests===1?Promise.reject(Error('weak network')):new Promise(()=>{});},waitForClientOperation:operation=>operation,wait:async delay=>{retryDelay=delay;},recordOperationalMetric(){},handleRealtimeEvents:async()=>{}});
  vm.runInContext(section('  let realtimeGeneration =','  const composerKey =')+'globalThis.start=startRealtime;',context);
  context.start();await new Promise(setImmediate);

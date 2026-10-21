@@ -13,21 +13,34 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  for(const width of [390,1280]) {
  const page=await browser.newPage({viewport:{width,height:844}});
  const dialog=template.match(/<dialog class="auth-dialog"[\s\S]*?<\/dialog>/)[0];
- await page.setContent(`<style>${css}</style><main class="messenger-app">${dialog}</main>`);
+ await page.setContent(`<style>${css}</style><main class="messenger-app"><button data-action="account-security">Security</button>${dialog}</main>`);
  await page.addScriptTag({content:`
  const app=document.querySelector('.messenger-app'),authDialog=app.querySelector('[data-auth-dialog]'),authForm=app.querySelector('[data-auth-form]'),authError=app.querySelector('[data-auth-error]'),demoAuth=app.querySelector('[data-demo-auth]');
- let hostedAuth=false,csrfToken='',authMode='register',outboxSessionPaused=false;
- const tr=(ru)=>ru,openAppDialog=dialog=>dialog.showModal(),completeInitialBoot=()=>{};
+ let hostedAuth=false,csrfToken='',authMode='register',outboxSessionPaused=false,accountSecurityUI=null;
+ let startupViewGeneration=0,cachedStartupPending=false,stateRequestSequence=0,stateCommittedSequence=0;const startupCache=null;
+ const tr=(ru)=>ru,openAppDialog=dialog=>dialog.showModal(),completeInitialBoot=()=>{},cancelVoiceRecording=()=>{},cancelStartupJson=()=>{};
  const requestStartupJson=async()=>({authenticated:false,hosted_auth:false,session_revoked:true,demo_available:false});
  ${section('  const showAuth =','  const handleStartupFailure =')}
  ${section('  const setAuthMode =','  const syncAttentionIndicator =')}
- globalThis.start=establishFrontendSession;
+ globalThis.start=establishFrontendSession;globalThis.setMode=setAuthMode;
  `});
  assert.equal(await page.evaluate(()=>start()),false);
  assert.equal(await page.locator('[data-auth-submit]').isVisible(),true);
  assert.equal(await page.locator('input[name=password]').isVisible(),true);
  assert.equal(await page.locator('[data-renew-session]').isVisible(),false);
  assert.match(await page.locator('[data-auth-error]').innerText(),/Войдите заново/);
+ assert.equal(await page.locator('#auth-title').innerText(),'Войти в Такт');
+ await page.evaluate(()=>setMode('register'));
+ assert.equal(await page.locator('#auth-title').innerText(),'Создать аккаунт');
+ assert.equal(await page.locator('[data-auth-name]').isVisible(),true);
+ await page.evaluate(()=>setMode('recover'));
+ assert.equal(await page.locator('#auth-title').innerText(),'Восстановить доступ');
+ assert.equal(await page.locator('[name=recovery_code]').isEnabled(),true);
+ assert.equal(await page.locator('[name=password]').getAttribute('autocomplete'),'new-password');
+ await page.locator('[name=recovery_code]').fill('SECRET-ONCE');
+ await page.evaluate(()=>setMode('login'));
+ assert.equal(await page.locator('[name=recovery_code]').inputValue(),'');
+ assert.equal(await page.locator('[name=recovery_code]').isDisabled(),true);
  await page.locator('input[name=username]').fill('alexey');await page.locator('input[name=password]').fill('test-password');
  await page.locator('[data-auth-submit]').scrollIntoViewIfNeeded();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

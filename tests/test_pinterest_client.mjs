@@ -93,6 +93,7 @@ test('Leaving Pinterest after a temporary modal hide still closes native auth wi
   let modal = false;
   let releaseShow;
   const context = {packagedMac:true, pinterestReady:true, pinterestActive:true, pinterestUserId:7,
+    syncNavigationSemantics() {},
     serverState:{current_user:{id:7}}, currentView:'chats', pinterestSurfaceKey:'', pinterestSurfaceQueue:Promise.resolve(),
     pinterestRect:()=>({x:88,y:58,width:800,height:700}), document:{querySelector:()=>modal ? {} : null},
     profilePopover:{hidden:true}, pinterestStatus:{textContent:''}, pinterestSpace:{hidden:false},

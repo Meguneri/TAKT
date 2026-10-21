@@ -1,0 +1,130 @@
+// Isolated full-client regression: edit drafts must outlive the three-view mobile cache.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {resolve} from 'node:path';
+import {chromium} from 'playwright-core';
+import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+
+const baseline=process.argv.includes('--baseline');
+const root=process.cwd(),output=resolve(root,'output/ui-audit',`mobile-edit-${baseline?'before':'after'}-${Date.now()}`);
+mkdirSync(output,{recursive:true});
+const socket=createServer();await new Promise(done=>socket.listen(0,'127.0.0.1',done));
+const port=socket.address().port;await new Promise(done=>socket.close(done));
+const base=`http://127.0.0.1:${port}`;
+const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),
+  TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_DEMO_MODE:'1',
+  TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_FEEDS_ENABLED:'0',TAKT_HOST:'127.0.0.1',PORT:String(port),
+  TAKT_SECRET_KEY:'isolated-edit-drafts-audit',TAKT_FCM_SERVICE_ACCOUNT_B64:'',TAKT_VAPID_PRIVATE_KEY:'',TAKT_ALERT_WEBHOOK_URL:''};
+const log=openSync(resolve(output,'server.log'),'w');
+const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
+const report={baseline,scenarios:[],errors:[]};let browser,page;
+try {
+  for(let i=0;i<100;i++) {
+    assert.equal(server.exitCode,null,'Fixture exited');
+    try {if((await fetch(base+'/api/version')).ok) break;} catch {}
+    await new Promise(done=>setTimeout(done,100));
+  }
+  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  for(const [name,width,height] of [['mobile',390,844],['compact',320,740],['desktop',1280,900]]) {
+    const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
+    const auth=await (await context.request.post(base+'/api/auth/demo')).json();
+    const headers={'X-CSRF-Token':auth.csrf_token};
+    const posted=await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:`Исходный текст ${name}`,client_id:`edit-audit-${name}`}});
+    assert.equal(posted.status(),201,await posted.text());
+    const message=(await posted.json()).message;
+    page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
+    const open=async id=>{
+      if(width<821 && await page.locator('.messenger-app.chat-open').count()) {
+        await page.locator('[data-action="mobile-back"]').click();
+        await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
+      }
+      await page.locator(`.view-card[data-chat-id="${id}"]`).click();
+      await page.waitForFunction(id=>document.querySelector('.view-card.is-active')?.dataset.chatId===String(id),id);
+      await page.locator('.message-row').first().waitFor();
+    };
+    await page.goto(base);await open(1);
+    const row=page.locator(`.message-row[data-message-id="${message.id}"]`);
+    if(!baseline && width<821) {
+      const body=row.locator('.message-body');await body.scrollIntoViewIfNeeded();
+      await body.dispatchEvent('pointerdown',{pointerId:77,pointerType:'touch',isPrimary:true,button:0,clientX:100,clientY:200});
+      assert.ok((await row.getAttribute('class')).includes('is-tap-pressed'),'A touch receives immediate visual feedback');
+      await body.dispatchEvent('pointermove',{pointerId:77,pointerType:'touch',isPrimary:true,clientX:100,clientY:220});
+      assert.ok(!(await row.getAttribute('class')).includes('is-tap-pressed'),'Scroll intent cancels visual feedback');
+      await body.dispatchEvent('pointercancel',{pointerId:77,pointerType:'touch',isPrimary:true});
+      await body.tap();
+      assert.ok((await row.getAttribute('class')).includes('is-tap-pressed'),'Feedback remains while resolving tap versus double tap');
+      await body.tap();
+      await row.locator('.message-reaction.is-mine').waitFor();
+      await page.waitForTimeout(420);
+      assert.equal(await page.locator('[data-message-menu]').isVisible(),false,'Double tap hearts without opening menu');
+      const reactionBox=await row.locator('.message-reaction').boundingBox();
+      assert.ok(reactionBox.width>=44 && reactionBox.height>=44,'Reaction touch target must be at least 44 px');
+      await body.tap();
+      await body.evaluate(element=>element.closest('.message-area').dispatchEvent(new Event('scroll')));
+      await page.waitForTimeout(420);
+      assert.equal(await page.locator('[data-message-menu]').isVisible(),false,'Scrolling cancels delayed menu');
+    }
+    await row.locator('.message-body').click({button:'right'});
+    await page.locator('[data-action="menu-edit"]').click();
+    const draft=`Несохранённая правка ${name}, которая должна пережить смену чата.`;
+    const editor=page.locator('[data-inline-message-editor] textarea');await editor.fill(draft);
+    await editor.evaluate(input=>input.setSelectionRange(5,14));
+    const buttonBox=await page.locator('.inline-message-edit-save').boundingBox();
+    for(const id of [2,3,4,5]) await open(id);
+    await open(1);
+    const afterEviction=await editor.count()?await editor.inputValue():null;
+    const result={name,afterEviction,buttonBox};report.scenarios.push(result);
+    if(!baseline) {
+      assert.equal(afterEviction,draft,'Unsubmitted edit must survive conversation DOM eviction');
+      if(width<821) assert.ok(buttonBox.width>=44 && buttonBox.height>=44,'Mobile edit controls must have 44 px touch targets');
+      await page.reload();
+      await open(1);
+      await editor.waitFor();assert.equal(await editor.inputValue(),draft,'Edit draft survives app reload');
+      assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[5,14],'Selection survives reload');
+      assert.equal(await editor.evaluate(input=>document.activeElement===input),false,'Passive restore must not open the keyboard');
+      await page.screenshot({path:resolve(output,name+'-restored.png')});
+      await context.request.patch(base+`/api/messages/${message.id}`,{headers,data:{body:'Версия с другого устройства'}});
+      await page.waitForFunction(()=>document.querySelector('[data-inline-message-conflict]')?.hidden===false);
+      assert.equal(await editor.inputValue(),draft,'Realtime edits must preserve the draft');
+      assert.match(await page.locator('[data-inline-message-conflict]').innerText(),/другом устройстве/);
+      assert.equal(await page.locator('[data-inline-message-editor] button[type="submit"]').isDisabled(),true);
+      await page.screenshot({path:resolve(output,name+'-conflict.png')});
+      await page.locator('[data-inline-accept-latest]').click();
+      assert.equal(await editor.inputValue(),draft);
+      assert.equal(await page.locator('[data-inline-message-editor] button[type="submit"]').isEnabled(),true);
+      await page.locator('[data-action="inline-edit-cancel"]').click();
+      await page.reload();await open(1);
+      assert.equal(await editor.count(),0,'Explicit cancel clears the edit draft');
+      await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
+      await editor.fill('Сохранённая правка');await page.locator('.inline-message-edit-save').click();
+      await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent==='Сохранённая правка',message.id);
+      await page.reload();await open(1);
+      assert.equal(await editor.count(),0,'Saving clears the edit journal');
+      await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent==='Сохранённая правка',message.id);
+      assert.equal(await row.locator('.message-body').innerText(),'Сохранённая правка');
+      await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
+      await editor.fill('Сохранить даже после удаления оригинала');
+      await context.request.delete(base+`/api/messages/${message.id}`,{headers});
+      await page.locator('.inline-edit-recovery').waitFor();
+      assert.equal(await editor.inputValue(),'Сохранить даже после удаления оригинала');
+      assert.equal(await page.locator('.inline-message-edit-save').isDisabled(),true);
+      assert.equal(await row.count(),0,'A saved edit must not recreate a deleted message');
+      await page.reload();await open(1);
+      await page.locator('.inline-edit-recovery').waitFor();assert.equal(await editor.inputValue(),'Сохранить даже после удаления оригинала');
+      await page.screenshot({path:resolve(output,name+'-deleted-source.png')});
+      // A different account in the same WebView cannot see the prior account's draft.
+      const other=await context.request.post(base+'/api/auth/login',{data:{username:'anton',password:'demo12345'}});
+      assert.equal(other.status(),200,await other.text());
+      await page.reload();await open(1);
+      assert.equal(await editor.count(),0,'Edit journals are scoped to the authenticated account');
+      assert.equal(await page.locator('.inline-edit-recovery').count(),0);
+      result.eviction=true;result.reload=true;result.conflict=true;result.cancel=true;result.save=true;result.deletion=true;result.accountIsolation=true;
+      if(width<821) Object.assign(result,{immediateTapFeedback:true,scrollCancelsFeedback:true,doubleTapHeartPreserved:true,scrollCancelsMenu:true,reactionTouchTarget44:true});
+    }
+    await context.close();
+  }
+  assert.deepEqual(report.errors,[]);
+} catch(error) {report.failure=String(error.stack||error);await page?.screenshot({path:resolve(output,'failure.png')}).catch(()=>{});throw error;}
+finally {writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));await browser?.close();server.stdin.end();await new Promise(done=>server.exitCode!==null?done():server.once('exit',done));console.log(resolve(output,'report.json'));}

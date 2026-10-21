@@ -36,6 +36,7 @@ await mkdir(resolve(dist, 'server'), { recursive: true });
 await mkdir(resolve(dist, '.openai'), { recursive: true });
 await mkdir(resolve(dist, 'assets'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'js'), { recursive: true });
+await mkdir(resolve(dist, 'assets', 'css'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'images'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'data'), { recursive: true });
@@ -48,6 +49,9 @@ html = html
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
+  .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
+  .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
+  .replaceAll("{{ url_for('static', filename='css/account-security.css') }}", '/assets/css/account-security.css')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/spelling(-worker)?\.js'\) \}\}\?v=([^\"']+)/g, '/assets/spelling$1.js?v=$2')
@@ -84,6 +88,9 @@ const stylesheet = rawStylesheet
 await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
+await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
+await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
+await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
 await cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});
 await cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
 await cp(resolve(root, 'static/js/spelling-worker.js'), resolve(dist, 'assets/spelling-worker.js'));
@@ -125,6 +132,9 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__UNICODE_EMOJIS_JSON__', await readFile(resolve(root, 'static/packs/emoji.json'), 'utf8'))
   .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
     ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
+    ['js/account-security.js', 'text/javascript; charset=utf-8'],
+    ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
+    ['css/account-security.css', 'text/css; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
     ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
   ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))

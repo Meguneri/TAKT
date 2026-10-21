@@ -70,10 +70,21 @@ try {
     assert.equal(overflow, false, name);
     assert.equal(await page.locator('[data-media-tab]').evaluateAll(tabs => tabs.some(tab => tab.scrollWidth > tab.clientWidth + 1)), false, 'Tab labels must fit');
     await page.screenshot({path: resolve(output, `${name}-stickers.png`)});
-    const catalogFavorite = page.locator('.hero-sticker-tile:has([data-hero-sticker="arthas"]) [data-favorite-id="takt:hots-arthas"]');
-    await catalogFavorite.locator('..').hover();
-    await catalogFavorite.click();
-    await page.waitForFunction(() => document.querySelector('[data-favorite-id="takt:hots-arthas"]')?.getAttribute('aria-pressed') === 'true');
+    const favoriteFromPicker = async (control, endpoint) => {
+      await control.scrollIntoViewIfNeeded();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      if (name === 'desktop') await control.click({button: 'right'});
+      else {
+        await control.dispatchEvent('pointerdown', {pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0});
+        await page.locator('.media-favorite-menu').waitFor();
+        await control.dispatchEvent('pointerup', {pointerType: 'touch', pointerId: 1});
+        await control.dispatchEvent('click');
+      }
+      await Promise.all([page.waitForResponse(response => response.url().endsWith(endpoint) && response.request().method() === 'PUT'),
+        page.getByRole('menuitem', {name: 'В избранное', exact: true}).click()]);
+    };
+    assert.equal(await page.locator('[data-media-results] [data-favorite-id]').count(), 0, 'Picker has no per-tile stars');
+    await favoriteFromPicker(page.locator('[data-hero-sticker="arthas"]'), '/api/media/favorites/takt/hots-arthas');
     assert.equal(await page.locator('[data-message-input]').inputValue(), ':hots_murky_happy:');
     await page.locator('[data-hero-sticker="arthas"]').click();
     const sticker = page.locator('.message-row [data-media-url$="#arthas"]').last();
@@ -144,14 +155,10 @@ try {
     await page.locator('[data-media-tab="hots"]').click();
     await page.locator('[data-media-search]').fill('Феникс');
     await page.waitForFunction(() => document.querySelectorAll('[data-media-results] [data-emoji-value]').length === 10);
-    const fenixStar=page.locator('.emoji-tile:has([data-emoji-value=":hots_fenix_happy:"]) [data-favorite-id]');
-    await fenixStar.locator('..').hover();
-    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/api/emoji/favorites')&&response.request().method()==='PUT'),fenixStar.click()]);
+    await favoriteFromPicker(page.locator('[data-emoji-value=":hots_fenix_happy:"]'), '/api/emoji/favorites');
     assert.equal(await page.locator('[data-message-input]').inputValue(),'Сохранённый черновик','Favoriting emoji must not insert or send it');
     await page.locator('[data-media-tab="emoji"]').click();
-    const heartStar=page.locator('.emoji-tile:has([data-emoji-value="❤️"]) [data-favorite-id]').first();
-    await heartStar.locator('..').hover();
-    await Promise.all([page.waitForResponse(response=>response.url().endsWith('/api/emoji/favorites')&&response.request().method()==='PUT'),heartStar.click()]);
+    await favoriteFromPicker(page.locator('[data-emoji-value="❤️"]').first(), '/api/emoji/favorites');
     await page.locator('[data-media-tab="favorite"]').click();
     await page.locator('[data-media-results] [data-emoji-value=":hots_fenix_happy:"]').waitFor();
     assert.equal(await page.locator('[data-media-results] [data-emoji-value]').count(),2);

@@ -259,7 +259,7 @@ test('resume replaces a navigation still waiting in its cancelled retry backoff'
       if (requests.filter(request => request.includes('/messages')).length === 1) throw new TypeError('Connection changed');
       return h.server.read(url);
     },
-    presenceSurfaceActive: () => true, retryVisibleImages: noop,
+    cachedStartupPending: false, presenceSurfaceActive: () => true, retryVisibleImages: noop,
     restartRealtime: noop, schedulePoll: noop, scheduleOutboxFlush: noop,
     document: { hidden: false },
     app: { classList: { contains: () => true } },
@@ -297,7 +297,7 @@ test('one thousand own-account event messages do not wait for history or state t
     payload: { message_id: (101 + index) * 3, sender_id: 1, body: `Sent on desktop ${index + 1}` },
   }));
   Object.assign(h.context, {
-    currentCall: null, packagedDesktop: true, packagedMac: false, pinterestActive: false,
+    cachedStartupPending: false, currentCall: null, packagedDesktop: true, packagedMac: false, pinterestActive: false,
     nativeNotificationsSupported: () => true, nativeFcmSupported: () => false,
     presenceSurfaceActive: () => true, playIncomingRealtimeSound: () => assert.fail('Own messages must stay silent'),
     showNativeNotification: () => assert.fail('Own messages must not notify the sender'),

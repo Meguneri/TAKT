@@ -79,7 +79,7 @@ function storage() {
 function harness(db = storage(), userId = 1, userAgent = 'Android') {
   const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
   const context = vm.createContext({
-    Blob, File, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
+    Blob, File, cachedStartupLocalReady: true, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
     messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
     localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
@@ -149,6 +149,45 @@ test('restart restores last keystrokes, reply and saved files with fresh preview
   assert.equal(restored.file.name, 'photo.png');
   assert.equal(restored.previewUrl, 'blob:restored-photo.png');
   assert.equal(db.drafts.get('1:7').attachments[0].previewUrl, undefined);
+});
+
+test('navigation before cold-cache hydration cannot replace the durable offline draft with an empty composer', async () => {
+  const original = harness();
+  original.context.messageInput.value = 'Черновик, написанный без сети';
+  original.context.replyTarget = { id: 22, body: 'Исходное сообщение', sender: 'Peer' };
+  original.context.composerAttachmentDrafts.set(7, [{ id: 'offline-photo',
+    file: new File(['original-photo'], 'offline.png', { type: 'image/png' }), kind: 'image' }]);
+  await original.context.api.persistDraft();
+  const journal = original.db.journal.get('takt.composer.text.1:7');
+  const revision = original.db.drafts.get('1:7').revision;
+  const writes = original.db.commits.filter(commit => commit.writes.length).length;
+
+  const restarted = harness(original.db);
+  restarted.context.cachedStartupLocalReady = false;
+  restarted.context.serverState.chats.push({ id: 8 });
+  const restoring = restarted.context.api.restoreComposerDrafts();
+  assert.equal(restarted.context.messageInput.value, '');
+  assert.equal(restarted.context.api.captureLocalComposer(), null);
+  await restarted.context.api.persistDraft(7); // Leaving the cached chat before local data arrives.
+  restarted.context.activeChatId = 8;
+  await restarted.context.api.persistDraft(8); // Closing another chat must not create an empty journal either.
+  assert.equal(original.db.journal.get('takt.composer.text.1:7'), journal);
+  assert.equal(original.db.journal.has('takt.composer.text.1:8'), false);
+  assert.equal(original.db.drafts.get('1:7').revision, revision);
+  assert.equal(original.db.commits.filter(commit => commit.writes.length).length, writes);
+  assert.equal(restarted.context.lastDraftOperation, undefined, 'Navigation must not queue a server-side draft deletion');
+
+  await restoring;
+  restarted.context.cachedStartupLocalReady = true;
+  restarted.context.activeChatId = 7;
+  restarted.context.api.applyDraft(7);
+  assert.equal(restarted.context.messageInput.value, 'Черновик, написанный без сети');
+  assert.equal(restarted.context.replyTarget.id, 22);
+  assert.equal(await restarted.context.composerAttachmentDrafts.get(7)[0].file.text(), 'original-photo');
+  restarted.context.messageInput.value += ' — продолжение';
+  await restarted.context.api.persistDraft(7);
+  assert.equal(original.db.drafts.get('1:7').body, 'Черновик, написанный без сети — продолжение');
+  assert.equal(restarted.context.lastDraftOperation.method, 'PUT', 'Ordinary saving resumes after hydration');
 });
 
 test('Android picker-backed photos are detached before IndexedDB rejects them as InvalidBlob', async () => {

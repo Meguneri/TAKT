@@ -35,6 +35,7 @@ function notificationHarness() {
     packagedDesktop: true, packagedMac: false, pinterestActive: false, presenceSurfaceActive: () => false,
     playIncomingRealtimeSound: () => sounds.push('standalone'), playSound: (kind) => sounds.push(kind), animateBrandMessage() {},
     showNativeNotification: async (...args) => { notifications.push(args); if (args[4]) sounds.push('toast'); return true; },
+    messageSummaryText: message => message.body,
   });
   vm.runInContext(`${section('  const syncFeedNotificationControl =', '  // Startup registration')}
     ${section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')}
@@ -300,7 +301,7 @@ test('a full-body mention signal survives short realtime previews and deferred n
 test('state, realtime and subscription requests advertise feed support through native transport', async () => {
   const requests = [];
   const context = vm.createContext({
-    Headers, FormData, csrfToken: 'csrf', deviceId: 'device', deviceLabel: 'Windows', devicePublicKey: '',
+    Headers, FormData, cachedStartupPending: false, startupViewGeneration: 0, csrfToken: 'csrf', deviceId: 'device', deviceLabel: 'Windows', devicePublicKey: '',
     fetch: async (url, options) => {
       requests.push({ url, options });
       return { ok: true, json: async () => ({}) };
@@ -322,7 +323,7 @@ test('feed composer is read-only and ordinary Android input stays enabled during
   const composer = { classList: { toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); } } };
   const context = vm.createContext({
     serverState: { current_user: { id: 1 }, chats: [{ id: 7, kind: 'group', feed_key: 'news' }, { id: 8, kind: 'direct' }] },
-    activeChatId: 7, messageInput: { value: 'text' }, composerSpelling: { sync() {} },
+    activeChatId: 7, cachedStartupPending: false, cachedStartupLocalReady: true, messageInput: { value: 'text' }, composerSpelling: { sync() {} },
     composerDraftAttachments: () => [], syncComposerCharacterCount: () => 4, messageTextLimit: 12000,
     composerRow: { classList: { toggle() {} } }, composerSendLocks: new Set(['1:8']),
     composerKey: (id) => `1:${id}`, localComposerDrafts: new Map(),

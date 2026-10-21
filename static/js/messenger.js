@@ -84,6 +84,8 @@
   })();
   const tr = (ru, en) => currentLocale === 'en' ? en : ru;
   const uiTranslations = new Map([
+    ['Запись голосового сообщения', 'Voice recording'], ['Длительность записи', 'Recording duration'],
+    ['Прослушать запись перед отправкой', 'Listen before sending'],
     ['Качество', 'Quality'], ['Скорость', 'Speed'], ['Качество видео', 'Video quality'],
     ['Скорость воспроизведения', 'Playback speed'], ['Позиция видео', 'Video position'],
     ['Повторить загрузку', 'Retry loading'], ['Полный экран', 'Fullscreen'],
@@ -106,7 +108,7 @@
     ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
     ['Фото или видео', 'Photo or video'], ['До 100 МБ на файл', 'Up to 100 MB per file'], ['До 100 МБ', 'Up to 100 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
     ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
-    ['Сжимать изображения', 'Compress images'], ['Быстрее отправка, оригинал не изменится', 'Faster uploads; the original stays unchanged'],
+    ['Оптимизировать фотографии', 'Optimize photos'], ['Высокое качество, меньше размер. Выключите, чтобы отправлять фото без изменений.', 'High quality, smaller files. Turn off to send photos unchanged.'],
     ['Отпустите файлы, чтобы отправить', 'Drop files to send'],
     ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
@@ -137,6 +139,8 @@
     ['Комментарий', 'Comment'], ['необязательно, до 500 символов', 'optional, up to 500 characters'], ['Коротко опишите проблему', 'Briefly describe the issue'],
     ['Отправить жалобу', 'Send report'],
     ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
+    ['Безопасность аккаунта', 'Account security'], ['Забыли пароль?', 'Forgot password?'], ['Код восстановления', 'Recovery code'],
+    ['Нужен код, который вы заранее сохранили в настройках безопасности. Если кода нет, но вход сохранился на другом устройстве, создайте код там.', 'Use the code you previously saved in security settings. If you do not have one but are still signed in on another device, create a code there.'],
     ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
     ['Защита доступа', 'Access protection'], ['Доступ к аккаунту и чатам проверяется сервером.', 'Access to your account and chats is verified by the server.'],
     ['Ключ устройства', 'Device key'], ['Для каждого активного сеанса создаётся отдельный ключ устройства.', 'A separate device key is created for every active session.'],
@@ -476,6 +480,11 @@
   let pendingLaterMessageId = null;
   let reportingMessage = null;
   let serverState = null;
+  let cachedStartupPending = false;
+  let cachedStartupLocalReady = true;
+  let cachedStartupRestoreTask = null;
+  let startupSessionTask = null;
+  let startupViewGeneration = 0;
   let appearanceSyncUserId = null;
   let appearanceDirty = false;
   let appearanceSaveRunning = false;
@@ -484,6 +493,7 @@
   let csrfToken = '';
   let hostedAuth = false;
   let authMode = 'login';
+  let accountSecurityUI = null;
   let accountSwitchPending = false;
   let toastTimer = 0;
   let searchTimer = 0;
@@ -811,6 +821,8 @@
   const outboxChannel = 'BroadcastChannel' in window ? new BroadcastChannel('takt-outbox-v1') : null;
   let outboxDatabasePromise = null;
   let outboxFlushPromise = null;
+  let outboxFlushWake = null;
+  let outboxRestoreToken = 0;
   let outboxRetryTimer = 0;
   let outboxRetryAt = 0;
   let outboxFlushRequested = false;
@@ -822,6 +834,7 @@
   let recordingTranscript = '';
   let recordingOwnerEpoch = 0;
   let recordingPermissionPending = false;
+  let recordingSession = null;
   let speechRecognition = null;
   let draftTimer = 0;
   let menuMessage = null;
@@ -991,7 +1004,7 @@
   const presenceRecentlyActive = (now = Date.now()) => now - lastPresenceActivityAt < presenceIdleMs;
   const presenceWindowActive = () => presenceSurfaceActive() && presenceRecentlyActive();
   const conversationCanMarkRead = (chatId = activeChatId) => Boolean(
-    chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive() && conversationFollowsEnd && !pinterestActive
+    !cachedStartupPending && chatId && Number(chatId) === Number(activeChatId) && presenceWindowActive() && conversationFollowsEnd && !pinterestActive
     && !conversationCache.get(Number(chatId))?.focus_message_id
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
@@ -1776,21 +1789,44 @@
         rememberMediaPreview(previewUrl, display, cacheEpoch);
         // A visible animated GIF may already have upgraded to its original.
         if (!originalVisible()) {
-          image.dataset.previewQuality = 'display';
-          image.src = previewUrl;
+          const parent = image.parentElement;
+          if (attachment.content_type !== 'image/gif' && parent?.classList.contains('message-media-open') && window.requestAnimationFrame) {
+            // Crossfade a fully decoded frame above the existing thumbnail.
+            // Keeping that thumbnail intact avoids a blank/progressive repaint
+            // while the visible image switches its source on Android WebView.
+            display.alt = ''; display.classList.add('attachment-preview-upgrade');
+            display.dataset.previewQuality = 'display'; display.style.opacity = '0';
+            display.style.objectFit = window.getComputedStyle(image).objectFit;
+            display.setAttribute('aria-hidden', 'true'); parent.append(display);
+            window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+              if (!current()) { display.remove(); return; }
+              display.style.opacity = '1';
+              window.setTimeout(async () => {
+                if (current() && !originalVisible()) {
+                  image.dataset.previewQuality = 'display';
+                  image.src = previewUrl;
+                  try { await image.decode?.(); } catch {}
+                }
+                display.remove();
+              }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
+            }));
+          } else {
+            image.dataset.previewQuality = 'display';
+            image.src = previewUrl;
+          }
         }
       }, { once: true });
       loadImageSource(display, previewUrl, { retries: 0, onError: failed });
     });
-    image.addEventListener('load', () => {
+    image.addEventListener('load', async () => {
       thumbnailReady = true;
+      if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') upgradeDisplay();
+      try { await image.decode?.(); } catch {}
+      if (!current()) return;
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
       onLoad?.(image);
       if (image.src === previewUrl && image.dataset.previewQuality === 'display') rememberMediaPreview(previewUrl, image, cacheEpoch);
-      if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') {
-        upgradeDisplay();
-      }
     }, { once: true });
     const useOriginal = () => {
       image.dataset.previewQuality = 'display';
@@ -1948,7 +1984,7 @@
     if (count > 1) return `${tr('Медиа', 'Media')} · ${count}`;
     if (!attachment) return tr('Вложение', 'Attachment');
     const kind = previewableAttachmentKind(attachment.content_type);
-    if (kind === 'image') return tr('Фотография', 'Photo');
+    if (kind === 'image') return tr('Фото', 'Photo');
     if (kind === 'video') return tr('Видео', 'Video');
     if (attachment.kind === 'voice') return tr('Голосовое сообщение', 'Voice message');
     if (String(attachment.content_type || '').startsWith('audio/')) return tr('Аудио', 'Audio');
@@ -1960,7 +1996,8 @@
     const attachment = message?.attachment || attachments[0] || null;
     const attachmentCount = Number(message?.attachment_count || attachments.length || (attachment ? 1 : 0));
     const generatedAttachmentText = attachment && (
-      body === attachment.name || /^Медиа · \d+$/.test(body) || /^Media · \d+$/.test(body)
+      body === attachment.name || (attachment.name?.length > 240 && body === attachment.name.slice(0, 240))
+      || /^Медиа · \d+$/.test(body) || /^Media · \d+$/.test(body)
     );
     if (attachment && (!body || generatedAttachmentText)) return attachmentPreviewLabel(attachment, attachmentCount || 1);
     if (message?.media && (!body || body === 'GIF' || body === 'Стикер')) return body || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
@@ -1968,6 +2005,16 @@
   };
 
   const quoteNeedsExpansion = (text) => String(text || '').length > 100 || /\r|\n/.test(String(text || ''));
+
+  // Only summaries use this plain-text label. Message bodies and full quotes
+  // retain the original tokens so the pack renderer can display the artwork.
+  const messageSummaryText = (message) => {
+    const text = compactMessagePreviewText(message);
+    const token = /:hots_[a-z0-9_-]+:/g;
+    if (!token.test(text)) return text;
+    if (!text.replace(token, '').trim()) return tr('Эмодзи', 'Emoji');
+    return text.replace(token, tr('Эмодзи', 'Emoji'));
+  };
 
   const isGeneratedAlbumBody = (message, body) => {
     const attachmentCount = Number(message?.attachments?.length || 0);
@@ -1981,10 +2028,9 @@
       : chat.last_sender_id === serverState.current_user.id ? `${tr('Вы', 'You')}: `
         : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
     const rawPreview = chat.last_message || '';
-    const previewText = chat.last_attachment || chat.last_media
-      ? compactMessagePreviewText({ body: rawPreview, attachment: chat.last_attachment,
-        attachment_count: Number(chat.last_attachment_count || 1), media: chat.last_media })
-      : rawPreview;
+    const previewText = rawPreview || chat.last_attachment || chat.last_media
+      ? messageSummaryText({ body: rawPreview, attachment: chat.last_attachment,
+        attachment_count: Number(chat.last_attachment_count || 1), media: chat.last_media }) : '';
     const hasMedia = Boolean(chat.last_attachment || chat.last_media);
     const preview = make('span', `chat-card-preview${hasMedia ? ' has-media-preview' : ''}`);
     const mediaThumb = compactMediaPreview(hasMedia ? { attachment: chat.last_attachment, media: chat.last_media } : null, 'chat-card-media-thumb');
@@ -2355,7 +2401,8 @@
     const feedNotice = app.querySelector('[data-feed-notice]');
     if (feedNotice) {
       feedNotice.hidden = !readOnly;
-      feedNotice.textContent = tr('В этой ленте публикуются только автоматические подборки.', 'Only automated posts appear in this feed.');
+      feedNotice.textContent = chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
+        : tr('В этой ленте публикуются только автоматические подборки.', 'Only automated posts appear in this feed.');
     }
     composerRow.classList.toggle('has-content', hasContent);
     composerRow.classList.toggle('is-blocked', contactBlocked);
@@ -2364,12 +2411,12 @@
     // Keep the focused Android composer mounted during an in-flight send.
     // Disabling a textarea dismisses the keyboard and makes the mobile chat
     // briefly appear to close while the visual viewport is being resized.
-    messageInput.disabled = contactBlocked || readOnly;
+    messageInput.disabled = contactBlocked || readOnly || !cachedStartupLocalReady;
     composerSpelling?.sync();
     messageInput.placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
-    sendButton.disabled = !hasContent || textTooLong || contactBlocked || readOnly || preparing || Boolean(pending);
+    sendButton.disabled = !hasContent || textTooLong || messageInput.disabled || preparing || Boolean(pending);
     sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
     sendButton.setAttribute('aria-busy', String(preparing));
     app.querySelector('.attach-button')?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
@@ -2450,6 +2497,26 @@
     request.addEventListener('success', () => finish(null, request.result));
     request.addEventListener('error', () => finish(request.error));
     request.addEventListener('blocked', () => finish(new Error('Local storage is busy. Please retry.')));
+  });
+  let startupDatabasePromise = null;
+  const openStartupDatabase = () => {
+    startupDatabasePromise ||= openClientDatabase('takt-startup', (db) => db.createObjectStore('accounts'))
+      .catch((error) => { startupDatabasePromise = null; throw error; });
+    return startupDatabasePromise;
+  };
+  const startupCache = window.TaktStartupCache?.create({
+    storage: { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value), removeItem: (key) => localStorage.removeItem(key) },
+    read: async (userId) => waitForClientOperation(indexedRequest((await openStartupDatabase()).transaction('accounts').objectStore('accounts').get(userId))),
+    write: async (userId, snapshot) => {
+      const database = await openStartupDatabase();
+      const transaction = database.transaction('accounts', 'readwrite');
+      await waitForClientOperation(new Promise((resolve, reject) => {
+        transaction.objectStore('accounts').put(snapshot, userId);
+        transaction.addEventListener('complete', resolve, { once: true });
+        transaction.addEventListener('abort', () => reject(transaction.error), { once: true });
+        transaction.addEventListener('error', () => reject(transaction.error), { once: true });
+      }), 12000, () => { try { transaction.abort(); } catch {} });
+    },
   });
   const startupJsonRequests = new Set();
   let startupJsonGeneration = 0;
@@ -2750,6 +2817,7 @@
         return data;
       })(), 8000, () => controller.abort());
       if (generation !== connectionGeneration || !response) return;
+      if (cachedStartupPending) { void resumeStartupSession(); return; }
       renderConnectionState('connected');
       if (wasDisconnected && serverState?.current_user) {
         scheduleOutboxFlush(); void poll();
@@ -2761,6 +2829,14 @@
   };
 
   const requestJson = async (url, options = {}) => {
+    const generation = startupViewGeneration;
+    // A cached account is not proof that the current cookie still belongs to
+    // it. Keep reads/receipts and mutations local until /state verifies it.
+    if (cachedStartupPending && !/^\/api\/(session$|state$|auth\/|sessions\/renew$|health$)/.test(url)) {
+      const error = new Error(tr('Подключаемся. Сообщение будет отправлено после восстановления связи.', 'Connecting. Your message will be sent when the connection returns.'));
+      error.code = 'SESSION_PENDING';
+      throw error;
+    }
     const headers = new Headers(options.headers || {});
     const method = String(options.method || 'GET').toUpperCase();
     if (options.body && !(options.body instanceof FormData) && !headers.has('content-type')) {
@@ -2780,6 +2856,11 @@
       throw networkError;
     }
     const data = await response.json().catch(() => ({}));
+    // A native transport can finish after cancellation. An old account's 401
+    // must not lock a newly authenticated session or reactivate its login UI.
+    if (options.signal?.aborted || generation !== startupViewGeneration) {
+      throw new DOMException('Request superseded', 'AbortError');
+    }
     if (!response.ok) {
       if (response.status === 401 && data.code === 'SESSION_REVOKED') {
         if (!hostedAuth) setAuthMode('login');
@@ -2805,7 +2886,12 @@
     const samples = operationalMetricQueue.splice(0, 20);
     operationalMetricFlushing = true;
     try {
-      await requestJson('/api/metrics', { method: 'POST', body: JSON.stringify({ samples }), keepalive });
+      const platform = packagedAndroid ? 'android' : packagedMac ? 'macos'
+        : packagedDesktop ? (/Windows/i.test(navigator.userAgent || '') ? 'windows' : 'linux')
+        : mobileLayoutPreference.matches ? 'web-mobile' : 'web-desktop';
+      const rawRelease = nativeShellDetected ? String(document.documentElement.dataset.shellVersion || '') : clientRelease;
+      const release = /^(?:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,6}|sha256-[a-f0-9]{64})$/.test(rawRelease) ? rawRelease : 'unknown';
+      await requestJson('/api/metrics', { method: 'POST', body: JSON.stringify({ samples, platform, release }), keepalive });
     } catch (error) {
       if (!error.status || error.status >= 500) operationalMetricQueue.unshift(...samples);
     } finally {
@@ -3405,6 +3491,15 @@
     const controller = new AbortController();
     return waitForClientOperation(requestJson(url, { ...options, signal: controller.signal }), 20000, () => controller.abort());
   };
+  const albumUploadProgress = (attachments) => {
+    let total = 0, uploaded = 0;
+    for (const attachment of attachments) {
+      const bytes = Math.max(1, Number(attachment.fileSize || attachment.file?.size) || 1);
+      const progress = attachment.uploadState === 'sent' ? 100 : Math.max(0, Math.min(99, Number(attachment.uploadProgress) || 0));
+      total += bytes; uploaded += bytes * progress;
+    }
+    return total ? Math.min(99, Math.round(uploaded / total)) : 0;
+  };
   const sendOutboxItem = async (item) => {
     const ownsSession = () => !outboxSessionPaused && Number(item.userId) === Number(serverState?.current_user?.id);
     const requireOwner = () => {
@@ -3440,10 +3535,11 @@
         response = await uploadOutboxAttachment(item, (progress) => {
           if (!ownsSession()) return;
           attachment.uploadProgress = progress;
-          item.progress = Math.min(99, Math.round(((position * 100) + progress) / total));
+          item.progress = albumUploadProgress(item.attachments);
           renderOutboxItem(item);
         }, attachment, position, total);
-        attachment.uploadState = 'sent'; attachment.uploadProgress = 100; renderOutboxItem(item);
+        attachment.uploadState = 'sent'; attachment.uploadProgress = 100;
+        item.progress = albumUploadProgress(item.attachments); renderOutboxItem(item);
         // Keep the confirmed positions across an app restart without re-uploading
         // them (which can consume the mobile upload rate-limit again).
         await putOutboxItem(item, false);
@@ -3463,7 +3559,7 @@
     window.clearTimeout(outboxRetryTimer); outboxRetryAt = target;
     outboxRetryTimer = window.setTimeout(() => {
       outboxRetryAt = 0;
-      if (outboxFlushPromise) { outboxFlushRequested = true; return; }
+      if (outboxFlushPromise) { outboxFlushRequested = true; outboxFlushWake?.(); return; }
       void flushOutbox().then(() => { outboxStorageErrorShown = false; }).catch(() => {
         if (!outboxStorageErrorShown) showToast(tr('Очередь отправки временно недоступна. Сообщения сохранены; повторим попытку.', 'The outbox is temporarily unavailable. Saved messages will be retried.'));
         outboxStorageErrorShown = true;
@@ -3493,19 +3589,17 @@
   };
 
   async function flushOutbox() {
-    if (outboxFlushPromise || outboxSessionPaused || !serverState?.current_user?.id || !canReachServer()) return outboxFlushPromise;
+    if (outboxFlushPromise) { outboxFlushWake?.(); return outboxFlushPromise; }
+    if (outboxSessionPaused || !serverState?.current_user?.id || !canReachServer()) return null;
     const userId = Number(serverState.current_user.id);
     const ownsSession = () => !outboxSessionPaused && Number(serverState?.current_user?.id) === userId;
     outboxFlushPromise = withOutboxLock(async () => {
-      const items = (await listOutboxItems(userId)).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
       let changed = false;
       const blockedChats = new Set();
-      for (const item of items) {
-        if (!ownsSession()) return;
-        if (cancelledUploadIds.has(item.clientId)) continue;
-        if (blockedChats.has(item.chatId) || (item.status === 'failed' && !item.autoRetry)) continue;
-        const retryIn = Number(item.nextAttemptAt || 0) - Date.now();
-        if (retryIn > 0) { blockedChats.add(item.chatId); scheduleOutboxFlush(retryIn); continue; }
+      const activeChats = new Map();
+      const failures = [];
+      let activeUploads = 0;
+      const send = async (item) => {
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false);
         if (!ownsSession()) return;
@@ -3523,7 +3617,7 @@
           await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
         } catch (error) {
           if (!ownsSession()) return;
-          if (error.cancelled) continue;
+          if (error.cancelled) return;
           if (['attachment', 'album'].includes(item.type)) {
             recordOperationalMetric('upload_error', uploadErrorDimension(error));
           }
@@ -3532,7 +3626,7 @@
           item.autoRetry = retryable;
           if (item.type === 'operation' && !retryable) {
             await deleteOutboxItem(item, false); removeOutboxOperation(item); changed = true;
-            showToast(error.message); blockedChats.add(item.chatId); continue;
+            showToast(error.message); blockedChats.add(item.chatId); return;
           }
           item.status = retryable && item.attempts < TRANSIENT_ATTEMPT_LIMIT ? 'queued' : 'failed';
           if (item.type === 'operation' && retryable) item.status = 'queued';
@@ -3546,13 +3640,48 @@
           const waitMs = Math.max(retryDelay(item.attempts), retryAfterSeconds(error.retryAfter) * 1000);
           item.error = error.message; item.nextAttemptAt = retryable ? Date.now() + waitMs : 0;
           await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
-          blockedChats.add(item.chatId);
+          if (!retryable) blockedChats.add(item.chatId);
           if (retryable) scheduleOutboxFlush(waitMs);
         } finally {
           const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
         }
+      };
+      // One ordered lane per chat. Two media uploads leave capacity for text in
+      // other chats, including messages queued after this flush already began.
+      try {
+        while (ownsSession() && !failures.length) {
+          let wake;
+          const awakened = new Promise((resolve) => { wake = resolve; });
+          outboxFlushWake = wake;
+          const items = (await listOutboxItems(userId)).sort((left, right) => String(left.createdAt || '').localeCompare(String(right.createdAt || '')));
+          if (!ownsSession()) break;
+          const visitedChats = new Set(blockedChats);
+          for (const item of items) {
+            if (cancelledUploadIds.has(item.clientId)) continue;
+            if (visitedChats.has(item.chatId) || (item.status === 'failed' && !item.autoRetry)) continue;
+            visitedChats.add(item.chatId);
+            if (activeChats.has(item.chatId)) continue;
+            const retryIn = Number(item.nextAttemptAt || 0) - Date.now();
+            if (retryIn > 0) { scheduleOutboxFlush(retryIn); continue; }
+            const upload = ['attachment', 'album'].includes(item.type);
+            if (activeChats.size >= 4 || (upload && activeUploads >= 2)) continue;
+            if (upload) activeUploads += 1;
+            const pending = send(item).catch((error) => { failures.push(error); }).finally(() => {
+              activeChats.delete(item.chatId);
+              if (upload) activeUploads -= 1;
+            });
+            activeChats.set(item.chatId, pending);
+          }
+          if (!activeChats.size) break;
+          await Promise.race([...activeChats.values(), awakened]);
+        }
+      } finally {
+        outboxFlushWake = null;
+        // Do not release the cross-tab lock while a sibling lane still writes.
+        await Promise.all(activeChats.values());
       }
+      if (failures.length) throw failures[0];
       if (changed && ownsSession()) {
         outboxChannel?.postMessage({ type: 'settled', userId, source: outboxTabId });
         await loadState(true).catch(() => {});
@@ -3569,10 +3698,16 @@
   const restoreOutbox = async () => {
     const userId = Number(serverState?.current_user?.id || 0);
     if (!userId) return;
-    optimisticMessagesByChat.clear(); failedSendsByChat.clear(); outboxOperationsByChat.clear();
+    const token = ++outboxRestoreToken;
+    const generation = startupViewGeneration;
+    const ownsRestore = () => token === outboxRestoreToken && generation === startupViewGeneration
+      && Number(serverState?.current_user?.id || 0) === userId;
     const items = (await listOutboxItems(userId)).sort((left, right) => String(left.createdAt || '').localeCompare(String(right.createdAt || '')));
+    if (!ownsRestore()) return;
+    optimisticMessagesByChat.clear(); failedSendsByChat.clear(); outboxOperationsByChat.clear();
     for (const item of items) {
       if (item.status === 'sending') { item.status = 'queued'; item.nextAttemptAt = 0; await putOutboxItem(item, false); }
+      if (!ownsRestore()) return;
       if (item.type === 'operation' && item.operation === 'draft') {
         const drafts = serverState.drafts || (serverState.drafts = []);
         const draftIndex = drafts.findIndex((draft) => draft.chat_id === item.chatId);
@@ -4473,10 +4608,10 @@
       const key = mediaFavoriteKey(item);
       giphyResults.set(key, item);
       const tile = make('div', 'hero-sticker-tile');
-      const favorite = make('button', 'giphy-favorite'); favorite.type = 'button';
-      favorite.dataset.favoriteId = key; favorite.innerHTML = iconMarkup('star');
-      button.append(image, make('span', '', label)); tile.append(button, favorite); grid.append(tile);
-      syncFavoriteButtons(key);
+      button.dataset.mediaFavoriteKey = key;
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
+      button.append(image, make('span', '', label)); tile.append(button); grid.append(tile);
     });
     mediaResults.append(grid);
     if (!grid.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
@@ -4573,11 +4708,12 @@
         ? ['fixed_width_small_still', 'fixed_height_small_still', 'fixed_width_still', 'fixed_width_small', 'fixed_width']
         : ['fixed_width_small', 'fixed_width', 'fixed_height_small', 'downsized']
       : kind === 'sticker'
-        ? ['fixed_width', 'downsized', 'original']
+        ? ['original', 'downsized', 'fixed_width']
         : ['downsized_medium', 'downsized', 'original'];
     for (const name of candidates) {
       const rendition = images[name];
       const value = rendition?.webp || rendition?.url;
+      if (!preview && kind === 'sticker' && Number(rendition?.webp ? rendition.webp_size : rendition?.size) > 8 * 1024 * 1024) continue;
       if (typeof value === 'string' && value.startsWith('https://')) return {
         url: value,
         width: Number(rendition.width) || null,
@@ -4589,9 +4725,10 @@
 
   const giphyPoster = (item) => {
     const images = item?.images || {};
-    for (const name of ['fixed_width_small_still', 'fixed_height_small_still', 'fixed_width_still', 'original_still']) {
+    for (const name of ['downsized_still', 'original_still', 'fixed_width_still', 'fixed_width_small_still', 'fixed_height_small_still']) {
       const rendition = images[name];
       const value = rendition?.url;
+      if (Number(rendition?.size) > 1024 * 1024) continue;
       if (typeof value === 'string' && value.startsWith('https://')) return {
         url: value, width: Number(rendition.width) || null, height: Number(rendition.height) || null,
       };
@@ -4641,13 +4778,9 @@
     if (emoji) {const image = hotsEmojiImage(emoji); image.loading = 'lazy'; button.replaceChildren(image);}
     tile.append(button);
     if (item) {
-      const key = mediaFavoriteKey(item), active = favoriteMedia.has(key);
-      const favorite = make('button', `giphy-favorite emoji-favorite${active ? ' is-favorite' : ''}`);
-      favorite.type = 'button'; favorite.dataset.favoriteId = key; favorite.innerHTML = iconMarkup('star');
-      favorite.setAttribute('aria-pressed', String(active));
-      favorite.setAttribute('aria-label', `${active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites')}: ${item.title}`);
-      favorite.title = favorite.getAttribute('aria-label');
-      tile.append(favorite);
+      button.dataset.mediaFavoriteKey = mediaFavoriteKey(item);
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
     }
     return tile;
   };
@@ -4705,9 +4838,10 @@
       const image = document.createElement('img');
       image.src = item.catalogPreviewUrl || item.previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
       if (item.width && item.height) image.style.aspectRatio = `${item.width} / ${item.height}`;
-      const favorite = make('button', 'giphy-favorite');
-      favorite.type = 'button'; favorite.dataset.favoriteId = key; favorite.innerHTML = iconMarkup('star');
-      button.append(image); tile.append(button, favorite); mediaResults.append(tile); syncFavoriteButtons(key);
+      button.dataset.mediaFavoriteKey = key;
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
+      button.append(image); tile.append(button); mediaResults.append(tile);
     });
     if (!mediaResults.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
   };
@@ -4801,6 +4935,98 @@
       if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
       showToast(error.message);
     } finally { if (sameAccount()) favoriteMutations.delete(id); }
+  };
+
+  const bindMediaFavoriteGestures = () => {
+    const selector = '[data-media-favorite-key]';
+    let hold = null;
+    let menu = null;
+    let trigger = null;
+    let suppressed = null;
+    const clearHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+    const close = (restoreFocus = false) => {
+      const previous = trigger;
+      menu?.remove(); menu = null; trigger = null;
+      if (restoreFocus && previous?.isConnected && !mediaPicker.hidden) previous.focus({ preventScroll: true });
+    };
+    const open = (control, point = null) => {
+      clearHold(); close();
+      if (!control?.isConnected || mediaPicker.hidden || mediaPicker.dataset.closing) return;
+      const key = control.dataset.mediaFavoriteKey;
+      const item = favoriteItemFromControl({ dataset: { favoriteId: key }, closest: value => control.closest(value) });
+      if (!item) return;
+      const accountVersion = favoritesAccountVersion;
+      trigger = control;
+      menu = make('div', 'media-favorite-menu');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', tr('Избранное', 'Favorites'));
+      const action = make('button', 'media-favorite-menu-action', favoriteMedia.has(key)
+        ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites'));
+      action.type = 'button'; action.setAttribute('role', 'menuitem');
+      action.addEventListener('click', event => {
+        event.preventDefault(); event.stopPropagation(); close(true);
+        if (accountVersion === favoritesAccountVersion) void toggleMediaFavorite(item);
+      });
+      menu.append(action); app.append(menu);
+      const bounds = control.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
+      const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
+      const size = menu.getBoundingClientRect();
+      const x = point?.x ?? bounds.left;
+      const y = point?.y ?? bounds.top - size.height - 6;
+      menu.style.left = `${Math.max(left + 8, Math.min(x, left + width - size.width - 8))}px`;
+      menu.style.top = `${Math.max(top + 8, Math.min(y, top + height - size.height - 8))}px`;
+      action.focus({ preventScroll: true });
+    };
+    mediaResults.addEventListener('pointerdown', event => {
+      suppressed = null;
+      if (hold) { clearHold(); return; }
+      if (!['touch', 'pen'].includes(event.pointerType) || event.button !== 0 || event.isPrimary === false) return;
+      const control = event.target.closest(selector);
+      if (!control) return;
+      hold = { id: event.pointerId, x: event.clientX, y: event.clientY, control, timer: setTimeout(() => {
+        suppressed = { control, until: Date.now() + 1200 };
+        open(control);
+      }, 480) };
+    }, { passive: true });
+    document.addEventListener('pointermove', event => {
+      if (hold && event.pointerId === hold.id && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) clearHold();
+    }, { passive: true });
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, clearHold, { passive: true });
+    mediaResults.addEventListener('click', event => {
+      if (suppressed && Date.now() < suppressed.until && event.target.closest(selector) === suppressed.control) {
+        event.preventDefault(); event.stopImmediatePropagation(); suppressed = null;
+      }
+    }, true);
+    mediaResults.addEventListener('contextmenu', event => {
+      const control = event.target.closest(selector);
+      if (!control) return;
+      event.preventDefault(); event.stopPropagation();
+      if (menu && trigger === control) return;
+      open(control, event.pointerType === 'touch' ? null : { x: event.clientX, y: event.clientY });
+    });
+    mediaResults.addEventListener('keydown', event => {
+      if (!(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return;
+      const control = event.target.closest(selector);
+      if (!control) return;
+      event.preventDefault(); event.stopPropagation(); open(control);
+    });
+    document.addEventListener('keydown', event => {
+      if (!menu) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(true); }
+      else if (event.key === 'Tab') close(true);
+    }, true);
+    document.addEventListener('pointerdown', event => {
+      if (hold && event.pointerId !== hold.id) clearHold();
+      if (menu && !menu.contains(event.target)) close();
+    }, true);
+    mediaResults.addEventListener('scroll', () => { clearHold(); close(); }, { passive: true });
+    for (const type of ['blur', 'pagehide', 'resize']) window.addEventListener(type, () => { clearHold(); close(); });
+    window.visualViewport?.addEventListener('resize', () => { clearHold(); close(); });
+    new MutationObserver(() => {
+      if (mediaPicker.hidden || mediaPicker.dataset.closing || (trigger && !trigger.isConnected)) { clearHold(); close(); }
+    }).observe(mediaPicker, { attributes: true, attributeFilter: ['hidden', 'data-closing'], childList: true, subtree: true });
   };
 
   const loadGiphyResults = async () => {
@@ -4950,6 +5176,20 @@
   };
 
   const showAuth = () => {
+    ++startupViewGeneration;
+    cancelStartupJson();
+    stateCommittedSequence = ++stateRequestSequence;
+    startupCache?.clear(serverState?.current_user?.id ?? null);
+    if (cachedStartupPending) {
+      cachedStartupPending = false;
+      serverState = null;
+      activeChatId = null;
+      ++chatRequestToken;
+      clearConversationViewCache(); conversationCache.clear(); conversationCacheUserId = null;
+      renderNoActiveChat();
+    }
+    accountSecurityUI?.reset();
+    cancelVoiceRecording();
     outboxSessionPaused = true;
     app.classList.add('is-locked');
     if (!authDialog.open) openAppDialog(authDialog);
@@ -4968,6 +5208,11 @@
     // Network/storage failures must not masquerade as a signed-out session.
     if (authDialog.open) return;
     console.error('Takt startup failed', error);
+    if (cachedStartupPending && serverState?.current_user) {
+      completeInitialBoot();
+      syncStartupConnection();
+      return;
+    }
     beginInitialBoot();
     const message = document.createElement('p');
     const genericMessage = tr('Не удалось загрузить приложение. Проверьте подключение и повторите попытку.', 'Could not load the app. Check your connection and try again.');
@@ -4983,19 +5228,63 @@
   };
 
   const setAuthMode = (mode) => {
+    if (mode !== authMode && (mode === 'recover' || authMode === 'recover')) authForm.elements.password.value = '';
     authMode = mode;
     authForm.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('is-active', button.dataset.authMode === mode));
-    app.querySelector('#auth-title').textContent = mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти в Такт', 'Sign in to Takt');
+    app.querySelector('#auth-title').textContent = mode === 'recover' ? tr('Восстановить доступ', 'Recover account') : mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти в Такт', 'Sign in to Takt');
     app.querySelector('[data-auth-name]').hidden = mode !== 'register';
-    app.querySelector('[data-auth-submit]').textContent = mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти', 'Sign in');
-    authForm.elements.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+    app.querySelector('[data-auth-submit]').textContent = mode === 'recover' ? tr('Восстановить и войти', 'Recover and sign in') : mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти', 'Sign in');
+    authForm.elements.password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    const recovery = mode === 'recover';
+    app.querySelector('[data-auth-recovery]').hidden = !recovery;
+    app.querySelector('[data-auth-recover-link]').hidden = recovery || hostedAuth;
+    app.querySelector('[data-auth-password-label]').textContent = recovery ? tr('Новый пароль', 'New password') : tr('Пароль', 'Password');
+    authForm.elements.recovery_code.disabled = !recovery;
+    authForm.elements.recovery_code.required = recovery;
+    if (!recovery) authForm.elements.recovery_code.value = '';
     authForm.scrollTop = 0;
     authError.hidden = true;
+  };
+
+  const syncStartupConnection = () => renderConnectionState(navigator.onLine === false ? 'offline' : 'unavailable');
+  const restoreCachedStartup = async () => {
+    const generation = startupViewGeneration;
+    const state = await startupCache?.load();
+    if (!state || serverState || authDialog.open || generation !== startupViewGeneration) return false;
+    serverState = window.taktNativeNormalizeApiUrls?.(state) || state;
+    cachedStartupPending = true;
+    cachedStartupLocalReady = false;
+    outboxSessionPaused = true;
+    syncCurrentUserUI(serverState.current_user);
+    switchView(currentView);
+    syncAttentionIndicator(); syncTabNotification();
+    renderNoActiveChat();
+    const viewport = readConversationViewport(state.current_user.id);
+    if (viewport && state.chats.some((chat) => Number(chat.id) === Number(viewport.chatId))) {
+      activeChatId = Number(viewport.chatId); pendingConversationViewport = viewport;
+    }
+    completeInitialBoot();
+    syncStartupConnection();
+    const current = () => cachedStartupPending && generation === startupViewGeneration
+      && Number(serverState?.current_user?.id) === Number(state.current_user.id);
+    const drafts = Promise.all([restoreOutbox(), restoreComposerDrafts()]).then(() => null, (error) => error);
+    await waitForClientOperation(hydrateConversationCache(state.current_user.id, state.chats, { priorityChatId: Number(activeChatId) || 0 }));
+    if (!current()) return false;
+    if (activeChatId) void openChat(activeChatId, false, !window.matchMedia('(max-width: 820px)').matches).catch(() => {});
+    const error = await waitForClientOperation(drafts);
+    if (error) throw error;
+    if (!current()) return false;
+    cachedStartupLocalReady = true;
+    if (activeChatId) applyDraft(activeChatId);
+    syncComposerState();
+    return true;
   };
 
   const establishFrontendSession = async () => {
     const sessionData = await requestStartupJson('/api/session');
     hostedAuth = Boolean(sessionData.hosted_auth);
+    app.querySelector('[data-action="account-security"]').hidden = hostedAuth;
+    app.querySelector('[data-auth-recover-link]').hidden = hostedAuth || authMode === 'recover';
     if (demoAuth) demoAuth.hidden = !sessionData.demo_available;
     if (!sessionData.authenticated) {
       csrfToken = '';
@@ -5045,6 +5334,7 @@
     items.forEach((item) => {
       const card = make('article', `inbox-card${item.chat_id === selectedChatId ? ' is-active' : ''}`);
       card.tabIndex = 0;
+      if (Number(item.chat_id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
       card.dataset.chatId = item.chat_id;
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
@@ -5053,7 +5343,7 @@
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
       heading.append(make('strong', '', item.title), make('time', '', formatTime(item.created_at)));
-      main.append(heading, make('p', '', item.body || tr('Новое событие', 'New event')));
+      main.append(heading, make('p', '', item.body ? messageSummaryText(item) : tr('Новое событие', 'New event')));
       const actions = make('div', 'quick-actions');
       const done = make('button', '', tr('Готово', 'Done'));
       done.type = 'button'; done.dataset.action = 'done';
@@ -5182,6 +5472,7 @@
       const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${chat.feed_key || chat.notification_mode === 'muted' ? ' has-quiet-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`);
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
+      if (Number(chat.id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
       card.dataset.kind = chat.kind;
       const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
       if (!chat.saved) {
@@ -5220,6 +5511,8 @@
       existing.className = card.className;
       existing.tabIndex = card.tabIndex;
       existing.dataset.kind = card.dataset.kind;
+      if (Number(chat.id) === Number(activeChatId)) existing.setAttribute('aria-current', 'true');
+      else existing.removeAttribute('aria-current');
       existing.replaceChildren(...card.childNodes);
       return existing;
     });
@@ -5242,6 +5535,7 @@
     const cards = spaces.map((space) => {
       const card = make('article', `view-card${space.id === activeChatId ? ' is-active' : ''}`);
       card.tabIndex = 0; card.dataset.chatId = space.id;
+      if (Number(space.id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
       const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
@@ -5268,6 +5562,7 @@
       const card = make('article', `view-card feed-card has-quiet-unread${chat?.unread_count ? ' has-unread' : ''}${subscribed && Number(activeChatId) === Number(feed.chat_id) ? ' is-active' : ''}`);
       card.dataset.feedKey = feed.key;
       if (subscribed) { card.dataset.chatId = feed.chat_id; card.tabIndex = 0; }
+      if (subscribed && Number(feed.chat_id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
       const header = make('div', 'feed-card-header');
       const emblem = make('span', 'feed-card-icon'); emblem.setAttribute('aria-hidden', 'true');
       emblem.innerHTML = iconMarkup(feed.key === 'news' ? 'feed' : 'smile');
@@ -5361,11 +5656,25 @@
     });
   };
 
+  const syncNavigationSemantics = () => {
+    const settingsOpen = !profilePopover.hidden || settingsDialog.open;
+    const update = (button, active) => {
+      if (!button) return;
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    };
+    app.querySelectorAll('[data-view]').forEach(button => update(button,
+      !settingsOpen && !pinterestActive && button.dataset.view === currentView));
+    update(app.querySelector('.mobile-settings-button'), settingsOpen);
+    update(pinterestEntry, pinterestActive && !settingsOpen);
+  };
+
   const switchView = (view) => {
     const viewChanged = currentView !== view;
     currentView = view;
     listHeader.dataset.listView = view;
     app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', !pinterestActive && button.dataset.view === view));
+    syncNavigationSemantics();
     const views = staticViews();
     app.querySelector('.list-panel').setAttribute('aria-label', view === 'inbox' ? tr('Входящие', 'Inbox') : view === 'chats' ? tr('Чаты', 'Chats') : views[view]?.title || tr('Раздел', 'Section'));
     if (view === 'inbox') {
@@ -6395,7 +6704,12 @@
     if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {
       const full = new Image();
       full.decoding = 'async'; full.referrerPolicy = 'no-referrer';
-      full.addEventListener('load', () => {
+      full.addEventListener('load', async () => {
+        if (token !== viewerRenderToken || typeof full.decode !== 'function') return;
+        // A loaded original can still be decoding. Keep the already visible
+        // preview until the replacement is ready to paint; a failed decode
+        // must not discard that usable preview.
+        try { await full.decode(); } catch { return; }
         if (token !== viewerRenderToken) return;
         attemptedOriginal = true;
         mediaViewerImage.src = item.url;
@@ -7504,7 +7818,13 @@
     const badges = [...row.querySelectorAll('[data-attachment-upload-state]')];
     badges.forEach((badge, index) => {
       const next = attachmentUploadState(attachments[index]);
-      if (next) badge.replaceWith(next); else badge.remove();
+      if (next) {
+        // Preserve the badge's visual state during frequent byte progress events.
+        // Replacing the DOM node restarted its transition on every callback.
+        if (badge.className !== next.className) badge.className = next.className;
+        if (badge.textContent !== next.textContent) badge.textContent = next.textContent;
+        if (badge.title !== next.title) { badge.title = next.title; badge.setAttribute('aria-label', next.title); }
+      } else badge.remove();
     });
   };
 
@@ -8063,6 +8383,7 @@
 
   const renderMessages = (payload, preserveScroll = false, force = false) => {
     const renderStarted = Date.now();
+    captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
     messageArea.removeAttribute('aria-busy');
     syncPinnedMessages(payload.pinned_messages || []);
     payload = { ...payload, messages: payload.messages
@@ -8105,6 +8426,9 @@
       ? tr('Назад к материалам', 'Back to shared items') : tr('Назад к поиску', 'Back to search');
     const windowEnd = Math.min(combinedMessages.length, windowStart + conversationRenderLimit);
     const visibleIndexes = new Set(Array.from({ length: windowEnd - windowStart }, (_, index) => windowStart + index));
+    const editDraft = readInlineMessageDraft(chatId);
+    const draftIndex = editDraft ? combinedMessages.findIndex((message) => Number(message.id) === editDraft.messageId) : -1;
+    if (draftIndex >= 0) visibleIndexes.add(draftIndex);
     // Keep text selection and inline editing intact while the user works with them.
     const selection = window.getSelection?.();
     const savedSelection = sameConversation && selection && !selection.isCollapsed
@@ -8225,6 +8549,7 @@
       messageArea.append(empty);
     }
     renderedChatId = Number(payload.chat.id);
+    restoreInlineMessageDraft(chatId, { focus: Boolean(activeEditor) });
     if (sameConversation) settleRemoteTyping(payload.chat.id, payload.messages, previousLastId);
     lastMessageId = latestConfirmedMessageId(payload.messages);
     const restoredStoredViewport = restoreStoredConversationViewport(chatId);
@@ -8665,12 +8990,14 @@
   const removeConversationMessage = (chatId, messageId) => {
     const normalizedChatId = Number(chatId), normalizedMessageId = Number(messageId);
     if (!normalizedChatId || !normalizedMessageId) return false;
+    markInlineMessageDraftDeleted(normalizedChatId, normalizedMessageId);
     const cached = conversationCache.get(normalizedChatId);
     if (!cached) {
       if (Number(activeChatId) !== normalizedChatId) return false;
       const row = messageArea.querySelector(`[data-message-id="${normalizedMessageId}"]`);
       if (row) { releaseObservedMedia(row); row.remove(); }
       messagesById.delete(String(normalizedMessageId));
+      restoreInlineMessageDraft(normalizedChatId);
       if (Number(activeChatId) === normalizedChatId && pinnedMessageIds.has(String(normalizedMessageId))) {
         syncPinnedMessages(activePinnedMessages.filter((message) => Number(message.id) !== normalizedMessageId));
       }
@@ -8859,7 +9186,7 @@
       const notificationUserId = Number(serverState.current_user?.id);
       const deliveryAllowed = () => Number(serverState?.current_user?.id) === notificationUserId
         && messageAlertAllowed(incomingNotification);
-      void showNativeNotification(incomingNotification.sender, incomingNotification.body, incomingNotification.avatar_url,
+      void showNativeNotification(incomingNotification.sender, messageSummaryText(incomingNotification), incomingNotification.avatar_url,
         incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed)
         .then((shown) => {
           if (!shown && shouldPlayIncomingSound && deliveryAllowed()) playIncomingRealtimeSound();
@@ -8924,6 +9251,7 @@
     if (latest && serverState?.current_user) void handleRealtimeEvents([], { previousNotification: latest });
   };
   const startRealtime = () => {
+    if (cachedStartupPending) return;
     if (realtimeRunning) return;
     const generation = ++realtimeGeneration;
     realtimeRunning = true;
@@ -9046,16 +9374,86 @@
   };
   const androidBlobStorage = /Android/i.test(navigator.userAgent || '');
   const durableBlobCopies = new WeakMap();
+  const durableBlobChunkSize = 1024 * 1024;
+  let durableBlobCopyChain = Promise.resolve();
+  let durableBlobDatabasePromise = null;
+  const durableBlobChunk = async (bytes) => {
+    durableBlobDatabasePromise ||= openClientDatabase('takt-blob-staging', (database) => {
+      database.createObjectStore('chunks', { keyPath: 'key' });
+    }).then(async (database) => {
+      if (!database) return database;
+      // A terminated tab can leave its current scratch chunk behind. These
+      // records never contain the only saved draft/outbox copy.
+      const tx = database.transaction('chunks', 'readwrite');
+      const complete = new Promise((resolve, reject) => {
+        const request = tx.objectStore('chunks').openCursor();
+        request.addEventListener('success', () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          if (Number(cursor.value.createdAt || 0) < Date.now() - 86400000) cursor.delete();
+          cursor.continue();
+        });
+        tx.addEventListener('complete', resolve);
+        tx.addEventListener('abort', () => reject(tx.error || new Error('File scratch cleanup aborted')));
+        tx.addEventListener('error', () => reject(tx.error));
+      });
+      await waitForClientOperation(complete, 12000, () => { try { tx.abort(); } catch {} });
+      return database;
+    }).catch((error) => { durableBlobDatabasePromise = null; throw error; });
+    const database = await durableBlobDatabasePromise;
+    if (!database) throw new Error('Local file storage unavailable');
+    const key = crypto.randomUUID();
+    const transaction = (mode, operation) => {
+      const tx = database.transaction('chunks', mode);
+      const complete = new Promise((resolve, reject) => {
+        let request;
+        try { request = operation(tx.objectStore('chunks')); }
+        catch (error) { tx.abort(); reject(error); return; }
+        tx.addEventListener('complete', () => resolve(request?.result));
+        tx.addEventListener('abort', () => reject(tx.error || new Error('File copy aborted')));
+        tx.addEventListener('error', () => reject(tx.error));
+      });
+      return waitForClientOperation(complete, 12000, () => { try { tx.abort(); } catch {} });
+    };
+    try {
+      // Commit first, then obtain an immutable storage-backed Blob. The final
+      // File joins these Blob handles, never a whole album of ArrayBuffers.
+      await transaction('readwrite', (store) => store.put({ key, createdAt: Date.now(), blob: new Blob([bytes]) }));
+      const stored = await transaction('readonly', (store) => store.get(key));
+      if (!(stored?.blob instanceof Blob) || stored.blob.size !== bytes.byteLength) throw new Error('InvalidBlob chunk mismatch');
+      return stored.blob;
+    } finally {
+      // A retrieved Blob is an independent immutable snapshot. Deleting this
+      // scratch record cannot invalidate it or the target draft/outbox copy.
+      await transaction('readwrite', (store) => store.delete(key)).catch(() => {});
+    }
+  };
   const durableBlobCopy = async (value, fileName = '') => {
     if (typeof Blob === 'undefined' || !(value instanceof Blob)) return value;
     let copy = durableBlobCopies.get(value);
     if (!copy) {
-      copy = value.arrayBuffer().then((bytes) => {
-        if (bytes.byteLength !== value.size) throw new Error('InvalidBlob size mismatch');
+      // This queue is shared by all chats and composer/outbox writes. Even
+      // simultaneous snapshots allocate at most one 1 MiB input byte buffer.
+      copy = durableBlobCopyChain.then(async () => {
+        const parts = [];
+        if (value.size <= durableBlobChunkSize) {
+          const bytes = await value.arrayBuffer();
+          if (bytes.byteLength !== value.size) throw new Error('InvalidBlob size mismatch');
+          parts.push(bytes);
+        } else {
+          for (let offset = 0; offset < value.size; offset += durableBlobChunkSize) {
+            const chunk = value.slice(offset, Math.min(value.size, offset + durableBlobChunkSize));
+            const bytes = await chunk.arrayBuffer();
+            if (bytes.byteLength !== chunk.size) throw new Error('InvalidBlob size mismatch');
+            parts.push(await durableBlobChunk(bytes));
+          }
+        }
         const options = { type: value.type || 'application/octet-stream' };
-        return typeof File === 'function' && (fileName || value instanceof File)
-          ? new File([bytes], fileName || value.name, { ...options, lastModified: Number(value.lastModified) || Date.now() })
-          : new Blob([bytes], options);
+        const detached = typeof File === 'function' && (fileName || value instanceof File)
+          ? new File(parts, fileName || value.name, { ...options, lastModified: Number(value.lastModified) || Date.now() })
+          : new Blob(parts, options);
+        durableBlobCopies.set(detached, Promise.resolve(detached));
+        return detached;
       }).catch((cause) => {
         durableBlobCopies.delete(value);
         const error = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
@@ -9063,6 +9461,7 @@
         error.code = 'INVALID_LOCAL_FILE';
         throw error;
       });
+      durableBlobCopyChain = copy.then(() => undefined, () => undefined);
       durableBlobCopies.set(value, copy);
     }
     return copy;
@@ -9095,6 +9494,7 @@
     } catch (error) { showComposerSaveError(error); }
   };
   const captureLocalComposer = (chatId = activeChatId) => {
+    if (!cachedStartupLocalReady) return null;
     const userId = Number(serverState?.current_user?.id);
     chatId = Number(chatId);
     if (!userId || !chatId) return null;
@@ -9300,6 +9700,7 @@
   const cacheConversationView = (chatId = renderedChatId) => {
     const normalizedChatId = Number(chatId);
     if (!normalizedChatId || Number(renderedChatId) !== normalizedChatId || !messageArea.querySelector('.message-row')) return;
+    captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
     captureConversationViewport();
     discardConversationView(normalizedChatId);
     releaseObservedMedia(messageArea);
@@ -9422,6 +9823,10 @@
     }
     list.querySelectorAll('[data-chat-id]').forEach((card) => {
       card.classList.toggle('is-active', Number(card.dataset.chatId) === Number(chatId));
+      if (card.matches('.view-card, .inbox-card')) {
+        if (Number(card.dataset.chatId) === Number(chatId)) card.setAttribute('aria-current', 'true');
+        else card.removeAttribute('aria-current');
+      }
     });
     if (markRead) {
       const active = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
@@ -9589,7 +9994,7 @@
     let pinnedHistorySettled = false;
     if (chatChanged) {
       stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
-      cancelInlineMessageEdit();
+      cancelInlineMessageEdit({ discard: false });
       cacheConversationView(renderedChatId);
       if (previousChatId) stopTyping(previousChatId);
       // A restored selection is not yet a rendered composer. Saving it here
@@ -9628,6 +10033,7 @@
           syncPinnedMessages(visiblePayload.pinned_messages || []);
           messagesById.clear();
           visiblePayload.messages.forEach((message) => messagesById.set(String(message.id), message));
+          restoreInlineMessageDraft(chatId);
           observeConversationGeometry();
           messageArea.removeAttribute('aria-busy');
         }
@@ -9875,6 +10281,7 @@
     app.querySelector('.app-shell').classList.remove('is-pinterest-open');
     pinterestEntry.classList.remove('is-active');
     app.querySelectorAll('.rail-button[data-view]').forEach(button => button.classList.toggle('is-active', button.dataset.view === currentView));
+    syncNavigationSemantics();
     syncPinterestSurface();
   };
   const openPinterestSpace = async (target) => {
@@ -9885,6 +10292,7 @@
     app.querySelector('.app-shell').classList.add('is-pinterest-open');
     app.querySelectorAll('.rail-button[data-view]').forEach(button => button.classList.remove('is-active'));
     pinterestEntry.classList.add('is-active');
+    syncNavigationSemantics();
     pinterestError.textContent = '';
     pinterestStatus.textContent = pinterestReady ? 'pinterest.com' : tr('Загрузка…', 'Loading…');
     target.disabled = true;
@@ -10272,10 +10680,11 @@
   let stateCommittedEventCursor = 0;
   const beginStateRequest = () => ++stateRequestSequence;
   const resetStateSynchronization = () => {
+    ++startupViewGeneration;
     recordingOwnerEpoch += 1;
     resetSharedContext();
     window.TaktFirebasePush?.clearRegistration?.();
-    if (recorder?.state === 'recording') recorder.stop();
+    cancelVoiceRecording();
     stateCommittedSequence = ++stateRequestSequence;
     window.clearTimeout(catchupNotificationTimer);
     catchupNotificationTimer = 0;
@@ -10301,6 +10710,16 @@
     const nextState = await requestStartupJson('/api/state');
     const nextEventCursor = Number(nextState.event_cursor || 0);
     if (!stateSnapshotCanCommit(requestSequence, nextEventCursor)) return serverState;
+    if (cachedStartupPending) {
+      if (Number(serverState?.current_user?.id) !== Number(nextState.current_user?.id)) {
+        ++chatRequestToken; activeChatId = null; renderedChatId = null; pendingConversationViewport = null;
+        clearConversationViewCache(); conversationCache.clear(); conversationCacheUserId = null;
+        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear();
+        renderNoActiveChat();
+      }
+      cachedStartupPending = false;
+      ++startupViewGeneration;
+    }
     const previousSignature = listStateSignature(serverState);
     // A snapshot can arrive ahead of the event stream. It must not acknowledge
     // unseen messages, receipts or calls while that stream is running/retrying.
@@ -10320,6 +10739,7 @@
     preserveAcknowledgedNotificationModes(nextState);
     const listChanged = previousSignature !== listStateSignature(nextState);
     serverState = nextState;
+    void startupCache?.save(nextState).catch(() => {});
     void flushDeferredChatNotifications();
     if (acknowledgeVisibleChat) void confirmReadWhileComposing(acknowledgeVisibleChat);
     if (activeChatId && !composerSendLocks.has(composerKey(activeChatId))) {
@@ -10337,7 +10757,7 @@
       const incoming = serverState.inbox.find((item) => item.status === 'active' && !lastKnownInboxIds.has(`${item.id}:${item.message_id || 0}`)
         && chatMessageNotificationAllowed(serverState.chats.find((chat) => Number(chat.id) === Number(item.chat_id)), item));
       if (incoming && Notification.permission === 'granted') new Notification(`Takt · ${incoming.title}`, {
-        body: incoming.body || tr('Новое сообщение', 'New message'),
+        body: incoming.body ? messageSummaryText(incoming) : tr('Новое сообщение', 'New message'),
         icon: incoming.notification_avatar || appIconUrl,
         badge: appIconUrl,
       });
@@ -10367,6 +10787,13 @@
   const bootAuthenticated = async () => {
     if (!serverState) beginInitialBoot();
     const state = await loadState(true);
+    const generation = startupViewGeneration;
+    const ownsBoot = () => generation === startupViewGeneration && !authDialog.open
+      && Number(state?.current_user?.id) === Number(serverState?.current_user?.id);
+    // Validate the network session independently of local storage. Before
+    // enabling writes, let any in-flight restoration of local drafts settle.
+    if (!cachedStartupLocalReady && cachedStartupRestoreTask) await waitForClientOperation(cachedStartupRestoreTask).catch(() => {});
+    if (!ownsBoot()) return;
     if (favoritesUserId !== state.current_user.id) {
       ++favoritesAccountVersion; favoriteMutations.clear();
       ++favoriteRequestToken; favoriteLoadPromise = null;
@@ -10378,10 +10805,12 @@
     const localRestore = Promise.all([restoreOutbox(), restoreComposerDrafts()])
       .then(() => null, (error) => error);
     await waitForClientOperation(hydrateConversationCache(state.current_user.id, state.chats, { priorityChatId: Number(activeChatId) || 0 }));
+    if (!ownsBoot()) return;
     startRealtime();
     try {
       const restoreError = await waitForClientOperation(localRestore);
       if (restoreError) throw restoreError;
+      if (!ownsBoot()) return;
     } catch (error) {
       realtimeRunning = false;
       realtimeAbort?.abort();
@@ -10401,6 +10830,8 @@
     }
     completeInitialBoot();
     focusComposer({ force: true });
+    cachedStartupLocalReady = true;
+    syncComposerState();
     outboxSessionPaused = false;
     scheduleOutboxFlush();
   };
@@ -10565,7 +10996,9 @@
 
   const compressImageForUpload = async (file) => {
     const type = String(file?.type || '').toLowerCase();
-    if (!compressUploads || !type.startsWith('image/') || ['image/gif', 'image/svg+xml'].includes(type) || file.size < 360 * 1024) return file;
+    // Screenshots and already optimized/animated formats keep their exact bytes.
+    // Drawing WebP/APNG/AVIF onto canvas could silently flatten their animation.
+    if (!compressUploads || !['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(type) || file.size < 1024 * 1024) return file;
     let bitmap;
     try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
     catch {
@@ -10574,7 +11007,7 @@
     }
     try {
       const longest = Math.max(bitmap.width, bitmap.height);
-      const scale = Math.min(1, 2048 / Math.max(1, longest));
+      const scale = Math.min(1, 3072 / Math.max(1, longest));
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -10583,7 +11016,7 @@
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', .82));
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', .9));
       if (!blob || blob.size >= file.size * .92) return file;
       const baseName = String(file.name || `image-${Date.now()}`).replace(/\.[^.]+$/, '').slice(0, 190) || `image-${Date.now()}`;
       return new File([blob], `${baseName}.webp`, { type: 'image/webp', lastModified: file.lastModified || Date.now() });
@@ -10592,12 +11025,16 @@
 
   const encodeUploadPreviews = async (source, width, height) => {
     const result = {};
-    for (const [name, size, quality] of [['preview', 960, .76], ['thumbnail', 96, .66]]) {
+    for (const [name, size, quality] of [['preview', 1280, .88], ['thumbnail', 160, .76]]) {
       const scale = Math.min(1, size / Math.max(width, height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(width * scale));
       canvas.height = Math.max(1, Math.round(height * scale));
-      canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+      const context = canvas.getContext('2d');
+      if (!context) continue;
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
       if (blob?.size <= 512 * 1024) result[name] = blob;
       canvas.width = canvas.height = 0;
@@ -10690,6 +11127,7 @@
     if (!file || !chatId || !userId || Number(serverState?.current_user?.id) !== userId) return false;
     const prepared = await prepareAttachmentForUpload(file, kind, transcript);
     if (!prepared || Number(serverState?.current_user?.id) !== userId
+      || messageContext.cancelled?.()
       || (messageContext.recordingEpoch != null && messageContext.recordingEpoch !== recordingOwnerEpoch)) return false;
     await enqueueOutboxItem({
       ...prepared, userId, chatId, type: 'attachment',
@@ -10900,57 +11338,185 @@
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       showToast(tr('Запись голоса не поддерживается этим браузером', 'Voice recording is not supported by this browser')); return;
     }
-    if (recorder?.state === 'recording') { recorder.stop(); return; }
+    // Keep the existing second-tap fast-send, always to the original chat.
+    if (recordingSession) { if (['recording', 'review'].includes(recordingSession.status)) void sendVoiceRecording(); return; }
     if (recordingPermissionPending) return;
     const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id), epoch = recordingOwnerEpoch;
     if (!chatId || !userId) return;
+    const chat = serverState.chats?.find(item => Number(item.id) === chatId);
+    const session = {chatId, userId, epoch, title: chat?.title || chat?.display_name || tr('Чат', 'Chat'),
+      status: 'permission', parts: [], transcript: '', startedAt: 0, duration: 0, stream: null, recorder: null, recognition: null};
+    recordingSession = session;
     recordingPermissionPending = true;
-    let stream = null, recognition = null;
+    renderVoiceRecording();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (epoch !== recordingOwnerEpoch || Number(serverState?.current_user?.id) !== userId) {
-        stream.getTracks().forEach(track => track.stop()); return;
+      session.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!voiceRecordingIsCurrent(session)) {
+        releaseVoiceMicrophone(session); return;
       }
-      recordingStream = stream;
-      const parts = []; let transcript = '';
+      recordingStream = session.stream;
+      const ownedRecorder = new MediaRecorder(session.stream);
+      session.recorder = ownedRecorder; recorder = ownedRecorder;
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (Recognition) {
-        recognition = new Recognition(); speechRecognition = recognition;
+        const recognition = new Recognition(); session.recognition = recognition; speechRecognition = recognition;
         recognition.lang = currentLocale === 'en' ? 'en-US' : 'ru-RU';
         recognition.continuous = true;
         recognition.interimResults = false;
         recognition.addEventListener('result', (event) => {
           for (let index = event.resultIndex; index < event.results.length; index += 1) {
-            if (event.results[index].isFinal) transcript += `${event.results[index][0].transcript.trim()} `;
+            if (event.results[index].isFinal) session.transcript += `${event.results[index][0].transcript.trim()} `;
           }
         });
-        try { recognition.start(); } catch { recognition = null; speechRecognition = null; }
+        try { recognition.start(); } catch { session.recognition = null; speechRecognition = null; }
       }
-      const ownedRecorder = new MediaRecorder(stream); recorder = ownedRecorder;
-      let timer;
-      ownedRecorder.addEventListener('dataavailable', (event) => { if (event.data.size) parts.push(event.data); });
+      ownedRecorder.addEventListener('dataavailable', (event) => { if (!session.cancelled && event.data.size) session.parts.push(event.data); });
       ownedRecorder.addEventListener('stop', () => {
-        window.clearTimeout(timer);
-        try { recognition?.stop(); } catch {}
-        stream.getTracks().forEach((track) => track.stop());
-        const blob = new Blob(parts, { type: ownedRecorder.mimeType || 'audio/webm' });
-        const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type });
-        if (recorder === ownedRecorder) { recorder = null; recordingStream = null; speechRecognition = null; }
-        if (epoch !== recordingOwnerEpoch || Number(serverState?.current_user?.id) !== userId) return;
-        void uploadAttachment(file, 'voice', transcript.trim(), chatId, {userId, recordingEpoch: epoch}).catch(error => showToast(error.message));
+        releaseVoiceMicrophone(session);
+        if (!voiceRecordingIsCurrent(session)) { session.parts.length = 0; return; }
+        const blob = new Blob(session.parts, {type: ownedRecorder.mimeType || 'audio/webm'});
+        session.parts.length = 0;
+        if (!blob.size) {
+          cancelVoiceRecording(); showToast(tr('Запись пустая. Попробуйте ещё раз.', 'The recording is empty. Please try again.')); return;
+        }
+        const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+        session.file = new File([blob], `voice-${Date.now()}.${extension}`, {type: blob.type});
+        session.previewUrl = URL.createObjectURL(blob);
+        session.status = 'review';
+        renderVoiceRecording();
+        if (session.focusReview) app.querySelector('[data-voice-preview]')?.focus();
+        if (session.intent === 'send') void sendVoiceRecording();
+      });
+      ownedRecorder.addEventListener('error', () => {
+        if (!voiceRecordingIsCurrent(session)) return;
+        cancelVoiceRecording(); showToast(tr('Не удалось записать голос. Попробуйте ещё раз.', 'Could not record your voice. Please try again.'));
       });
       ownedRecorder.start();
-      timer = window.setTimeout(() => { if (ownedRecorder.state === 'recording') ownedRecorder.stop(); }, 120000);
-      recordingTimer = timer;
-      showToast(tr('Идёт запись · нажмите «Голосовое» ещё раз, чтобы отправить', 'Recording · press “Voice message” again to send'));
+      session.startedAt = Date.now(); session.status = 'recording';
+      session.timer = window.setTimeout(() => {
+        if (recordingSession === session) stopVoiceRecording('review');
+      }, 120000);
+      recordingTimer = session.timer;
+      session.clock = window.setInterval(() => {
+        if (!voiceRecordingIsCurrent(session)) { if (recordingSession === session) cancelVoiceRecording(); return; }
+        renderVoiceRecording();
+      }, 1000);
+      renderVoiceRecording();
     } catch {
-      try { recognition?.stop(); } catch {}
-      stream?.getTracks().forEach(track => track.stop());
-      if (recordingStream === stream) { recordingStream = null; recorder = null; speechRecognition = null; }
-      showToast(tr('Разрешите доступ к микрофону в настройках браузера', 'Allow microphone access in your browser settings'));
+      releaseVoiceMicrophone(session);
+      if (recordingSession === session) {
+        cancelVoiceRecording(); showToast(tr('Не удалось начать запись. Проверьте доступ к микрофону.', 'Could not start recording. Check microphone access.'));
+      }
     }
-    finally { recordingPermissionPending = false; }
+    finally { if (!recordingSession || recordingSession === session) recordingPermissionPending = false; }
   };
+
+  const voiceRecordingIsCurrent = (session) => Boolean(session && recordingSession === session && !session.cancelled
+    && session.epoch === recordingOwnerEpoch && session.userId === Number(serverState?.current_user?.id));
+
+  const releaseVoiceMicrophone = (session) => {
+    window.clearTimeout(session.timer);
+    window.clearInterval(session.clock);
+    if (session.startedAt && !session.duration) session.duration = Math.min(120, Math.max(0, (Date.now() - session.startedAt) / 1000));
+    try { session.recognition?.stop(); } catch {}
+    session.recognition = null;
+    if (session.stream && !session.tracksStopped) {
+      session.tracksStopped = true;
+      session.stream.getTracks().forEach(track => track.stop());
+    }
+    if (recorder === session.recorder) { recorder = null; recordingStream = null; speechRecognition = null; recordingTimer = 0; }
+  };
+
+  const renderVoiceRecording = () => {
+    const panel = app.querySelector('[data-voice-recording]');
+    if (!panel) return;
+    const session = recordingSession;
+    panel.hidden = !session;
+    if (!session) return;
+    panel.dataset.state = session.status;
+    panel.querySelector('[data-voice-destination]').textContent = session.title;
+    const elapsed = Math.min(120, Math.floor(session.duration || (session.startedAt ? (Date.now() - session.startedAt) / 1000 : 0)));
+    panel.querySelector('[data-voice-time]').textContent = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
+    const status = session.status === 'permission' ? tr('Доступ к микрофону…', 'Microphone access…')
+      : session.status === 'recording' ? tr('Идёт запись', 'Recording') : session.status === 'stopping' ? tr('Завершаем запись…', 'Finishing recording…')
+      : session.status === 'sending' ? tr('Сохраняем для отправки…', 'Saving to send…') : tr('Можно прослушать', 'Ready to listen');
+    const statusLabel = panel.querySelector('[data-voice-status]');
+    if (statusLabel.textContent !== status) statusLabel.textContent = status;
+    const stop = panel.querySelector('[data-voice-stop]'), send = panel.querySelector('[data-voice-send]');
+    stop.hidden = session.status !== 'recording';
+    stop.textContent = tr('Прослушать', 'Review');
+    stop.setAttribute('aria-label', tr('Остановить запись и прослушать', 'Stop recording and review'));
+    send.disabled = !['recording', 'review'].includes(session.status);
+    send.textContent = tr('Отправить', 'Send');
+    const cancel = panel.querySelector('[data-voice-cancel]');
+    cancel.disabled = session.status === 'sending';
+    cancel.textContent = tr('Отмена', 'Cancel');
+    const preview = panel.querySelector('[data-voice-preview]');
+    preview.hidden = !session.previewUrl;
+    if (session.previewUrl && preview.src !== session.previewUrl) preview.src = session.previewUrl;
+  };
+
+  const cancelVoiceRecording = () => {
+    const session = recordingSession;
+    if (!session) return;
+    session.cancelled = true; recordingSession = null; recordingPermissionPending = false;
+    if (session.recorder?.state === 'recording') { try { session.recorder.stop(); } catch {} }
+    releaseVoiceMicrophone(session);
+    session.parts.length = 0;
+    const preview = app.querySelector('[data-voice-preview]');
+    if (preview) { preview.pause(); preview.removeAttribute('src'); preview.load(); }
+    if (session.previewUrl) URL.revokeObjectURL(session.previewUrl);
+    renderVoiceRecording();
+  };
+
+  const stopVoiceRecording = (intent = 'review') => {
+    const session = recordingSession;
+    if (!voiceRecordingIsCurrent(session)) { cancelVoiceRecording(); return; }
+    if (session.status !== 'recording') return;
+    session.focusReview = intent === 'review' && document.activeElement === app.querySelector('[data-voice-stop]');
+    session.intent = intent; session.status = 'stopping';
+    renderVoiceRecording();
+    try { session.recorder.stop(); }
+    catch { cancelVoiceRecording(); return; }
+    // Stop tracks immediately; the final dataavailable/stop events may arrive later.
+    releaseVoiceMicrophone(session);
+  };
+
+  const sendVoiceRecording = async () => {
+    const session = recordingSession;
+    if (!voiceRecordingIsCurrent(session)) { cancelVoiceRecording(); return; }
+    if (session.status === 'recording') { stopVoiceRecording('send'); return; }
+    if (session.status !== 'review' || !session.file) return;
+    session.status = 'sending'; renderVoiceRecording();
+    app.querySelector('[data-voice-preview]')?.pause();
+    try {
+      const queued = await uploadAttachment(session.file, 'voice', session.transcript.trim(), session.chatId,
+        {userId: session.userId, recordingEpoch: session.epoch, cancelled: () => !voiceRecordingIsCurrent(session)});
+      if (recordingSession !== session) return;
+      if (queued) cancelVoiceRecording();
+      else { session.status = 'review'; renderVoiceRecording(); }
+    } catch (error) {
+      if (recordingSession === session) { session.status = 'review'; renderVoiceRecording(); showToast(error.message); }
+    }
+  };
+
+  app.querySelector('[data-voice-recording]')?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-voice-cancel]')) cancelVoiceRecording();
+    if (event.target.closest('[data-voice-stop]')) stopVoiceRecording('review');
+    if (event.target.closest('[data-voice-send]')) void sendVoiceRecording();
+  });
+  app.querySelector('[data-voice-recording]')?.addEventListener('keydown', (event) => {
+    // Let the audio element handle Space/seek keys without the global type-to-compose shortcut.
+    if (event.target.closest('audio')) event.stopPropagation();
+  });
+  window.addEventListener('pagehide', () => cancelVoiceRecording());
+  if (window.ResizeObserver) {
+    const voicePanel = app.querySelector('[data-voice-recording]');
+    const voiceComposer = app.querySelector('.composer');
+    if (voicePanel && voiceComposer) new ResizeObserver(([entry]) => {
+      voicePanel.style.setProperty('--voice-composer-height', `${Math.ceil(entry.target.getBoundingClientRect().height)}px`);
+    }).observe(voiceComposer);
+  }
 
   const updateInbox = (itemId, status, note = '', remindAt = '') => requestJson(`/api/inbox/${itemId}`, {
     method: 'PATCH', body: JSON.stringify({ status, note, remind_at: remindAt })
@@ -11605,10 +12171,25 @@
   };
 
   let pendingMobileMessageTap = null;
+  let pressedMobileMessage = null;
+  const clearMobileMessagePress = () => {
+    pressedMobileMessage?.classList.remove('is-tap-pressed');
+    pressedMobileMessage = null;
+  };
+  const pressMobileMessage = (row) => {
+    clearMobileMessagePress();
+    pressedMobileMessage = row;
+    row?.classList.add('is-tap-pressed');
+  };
   const cancelPendingMobileMessageTap = () => {
     if (pendingMobileMessageTap) window.clearTimeout(pendingMobileMessageTap.timer);
     pendingMobileMessageTap = null;
+    clearMobileMessagePress();
   };
+  messageArea.addEventListener('scroll', cancelPendingMobileMessageTap, { passive: true });
+  document.addEventListener('pointerup', clearMobileMessagePress, { passive: true });
+  window.addEventListener('blur', cancelPendingMobileMessageTap);
+  window.addEventListener('pagehide', cancelPendingMobileMessageTap);
   app.addEventListener('change', (event) => {
     const choice = event.target.closest('[data-feed-show-in-chats]');
     if (!choice) return;
@@ -11645,13 +12226,119 @@
     input.style.overflowY = input.scrollHeight > 220 ? 'auto' : 'hidden';
   };
 
-  const cancelInlineMessageEdit = ({ restoreFocus = false } = {}) => {
+  // Small text-only journals are separate from the evictable conversation DOM
+  // and ordinary composer drafts. Save synchronously before a mobile process
+  // can be suspended; never copy another account's record into the editor.
+  const inlineMessageDrafts = new Map();
+  const inlineMessageDraftUsers = new Set();
+  const inlineMessageDraftKey = (userId, chatId, messageId) => `takt.message-edit.${userId}:${chatId}:${messageId}`;
+  const readInlineMessageDraft = (chatId, messageId = null) => {
+    const userId = Number(serverState?.current_user?.id);
+    if (!userId || !Number(chatId)) return null;
+    if (!inlineMessageDraftUsers.has(userId)) {
+      inlineMessageDraftUsers.add(userId);
+      try {
+        const prefix = `takt.message-edit.${userId}:`;
+        for (let index = 0; index < localStorage.length; index++) {
+          const key = localStorage.key(index);
+          if (!key?.startsWith(prefix)) continue;
+          try {
+            const draft = JSON.parse(localStorage.getItem(key));
+            if (draft?.userId !== userId || !Number.isSafeInteger(draft.chatId) || draft.chatId <= 0
+              || !Number.isSafeInteger(draft.messageId) || draft.messageId <= 0 || typeof draft.body !== 'string'
+              || typeof draft.originalBody !== 'string' || draft.body.length > 100000
+              || key !== inlineMessageDraftKey(userId, draft.chatId, draft.messageId)) continue;
+            inlineMessageDrafts.set(key, draft);
+          } catch { /* A malformed record must not prevent opening other chats. */ }
+        }
+      } catch { /* The in-memory copy still survives conversation eviction. */ }
+    }
+    return [...inlineMessageDrafts.values()].filter(draft => draft.userId === userId && draft.chatId === Number(chatId)
+      && (!messageId || draft.messageId === Number(messageId))).sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+  };
+  const writeInlineMessageDraft = (draft) => {
+    if (!draft || draft.userId !== Number(serverState?.current_user?.id)) return;
+    const key = inlineMessageDraftKey(draft.userId, draft.chatId, draft.messageId);
+    inlineMessageDrafts.set(key, draft);
+    try { localStorage.setItem(key, JSON.stringify(draft)); }
+    catch {
+      if (!writeInlineMessageDraft.warned) showToast(tr('Правка сохранена до закрытия приложения: хранилище недоступно.', 'This edit is saved until the app closes: storage is unavailable.'));
+      writeInlineMessageDraft.warned = true;
+    }
+  };
+  const captureInlineMessageDraft = (form) => {
+    if (!form?.isConnected || form.dataset.saving === 'true' || Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return null;
+    const input = form.querySelector('textarea');
+    if (!input) return null;
+    const previous = readInlineMessageDraft(Number(form.dataset.chatId), Number(form.dataset.messageId));
+    const draft = { ...previous, userId: Number(form.dataset.editOwner), chatId: Number(form.dataset.chatId),
+      messageId: Number(form.dataset.messageId), originalBody: form.dataset.originalBody || '', body: input.value,
+      selectionStart: input.selectionStart, selectionEnd: input.selectionEnd, selectionDirection: input.selectionDirection,
+      updatedAt: Date.now() };
+    if (previous && ['originalBody', 'body', 'selectionStart', 'selectionEnd', 'selectionDirection'].every(key => previous[key] === draft[key])) return previous;
+    writeInlineMessageDraft(draft);
+    return draft;
+  };
+  const removeInlineMessageDraft = (draft) => {
+    if (!draft || draft.userId !== Number(serverState?.current_user?.id)) return;
+    const key = inlineMessageDraftKey(draft.userId, draft.chatId, draft.messageId);
+    inlineMessageDrafts.delete(key);
+    try { localStorage.removeItem(key); } catch {}
+  };
+  const markInlineMessageDraftDeleted = (chatId, messageId) => {
+    const draft = readInlineMessageDraft(chatId, messageId);
+    if (draft) writeInlineMessageDraft({ ...draft, deleted: true });
+  };
+  const restoreInlineMessageDraft = (chatId, { focus = false } = {}) => {
+    if (Number(activeChatId) !== Number(chatId)) return;
+    const draft = readInlineMessageDraft(chatId);
+    if (!draft) { messageArea.querySelector('.inline-edit-recovery')?.remove(); return; }
+    const form = messageArea.querySelector('[data-inline-message-editor]');
+    if (form?.dataset.messageId === String(draft.messageId)) {
+      syncInlineMessageEditConflict(form);
+      return;
+    }
+    messageArea.querySelector('.inline-edit-recovery')?.remove();
+    const message = messagesById.get(String(draft.messageId));
+    if (message && isEditableOwnMessage(message) && !draft.deleted) startInlineMessageEdit(message, { draft, focus });
+    else {
+      cancelInlineMessageEdit({ discard: false });
+      const recovery = make('div', 'inline-edit-recovery');
+      recovery.setAttribute('role', 'region');
+      recovery.setAttribute('aria-label', tr('Сохранённая правка', 'Saved edit'));
+      recovery.append(make('strong', '', tr('Сохранённая правка', 'Saved edit')), make('div', 'message-body'));
+      messageArea.append(recovery);
+      startInlineMessageEdit({ id: draft.messageId, chat_id: draft.chatId, body: draft.originalBody }, { draft, focus: false, recovery });
+    }
+  };
+  const syncInlineMessageEditConflict = (form) => {
+    const current = messagesById.get(form.dataset.messageId);
+    const draft = readInlineMessageDraft(Number(form.dataset.chatId), Number(form.dataset.messageId));
+    const unavailable = draft?.deleted || !isEditableOwnMessage(current);
+    const conflict = unavailable || current.body !== form.dataset.originalBody;
+    form.dataset.conflict = conflict ? 'true' : 'false';
+    const notice = form.querySelector('[data-inline-message-conflict]');
+    notice.hidden = !conflict;
+    notice.querySelector('span').textContent = unavailable
+      ? tr('Исходное сообщение недоступно. Ваша правка сохранена — её можно скопировать.', 'The original message is unavailable. Your edit is saved and can be copied.')
+      : tr('Сообщение изменено на другом устройстве. Ваша правка сохранена.', 'This message changed on another device. Your edit is saved.');
+    notice.querySelector('[data-inline-accept-latest]').hidden = unavailable;
+    const latest = notice.querySelector('[data-inline-latest-text]');
+    latest.hidden = unavailable;
+    latest.textContent = unavailable ? '' : current.body;
+    form.querySelector('button[type="submit"]').disabled = Boolean(conflict);
+  };
+
+  const cancelInlineMessageEdit = ({ restoreFocus = false, discard = true } = {}) => {
     const editor = messageArea.querySelector('[data-inline-message-editor]');
     if (!editor) { editingMessageId = null; return; }
+    const draft = captureInlineMessageDraft(editor);
+    if (discard) removeInlineMessageDraft(draft);
     const row = editor.closest('.message-row');
     const message = messagesById.get(String(editor.dataset.messageId));
     editor.replaceWith(messageBodyElement(message?.body ?? editor.dataset.originalBody ?? ''));
     row?.classList.remove('is-editing');
+    messageArea.querySelector('.inline-edit-recovery')?.remove();
     editingMessageId = null;
     if (restoreFocus && !mobileLayoutPreference.matches) {
       row?.querySelector('[data-action="message-menu"]')?.focus({ preventScroll: true });
@@ -11660,6 +12347,9 @@
 
   const saveInlineMessageEdit = (form) => {
     if (!form || form.dataset.saving === 'true') return;
+    if (Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return;
+    syncInlineMessageEditConflict(form);
+    if (form.dataset.conflict === 'true') return;
     const input = form.querySelector('textarea');
     const errorBox = form.querySelector('[data-inline-message-error]');
     const body = input.value.trim();
@@ -11673,6 +12363,8 @@
     const current = messagesById.get(String(messageId));
     if (!current) { cancelInlineMessageEdit(); return; }
     if (body === current.body) { cancelInlineMessageEdit({ restoreFocus: true }); return; }
+    const draft = captureInlineMessageDraft(form);
+    removeInlineMessageDraft(draft);
     form.dataset.saving = 'true';
     form.setAttribute('aria-busy', 'true');
     form.querySelectorAll('button').forEach((button) => { button.disabled = true; });
@@ -11686,7 +12378,11 @@
     void enqueueOutboxOperation({
       key: `edit-${messageId}`, chatId, method: 'PATCH', url: `/api/messages/${messageId}`,
       payload: { body }, operation: 'edit',
-    }).catch((error) => showToast(error.message));
+    }).catch((error) => {
+      writeInlineMessageDraft(draft);
+      restoreInlineMessageDraft(chatId);
+      showToast(error.message);
+    });
   };
 
   const isEditableOwnMessage = (message) => Boolean(
@@ -11695,26 +12391,44 @@
       && String(message.body || '').trim(),
   );
 
-  const startInlineMessageEdit = (message) => {
-    if (!isEditableOwnMessage(message)) return false;
+  const startInlineMessageEdit = (message, { draft = null, focus = true, recovery = null } = {}) => {
+    if (!isEditableOwnMessage(message) && !recovery) return false;
     const messageId = Number(message.id);
-    const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
+    const row = recovery || messageArea.querySelector(`[data-message-id="${messageId}"]`);
     const bodyElement = row?.querySelector('.message-body');
     if (!row || !bodyElement) return false;
-    closeFloatingMenus();
-    cancelInlineMessageEdit();
+    if (focus) closeFloatingMenus();
+    if (!recovery) cancelInlineMessageEdit({ discard: false });
+    draft ||= readInlineMessageDraft(Number(message.chat_id || activeChatId), messageId);
     const form = make('form', 'inline-message-editor');
     form.dataset.inlineMessageEditor = '';
     form.dataset.messageId = String(messageId);
-    form.dataset.originalBody = message.body || '';
+    form.dataset.originalBody = draft?.originalBody ?? message.body ?? '';
+    form.dataset.chatId = String(message.chat_id || activeChatId);
+    form.dataset.editOwner = String(serverState?.current_user?.id || '');
     form.setAttribute('aria-label', tr('Изменить текст', 'Edit text'));
     const input = make('textarea', 'inline-message-edit-input');
-    input.value = message.body || '';
+    input.value = draft?.body ?? message.body ?? '';
     input.rows = 2;
     input.setAttribute('aria-label', tr('Текст', 'Text'));
     const error = make('small', 'inline-message-edit-error');
     error.dataset.inlineMessageError = '';
     error.hidden = true;
+    const conflict = make('div', 'inline-message-edit-conflict');
+    conflict.dataset.inlineMessageConflict = ''; conflict.hidden = true; conflict.setAttribute('role', 'status');
+    const latest = make('blockquote', ''); latest.dataset.inlineLatestText = '';
+    const accept = make('button', '', tr('Заменить моей правкой', 'Replace with my edit'));
+    accept.type = 'button'; accept.dataset.inlineAcceptLatest = '';
+    accept.addEventListener('click', () => {
+      const current = messagesById.get(String(messageId));
+      if (!isEditableOwnMessage(current) || Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return;
+      form.dataset.originalBody = current.body;
+      captureInlineMessageDraft(form); syncInlineMessageEditConflict(form);
+    });
+    const copy = make('button', '', tr('Скопировать правку', 'Copy my edit')); copy.type = 'button';
+    copy.addEventListener('click', () => void Promise.resolve().then(() => navigator.clipboard.writeText(input.value))
+      .then(() => showToast(tr('Правка скопирована', 'Edit copied'))).catch(() => { input.focus(); input.select(); }));
+    conflict.append(make('span'), latest, accept, copy);
     const footer = make('div', 'inline-message-edit-footer');
     footer.append(make('span', 'inline-message-edit-hint', mobileLayoutPreference.matches
       ? tr('Сохраните кнопкой справа', 'Use the button on the right to save')
@@ -11729,18 +12443,21 @@
     save.setAttribute('aria-label', tr('Сохранить изменения', 'Save changes'));
     save.title = tr('Сохранить', 'Save');
     actions.append(cancel, save); footer.append(actions);
-    form.append(input, error, footer);
+    form.append(input, error, conflict, footer);
     form.addEventListener('submit', (event) => { event.preventDefault(); saveInlineMessageEdit(form); });
     let inlineIsComposing = false;
     let inlineCompositionEndedAt = 0;
     input.addEventListener('compositionstart', () => { inlineIsComposing = true; });
     input.addEventListener('compositionend', () => { inlineIsComposing = false; inlineCompositionEndedAt = Date.now(); });
     input.addEventListener('input', () => {
+      captureInlineMessageDraft(form);
       const count = messageTextLength(input.value);
       error.textContent = count > messageTextLimit ? tr('Сообщение длиннее 12000 символов', 'The message is longer than 12000 characters') : '';
       error.hidden = count <= messageTextLimit;
       resizeInlineMessageEditor(input);
     });
+    input.addEventListener('select', () => captureInlineMessageDraft(form));
+    input.addEventListener('blur', () => captureInlineMessageDraft(form));
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineMessageEdit({ restoreFocus: true }); return; }
       const compositionJustEnded = Date.now() - inlineCompositionEndedAt < 80;
@@ -11752,15 +12469,19 @@
     bodyElement.replaceWith(form);
     row.classList.add('is-editing');
     editingMessageId = messageId;
+    if (draft) input.setSelectionRange(draft.selectionStart ?? input.value.length, draft.selectionEnd ?? input.value.length, draft.selectionDirection || 'none');
+    captureInlineMessageDraft(form);
+    syncInlineMessageEditConflict(form);
     window.requestAnimationFrame(() => {
       if (!input.isConnected || editingMessageId !== messageId) return;
-      releaseConversationEnd();
       resizeInlineMessageEditor(input);
+      if (!focus) return;
+      releaseConversationEnd();
       // Do not move the caret after a fast tap, paste or accessibility action
       // has already focused and changed the editor in this same frame.
       if (document.activeElement !== input) {
         input.focus({ preventScroll: true });
-        input.setSelectionRange(input.value.length, input.value.length);
+        input.setSelectionRange(draft?.selectionStart ?? input.value.length, draft?.selectionEnd ?? input.value.length, draft?.selectionDirection || 'none');
       }
       row.scrollIntoView({ block: 'nearest' });
     });
@@ -11939,6 +12660,65 @@
     }
     catch (requestError) { showToast(requestError.message); }
   };
+
+  const eraseDeletedAccountRecords = async (userId) => {
+    // Only this account's indexed records are removed; other accounts and device
+    // keys keep their databases. All normal writers are stopped before this runs.
+    await Promise.allSettled([...composerWriteChains.values()]);
+    await startupCache?.settled();
+    const startupDatabase = await openStartupDatabase();
+    const startupDeletion = startupDatabase.transaction('accounts', 'readwrite');
+    startupDeletion.objectStore('accounts').delete(Number(userId));
+    await waitForClientOperation(new Promise((resolve, reject) => {
+      startupDeletion.oncomplete = resolve;
+      startupDeletion.onerror = startupDeletion.onabort = () => reject(startupDeletion.error);
+    }), 12000, () => startupDeletion.abort());
+    const sources = [
+      [openConversationDatabase, ['snapshots', 'mediaDimensions']],
+      [openOutboxDatabase, ['items']], [openComposerDatabase, ['drafts']],
+    ];
+    await Promise.all(sources.map(async ([open, stores]) => {
+      const database = await open();
+      if (!database) return;
+      const transaction = database.transaction(stores, 'readwrite');
+      const complete = new Promise((resolve, reject) => {
+        transaction.oncomplete = resolve;
+        transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error('Account cache cleanup failed'));
+      });
+      for (const name of stores) {
+        const cursor = transaction.objectStore(name).index('userId').openCursor(IDBKeyRange.only(userId));
+        cursor.onsuccess = () => { if (cursor.result) { cursor.result.delete(); cursor.result.continue(); } };
+      }
+      await waitForClientOperation(complete, 12000, () => transaction.abort());
+    }));
+    for (const key of Object.keys(localStorage)) if (key.startsWith(`takt.composer.text.${userId}:`) || key.startsWith(`takt.message-edit.${userId}:`)) localStorage.removeItem(key);
+    for (const [key, draft] of inlineMessageDrafts) if (draft.userId === userId) inlineMessageDrafts.delete(key);
+    inlineMessageDraftUsers.delete(userId);
+    sessionStorage.removeItem(conversationViewportStorageKey);
+  };
+
+  accountSecurityUI = window.TaktAccountUI?.({
+    root: app, request: requestJson, user: () => serverState?.current_user, tr,
+    setCsrf: (token) => { csrfToken = token; window.TaktNativeAppState?.persistSession?.(); },
+    openDialog: openAppDialog, confirm: requestAppConfirmation,
+    beforeDelete: async () => {
+      outboxSessionPaused = true;
+      activeUploadRequests.forEach(request => request.abort());
+      realtimeRunning = false; realtimeAbort?.abort(); cancelStartupJson();
+      if (currentCall) await endCurrentCall();
+      cancelVoiceRecording();
+    },
+    deleteFailed: () => { outboxSessionPaused = false; restartRealtime(); scheduleOutboxFlush(); },
+    afterDelete: async (userId) => {
+      ++startupViewGeneration; startupCache?.clear(userId); cachedStartupPending = false;
+      serverState = null; csrfToken = ''; conversationCacheUserId = null; ++composerRestoreToken;
+      localComposerDrafts.clear(); messageInput.value = ''; clearConversationViewCache(); conversationCache.clear();
+      if (nativeFcmSupported()) { nativeFcmBridge()?.clearRegistration?.(); setStoredNativeFcmToken(''); }
+      window.TaktNativeAppState?.persistSession?.();
+      try { await eraseDeletedAccountRecords(userId); }
+      finally { window.location.reload(); }
+    },
+  });
 
   const openSessions = async () => {
     profilePopover.hidden = true; sessionList.innerHTML = `<p class="summary-muted">${tr('Загружаем…', 'Loading…')}</p>`; openAppDialog(sessionsDialog);
@@ -12234,6 +13014,7 @@
   };
   const poll = async () => {
     if (pollBusy || !serverState) return;
+    if (cachedStartupPending) { void resumeStartupSession(); return; }
     pollBusy = true;
     try {
       const state = await loadState(true);
@@ -12599,6 +13380,7 @@
     if (action === 'remove-profile-avatar') void removeProfileAvatar();
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
+    if (action === 'account-security') { settingsDialog.close(); void accountSecurityUI?.open(); }
     if (action === 'privacy') { openAppDialog(privacyDialog); }
     if (action === 'close-privacy') privacyDialog.close();
     if (action === 'privacy-sessions') { privacyDialog.close(); void openSessions(); }
@@ -12683,6 +13465,7 @@
     }
     if (action === 'switch-account') {
       if (accountSwitchPending || outboxSessionPaused) return;
+      cancelVoiceRecording();
       void waitForClientOperation(persistDraft()).then(() => {
         accountSwitchPending = true;
         profilePopover.hidden = true;
@@ -12699,10 +13482,12 @@
       accountSwitchPending = false;
       app.querySelector('[data-cancel-account-switch]').hidden = true;
       authForm.reset(); hideAuth();
+      if (serverState) void startupCache?.save(serverState).catch(() => {});
       outboxSessionPaused = false; scheduleOutboxFlush();
     }
     if (action === 'logout') {
-      if (outboxSessionPaused) return;
+      if (outboxSessionPaused && !cachedStartupPending) return;
+      cancelVoiceRecording();
       clearReadyMediaPreviews(); revealedSpoilers.clear();
       outboxSessionPaused = true;
       activeUploadRequests.forEach(request => request.abort());
@@ -12738,7 +13523,7 @@
         app.querySelector('[data-renew-session]').hidden = true;
         app.querySelector('[data-auth-submit]').hidden = false;
         showAuth();
-      }).catch((error) => { outboxSessionPaused = false; scheduleOutboxFlush(); showToast(error.message); });
+      }).catch((error) => { outboxSessionPaused = cachedStartupPending; scheduleOutboxFlush(); showToast(error.message); });
     }
     if (action === 'renew-session') void requestJson('/api/sessions/renew', { method: 'POST' }).then(async () => { resetStateSynchronization(); app.querySelector('[data-renew-session]').hidden = true; app.querySelector('[data-auth-submit]').hidden = false; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
     if (action === 'demo-login') void requestJson('/api/auth/demo', { method: 'POST' }).then(async (data) => { resetStateSynchronization(); csrfToken = data.csrf_token || ''; hideAuth(); await bootAuthenticated(); }).catch((error) => { authError.textContent = error.message; authError.hidden = false; });
@@ -13049,10 +13834,12 @@
         return;
       }
       cancelPendingMobileMessageTap();
+      pressMobileMessage(tappedMessage);
       const tap = { row: tappedMessage, x: event.clientX, y: event.clientY, at: Date.now(), chatId: activeChatId, timer: 0 };
       tap.timer = window.setTimeout(() => {
         if (pendingMobileMessageTap !== tap) return;
         pendingMobileMessageTap = null;
+        clearMobileMessagePress();
         if (activeChatId === tap.chatId && messageArea.contains(tap.row)) openMessageMenu(tap.row, { x: tap.x, y: tap.y });
       }, 350);
       pendingMobileMessageTap = tap;
@@ -13304,6 +14091,10 @@
     submit.disabled = true; authError.hidden = true;
     const payload = { username: authForm.elements.username.value, password: authForm.elements.password.value };
     if (authMode === 'register') payload.display_name = authForm.elements.display_name.value;
+    if (authMode === 'recover') {
+      payload.new_password = payload.password; delete payload.password;
+      payload.recovery_code = authForm.elements.recovery_code.value;
+    }
     try {
       const data = await requestJson(`/api/auth/${authMode}`, { method: 'POST', body: JSON.stringify(payload) });
       accountSwitchPending = false; app.querySelector('[data-cancel-account-switch]').hidden = true;
@@ -13499,6 +14290,7 @@
       else void loadGiphyResults();
     }, ['emoji', 'hots', 'favorite'].includes(mediaTab) || (mediaTab === 'sticker' && stickerSource === 'heroes') ? 80 : 360);
   });
+  bindMediaFavoriteGestures();
   mediaResults.addEventListener('scroll', () => {
     if (mediaTab !== 'emoji' || mediaSearch.value.trim()) return;
     const sections = [...mediaResults.querySelectorAll('[data-emoji-section]')];
@@ -13645,6 +14437,9 @@
     const row = event.target.closest?.('.message-row[data-message-id]');
     if (typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches && row && event.isPrimary && event.button === 0) {
       messagePointerGesture = { row, x: event.clientX, y: event.clientY, pointerType: event.pointerType, startedAt: Date.now(), moved: false };
+      if (!row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing')
+        && event.target.closest?.('.message-bubble-stack')
+        && !event.target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]')) pressMobileMessage(row);
     }
     if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0
       || !mobileLayoutPreference.matches || !activeChatId || !app.classList.contains('chat-open')) return;
@@ -13724,6 +14519,7 @@
     if (message) showReplyTarget(message);
   });
   messageArea.addEventListener('pointercancel', () => {
+    cancelPendingMobileMessageTap();
     messagePointerGesture = null;
     resetConversationSwipe();
   }, { passive: true });
@@ -14193,6 +14989,7 @@
   };
   const resumeForegroundSync = () => {
     if (!serverState?.current_user || !presenceSurfaceActive()) return foregroundSyncTask;
+    if (cachedStartupPending) return resumeStartupSession();
     retryVisibleImages();
     // macOS can deliver visibility, focus and online together. One authoritative
     // refresh is enough; do not abort the replacement realtime request again.
@@ -14310,6 +15107,8 @@
     conversationDatabasePromise = null;
     outboxDatabasePromise = null;
     composerDatabasePromise = null;
+    durableBlobDatabasePromise = null;
+    startupDatabasePromise = null;
     captureConversationViewport();
     void flushOperationalMetrics(true);
     stopTyping();
@@ -14319,6 +15118,7 @@
   });
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted || !serverState?.current_user) return;
+    if (cachedStartupPending) { void resumeStartupSession(); return; }
     // pagehide closes local databases and stops realtime even for the back/forward cache.
     restartRealtime();
     schedulePoll();
@@ -14334,6 +15134,7 @@
     app.querySelectorAll('.rail-button[data-view]').forEach((button) => {
       button.classList.toggle('is-active', !open && !pinterestActive && button.dataset.view === currentView);
     });
+    syncNavigationSemantics();
   };
   new MutationObserver(syncSettingsNavigation).observe(profilePopover, { attributes: true, attributeFilter: ['hidden'] });
   new MutationObserver(syncSettingsNavigation).observe(settingsDialog, { attributes: true, attributeFilter: ['open'] });
@@ -14347,7 +15148,23 @@
   syncSoundControl();
   syncComposerState();
   setAuthMode('login');
-  void waitForClientOperation(prepareDeviceKey()).then(establishFrontendSession).then((authenticated) => { if (authenticated) return bootAuthenticated(); return null; }).then(async () => {
+  const resumeStartupSession = () => {
+    if (startupSessionTask) return startupSessionTask;
+    const task = waitForClientOperation(prepareDeviceKey()).then(establishFrontendSession)
+      .then((authenticated) => authenticated ? bootAuthenticated() : null)
+      .catch(handleStartupFailure).finally(() => { if (startupSessionTask === task) startupSessionTask = null; });
+    startupSessionTask = task;
+    return task;
+  };
+  window.addEventListener('storage', (event) => {
+    if (event.key !== startupCache?.key) return;
+    startupCache.invalidate();
+    if (serverState?.current_user && Number(event.newValue) !== Number(serverState.current_user.id)) showAuth();
+  });
+  cachedStartupRestoreTask = restoreCachedStartup().catch((error) => {
+    if (cachedStartupPending) { syncStartupConnection(); showComposerSaveError(error); }
+  });
+  void resumeStartupSession().then(async () => {
     const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
     if (invite && serverState) {
       try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await navigateToChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }

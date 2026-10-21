@@ -1,0 +1,97 @@
+// Cold-start regression against generated localhost accounts only.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+import { resolveAuditPython, resolveAuditBrowser } from './audit-python.mjs';
+const root = process.cwd(), output = resolve(root, 'output/ui-audit', `cached-startup-${Date.now()}`);
+mkdirSync(output, { recursive: true });
+const socket = createServer();
+await new Promise(done => socket.listen(0, '127.0.0.1', done));
+const port = socket.address().port;
+await new Promise(done => socket.close(done));
+const base = `http://127.0.0.1:${port}`;
+const env = { ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output,'audit.sqlite3'),
+  TAKT_UPLOAD_FOLDER: resolve(output,'uploads'), TAKT_BACKUP_FOLDER: resolve(output,'backups'),
+  TAKT_DEMO_MODE:'1', TAKT_PRODUCTION:'0', TAKT_COOKIE_SECURE:'0', TAKT_FEEDS_ENABLED:'0',
+  TAKT_HOST:'127.0.0.1', PORT:String(port), TAKT_SECRET_KEY:'isolated-cached-startup-audit',
+  TAKT_FCM_SERVICE_ACCOUNT_B64:'', TAKT_VAPID_PRIVATE_KEY:'', TAKT_ALERT_WEBHOOK_URL:'' };
+const log = openSync(resolve(output, 'server.log'), 'w');
+const server = spawn(resolveAuditPython(root), ['scripts/run-audit-server.py'], { cwd: root, env, stdio:['pipe',log,log], windowsHide:true });
+closeSync(log);
+const report = { scenarios: [], errors: [] };
+let browser, page;
+try {
+  for (let i=0;i<100;i++) {
+    assert.equal(server.exitCode, null);
+    try { if ((await fetch(base+'/api/version')).ok) break; } catch {}
+    await new Promise(done => setTimeout(done,100));
+  }
+  browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
+  for (const [name,width,height] of [['mobile',390,844],['compact',320,740],['desktop',1280,900]]) {
+    const context = await browser.newContext({ viewport:{width,height}, isMobile:width<821, hasTouch:width<821, serviceWorkers:'block' });
+    assert.equal((await context.request.post(base+'/api/auth/demo')).status(), 200);
+    page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    await page.goto(base);
+    await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.locator('.message-row[data-message-id]').first().waitFor();
+    const composer = page.locator('[data-message-input]');
+    const input = await composer.count() ? composer : page.locator('.composer textarea');
+    const draft = `Saved local draft ${name}`;
+    await input.fill(draft);
+    await page.waitForFunction(() => localStorage.getItem('takt.startup.account.v1') !== null);
+    await page.waitForTimeout(800); // the actual 500 ms draft debounce
+    let releaseSession;
+    const sessionGate = new Promise(done => { releaseSession = done; });
+    let waiting = true;
+    const premature = [];
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url());
+      if (waiting && url.pathname === '/api/session') { await sessionGate; }
+      else if (waiting && (url.pathname.includes('/messages') || route.request().method() !== 'GET')) premature.push(url.pathname);
+      await route.continue().catch(() => {});
+    });
+    const started = Date.now();
+    await page.reload({ waitUntil:'domcontentloaded' });
+    await page.locator('.view-card[data-chat-id="1"]').waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector('#messenger-app')?.classList.contains('is-booting') === false);
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.locator('.message-row[data-message-id]').first().waitFor({ timeout:5000 });
+    await page.waitForFunction(value => document.querySelector('.composer textarea')?.value === value, draft);
+    const cachedMs = Date.now()-started;
+    assert.equal(waiting, true);
+    assert.deepEqual(premature, [], 'Cached identity must not issue private requests before session verification');
+    await page.waitForTimeout(450); // finish the existing panel entrance transition
+    await page.screenshot({ path:resolve(output,name+'-cached.png') });
+    // An offline send is durable, and may only leave after account validation.
+    const queued = `Queued offline ${name} ${Date.now()}`;
+    await page.locator('.composer textarea').fill(queued);
+    await page.locator('.composer [data-action="send"]').click();
+    await page.getByText(queued, { exact:true }).last().waitFor();
+    assert.deepEqual(premature, []);
+    waiting = false; releaseSession();
+    await page.waitForFunction(text => [...document.querySelectorAll('.message-row[data-message-id]')].some(row => Number(row.dataset.messageId)>0 && row.textContent.includes(text)), queued, { timeout:15000 });
+    // A rejected session must clear the activation marker and hide cached chats.
+    await page.unroute('**/api/**');
+    await page.route('**/api/session', route => route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ authenticated:false, session_revoked:true, hosted_auth:false }) }));
+    await page.reload({ waitUntil:'domcontentloaded' });
+    await page.locator('[data-auth-dialog][open]').waitFor({ timeout:5000 });
+    assert.equal(await page.evaluate(() => localStorage.getItem('takt.startup.account.v1')), null);
+    report.scenarios.push({ name, cachedMs, cachedHistory:true, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
+    await context.close();
+  }
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  report.failure = String(error.stack || error);
+  await page?.screenshot({ path:resolve(output,'failure.png') }).catch(() => {});
+  throw error;
+} finally {
+  writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));
+  await browser?.close(); server.stdin.end();
+  await new Promise(done => server.exitCode !== null ? done() : server.once('exit',done));
+  console.log(resolve(output,'report.json'));
+}

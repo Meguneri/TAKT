@@ -10,7 +10,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 test('Android posts before portrait I/O and only silently refreshes the original active notification',()=>{
   const android=readFileSync(new URL('../src-tauri/gen/android/app/src/main/java/chat/meguneri/takt/TaktFirebaseMessagingService.kt',import.meta.url),'utf8');
   const render=android.slice(android.indexOf('  private fun showNotification('),android.indexOf('  private fun cachedNotificationAvatar('));
-  const post=render.indexOf('.notify(notificationId, notification)');
+  const post=render.indexOf('.notify(notificationTag, notificationId, notification)');
   const work=render.indexOf('avatarUpdates.execute');
   const fetch=render.indexOf('val avatar = notificationAvatar(');
   assert.ok(post>=0 && work>post && fetch>work);
@@ -35,7 +35,7 @@ test('desktop notification bursts share portrait work and a failed portrait can 
 });
 
 test('a newer state snapshot cannot acknowledge realtime events that have not been handled',async()=>{
-  const context=vm.createContext({Number,Math,realtimeCursor:5,realtimeRunning:true,serverState:{},
+  const context=vm.createContext({cachedStartupPending:false,Number,Math,realtimeCursor:5,realtimeRunning:true,serverState:{},
     beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,listStateSignature:()=>'',
     requestStartupJson:async()=>({event_cursor:10})});
   const start=source.indexOf('  const loadState =');

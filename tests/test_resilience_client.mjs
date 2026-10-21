@@ -43,7 +43,7 @@ test('startup retry reloads even when draft storage is unavailable',()=>{
  vm.runInContext(section("    if (action === 'retry-startup') {","    if (action === 'reload-app') {"),context);assert.equal(closed,1);assert.equal(reloads,1);
 });
 test('returning from back-forward cache restarts realtime, polling and queued sends',async()=>{
- let callback;const calls=[];const context=vm.createContext({window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});
+ let callback;const calls=[];const context=vm.createContext({cachedStartupPending:false,window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});
  const start=source.indexOf("  window.addEventListener('pageshow', (event) => {");
  const end=source.indexOf('\n  });',start)+'\n  });'.length;
  vm.runInContext(source.slice(start,end),context);callback({persisted:false});assert.deepEqual(calls,[]);callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
@@ -51,7 +51,7 @@ test('returning from back-forward cache restarts realtime, polling and queued se
 
 test('desktop foreground coalesces wake events and refreshes both the chat list and open conversation',async()=>{
  let release;const calls=[];
- const context=vm.createContext({serverState:{current_user:{id:1}},activeChatId:7,chatNavigationToken:0,
+ const context=vm.createContext({cachedStartupPending:false,serverState:{current_user:{id:1}},activeChatId:7,chatNavigationToken:0,
   retryVisibleImages(){},presenceSurfaceActive:()=>true,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),
   scheduleOutboxFlush:()=>calls.push('outbox'),loadState:()=>new Promise(resolve=>{release=()=>resolve({chats:[{id:7}]});}),
   openChat:async(...args)=>calls.push(['chat',...args]),checkConnection:()=>calls.push('connection'),
@@ -107,7 +107,7 @@ test('snapshot ordering remains monotonic without acknowledging unseen stream ev
 test('switching accounts invalidates old state responses and resets the per-user event cursor',()=>{
  const panelClasses=new Set(['is-peer-composing']);
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:91,remoteTypingByChat:new Map(),
-  recordingOwnerEpoch:0,recorder:null,
+  recordingOwnerEpoch:0,startupViewGeneration:0,recorder:null,cancelVoiceRecording() {},
   resetSharedContext() {},
   typingReadConfirmed:new Map(),typingReadPending:new Map(),typingIndicatorLabel:{textContent:'old'},
   chatPanel:{classList:{remove(name){panelClasses.delete(name);}}},

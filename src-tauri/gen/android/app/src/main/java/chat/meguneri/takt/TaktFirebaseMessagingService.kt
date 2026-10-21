@@ -20,11 +20,9 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
-import kotlin.concurrent.thread
 import android.util.LruCache
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -33,8 +31,10 @@ import java.util.concurrent.TimeUnit
 class TaktFirebaseMessagingService : FirebaseMessagingService() {
   override fun onNewToken(token: String) {
     super.onNewToken(token)
-    preferences(this).edit().putString(KEY_FCM_TOKEN, token).apply()
-    refreshServerToken(token)
+    synchronized(NotificationReadState) {
+      preferences(this).edit().putString(KEY_FCM_TOKEN, token).commit()
+      PushTokenRefreshJob.enqueue(this)
+    }
   }
 
   override fun onMessageReceived(message: RemoteMessage) {
@@ -66,44 +66,6 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     preferences(this).edit().putBoolean(KEY_FULL_SYNC_REQUIRED, true).apply()
   }
 
-  private fun refreshServerToken(token: String) {
-    val preferences = preferences(this)
-    val deviceId = preferences.getString(KEY_DEVICE_ID, null) ?: return
-    val registrationKey = preferences.getString(KEY_REGISTRATION_KEY, null) ?: return
-    thread(name = "takt-fcm-token-refresh", isDaemon = true) {
-      try {
-        val connection = URL("$PRODUCTION_ORIGIN/api/push/native/refresh").openConnection() as HttpsURLConnection
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 8_000
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        val body = JSONObject()
-          .put("device_id", deviceId)
-          .put("token", token)
-          .put("registration_key", registrationKey)
-          .toString()
-          .toByteArray(Charsets.UTF_8)
-        connection.outputStream.use { it.write(body) }
-        val status = connection.responseCode
-        connection.disconnect()
-        if (status == 404) {
-          synchronized(NotificationReadState) {
-            // A response to an old refresh must not erase a newer registration.
-            if (preferences.getString(KEY_DEVICE_ID, null) == deviceId &&
-                preferences.getString(KEY_REGISTRATION_KEY, null) == registrationKey) {
-              preferences.edit().remove(KEY_DEVICE_ID).remove(KEY_REGISTRATION_KEY)
-                .remove(KEY_REGISTERED_USER_ID).apply()
-              NotificationReadState.clearAccountNotifications(this)
-            }
-          }
-        }
-      } catch (_: Exception) {
-        // The fresh token remains stored and is registered after the next authenticated launch.
-      }
-    }
-  }
-
   private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
                                refresh: Boolean = false, postedAt: Long = System.currentTimeMillis()) {
     // Rechecked for asynchronous portrait updates after logout/account switch.
@@ -116,13 +78,15 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val messageId = data["message_id"].orEmpty().toLongOrNull()
     val userId = ReadNotificationPolicy.id(data["user_id"]) ?: 0L
     if (NotificationReadState.alreadyRead(this, userId, chatId?.toLongOrNull() ?: 0L, messageId ?: 0L)) return
-    val metadata = android.os.Bundle().apply {
-      putLong(NotificationReadState.USER, userId)
-      putLong(NotificationReadState.CHAT, chatId?.toLongOrNull() ?: 0L)
-      putLong(NotificationReadState.MESSAGE, messageId ?: 0L)
-    }
+    // Durable server retries can arrive after provider acceptance but before its
+    // acknowledgement was saved. Do not ring again or resurrect a dismissed
+    // notification. Portrait refreshes and explicit test notifications bypass it.
+    if (!refresh && data["force_show"] != "true" && NotificationDeliveryState.alreadyDelivered(
+        this, userId, chatId?.toLongOrNull() ?: 0L, messageId ?: 0L,
+      )) return
     val intent = Intent(this, MainActivity::class.java).apply {
       action = Intent.ACTION_VIEW
+      this.data = android.net.Uri.parse("takt://notification/$userId/${chatId ?: "general"}")
       flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       if (chatId != null) putExtra(NativePushBridge.EXTRA_CHAT_ID, chatId)
       putExtra(NativePushBridge.EXTRA_USER_ID, userId)
@@ -135,17 +99,31 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val title = data["title"].orEmpty().ifBlank { "Такт" }.take(120)
+    val senderName = data["sender_name"].orEmpty().ifBlank { title }.take(120)
+    val group = data["chat_kind"] == "group"
     val body = data["body"].orEmpty().ifBlank { "Новое сообщение" }.take(500)
     val badgeCount = data["badge_count"]?.toIntOrNull()?.coerceIn(0, 999) ?: 0
     val sender = Person.Builder()
-      .setName(title)
-      .setKey("takt-chat-${chatId ?: "general"}")
+      .setName(senderName)
+      .setKey("takt-sender-${data["sender_id"] ?: chatId ?: "general"}")
       .setIcon(avatar?.let { IconCompat.createWithAdaptiveBitmap(it) })
       .build()
     val localUser = Person.Builder().setName("Вы").build()
+    val incoming = NotificationCompat.MessagingStyle.Message(body, postedAt, sender).apply {
+      extras.putLong(NotificationReadState.MESSAGE, messageId ?: 0L)
+    }
+    val history = ConversationNotifications.history(this, userId, chatId?.toLongOrNull() ?: 0L, incoming)
+      .ifEmpty { listOf(incoming) }
+    val latestMessage = history.last().extras.getLong(NotificationReadState.MESSAGE, messageId ?: 0L)
+    val metadata = android.os.Bundle().apply {
+      putLong(NotificationReadState.USER, userId)
+      putLong(NotificationReadState.CHAT, chatId?.toLongOrNull() ?: 0L)
+      putLong(NotificationReadState.MESSAGE, latestMessage)
+    }
     val messageStyle = NotificationCompat.MessagingStyle(localUser)
-      .addMessage(body, postedAt, sender)
-      .setGroupConversation(false)
+      .setGroupConversation(group)
+    if (group) messageStyle.setConversationTitle(data["chat_title"].orEmpty().ifBlank { title }.take(120))
+    history.forEach(messageStyle::addMessage)
     val shortcut = chatId?.let {
       val shortcutId = "takt-user-$userId-chat-$it"
       ShortcutInfoCompat.Builder(this, shortcutId)
@@ -190,8 +168,10 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     // while the small monochrome Takt icon remains the application badge.
     avatar?.let(builder::setLargeIcon)
     val notification = builder.build()
-    val notificationId = messageId?.hashCode() ?: requestCode
-    NotificationManagerCompat.from(this).notify(notificationId, notification)
+    val notificationTag = NotificationConversationPolicy.tag(userId, chatId?.toLongOrNull() ?: 0L)
+    val notificationId = if (notificationTag != null) 0 else messageId?.hashCode() ?: requestCode
+    NotificationManagerCompat.from(this).notify(notificationTag, notificationId, notification)
+    if (!refresh) NotificationDeliveryState.record(this, userId, chatId?.toLongOrNull() ?: 0L, messageId ?: 0L)
     if (!refresh && avatar == null && !data["avatar_url"].isNullOrBlank()) {
       // Portrait I/O must not delay delivery or hold the read-watermark lock.
       avatarUpdates.execute {
@@ -199,9 +179,9 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
           val avatar = notificationAvatar(data["avatar_url"]) ?: return@execute
           synchronized(NotificationReadState) {
             val current = getSystemService(NotificationManager::class.java).activeNotifications
-              .firstOrNull { it.id == notificationId && it.tag == null } ?: return@synchronized
+              .firstOrNull { it.id == notificationId && it.tag == notificationTag } ?: return@synchronized
             val extras = current.notification.extras
-            if (!NotificationAvatarPolicy.canRefresh(userId, chatId?.toLongOrNull() ?: 0L, messageId ?: 0L, postedAt,
+            if (!NotificationAvatarPolicy.canRefresh(userId, chatId?.toLongOrNull() ?: 0L, latestMessage, postedAt,
                 extras.getLong(NotificationReadState.USER, 0), extras.getLong(NotificationReadState.CHAT, 0),
                 extras.getLong(NotificationReadState.MESSAGE, 0), current.notification.`when`)) return@synchronized
             // showNotification rechecks the read watermark before a silent update.
