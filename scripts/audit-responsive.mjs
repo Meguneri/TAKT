@@ -140,8 +140,12 @@ const auditLayout = async () => {
     if (!visible(element, style, rect)) continue;
     if (!element.matches('.cosmos-panorama') && !element.closest('.cosmos-scene') && (rect.left < -1 || rect.right > innerWidth + 1))
       overflow.push({ element: label(element), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) });
+    // Screen-reader text is intentionally fully clipped; keep auditing its
+    // parent control's accessible name and hit target below.
+    const visuallyHiddenLabel = style.position === 'absolute' && style.clipPath === 'inset(50%)'
+      && rect.width <= 1 && rect.height <= 1 && style.overflow === 'hidden';
     if (element.childElementCount === 0 && element.textContent.trim() && element.scrollWidth > element.clientWidth + 1
-        && style.textOverflow !== 'ellipsis')
+        && style.textOverflow !== 'ellipsis' && !visuallyHiddenLabel)
       clippedText.push({ element: label(element), text: element.textContent.trim().slice(0, 80), clientWidth: element.clientWidth, scrollWidth: element.scrollWidth });
     if (innerWidth <= 520 && element.matches('button, a, input, select, textarea, [role="button"]') && !element.closest('[hidden]')) {
       const labelledControl = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') : null;
