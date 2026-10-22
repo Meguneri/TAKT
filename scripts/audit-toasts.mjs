@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, closeSync, writeFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,13 @@ const env = { ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve
 assert.equal(existsSync(env.TAKT_DATABASE), false, 'Use a fresh fixture directory.');
 const seed = spawnSync(python, [resolve(root, 'scripts/seed-performance.py')], { cwd: root, env, encoding: 'utf8', windowsHide: true });
 assert.equal(seed.status, 0, seed.stderr || seed.stdout);
+// PNG previews remain lossless; exercise the compression notice with a large
+// JPEG, which is eligible for the current quality-preserving optimization.
+const compressionFixture = resolve(output, 'uploads/audit-compression.jpg');
+const jpeg = spawnSync(python, ['-c', 'from PIL import Image; import sys; Image.open(sys.argv[1]).convert("RGB").save(sys.argv[2], "JPEG", quality=100, subsampling=0)',
+  resolve(output, 'uploads/audit-image-0.png'), compressionFixture], { cwd: root, encoding: 'utf8', windowsHide: true });
+assert.equal(jpeg.status, 0, jpeg.stderr || jpeg.stdout);
+assert.ok(statSync(compressionFixture).size >= 1024 * 1024, 'Compression fixture must exceed the optimization threshold.');
 const log = openSync(resolve(output, 'server.log'), 'w');
 const server = spawn(python, [resolve(root, 'scripts/run-audit-server.py')], { cwd: root, env, stdio: ['pipe', log, log], windowsHide: true });
 closeSync(log);
@@ -80,7 +87,7 @@ try {
     await page.locator('[data-remove-composer-attachment]').click();
     assert.equal(await thumbnail.count(), 0);
     assert.equal(await page.locator('[data-media-viewer]').evaluate(el => el.open), false);
-    await page.locator('[data-file-input]').setInputFiles(resolve(output,'uploads/audit-image-0.png'));
+    await page.locator('[data-file-input]').setInputFiles(compressionFixture);
     await page.locator('[data-action="send"]').click();
     const toast=page.locator('[data-toast].is-visible');
     await toast.waitFor();
