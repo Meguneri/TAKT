@@ -171,6 +171,10 @@ try {
     assert.equal((await context.request.post(base + '__audit/feed-publication', {data: {key: 'news', body: feedBody}})).status(), 200);
     assert.equal((await snapshot()).sent.some(item => item.user_id === userId && item.body === feedBody), false);
     await savePreferences('all');
+    // Keep the same unread condition as the initial delivery check. Saving
+    // preferences closes the dialog; an exposed chat can mark the message
+    // read before the durable push worker runs, correctly cancelling its push.
+    await openNotifications();
     const restoredBody = `${name} ordinary direct after unmute`;
     await send(restoredBody); await waitForPush(restoredBody);
     await openNotifications();
