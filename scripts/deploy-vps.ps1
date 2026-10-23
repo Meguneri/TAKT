@@ -97,6 +97,25 @@ else
 fi
 printf 'TAKT_DEPLOY_STEP source-ready env=%s\n' "$env_strategy"
 
+# Check space available to the application user (not ext4's root reserve).
+# Refuse before creating another backup or replacing a healthy container.
+check_space() {
+  docker exec -i "$container" python - "$1" <<'PY'
+import os, sys
+from pathlib import Path
+stage = sys.argv[1]
+db_bytes = Path('/data/takt.sqlite3').stat().st_size
+available = os.statvfs('/data').f_bavail * os.statvfs('/data').f_frsize
+required = 2 * db_bytes + 512 * 1024**2
+if stage == 'before-backup':
+    required += sum(p.stat().st_size for p in Path('/data/uploads').rglob('*') if p.is_file()) + 4 * 1024**3
+print(f'TAKT_DEPLOY_SPACE stage={stage} available={available} required={required}', flush=True)
+if available < required:
+    raise SystemExit('Insufficient disk space; existing application remains running. No files deleted.')
+PY
+}
+check_space before-backup
+
 schema_before="$(docker exec "$container" python -c 'import sqlite3; print(sqlite3.connect("file:/data/takt.sqlite3?mode=ro", uri=True).execute("PRAGMA user_version").fetchone()[0])')"
 backup_path="/data/backups/pre-deploy-__SHORT_COMMIT__-$(date -u +%Y%m%dT%H%M%SZ).takt-backup.zip"
 docker exec "$container" python scripts/takt-data.py backup --database /data/takt.sqlite3 --uploads /data/uploads --output "$backup_path"
@@ -105,7 +124,9 @@ printf 'TAKT_DEPLOY_STEP backup-verified schema=%s path=%s\n' "$schema_before" "
 
 cd "$release"
 docker compose -p "$project" -f docker-compose.vps.yml config -q
-docker compose -p "$project" -f docker-compose.vps.yml up -d --build
+docker compose -p "$project" -f docker-compose.vps.yml build
+check_space before-switch
+docker compose -p "$project" -f docker-compose.vps.yml up -d --no-build
 
 health=starting
 attempt=0
