@@ -34,6 +34,9 @@ test('account UI protects pending secrets, clears one-time codes and applies rot
     await page.evaluate(()=>window.issue());
     assert.equal(await page.locator('.account-recovery-code').inputValue(),'ONE-TIME-SECRET');
     await page.locator('.dialog-header button').click();
+    // HTMLDialogElement queues its close event; inspect cleanup after that
+    // event has run, rather than racing the browser's next task.
+    await page.locator('.account-recovery-code').waitFor({state:'detached',timeout:2000});
     assert.equal(await page.locator('.account-recovery-code').count(),0);
     await page.evaluate(()=>window.ui.open());
     assert.ok(!(await page.locator('main').innerText()).includes('ONE-TIME-SECRET'));

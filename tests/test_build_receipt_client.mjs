@@ -7,8 +7,9 @@ const source = readFileSync(new URL('../scripts/check-client-regressions.mjs', i
 const code = source.slice(source.indexOf('const useVerifiedReleaseReceipt ='), source.indexOf('if (useVerifiedReleaseReceipt())'));
 function matches({ receipt = {}, status = '', revision = 'a'.repeat(40), age = 1000, filename, gitStatus = 0 } = {}) {
   const root = resolve('test-release-root');
-  const data = { schema: 1, nativeTests: true, commit: 'a'.repeat(40), version: '0.8.137', passedAt: new Date(Date.now() - age).toISOString(), ...receipt };
-  const context = vm.createContext({ root, resolve, relative, isAbsolute, Date,
+  const now = Date.now();
+  const data = { schema: 1, nativeTests: true, commit: 'a'.repeat(40), version: '0.8.137', passedAt: new Date(now - age).toISOString(), ...receipt };
+  const context = vm.createContext({ root, resolve, relative, isAbsolute, Date: { now: () => now, parse: Date.parse },
     process: { env: { TAKT_VERIFIED_RELEASE_RECEIPT: filename ?? resolve(root, '.build-temp/receipt.json') } },
     readFileSync: path => JSON.stringify(path.endsWith('package.json') ? { version: '0.8.137' } : data),
     spawnSync: (_command, args) => ({ status: gitStatus, stdout: args[0] === 'status' ? status : revision }),
