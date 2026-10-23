@@ -10,6 +10,35 @@ from app import DATABASE_SCHEMA_VERSION, create_app
 from takt_maintenance import MaintenanceError, create_backup, restore_backup, verify_backup, verify_sqlite_file
 
 
+def test_backup_stores_compressed_media_losslessly_and_compresses_database(tmp_path):
+    make_app(tmp_path)
+    database, uploads = tmp_path / 'takt.sqlite3', tmp_path / 'uploads'
+    uploads.mkdir(exist_ok=True)
+    original = bytes(range(256)) * 100
+    (uploads / 'photo.jpg').write_bytes(original)
+    (uploads / 'notes.txt').write_text('message\n' * 1000)
+    destination = tmp_path / 'backup.zip'
+    create_backup(database, uploads, destination)
+    assert verify_backup(destination)['upload_count'] == 2
+    with zipfile.ZipFile(destination) as archive:
+        assert archive.getinfo('uploads/photo.jpg').compress_type == zipfile.ZIP_STORED
+        assert archive.read('uploads/photo.jpg') == original
+        assert archive.getinfo('uploads/notes.txt').compress_type == zipfile.ZIP_DEFLATED
+        assert archive.getinfo(maintenance.DATABASE_ARCHIVE_PATH).compress_type == zipfile.ZIP_DEFLATED
+
+
+def test_failed_snapshot_removes_only_its_incomplete_file(tmp_path):
+    class BrokenConnection:
+        def backup(self, _snapshot):
+            raise sqlite3.OperationalError('disk full')
+    destination = tmp_path / 'backup.sqlite3'
+    destination.write_bytes(b'previous verified snapshot')
+    with pytest.raises(sqlite3.OperationalError, match='disk full'):
+        maintenance.create_sqlite_snapshot(BrokenConnection(), destination)
+    assert destination.read_bytes() == b'previous verified snapshot'
+    assert list(tmp_path.iterdir()) == [destination]
+
+
 def test_backup_with_large_manifest_preserves_integrity(tmp_path, monkeypatch):
     make_app(tmp_path)
     empty = tmp_path / 'empty-fixture'

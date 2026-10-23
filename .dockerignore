@@ -9,4 +9,21 @@ dist
 instance
 *.log
 *.pyc
+node_modules
+src-tauri
+native-shell
+native-client-dist
+crypto
+private-relay
+artifacts
+output
+.build-temp
+.test-tmp
+.tools
+tests
+docs
+.env
+*.jks
+*.keystore
+*.p12
 

@@ -2118,6 +2118,9 @@
     app.querySelectorAll('.message-media.is-unavailable .media-load-retry').forEach((button) => {
       if (visible(button) && !button.closest('.is-spoiler')) button.click();
     });
+    app.querySelectorAll('.youtube-preview-media.is-unavailable').forEach((media) => {
+      if (visible(media)) loadYoutubePreview(media);
+    });
   };
   const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
 
@@ -7063,10 +7066,32 @@
     if (!youtubePreviewTitleRequests.has(videoId)) {
       const request = requestJson(`/api/link-preview/youtube/${videoId}/metadata`)
         .then((payload) => String(payload?.title || '').replace(/\s+/g, ' ').trim().slice(0, 300))
-        .catch(() => '');
+        .catch(() => { youtubePreviewTitleRequests.delete(videoId); return ''; });
       youtubePreviewTitleRequests.set(videoId, request);
     }
     return youtubePreviewTitleRequests.get(videoId);
+  };
+
+  const loadYoutubePreview = (media) => {
+    const videoId = media.dataset.youtubePreviewId;
+    const image = media.querySelector('img');
+    if (!image || !videoId) return;
+    media.classList.remove('is-unavailable');
+    const path = `/api/link-preview/youtube/${videoId}`;
+    // WebViews load protected thumbnails through the same authenticated Blob
+    // path as avatars. Keep the node so focus/online recovery can retry it.
+    loadImageSource(image, window.taktNativeApiResourceUrl?.(path) || path, {
+      protectedBlob: true,
+      onError: () => media.classList.add('is-unavailable'),
+    });
+    void youtubePreviewTitle(videoId).then((title) => {
+      const card = media.closest('.youtube-preview');
+      const heading = card?.querySelector('.youtube-preview-title');
+      if (!title || !heading) return;
+      heading.textContent = title;
+      heading.title = title;
+      card.setAttribute('aria-label', `${tr('Открыть видео на YouTube', 'Open video on YouTube')}: ${title}`);
+    });
   };
 
   const youtubeDialog = app.querySelector('[data-youtube-dialog]');
@@ -7666,6 +7691,7 @@
     if (videoId) {
       card.classList.add('youtube-preview');
       const media = make('span', 'youtube-preview-media');
+      media.dataset.youtubePreviewId = videoId;
       const play = make('span', 'youtube-preview-play');
       play.setAttribute('aria-hidden', 'true');
       const image = make('img');
@@ -7675,8 +7701,6 @@
       image.loading = 'lazy';
       image.decoding = 'async';
       image.addEventListener('load', () => media.classList.add('is-ready'), { once: true });
-      image.addEventListener('error', () => { image.remove(); media.classList.add('is-unavailable'); }, { once: true });
-      image.src = window.taktNativeApiResourceUrl?.(`/api/link-preview/youtube/${videoId}`) || `/api/link-preview/youtube/${videoId}`;
       media.append(image, play);
       card.append(media);
     } else if (directVideo) {
@@ -7702,12 +7726,7 @@
     if (videoId) card.prepend(copy);
     else card.append(copy);
     if (videoId) {
-      void youtubePreviewTitle(videoId).then((resolvedTitle) => {
-        if (!resolvedTitle) return;
-        title.textContent = resolvedTitle;
-        title.title = resolvedTitle;
-        card.setAttribute('aria-label', `${tr('Открыть видео на YouTube', 'Open video on YouTube')}: ${resolvedTitle}`);
-      });
+      loadYoutubePreview(card.querySelector('.youtube-preview-media'));
     }
     return card;
   };

@@ -7,6 +7,11 @@ services:
     container_name: takt-messenger
     restart: unless-stopped
     init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
     environment:
       TAKT_PRODUCTION: "1"
       TAKT_SECRET_KEY: "${TAKT_SECRET_KEY}"

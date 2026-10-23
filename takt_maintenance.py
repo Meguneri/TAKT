@@ -62,13 +62,13 @@ def create_sqlite_snapshot(connection: sqlite3.Connection, destination: Path) ->
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
-    snapshot = sqlite3.connect(temporary)
     try:
-        connection.backup(snapshot)
-        snapshot.commit()
-    finally:
-        snapshot.close()
-    try:
+        snapshot = sqlite3.connect(temporary)
+        try:
+            connection.backup(snapshot)
+            snapshot.commit()
+        finally:
+            snapshot.close()
         result = verify_sqlite_file(temporary)
         os.chmod(temporary, 0o600)
         os.replace(temporary, destination)
@@ -171,7 +171,15 @@ def create_backup(database: Path, uploads: Path, destination: Path) -> dict[str,
                 )
                 archive.write(snapshot_path, DATABASE_ARCHIVE_PATH)
                 for source_path, archive_path in upload_sources:
-                    archive.write(source_path, archive_path)
+                    # These formats are already compressed. Preserve their exact
+                    # bytes without spending CPU on another ineffective pass.
+                    compressed = source_path.suffix.lower() in {
+                        '.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.gif',
+                        '.mp4', '.webm', '.mov', '.m4v', '.mp3', '.ogg', '.opus',
+                        '.m4a', '.zip', '.gz', '.7z', '.rar', '.apk', '.aab',
+                    }
+                    archive.write(source_path, archive_path,
+                                  compress_type=zipfile.ZIP_STORED if compressed else zipfile.ZIP_DEFLATED)
             verify_backup(temporary_archive)
             os.chmod(temporary_archive, 0o600)
             os.replace(temporary_archive, destination)

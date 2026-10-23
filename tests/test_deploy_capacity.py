@@ -24,3 +24,16 @@ def test_capacity_checks_precede_backup_and_switch():
     assert SOURCE.index('check_space before-backup') < SOURCE.index('scripts/takt-data.py backup')
     assert SOURCE.index('docker-compose.vps.yml build') < SOURCE.index('check_space before-switch') < SOURCE.index('docker-compose.vps.yml up -d --no-build')
 
+
+def test_server_archive_contains_every_docker_input_without_native_caches():
+    import shlex
+    root = Path(__file__).resolve().parents[1]
+    paths = (root / 'scripts/vps-source-paths.txt').read_text().splitlines()
+    for line in (root / 'Dockerfile').read_text().splitlines():
+        if line.startswith('COPY '):
+            for source in shlex.split(line)[1:-1]:
+                assert source in paths, source
+    assert all((root / p).exists() for p in paths)
+    assert not {'src-tauri', 'node_modules', 'artifacts', '.build-temp', 'instance'} & set(paths)
+    assert SOURCE.index('health" != healthy') < SOURCE.index('--apply-plan "$retention_sha"')
+

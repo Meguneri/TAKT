@@ -32,7 +32,7 @@ COPY static ./static
 COPY templates ./templates
 
 RUN mkdir -p /data/uploads /data/downloads \
-    && chown -R takt:takt /app /data
+    && chown -R takt:takt /data
 
 USER takt
 

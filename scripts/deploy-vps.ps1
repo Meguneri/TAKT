@@ -119,7 +119,7 @@ check_space before-backup
 schema_before="$(docker exec "$container" python -c 'import sqlite3; print(sqlite3.connect("file:/data/takt.sqlite3?mode=ro", uri=True).execute("PRAGMA user_version").fetchone()[0])')"
 backup_path="/data/backups/pre-deploy-__SHORT_COMMIT__-$(date -u +%Y%m%dT%H%M%SZ).takt-backup.zip"
 docker exec "$container" python scripts/takt-data.py backup --database /data/takt.sqlite3 --uploads /data/uploads --output "$backup_path"
-docker exec "$container" python scripts/takt-data.py verify --archive "$backup_path"
+# backup verifies every digest and SQLite integrity before its atomic rename.
 printf 'TAKT_DEPLOY_STEP backup-verified schema=%s path=%s\n' "$schema_before" "$backup_path"
 
 cd "$release"
@@ -154,6 +154,15 @@ fi
 deployment_root="$(dirname -- "$release_parent")"
 ln -sfn "$release" "$deployment_root/current"
 
+# Keep bounded recovery points only after a verified backup and healthy switch.
+# This policy never touches dependencies, build caches or user attachments.
+data_root="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")"
+test -n "$data_root"
+python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" > "$release/retention-plan.json"
+retention_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$release/retention-plan.json")"
+python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" --apply-plan "$retention_sha" > "$release/retention-result.json"
+printf 'TAKT_DEPLOY_STEP retention-applied\n'
+
 printf 'TAKT_DEPLOY_OK health=%s commit=%.12s release=%s\n' \
   "$health" "$expected_commit" "$release"
 '@
@@ -177,7 +186,9 @@ $remoteCommand = "printf '%s' '$payload' | base64 -d | gzip -d | bash"
 
 $sshExitCode = 1
 try {
-    & git -C $repoRoot archive --format=tar.gz "--output=$localArchive" $Commit
+    $serverSourcePaths = @(& git -C $repoRoot show "${Commit}:scripts/vps-source-paths.txt")
+    if ($LASTEXITCODE -ne 0 -or -not $serverSourcePaths.Count) { throw 'Server source manifest is missing in the deployment commit' }
+    & git -C $repoRoot archive --format=tar.gz "--output=$localArchive" $Commit -- @serverSourcePaths
     if ($LASTEXITCODE -ne 0) { throw 'Could not package the deployment commit' }
 
     $previousErrorActionPreference = $ErrorActionPreference
