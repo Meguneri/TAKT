@@ -34,6 +34,7 @@ if ($ReleaseGateReceipt) {
         throw 'Release gate receipt is stale or does not match this clean commit and version.'
     }
     $validatedReleaseReceipt = $true
+    $env:TAKT_VERIFIED_RELEASE_RECEIPT = $receiptPath
     Write-Host "Verified release gate receipt for $currentCommit."
 }
 else {
