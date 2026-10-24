@@ -113,6 +113,11 @@ try {
     await page.waitForFunction(() => document.querySelector('.message-row.is-single-emoji .hots-emoji'));
     await page.waitForFunction(() => !document.querySelector('[data-hots-composer-preview]'));
     await page.screenshot({path: resolve(output, `${name}-messages.png`)});
+    // Messages must remain usable while the optional favorites request is slow.
+    let releaseFavorites;
+    const favoritesReady = new Promise(resolve => { releaseFavorites = resolve; });
+    const slowFavorites = async route => { await favoritesReady; await route.continue(); };
+    await page.route('**/api/media/favorites?*', slowFavorites);
     await page.reload();
     if (name !== 'desktop') await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row .hots-emoji').last().waitFor();
@@ -121,6 +126,9 @@ try {
     await menuSticker.click({button: 'right'});
     const menuFavorite = page.locator('[data-action="menu-favorite"]');
     assert.equal(await menuFavorite.isVisible(), true, 'HoTS favorites remain available in the message menu');
+    releaseFavorites();
+    await page.waitForFunction(() => document.querySelector('[data-menu-favorite-label]')?.textContent.includes('Убрать из избранного'));
+    await page.unroute('**/api/media/favorites?*', slowFavorites);
     assert.match(await menuFavorite.innerText(), /Убрать из избранного/);
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'DELETE'), menuFavorite.click()]);
     await menuSticker.click({button: 'right'});

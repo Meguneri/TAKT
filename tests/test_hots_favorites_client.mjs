@@ -15,7 +15,7 @@ function harness(overrides = {}) {
     hotsCatalog: catalog, hotsSticker: entry => ({...hero, provider_id: `hots-${entry.id}`}),
     favoriteMedia: new Map(), favoriteMutations: new Set(), favoritesAccountVersion: 0,
     mediaTab: 'favorite', mediaPicker: {hidden: false},
-    syncFavoriteButtons() {}, renderFavoriteResults() {}, showToast: error => errors.push(error),
+    syncFavoriteButtons() {}, syncFavoriteMessageMenu() {}, renderFavoriteResults() {}, showToast: error => errors.push(error),
     loadFavoriteMedia: async () => {},
     requestJson: async (path, options) => {
       requests.push([path, options.method]);
@@ -68,6 +68,30 @@ test('reloading favorites explicitly opts into HoTS and preserves both providers
   assert.deepEqual(paths, ['/api/media/favorites?include=takt&emoji=1']);
   assert.deepEqual([...context.favoriteMedia.keys()].sort(), ['hots-arthas', 'takt:hots-arthas']);
   assert.equal(context.favoritesLoaded, true);
+});
+
+test('an already open message menu refreshes when favorites finish loading after messages', async () => {
+  let finish;
+  let renders = 0;
+  const label = {textContent: 'В избранное'};
+  const {context} = harness({favoritesLoaded: false, favoriteLoadPromise: null,
+    favoritesUserId: 1, favoriteRequestToken: 0, app: {querySelectorAll: () => []},
+    menuMessage: {media: hero}, messageMenu: {querySelector: () => label}, tr: value => value,
+    renderFavoriteResults: () => { renders++; },
+    requestJson: () => new Promise(resolve => { finish = resolve; })});
+  vm.runInContext(section('  const syncFavoriteMessageMenu =', '  const syncFavoriteButtons =')
+    + section('  const loadFavoriteMedia =', '  const renderFavoriteResults =')
+    + ';globalThis.loadFavorites = loadFavoriteMedia;', context);
+  const loading = context.loadFavorites();
+  assert.equal(label.textContent, 'В избранное');
+  finish({favorites: [hero]});
+  await loading;
+  assert.equal(label.textContent, 'Убрать из избранного');
+  assert.equal(renders, 1, 'An already open picker also receives the loaded favorites');
+  const refreshing = context.loadFavorites(true);
+  finish({favorites: []});
+  await refreshing;
+  assert.equal(label.textContent, 'В избранное');
 });
 
 test('late favorite success or failure cannot modify a different account', async () => {

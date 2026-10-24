@@ -4852,7 +4852,15 @@
     };
   };
 
+  const syncFavoriteMessageMenu = () => {
+    if (!menuMessage?.media?.provider_id) return;
+    const label = messageMenu.querySelector('[data-menu-favorite-label]');
+    if (label) label.textContent = favoriteMedia.has(mediaFavoriteKey(menuMessage.media))
+      ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
+  };
+
   const syncFavoriteButtons = (providerId) => {
+    syncFavoriteMessageMenu();
     const active = favoriteMedia.has(String(providerId));
     app.querySelectorAll(`[data-favorite-id="${providerId}"]`).forEach((button) => {
       button.classList.toggle('is-favorite', active);
@@ -4909,6 +4917,8 @@
       const visibleFavoriteIds = new Set([...app.querySelectorAll('[data-favorite-id]')]
         .map((button) => button.dataset.favoriteId).filter(Boolean));
       visibleFavoriteIds.forEach(syncFavoriteButtons);
+      syncFavoriteMessageMenu();
+      if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
       return favoriteMedia;
     }).finally(() => {
       if (favoriteLoadPromise === promise) favoriteLoadPromise = null;
