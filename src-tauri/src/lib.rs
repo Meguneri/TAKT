@@ -1,5 +1,7 @@
 mod search_shortcut;
 mod crash_diagnostics;
+#[cfg(target_os = "windows")]
+mod notification_delivery;
 #[cfg(target_os = "macos")]
 mod pinterest;
 use tauri::Manager;
@@ -295,7 +297,7 @@ async fn show_native_notification(
     avatar: Option<String>,
     sound: Option<bool>,
     chat_id: Option<i64>,
-) -> Result<bool, String> {
+) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let title = title.trim().chars().take(120).collect::<String>();
         let body = body.trim().chars().take(500).collect::<String>();
@@ -304,6 +306,8 @@ async fn show_native_notification(
             use std::path::Path;
             use winrt_notification::{IconCrop, Toast};
 
+            let title = notification_delivery::xml_text(&title);
+            let body = notification_delivery::xml_text(&body);
             let mut notification = Toast::new(&app.config().identifier)
                 .sound(None)
                 .title(if title.is_empty() {
@@ -339,9 +343,11 @@ async fn show_native_notification(
                 // A regular toast image is rendered as a large card below the body.
                 notification = notification.icon(Path::new(&path), IconCrop::Circular, "");
             }
-            notification.show().map_err(|error| error.to_string())?;
-            if sound.unwrap_or(true) { notification_sound::play()?; }
-            return Ok(!notification_sound::needs_foreground_banner());
+            return notification_delivery::deliver(
+                || notification.show().map_err(|error| error.to_string()),
+                || if sound.unwrap_or(true) { notification_sound::play() } else { Ok(()) },
+                || !notification_sound::needs_foreground_banner(),
+            );
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -358,7 +364,7 @@ async fn show_native_notification(
                     &path,
                 )?;
                 if sound.unwrap_or(true) { notification_sound::play()?; }
-                return Ok(true);
+                return Ok(serde_json::Value::Bool(true));
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -380,7 +386,7 @@ async fn show_native_notification(
         if sound.unwrap_or(true) { notification_sound::play()?; }
         #[cfg(not(target_os = "macos"))]
         let _ = sound;
-        Ok(true)
+        Ok(serde_json::Value::Bool(true))
         }
     })
     .await

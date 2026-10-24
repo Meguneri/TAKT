@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, closeSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, closeSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,9 +132,19 @@ try {
     localStorage.setItem('takt.native-notifications', 'on');
     localStorage.setItem('takt.native-notification-prompted-v2', 'yes');
     window.auditNativeNotifications = [];
+    window.auditNativeFailure = false;
+    window.auditNativeRetries = 0;
     window.__TAURI__ = { core: { invoke: async (command, args) => {
       if (command === 'native_notification_permission') return 'granted';
-      if (command === 'show_native_notification') { window.auditNativeNotifications.push(args); return false; }
+      if (command === 'show_native_notification') {
+        window.auditNativeNotifications.push(args);
+        if (window.auditNativeRetries > 0) {
+          window.auditNativeRetries -= 1;
+          throw new Error('notification-show-failed: simulated temporary OS failure');
+        }
+        if (window.auditNativeFailure) throw new Error('Simulated OS notification failure');
+        return { systemPopup: document.hidden, soundFailed: false };
+      }
       return null;
     } } };
   });
@@ -148,7 +158,13 @@ try {
   const login = await sender.request.post(base + 'api/auth/login', { data: { username: 'anton', password: 'demo12345' } });
   assert.equal(login.status(), 200);
   const session = await login.json();
-  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3']]) {
+  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3'], ['stale-webview-focus', '1'], ['native-error', '3'], ['native-retry', '1'], ['background-retry', '3']]) {
+    await page.evaluate(label => {
+      window.auditNativeFailure = label === 'native-error';
+      window.auditNativeRetries = label.endsWith('retry') ? 1 : 0;
+      Object.defineProperty(document, 'hidden', { value: label === 'background-retry', configurable: true });
+      if (label === 'stale-webview-focus') Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+    }, label);
     await page.locator(`.view-card[data-chat-id="${chat}"]`).click();
     await page.locator('[data-message-input]').fill('Сохранённый черновик');
     const body = `Windows foreground ${label} ${Date.now()}`;
@@ -156,14 +172,39 @@ try {
       headers: { 'X-CSRF-Token': session.csrf_token }, data: { body, client_id: body },
     });
     assert.equal(response.status(), 201);
-    await page.waitForFunction(text => document.querySelector('[data-toast].is-visible [data-toast-copy]')?.textContent.includes(text), body);
-    assert.equal(await page.evaluate(text => window.auditNativeNotifications.filter(n => n.body === text).length, body), 1);
+    const attempts = label.endsWith('retry') ? 2 : 1;
+    await page.waitForFunction(({ text, attempts }) => window.auditNativeNotifications.filter(n => n.body === text).length === attempts, { text: body, attempts });
+    if (label !== 'background-retry') {
+      await page.waitForFunction(text => document.querySelector('[data-toast].is-visible [data-toast-copy]')?.textContent.includes(text), body);
+    } else {
+      assert.equal(await page.locator('[data-toast].is-visible').count(), 0, 'Background acceptance must not also create a visible fallback');
+    }
     assert.equal(await page.locator('[data-message-input]').inputValue(), 'Сохранённый черновик');
     await page.waitForTimeout(350);
     await page.screenshot({ path: resolve(output, `windows-${label}-notification.png`) });
-    await page.locator('[data-toast-dismiss]').click();
+    if (label !== 'background-retry') await page.locator('[data-toast-dismiss]').click();
   }
-  report.scenarios.push({ name: 'windows-foreground', openChatBanner: true, otherChatBanner: true, systemNotificationPreserved: true, draftPreserved: true });
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); });
+  const source = readFileSync(resolve(root, 'static/js/messenger.js'), 'utf8');
+  const avatarCode = source.slice(source.indexOf('  const nativeNotificationAvatar ='), source.indexOf('  const desktopNativeSoundSupported ='));
+  const webp = await page.evaluate(() => {
+    const input = document.createElement('canvas'); input.width = 64; input.height = 32;
+    const ctx = input.getContext('2d'); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 64, 32);
+    return input.toDataURL('image/webp');
+  });
+  assert.ok(webp.startsWith('data:image/webp;base64,'));
+  await page.route('**/audit-notification-avatar.webp', route => route.fulfill({
+    status: 200, contentType: 'image/webp', body: Buffer.from(webp.split(',')[1], 'base64'),
+  }));
+  const avatarResult = await page.evaluate(async code => {
+    const avatar = new Function('packagedDesktop', 'packagedMac', code + '\nreturn nativeNotificationAvatar;')(true, false);
+    const result = await avatar('/audit-notification-avatar.webp');
+    const portrait = new Image(); portrait.src = result; await portrait.decode();
+    return { output: result.split(';')[0], width: portrait.naturalWidth, height: portrait.naturalHeight };
+  }, avatarCode);
+  assert.deepEqual(avatarResult, { output: 'data:image/png', width: 192, height: 192 });
+  report.scenarios.push({ name: 'windows-foreground', openChatBanner: true, otherChatBanner: true, staleWebViewFocus: true,
+    nativeErrorFallback: true, foregroundRetry: true, backgroundRetry: true, systemNotificationPreserved: true, draftPreserved: true, avatarResult });
   await sender.close();
   await nativeContext.close();
   assert.deepEqual(report.errors, []);

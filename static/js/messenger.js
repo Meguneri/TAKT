@@ -3932,7 +3932,11 @@
         reader.onerror = () => resolve('');
         reader.readAsDataURL(blob);
       });
-      if (!avatar || !packagedMac) return avatar;
+      if (!avatar) return '';
+      // Windows toast images do not support WebP. Keep JPEG/PNG untouched;
+      // normalize other browser-decodable portraits before passing them to OS.
+      const windowsPortrait = packagedDesktop && !packagedMac && !/^image\/(png|jpeg)$/i.test(blob.type);
+      if (!packagedMac && !windowsPortrait) return avatar;
       const loadImage = (source) => new Promise((resolve, reject) => {
         const image = new Image();
         image.onload = () => resolve(image);
@@ -3941,16 +3945,20 @@
       });
       const [portrait, takt] = await Promise.all([
         loadImage(avatar),
-        loadImage('/static/icons/favicon.svg'),
+        packagedMac ? loadImage('/static/icons/favicon.svg') : null,
       ]);
       const canvas = document.createElement('canvas');
       canvas.width = 192;
       canvas.height = 192;
       const context = canvas.getContext('2d');
-      if (!context) return avatar;
+      if (!context) return windowsPortrait ? '' : avatar;
       const sourceSize = Math.min(portrait.naturalWidth, portrait.naturalHeight);
       const sourceX = (portrait.naturalWidth - sourceSize) / 2;
       const sourceY = (portrait.naturalHeight - sourceSize) / 2;
+      if (windowsPortrait) {
+        context.drawImage(portrait, sourceX, sourceY, sourceSize, sourceSize, 0, 0, 192, 192);
+        return canvas.toDataURL('image/png');
+      }
       context.save();
       context.beginPath();
       context.arc(92, 92, 84, 0, Math.PI * 2);
@@ -4007,20 +4015,54 @@
     // Settings or the active account can change while permission/portrait I/O
     // is pending. Recheck immediately before handing the popup to the OS.
     if (nativeNotificationsOptedOut() || !deliveryAllowed()) return false;
-    const systemPopup = await waitForNotification(invoke('show_native_notification', {
-      title: String(title || tr('Такт', 'Takt')).slice(0, 120),
-      body: String(body || tr('Новое сообщение', 'New message')).slice(0, 500),
-      avatar,
-      sound: soundsEnabled && withSound,
-      chatId: Number(chatId) || null,
-    }));
+    // Native JSON rejects lone UTF-16 surrogates. Slice Unicode code points,
+    // not code units, and repair already-malformed input only in this copy.
+    const notificationText = (value, fallback, limit) => Array.from(String(value || fallback),
+      (character) => /[\ud800-\udfff]/u.test(character) ? '\ufffd' : character).slice(0, limit).join('');
+    const notificationTitle = notificationText(title, tr('Такт', 'Takt'), 120);
+    const notificationBody = notificationText(body, tr('Новое сообщение', 'New message'), 500);
+    const showVisibleFallback = () => {
+      if (deliveryAllowed() && !nativeNotificationsOptedOut() && packagedDesktop && !packagedMac && !document.hidden) {
+        showToast(`${notificationTitle}: ${notificationBody}`);
+      }
+    };
+    let systemPopup;
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        if (nativeNotificationsOptedOut() || !deliveryAllowed()) return false;
+        try {
+          systemPopup = await waitForNotification(invoke('show_native_notification', {
+            title: notificationTitle,
+            body: notificationBody,
+            avatar,
+            sound: soundsEnabled && withSound,
+            chatId: Number(chatId) || null,
+          }));
+          break;
+        } catch (error) {
+          // Only the new Windows shell can confirm the post itself failed.
+          // A timeout or a legacy error may follow a successful toast: do not
+          // replay those or a separate audio failure as a second notification.
+          if (!packagedDesktop || packagedMac || attempt >= 2
+              || !String(error).includes('notification-show-failed:')) throw error;
+          await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 250 : 1000));
+        }
+      }
+    } catch (error) {
+      // A failed OS notification must not leave the visible app with sound only.
+      // Keep the error for the test button and the caller's existing audio path.
+      showVisibleFallback();
+      throw error;
+    }
     // Windows can accept a toast into its history while suppressing the popup
     // because our own foreground window is considered busy. Keep the system
     // notification and its single sound, but make the message visible here too.
     // Older shells return null: only an explicit fallback request is actionable.
-    if (systemPopup === false && deliveryAllowed() && packagedDesktop && !packagedMac && !document.hidden && document.hasFocus()) {
-      showToast(`${String(title || tr('Такт', 'Takt')).slice(0, 120)}: ${String(body || tr('Новое сообщение', 'New message')).slice(0, 500)}`);
-    }
+    // The native result already checks our foreground window. WebView focus
+    // can lag behind the OS window and must not veto its fallback request.
+    if (systemPopup === false || systemPopup?.systemPopup === false) showVisibleFallback();
+    if (systemPopup?.soundFailed && soundsEnabled && withSound
+        && !nativeNotificationsOptedOut() && deliveryAllowed()) playSound('incoming');
     return true;
   };
   const requireNotificationTestDelivery = async (operation) => {
@@ -4252,8 +4294,7 @@
       previousNotification: deferred ? catchupNotification : null });
     if (deferred && notification) {
       catchupNotification = notification;
-      window.clearTimeout(catchupNotificationTimer);
-      if (!realtimeCatchingUp) catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
+      if (!realtimeCatchingUp && !catchupNotificationTimer) catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
     }
   };
 
@@ -9055,6 +9096,7 @@
     let callSignal = false;
     let incomingMessage = Boolean(previousNotification && messageAlertAllowed(previousNotification));
     let incomingNotification = incomingMessage ? previousNotification : null;
+    const notificationCandidates = incomingNotification ? [incomingNotification] : [];
     let shouldPlayIncomingSound = Boolean(incomingMessage && previousNotification?._playSound);
     const incomingConversationVisible = (chatId) => Number(chatId) > 0
       && Number(chatId) === Number(activeChatId)
@@ -9085,9 +9127,9 @@
         if (!ownMessage && messageAlertAllowed(event)) {
           latestTabSender = String(event.payload?.sender || '');
           incomingMessage = true;
-          shouldPlayIncomingSound ||= !incomingConversationVisible(event.chat_id);
           incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0),
-            _playSound: shouldPlayIncomingSound };
+            _playSound: !incomingConversationVisible(event.chat_id) };
+          notificationCandidates.push(incomingNotification);
         }
         if (notificationOnly) continue;
       }
@@ -9183,11 +9225,14 @@
       void confirmReadWhileComposing(activeChatId);
     }
     scheduleRealtimeRefresh(refreshConversation, refreshState);
-    if (incomingNotification && !messageAlertAllowed(incomingNotification)) {
-      incomingMessage = false;
-      incomingNotification = null;
-      shouldPlayIncomingSound = false;
-    }
+    // Settings can change later in the same page. Choose the latest still
+    // eligible candidate instead of letting a muted last chat erase another
+    // chat's alert. Keep one notification/sound per batch, including catch-up.
+    const eligibleNotifications = notificationCandidates.filter(messageAlertAllowed);
+    incomingNotification = eligibleNotifications.at(-1) || null;
+    incomingMessage = Boolean(incomingNotification);
+    shouldPlayIncomingSound = eligibleNotifications.some((candidate) => candidate._playSound);
+    if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
     const windowsNativeNotification = packagedDesktop && !packagedMac;
     const useNativeSystemNotification = Boolean(
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
@@ -9291,7 +9336,7 @@
           // Windows can receive old messages in separate responses with no
           // advertised next page. Coalesce those after sleep until they quiet.
           const staleWindowsBatch = staleWindowsMessageBatch(payload.events || []);
-          if (catchupNotificationTimer) {
+          if (catchupNotificationTimer && catchingUp) {
             window.clearTimeout(catchupNotificationTimer);
             catchupNotificationTimer = 0;
           }
@@ -9302,7 +9347,9 @@
             previousNotification: catchupNotification,
           });
           if (!deferNotification) catchupNotification = null;
-          if (deferNotification && !catchingUp && catchupNotification) {
+          // Once the backlog is drained, keep a bounded coalescing deadline.
+          // Typing/read/empty responses must not restart it forever.
+          if (deferNotification && !catchingUp && catchupNotification && !catchupNotificationTimer) {
             catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
           }
           realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));

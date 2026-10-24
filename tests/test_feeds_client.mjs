@@ -220,6 +220,27 @@ test('mentions notify only on exact username and another-device mute applies bef
   assert.equal(h.notifications.length, 1, 'mute cancels an alert deferred earlier in the same event page');
 });
 
+test('muting the last chat in an event page does not discard an earlier eligible chat alert', async () => {
+  const h = notificationHarness();
+  h.api.applyChatNotificationMode(7, 'all');
+  await h.api.handleRealtimeEvents([h.message(8, 'Keep this alert'), h.message(7, 'Now muted'),
+    { kind: 'chat', chat_id: 7, payload: { action: 'notification-settings-changed', mode: 'muted' } }]);
+  assert.equal(h.notifications.length, 1);
+  assert.equal(h.notifications[0][1], 'Keep this alert');
+  assert.deepEqual(h.sounds, ['toast']);
+});
+
+test('muting an earlier chat also removes its sound from the coalesced visible-chat alert', async () => {
+  const h = notificationHarness();
+  h.api.applyChatNotificationMode(7, 'all');
+  h.context.activeChatId = 8; h.context.presenceSurfaceActive = () => true;
+  await h.api.handleRealtimeEvents([h.message(7, 'Muted other chat'), h.message(8, 'Visible chat'),
+    { kind: 'chat', chat_id: 7, payload: { action: 'notification-settings-changed', mode: 'muted' } }]);
+  assert.equal(h.notifications.length, 1); assert.equal(h.notifications[0][1], 'Visible chat');
+  assert.equal(h.notifications[0][4], false);
+  assert.deepEqual(h.sounds, []);
+});
+
 test('saving feed notification settings applies muted mode to the active chat and cache immediately', async () => {
   const h = notificationHarness();
   let save; const requests = [];

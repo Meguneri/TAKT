@@ -1,7 +1,7 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.138",
+  "version": "0.8.139",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_*client.mjs",

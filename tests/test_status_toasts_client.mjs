@@ -73,15 +73,15 @@ test('Windows suppressed system popup has a visible foreground fallback without 
  assert.equal(calls.length,1);assert.equal(calls[0][1].sound,true);
  context.document.hidden=true;await context.show('Sender','Background');assert.equal(banners.length,1);
  context.document.hidden=false;context.document.hasFocus=()=>false;
- await context.show('Sender','Unfocused');assert.equal(banners.length,1);
+ await context.show('Sender','Unfocused');assert.equal(banners.length,2,'The native foreground result takes precedence over a stale WebView focus flag');
  context.document.hasFocus=()=>true;
  for(const result of [true,null,undefined]){context.popup=result;await context.show('Sender','Legacy');}
- assert.equal(banners.length,1,'Accepted popups and older native shells must not duplicate banners');
- context.popup=false;context.packagedMac=true;await context.show('Sender','Mac');assert.equal(banners.length,1);
+ assert.equal(banners.length,2,'Accepted popups and older native shells must not duplicate banners');
+ context.popup=false;context.packagedMac=true;await context.show('Sender','Mac');assert.equal(banners.length,2);
  context.packagedMac=false;context.nativeNotificationsOptedOut=()=>true;
- assert.equal(await context.show('Sender','Disabled'),false);assert.equal(banners.length,1);
+ assert.equal(await context.show('Sender','Disabled'),false);assert.equal(banners.length,2);
  context.nativeNotificationsOptedOut=()=>false;context.nativeNotificationPermission=async()=>'denied';
- assert.equal(await context.show('Sender','Denied'),false);assert.equal(banners.length,1);
+ assert.equal(await context.show('Sender','Denied'),false);assert.equal(banners.length,2);
 });
 
 test('macOS sender portrait is cropped and receives a compact Takt badge',async()=>{
@@ -90,7 +90,7 @@ test('macOS sender portrait is cropped and receives a compact Takt badge',async(
  class Picture {set src(value){this.source=value;this.naturalWidth=value.startsWith('data:')?400:64;this.naturalHeight=value.startsWith('data:')?200:64;this.onload();}}
  const drawing={save(){},beginPath(){},arc(...args){arcs.push(args);},clip(){},drawImage(...args){draws.push(args);},restore(){},fill(){},stroke(){}};
  const canvas={getContext:()=>drawing,toDataURL:()=> 'data:image/png;base64,YmFkZ2Vk'};
- const context=vm.createContext({packagedMac:true,fetch:async()=>({ok:true,blob:async()=>({type:'image/jpeg',size:1024})}),FileReader:Reader,Image:Picture,
+ const context=vm.createContext({packagedMac:true,packagedDesktop:true,fetch:async()=>({ok:true,blob:async()=>({type:'image/jpeg',size:1024})}),FileReader:Reader,Image:Picture,
   document:{createElement:()=>canvas},Promise,Math});
  vm.runInContext(part('  const nativeNotificationAvatar =','  const desktopNativeSoundSupported =')+'globalThis.avatar=nativeNotificationAvatar;',context);
  assert.equal(await context.avatar('/avatar.jpg'),'data:image/png;base64,YmFkZ2Vk');

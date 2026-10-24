@@ -23,7 +23,7 @@ test('Android posts before portrait I/O and only silently refreshes the original
 test('desktop notification bursts share portrait work and a failed portrait can be retried',async()=>{
   let calls=0,release;
   class Reader { readAsDataURL(){this.result='data:image/png;base64,YQ==';this.onload();} }
-  const context=vm.createContext({packagedMac:false,FileReader:Reader,fetch:()=>{calls++;return new Promise(resolve=>release=resolve);}});
+  const context=vm.createContext({packagedMac:false,packagedDesktop:true,FileReader:Reader,fetch:()=>{calls++;return new Promise(resolve=>release=resolve);}});
   const start=source.indexOf('  const nativeNotificationAvatar =');
   vm.runInContext(source.slice(start,source.indexOf('  const desktopNativeSoundSupported =',start))+'globalThis.avatar=nativeNotificationAvatar;',context);
   const first=context.avatar('/portrait'),second=context.avatar('/portrait');
