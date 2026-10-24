@@ -595,9 +595,13 @@ try {
   media.warmPreviewsMs=Date.now()-warmStarted;
   media.warmPreviewRequests=await page.evaluate(()=>performance.getEntriesByType('resource')
     .filter(entry=>/\/api\/attachments\/\d+\?preview=/.test(entry.name))
-    .map(entry=>({bytes:entry.transferSize,decoded:entry.decodedBodySize})));
+    .map(entry=>({bytes:entry.transferSize,encoded:entry.encodedBodySize,decoded:entry.decodedBodySize})));
   assert.ok(media.warmPreviewRequests.length>0,'Warm load did not request cached previews');
-  assert.ok(media.warmPreviewRequests.every(entry=>entry.bytes===0&&entry.decoded>0),'Warm previews downloaded bytes again');
+  // Resource Timing specifies 0 for local cache and 300 for a validated cached
+  // response. A downloaded nonempty body reports encodedBodySize + 300 instead.
+  // Reload may revalidate; the cached image bytes must still not be downloaded.
+  // https://www.w3.org/TR/resource-timing/#dom-performanceresourcetiming-transfersize
+  assert.ok(media.warmPreviewRequests.every(entry=>entry.decoded>0&&entry.encoded>0&&(entry.bytes===0||entry.bytes===300)),'Warm previews downloaded bytes again');
   assert.ok(media.warmPreviewsMs<1200,`Warm preview render was delayed: ${media.warmPreviewsMs}ms`);
   await page.locator('.message-area .message-media-open').first().click();
   await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
