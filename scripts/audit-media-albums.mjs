@@ -38,6 +38,22 @@ try {
   const setup = await browser.newContext();
   const auth = await (await setup.request.post(`${base}/api/auth/demo`)).json();
   const albums = [];
+  const reactionPhotos = [];
+  for (const [label, photoWidth, emojis] of [['narrow-single', 90, ['❤️']], ['narrow-many', 90, ['❤️', '👍', '😂']], ['wide', 360, ['❤️']]]) {
+    const file = resolve(output, `${label}.png`);
+    const generatedPhoto = spawnSync(python, ['-c', 'from PIL import Image; import sys; Image.new("RGB", (int(sys.argv[2]), 360), "#697da0").save(sys.argv[1], "PNG")', file, String(photoWidth)], { encoding: 'utf8', windowsHide: true });
+    assert.equal(generatedPhoto.status, 0, generatedPhoto.stderr);
+    const response = await setup.request.post(`${base}/api/chats/1/attachments`, { headers: { 'X-CSRF-Token': auth.csrf_token }, multipart: {
+      client_id: label, width: String(photoWidth), height: '360', file: { name: `${label}.png`, mimeType: 'image/png', buffer: readFileSync(file) },
+    } });
+    assert.equal(response.status(), 201, await response.text());
+    const { message } = await response.json();
+    for (const emoji of emojis) {
+      const reaction = await setup.request.put(`${base}/api/messages/${message.id}/reactions`, { headers: { 'X-CSRF-Token': auth.csrf_token }, data: { emoji, active: true } });
+      assert.equal(reaction.status(), 200);
+    }
+    reactionPhotos.push({ id: message.id, label, emojis });
+  }
   for (const count of [2, 5, 7, 8, 9, 10]) {
     let message;
     for (let index = 0; index < count; index++) {
@@ -59,6 +75,52 @@ try {
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
+    for (const { id, label, emojis } of reactionPhotos) {
+      report.current = { name, id, label };
+      const row = page.locator(`.message-row[data-message-id="${id}"]`);
+      await page.locator('.message-area').hover({ position: { x: 8, y: 8 } });
+      await page.mouse.wheel(0, -50);
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await row.scrollIntoViewIfNeeded();
+      await row.locator('.message-reaction').first().waitFor();
+      await page.waitForFunction(id => {
+        const image = document.querySelector(`.message-row[data-message-id="${id}"] .message-media-open img`);
+        return image?.complete && image.naturalWidth > 0 && getComputedStyle(image).opacity === '1';
+      }, id);
+      const geometry = await row.evaluate(row => {
+        const box = node => node.getBoundingClientRect().toJSON();
+        return { stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
+          reactions: [...row.querySelectorAll('.message-reaction')].map(node => ({ ...box(node), overflow: node.scrollWidth > node.clientWidth + 1 })),
+          image: box(row.querySelector('.message-media-open')), pageOverflow: document.documentElement.scrollWidth > innerWidth + 1 };
+      });
+      assert.equal(geometry.reactions.length, emojis.length);
+      assert.equal(geometry.pageOverflow, false);
+      for (const reaction of geometry.reactions) {
+        assert.equal(reaction.overflow, false, `${name}/${label}: clipped reaction ${JSON.stringify(geometry)}`);
+        assert.ok(reaction.left >= geometry.stack.left && reaction.right <= geometry.stack.right + 1, `${name}/${label}: reaction outside bubble`);
+        const overlap = Math.min(reaction.right, geometry.meta.right) - Math.max(reaction.left, geometry.meta.left) > 1
+          && Math.min(reaction.bottom, geometry.meta.bottom) - Math.max(reaction.top, geometry.meta.top) > 1;
+        assert.equal(overlap, false, `${name}/${label}: reaction overlaps time/status`);
+        if (mobile) assert.ok(reaction.width >= 44 && reaction.height >= 44, 'Preserve reaction touch targets');
+      }
+      if (label === 'wide') assert.ok(geometry.meta.top < geometry.reactions[0].bottom, 'Wide photo keeps the compact single-line footer');
+      if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');
+      await row.screenshot({ path: resolve(output, `${name}-${label}.png`) });
+      const reaction = row.locator('.message-reaction').first();
+      const changed = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/api/messages/${id}/reactions`));
+      await reaction.click();
+      assert.equal((await changed).status(), 200, 'Reaction remains clickable');
+      await page.waitForFunction(({ id, count }) => document.querySelectorAll(`.message-row[data-message-id="${id}"] .message-reaction`).length === count, { id, count: emojis.length - 1 });
+      const session = await (await context.request.get(`${base}/api/session`)).json();
+      const restored = await context.request.put(`${base}/api/messages/${id}/reactions`, { headers: { 'X-CSRF-Token': session.csrf_token }, data: { emoji: emojis[0], active: true } });
+      assert.equal(restored.status(), 200);
+      await page.waitForFunction(({ id, count }) => document.querySelectorAll(`.message-row[data-message-id="${id}"] .message-reaction`).length === count, { id, count: emojis.length });
+      await row.locator('[data-open-media]').first().click();
+      await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-media-viewer]').waitFor({ state: 'hidden' });
+      report.scenarios.push({ name, label, geometry, reactionToggle: true });
+    }
     for (const { id, count } of albums) {
       report.current = { name, id, count };
       const album = page.locator(`.message-row[data-message-id="${id}"] .message-media-album`);
