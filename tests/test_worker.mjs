@@ -1274,7 +1274,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.earlier-messages/);
   assert.match(css, /inline-size: 100%/);
   assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\) \{\s*position: absolute;/);
-  assert.match(css, /\.message-footer \{[^}]+grid-template-columns: minmax\(0, 1fr\) auto[^}]+min-height: 34px/);
+  assert.match(css, /\.message-footer \{[^}]+min-height: 34px;[^}]+padding: 3px 7px 5px;/);
   assert.match(css, /\.message-reactions \{[^}]+padding: 0/);
   assert.match(css, /\.message-reactions \{[^}]+border: 0;[^}]+background: transparent;[^}]+box-shadow: none/);
   assert.match(css, /\.message-reaction \{[^}]+min-height: 28px/);
