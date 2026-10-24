@@ -3486,12 +3486,14 @@ test('all uploads share a practical 100 MB per-file limit', () => {
   assert.match(html, /До 100 МБ на файл/);
 });
 
-test('message reactions and metadata share one compact footer', () => {
+test('message reactions and metadata retain their shared compact footer', () => {
   const rowSource = section('  const syncMessageRowState =', '  const syncEarlierMessagesControl =');
   assert.match(rowSource, /footer\.append\(reactions, meta\)/);
   assert.match(rowSource, /footer\.prepend\(nextReactions\)/);
   assert.match(rowSource, /bubble\.insertBefore\(meta, bubble\.querySelector\('\.message-quick-actions'\)\)/);
-  assert.match(css, /\.message-footer \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;[^}]*min-height: 34px;[^}]*padding: 3px 7px 5px;/);
+  // Narrow-photo wrapping and wide-photo alignment are exercised with actual
+  // browser geometry by audit-media-albums; do not require the broken grid.
+  assert.match(css, /\.message-footer \{[^}]*min-height: 34px;[^}]*padding: 3px 7px 5px;/);
   assert.match(css, /\.message-reactions \{[^}]*padding: 0;/);
   assert.match(css, /\.message-reaction \{[^}]*min-height: 28px;[^}]*padding: 4px 8px;/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]*padding: 4px 8px 8px;/);
