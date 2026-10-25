@@ -101,11 +101,15 @@ try {
     await context.request.post(`${base}/api/auth/demo`);
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
-    const requests = [];
+    const requests = [], profilePreviewRequests = [];
     let delayPhotos = false, delayAppend = false, failLinks = false;
     await page.route('**/api/chats/1/shared?*', async route => {
       const url = new URL(route.request().url());
-      requests.push({kind: url.searchParams.get('kind'), before: url.searchParams.get('before')});
+      const request = {kind: url.searchParams.get('kind'), before: url.searchParams.get('before'), limit: url.searchParams.get('limit')};
+      if (request.limit) {
+        assert.ok(Number(request.limit) <= 6, 'The contact profile preview has a separate bounded budget');
+        profilePreviewRequests.push(request);
+      } else requests.push(request);
       if (failLinks && url.searchParams.get('kind') === 'links') {
         failLinks = false;
         await route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({error: 'Audit retry'})});

@@ -298,6 +298,11 @@
   const peerProfileUsername = app.querySelector('[data-peer-profile-username]');
   const peerProfilePresence = app.querySelector('[data-peer-profile-presence]');
   const peerProfileBio = app.querySelector('[data-peer-profile-bio]');
+  const peerProfileMaterials = app.querySelector('[data-peer-profile-materials]');
+  const peerProfileResults = app.querySelector('[data-peer-profile-results]');
+  const peerProfileStatus = app.querySelector('[data-peer-profile-status]');
+  const peerProfileRetry = app.querySelector('[data-peer-profile-retry]');
+  const peerProfileWrite = app.querySelector('[data-peer-profile-write]');
   const peerBlockButton = app.querySelector('[data-peer-block-action]');
   const forwardDialog = app.querySelector('[data-forward-dialog]');
   const forwardPreview = app.querySelector('[data-forward-preview]');
@@ -840,6 +845,8 @@
   let menuMessage = null;
   let forwardMessage = null;
   let peerProfileUser = null;
+  let peerProfilePreview = null;
+  let peerProfilePreviewRevision = 0;
   let menuChatId = null;
   let trashedChatItems = [];
   let editingMessageId = null;
@@ -6866,7 +6873,7 @@
 
   const openMediaViewer = (trigger, playbackState = null, resumeInline = null) => {
     if (mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
-    const shared = trigger.closest('[data-shared-dialog]');
+    const shared = trigger.closest('[data-shared-dialog], [data-peer-profile-results]');
     viewerItems = shared ? mediaItemsIn(shared) : mediaItemsInConversation();
     viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
     if (viewerIndex < 0) return;
@@ -10266,6 +10273,125 @@
     app.querySelectorAll('.user-avatar').forEach((avatar) => setAvatar(avatar, user.avatar, user.display_name, user.id));
   };
 
+  const peerProfilePanelGeometry = (chat, viewport) => {
+    const x = Number(viewport.offsetLeft) || 0, y = Number(viewport.offsetTop) || 0;
+    const width = Math.max(0, Number(viewport.width) || 0), height = Math.max(0, Number(viewport.height) || 0);
+    const gap = width <= 820 ? 8 : 12;
+    const visible = chat?.width > 0 && chat.right > x + gap && chat.left < x + width - gap
+      && chat.bottom > y + gap && chat.top < y + height - gap;
+    const right = Math.min(x + width - gap, visible ? chat.right - gap : Infinity);
+    const left = Math.max(x + gap, visible ? chat.left + gap : -Infinity);
+    const top = Math.max(y + gap, visible ? chat.top + gap : -Infinity);
+    const bottom = Math.min(y + height - gap, visible ? chat.bottom - gap : Infinity);
+    const panelWidth = Math.max(0, Math.min(360, right - left));
+    return {left: right - panelWidth, top, width: panelWidth, height: Math.max(0, bottom - top)};
+  };
+
+  const positionPeerProfilePanel = () => {
+    const viewport = window.visualViewport;
+    const bounds = peerProfilePanelGeometry(chatPanel.getBoundingClientRect(), {
+      width: viewport?.width || window.innerWidth, height: viewport?.height || window.innerHeight,
+      offsetLeft: viewport?.offsetLeft, offsetTop: viewport?.offsetTop,
+    });
+    for (const [key, value] of Object.entries(bounds)) peerProfileDialog.style.setProperty(`--peer-profile-${key}`, `${value}px`);
+  };
+
+  const resetPeerProfilePreview = (clear = false) => {
+    ++peerProfilePreviewRevision;
+    peerProfilePreview?.controller?.abort(); peerProfilePreview = null;
+    peerProfileResults.removeAttribute('aria-busy');
+    if (clear) { peerProfileResults.replaceChildren(); peerProfileStatus.textContent = ''; peerProfileRetry.hidden = true; }
+  };
+
+  const loadPeerProfilePreview = async () => {
+    const owner = peerProfilePreview;
+    if (!owner || !peerProfileDialog.open || owner.userId !== Number(serverState?.current_user?.id)) return;
+    const revision = ++peerProfilePreviewRevision;
+    owner.controller?.abort(); const controller = new AbortController(); owner.controller = controller;
+    const kind = owner.kind, limit = kind === 'media' ? 6 : 3;
+    const current = () => peerProfilePreview === owner && revision === peerProfilePreviewRevision
+      && peerProfileDialog.open && Number(serverState?.current_user?.id) === owner.userId;
+    peerProfileDialog.querySelectorAll('[data-peer-profile-kind]').forEach(button => {
+      button.setAttribute('aria-selected', String(button.dataset.peerProfileKind === kind));
+    });
+    peerProfileResults.setAttribute('aria-labelledby', `peer-profile-tab-${kind}`);
+    peerProfileResults.classList.toggle('is-media', kind === 'media');
+    peerProfileResults.replaceChildren(); peerProfileResults.setAttribute('aria-busy', 'true');
+    peerProfileRetry.hidden = true;
+    peerProfileStatus.textContent = tr('Загружаем материалы…', 'Loading shared items…');
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      const payload = await requestJson(`/api/chats/${owner.chatId}/shared?kind=${kind}&limit=${limit}`, {signal: controller.signal});
+      if (!current()) return;
+      let count = 0;
+      for (const message of payload.messages || []) {
+        if (count >= limit) break;
+        const attachments = sharedAttachments(message, kind).slice(0, limit - count);
+        const bounded = {...message, attachments, attachment: attachments[0] || null};
+        const items = renderSharedItems(bounded, kind, owner.chatId).slice(0, limit - count);
+        peerProfileResults.append(...items); count += items.length;
+      }
+      peerProfileStatus.textContent = count ? '' : payload.next_before
+        ? tr('Остальные материалы доступны в полном разделе.', 'More items are available in the full shared section.')
+        : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
+    } catch {
+      if (!current()) return;
+      peerProfileStatus.textContent = tr('Не удалось загрузить материалы.', 'Could not load shared items.');
+      peerProfileRetry.hidden = false;
+    } finally {
+      window.clearTimeout(timeout);
+      if (current()) { peerProfileResults.removeAttribute('aria-busy'); owner.controller = null; }
+    }
+  };
+
+  const startPeerProfilePreview = (chat, profile) => {
+    resetPeerProfilePreview(true);
+    const entry = peerProfileDialog.querySelector('[data-peer-shared-materials]');
+    peerProfileMaterials.hidden = !entry || entry.hidden;
+    const direct = serverState?.chats.find(item => item.kind === 'direct' && Number(item.peer_user_id) === Number(profile.id)
+      && !item.trashed_at && !item.removed_at);
+    peerProfileWrite.hidden = !direct || Number(profile.id) === Number(serverState?.current_user?.id);
+    peerProfileWrite.dataset.peerChatId = peerProfileWrite.hidden ? '' : String(direct.id);
+    peerProfileWrite.querySelector('span').textContent = tr('Написать', 'Message');
+    peerProfileRetry.textContent = tr('Повторить', 'Retry');
+    const labels = {media: tr('Медиа', 'Media'), files: tr('Файлы', 'Files'), links: tr('Ссылки', 'Links')};
+    peerProfileDialog.querySelectorAll('[data-peer-profile-kind]').forEach(button => { button.textContent = labels[button.dataset.peerProfileKind]; });
+    peerProfileDialog.querySelector('.peer-profile-shell').scrollTop = 0;
+    if (peerProfileMaterials.hidden) return;
+    peerProfilePreview = {userId: Number(serverState.current_user.id), peerId: Number(profile.id), chatId: Number(chat.id), kind: 'media', controller: null};
+    void loadPeerProfilePreview();
+  };
+
+  peerProfileDialog.addEventListener('close', () => { if (!peerProfileDialog.open) resetPeerProfilePreview(); });
+  peerProfileDialog.addEventListener('click', event => {
+    if (!peerProfilePreview || peerProfilePreview.userId !== Number(serverState?.current_user?.id) || !peerProfileDialog.open) return;
+    const tab = event.target.closest('[data-peer-profile-kind]');
+    if (tab && peerProfilePreview && tab.dataset.peerProfileKind !== peerProfilePreview.kind) {
+      peerProfilePreview.kind = tab.dataset.peerProfileKind; void loadPeerProfilePreview();
+    }
+    const source = event.target.closest('[data-shared-message-id]');
+    if (source && peerProfilePreview) {
+      sourceResultsContext = {kind: 'shared', chatId: Number(source.dataset.sharedChatId), messageId: Number(source.dataset.sharedMessageId)};
+      peerProfileDialog.close();
+      void openChat(Number(source.dataset.sharedChatId), false, true, true, Number(source.dataset.sharedMessageId));
+    }
+    const download = event.target.closest('[data-shared-download]');
+    if (download && peerProfilePreview) void downloadViewerMedia({url: download.dataset.downloadUrl, download: download.dataset.downloadName,
+      title: download.dataset.downloadName, mime: download.dataset.downloadMime, kind: 'file'}, download);
+  });
+  peerProfileDialog.addEventListener('keydown', event => {
+    const tab = event.target.closest('[data-peer-profile-kind]');
+    if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...peerProfileDialog.querySelectorAll('[data-peer-profile-kind]')];
+    const index = tabs.indexOf(tab), next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    event.preventDefault(); event.stopPropagation(); tabs[next]?.focus({preventScroll: true}); tabs[next]?.click();
+  });
+  const repositionPeerProfile = () => { if (peerProfileDialog.open) positionPeerProfilePanel(); };
+  window.addEventListener('resize', repositionPeerProfile, {passive: true});
+  window.visualViewport?.addEventListener('resize', repositionPeerProfile, {passive: true});
+  window.visualViewport?.addEventListener('scroll', repositionPeerProfile, {passive: true});
+
   const openPeerProfile = (message = null, chatOverride = null) => {
     const chat = chatOverride || serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
     const profile = message && !message.mine
@@ -10306,7 +10432,10 @@
     }
     peerBlockButton.textContent = profile.blocked_by_me ? tr('Разблокировать', 'Unblock') : tr('Заблокировать', 'Block');
     peerBlockButton.classList.toggle('is-unblock', Boolean(profile.blocked_by_me));
+    peerProfileDialog.classList?.remove('is-immediate-close');
+    positionPeerProfilePanel();
     openAppDialog(peerProfileDialog);
+    startPeerProfilePreview(chat, profile);
   };
 
   const togglePeerBlock = async () => {
@@ -11863,6 +11992,8 @@
     sharedMore.dataset.append = 'false';
     if (mediaViewer.open && viewerSource?.closest('[data-shared-dialog], [data-peer-profile-dialog]')) closeMediaViewer();
     if (sharedDialog.open) sharedDialog.close();
+    resetPeerProfilePreview(true);
+    peerProfileDialog.classList?.add('is-immediate-close');
     if (peerProfileDialog.open) peerProfileDialog.close();
     peerProfileUser = null;
     const entry = peerProfileDialog.querySelector('[data-peer-shared-materials]');
@@ -13521,6 +13652,15 @@
       download: `${peerProfileUser?.username || 'profile'}-avatar`,
     });
     if (action === 'close-peer-profile') peerProfileDialog.close();
+    if (action === 'peer-profile-retry') void loadPeerProfilePreview();
+    if (action === 'peer-profile-write') {
+      const chatId = Number(peerProfileWrite.dataset.peerChatId);
+      if (chatId && serverState?.chats.some(chat => Number(chat.id) === chatId && !chat.trashed_at && !chat.removed_at)) {
+        peerProfileDialog.close();
+        if (chatId === Number(activeChatId)) messageInput.focus({preventScroll: true});
+        else void navigateToChat(chatId);
+      }
+    }
     if (action === 'toggle-block') void togglePeerBlock();
     if (action === 'close-forward') { forwardDialog.close(); forwardMessage = null; }
     if (action === 'close-notifications') notificationsDialog.close();

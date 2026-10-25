@@ -538,14 +538,26 @@
     <dialog class="peer-profile-dialog" data-peer-profile-dialog aria-labelledby="peer-profile-title">
       <section class="dialog-shell peer-profile-shell">
         <header class="dialog-header">
-          <div><p class="eyebrow">Профиль</p><h2 id="peer-profile-title" data-peer-profile-name>Собеседник</h2></div>
+          <div><p class="eyebrow">Профиль</p><h2 class="visually-hidden" id="peer-profile-title" data-peer-profile-name>Собеседник</h2></div>
           <button type="button" data-action="close-peer-profile" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
+        <div class="peer-profile-cover" aria-hidden="true"><img src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" alt="" loading="lazy" decoding="async"></div>
         <div class="peer-profile-main">
           <button class="peer-profile-avatar" type="button" data-action="view-peer-avatar" aria-label="Открыть фотографию профиля" data-peer-profile-avatar>?</button>
           <div><strong data-peer-profile-display-name>Собеседник</strong><span data-peer-profile-username></span><small data-peer-profile-presence></small></div>
         </div>
+        <div class="peer-profile-actions"><button type="button" class="peer-profile-write" data-action="peer-profile-write" data-peer-profile-write hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg><span>Написать</span></button></div>
         <p class="peer-profile-bio" data-peer-profile-bio></p>
+        <section class="peer-profile-materials" data-peer-profile-materials hidden aria-label="Материалы этого чата">
+          <div class="peer-profile-tabs" role="tablist" aria-label="Категории материалов">
+            <button id="peer-profile-tab-media" type="button" role="tab" aria-controls="peer-profile-materials-panel" aria-selected="true" data-peer-profile-kind="media">Медиа</button>
+            <button id="peer-profile-tab-files" type="button" role="tab" aria-controls="peer-profile-materials-panel" aria-selected="false" data-peer-profile-kind="files">Файлы</button>
+            <button id="peer-profile-tab-links" type="button" role="tab" aria-controls="peer-profile-materials-panel" aria-selected="false" data-peer-profile-kind="links">Ссылки</button>
+          </div>
+          <p class="peer-profile-status" data-peer-profile-status role="status"></p>
+          <div class="peer-profile-results" id="peer-profile-materials-panel" data-peer-profile-results role="tabpanel" aria-labelledby="peer-profile-tab-media"></div>
+          <button class="peer-profile-retry" type="button" data-action="peer-profile-retry" data-peer-profile-retry hidden>Повторить</button>
+        </section>
         <button class="peer-media-action" type="button" data-action="peer-shared-materials" data-peer-shared-materials hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-image"/></svg><span>Медиа, файлы и ссылки</span></button>
         <button class="peer-block-action" type="button" data-action="toggle-block" data-peer-block-action>Заблокировать</button>
       </section>

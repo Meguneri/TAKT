@@ -5280,7 +5280,7 @@ dependencies = [
 
 [[package]]
 name = "takt"
-version = "0.8.139"
+version = "0.8.140"
 dependencies = [
  "aes-gcm",
  "argon2",

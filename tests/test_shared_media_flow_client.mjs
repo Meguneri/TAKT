@@ -17,7 +17,7 @@ function flowHarness() {
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: {dataset: {}},
     sharedDialog: {open: true, addEventListener(name, fn) {dialogListeners[name] = fn;}, querySelector: () => shell},
     sharedRequestToken: 0, sharedController: null, sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
-    serverState: {current_user: {id: 1}},
+    serverState: {current_user: {id: 1}}, resetPeerProfilePreview() {},
     window: {setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame(fn) {frames.push(fn); return frames.length;}, cancelAnimationFrame() {}},
     tr: ru => ru, renderSharedItems: (message, kind, chatId) => [{...message, kind, chatId}],
     renderSharedMessage: (message, kind, chatId) => ({...message, kind, chatId}),
@@ -203,6 +203,7 @@ test('a peer profile keeps avatar, blocking and presence while exposing its own 
     peerProfileDialog: {querySelector: () => entry}, peerProfileAvatar: {}, peerProfileName: {},
     peerProfileDisplayName: {}, peerProfileUsername: {}, peerProfilePresence: {}, peerProfileBio: {},
     peerProfileUser: null, peerBlockButton: {classList: {toggle() {}}},
+    positionPeerProfilePanel() {}, startPeerProfilePreview() {},
     tr: ru => ru, showToast() {}, setAvatar() {}, formatPresence: () => 'в сети', openAppDialog() {},
   });
   vm.runInContext(`${section('  const openPeerProfile =', '  const togglePeerBlock =')} globalThis.open = openPeerProfile;`, context);
