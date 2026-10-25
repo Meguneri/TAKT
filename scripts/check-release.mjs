@@ -72,6 +72,7 @@ run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.
 run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
 run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
 run('Contact profile overlay, preserved chat geometry and bounded previews', 'audit-peer-profile.mjs');
+run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
 run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
 
 if (process.env.TAKT_RELEASE_RECEIPT) {

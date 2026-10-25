@@ -14109,7 +14109,7 @@
       renderInbox();
       animateCollection(list);
     }
-    const chatCard = event.target.closest('[data-chat-id]');
+    const chatCard = event.target.closest('.inbox-card[data-chat-id], .view-card[data-chat-id], button[data-chat-id]');
     if (chatCard && !event.target.closest('[data-action]')) {
       if (searchDialog.open) searchDialog.close();
       void navigateToChat(Number(chatCard.dataset.chatId));
@@ -14295,8 +14295,11 @@
       mediaTab = nextTab.dataset.mediaTab; mediaSearch.value = ''; renderMediaPicker(); nextTab.focus();
       return;
     }
-    const card = event.target.closest?.('[data-chat-id]');
-    if (!card || event.target.closest('[data-action]') || !['Enter', ' '].includes(event.key)) return;
+    const card = event.target.closest?.('.inbox-card[data-chat-id], .view-card[data-chat-id]');
+    // Structural chat ids on message rows/editors are not navigation controls.
+    // Native buttons retain their own keyboard activation and click handling.
+    if (event.defaultPrevented || event.isComposing || !card || event.target !== card
+      || event.target.closest('[data-action]') || !['Enter', ' '].includes(event.key)) return;
     event.preventDefault();
     void navigateToChat(Number(card.dataset.chatId));
   });

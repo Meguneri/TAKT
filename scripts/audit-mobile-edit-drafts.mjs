@@ -45,6 +45,16 @@ try {
       await page.locator('.message-row').first().waitFor();
     };
     await page.goto(base);await open(1);
+    if(!baseline) {
+      const composer=page.locator('[data-message-input]');await composer.fill('Обычный');await composer.press('Space');await composer.pressSequentially('текст');
+      assert.equal(await composer.inputValue(),'Обычный текст','Normal compose keeps its Space key');await composer.fill('');
+      if(width>=821) {
+        await page.locator('.view-card[data-chat-id="2"]').focus();await page.keyboard.press('Space');
+        await page.waitForFunction(()=>document.querySelector('.view-card.is-active')?.dataset.chatId==='2');
+        await page.locator('.view-card[data-chat-id="1"]').focus();await page.keyboard.press('Enter');
+        await page.waitForFunction(()=>document.querySelector('.view-card.is-active')?.dataset.chatId==='1');
+      }
+    }
     const row=page.locator(`.message-row[data-message-id="${message.id}"]`);
     if(!baseline && width<821) {
       const body=row.locator('.message-body');await body.scrollIntoViewIfNeeded();
@@ -69,7 +79,14 @@ try {
     await row.locator('.message-body').click({button:'right'});
     await page.locator('[data-action="menu-edit"]').click();
     const draft=`Несохранённая правка ${name}, которая должна пережить смену чата.`;
-    const editor=page.locator('[data-inline-message-editor] textarea');await editor.fill(draft);
+    const editor=page.locator('[data-inline-message-editor] textarea');
+    if(!baseline) {
+      await editor.fill('ПервоеВторое');await editor.evaluate(input=>input.setSelectionRange(6,6));await editor.press('Space');
+      assert.equal(await editor.inputValue(),'Первое Второе','A real Space key inserts a space inside an existing message');
+      await editor.press('Shift+Enter');assert.equal(await editor.inputValue(),'Первое \nВторое','Shift+Enter inserts a newline without reopening the chat');
+      assert.equal(await editor.evaluate(input=>document.activeElement===input),true,'Editing retains keyboard focus');
+    }
+    await editor.fill(draft);
     await editor.evaluate(input=>input.setSelectionRange(5,14));
     const buttonBox=await page.locator('.inline-message-edit-save').boundingBox();
     for(const id of [2,3,4,5]) await open(id);
@@ -98,7 +115,8 @@ try {
       await page.reload();await open(1);
       assert.equal(await editor.count(),0,'Explicit cancel clears the edit draft');
       await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
-      await editor.fill('Сохранённая правка');await page.locator('.inline-message-edit-save').click();
+      await editor.fill('Сохранённая правка');
+      if(width>=821) await editor.press('Enter');else await page.locator('.inline-message-edit-save').click();
       await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent==='Сохранённая правка',message.id);
       await page.reload();await open(1);
       assert.equal(await editor.count(),0,'Saving clears the edit journal');
