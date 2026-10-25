@@ -12474,7 +12474,8 @@
     }
   };
   const captureInlineMessageDraft = (form) => {
-    if (!form?.isConnected || form.dataset.saving === 'true' || Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return null;
+    if (!form?.isConnected || form.dataset.editClosed === 'true' || form.dataset.saving === 'true'
+      || Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return null;
     const input = form.querySelector('textarea');
     if (!input) return null;
     const previous = readInlineMessageDraft(Number(form.dataset.chatId), Number(form.dataset.messageId));
@@ -12540,6 +12541,9 @@
     const editor = messageArea.querySelector('[data-inline-message-editor]');
     if (!editor) { editingMessageId = null; return; }
     const draft = captureInlineMessageDraft(editor);
+    // Removing a focused textarea can synchronously blur it while still connected.
+    // Retire the form before deletion so that blur/select cannot recreate the draft.
+    editor.dataset.editClosed = 'true';
     if (discard) removeInlineMessageDraft(draft);
     const row = editor.closest('.message-row');
     const message = messagesById.get(String(editor.dataset.messageId));

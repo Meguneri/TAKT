@@ -36,6 +36,39 @@ test('cancel and successful enqueue remove only their own edit and detached even
   assert.equal(harness(h.records).context.read(7,9),null);
 });
 
+function cancellationHarness() {
+  const h=harness(); h.context.capture(h.form);
+  const row={classList:{remove(){}},querySelector:()=>({focus(){}})};
+  h.form.closest=()=>row;
+  // Chromium blurs a focused textarea during removal while its form is still connected.
+  h.form.replaceWith=()=>{h.context.capture(h.form);h.form.isConnected=false;};
+  Object.assign(h.context,{messageArea:{querySelector:selector=>selector==='[data-inline-message-editor]'&&h.form.isConnected?h.form:null},
+    messagesById:new Map([['9',{body:'Оригинал'}]]),editingMessageId:9,
+    messageBodyElement:body=>body,mobileLayoutPreference:{matches:false}});
+  const from=source.indexOf('  const cancelInlineMessageEdit =');
+  const until=source.indexOf('  const saveInlineMessageEdit =',from);
+  vm.runInContext(`${source.slice(from,until)} globalThis.cancel=cancelInlineMessageEdit;`,h.context);
+  return h;
+}
+
+test('cancel retires the focused editor before removal blur can recreate its journal',()=>{
+  const h=cancellationHarness();h.context.cancel({restoreFocus:true});
+  assert.equal(h.context.read(7,9),null,'Removal blur cannot recreate the cancelled edit');
+  assert.equal(harness(h.records).context.read(7,9),null,'Cancelled edit stays gone after restart');
+  h.form.isConnected=true;h.context.capture(h.form);
+  assert.equal(h.context.read(7,9),null,'Late events from the retired form remain ignored');
+  const reopened={...h.form,dataset:{editOwner:'1',chatId:'7',messageId:'9',originalBody:'Оригинал'}};
+  h.context.capture(reopened);assert.equal(h.context.read(7,9).body,'Новая правка','A new editor can save a new draft for the same message');
+});
+
+test('leaving a chat still preserves its unfinished edit while retiring the old form',()=>{
+  const h=cancellationHarness();h.context.cancel({discard:false});
+  assert.equal(h.context.read(7,9).body,'Новая правка');
+  assert.equal(harness(h.records).context.read(7,9).body,'Новая правка');
+  h.form.isConnected=true;h.form.querySelector=()=>({value:'Позднее событие',selectionStart:0,selectionEnd:0});
+  h.context.capture(h.form);assert.equal(h.context.read(7,9).body,'Новая правка');
+});
+
 test('source deletion retains text as a recovery draft and never recreates the source',()=>{
   const h=harness();h.context.capture(h.form);h.context.deleted(7,9);
   const draft=harness(h.records).context.read(7,9);

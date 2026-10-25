@@ -111,7 +111,18 @@ try {
       await page.locator('[data-inline-accept-latest]').click();
       assert.equal(await editor.inputValue(),draft);
       assert.equal(await page.locator('[data-inline-message-editor] button[type="submit"]').isEnabled(),true);
-      await page.locator('[data-action="inline-edit-cancel"]').click();
+      if(width>=821) await editor.press('Escape');else await page.locator('[data-action="inline-edit-cancel"]').click();
+      assert.equal(await editor.count(),0,'Explicit cancel closes the editor immediately');
+      assert.equal(await page.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('takt.message-edit.')&&key.endsWith(`:1:${id}`)),message.id),false,'Cancel cannot recreate the journal during textarea removal');
+      for(const method of ['pointer','focused-activation']) {
+        await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
+        assert.equal(await editor.inputValue(),'Версия с другого устройства','Reopening starts from the message, not the cancelled draft');
+        await editor.fill(`Отменённая правка ${method}`);
+        const cancel=page.locator('[data-action="inline-edit-cancel"]');
+        if(method==='pointer') await cancel.click();else await cancel.dispatchEvent('click');
+        assert.equal(await editor.count(),0,`${method}: cancel closes the editor`);
+        assert.equal(await page.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('takt.message-edit.')&&key.endsWith(`:1:${id}`)),message.id),false,`${method}: cancelled journal stays removed`);
+      }
       await page.reload();await open(1);
       assert.equal(await editor.count(),0,'Explicit cancel clears the edit draft');
       await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
@@ -135,10 +146,12 @@ try {
       // A different account in the same WebView cannot see the prior account's draft.
       const other=await context.request.post(base+'/api/auth/login',{data:{username:'anton',password:'demo12345'}});
       assert.equal(other.status(),200,await other.text());
-      await page.reload();await open(1);
+      await page.reload();
+      await page.waitForFunction(()=>document.querySelector('[data-profile-popover] header span')?.textContent==='@anton');
+      await open(1);
       assert.equal(await editor.count(),0,'Edit journals are scoped to the authenticated account');
       assert.equal(await page.locator('.inline-edit-recovery').count(),0);
-      result.eviction=true;result.reload=true;result.conflict=true;result.cancel=true;result.save=true;result.deletion=true;result.accountIsolation=true;
+      result.eviction=true;result.reload=true;result.conflict=true;result.cancel=true;result.cancelRemovalBlur=true;result.save=true;result.deletion=true;result.accountIsolation=true;
       if(width<821) Object.assign(result,{immediateTapFeedback:true,scrollCancelsFeedback:true,doubleTapHeartPreserved:true,scrollCancelsMenu:true,reactionTouchTarget44:true});
     }
     await context.close();
