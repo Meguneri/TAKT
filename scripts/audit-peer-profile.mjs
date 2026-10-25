@@ -67,6 +67,9 @@ try{
     });
     await page.goto(base);await page.evaluate(()=>document.fonts.ready);await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.message-row').first().waitFor();
     await page.locator('[data-message-input]').fill('Сохранить черновик и положение переписки');
+    // Finish the existing desktop/mobile chat entry before recording the baseline.
+    // Keep exact geometry assertions throughout the subsequent profile animation.
+    await Promise.all(['.message-area','.chat-panel','.list-panel','.nav-rail','.composer','.chat-profile-trigger'].map(selector=>settled(page.locator(selector))));
     const areaBounds=await page.locator('.message-area').boundingBox();await page.mouse.move(areaBounds.x+4,areaBounds.y+areaBounds.height*.5);await page.mouse.wheel(0,-500);
     await page.waitForFunction(()=>{const area=document.querySelector('.message-area');return area.scrollHeight-area.clientHeight-area.scrollTop>100;});
     await page.locator('.message-area').evaluate(node=>new Promise(done=>{let value=node.scrollTop,stable=0,frames=0;const check=()=>{if(node.scrollTop===value)stable++;else{value=node.scrollTop;stable=0;}if(stable>=6||++frames>=90)done();else requestAnimationFrame(check);};requestAnimationFrame(check);}));
