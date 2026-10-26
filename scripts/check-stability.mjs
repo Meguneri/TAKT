@@ -53,7 +53,7 @@ const serverBaseTemp = mkdtempSync(resolve(serverTempRoot, `pytest-${process.pid
 let failure = null;
 try {
   assertReleaseMetadata();
-  run('Client regressions', process.execPath, ['--test', ...clientTests]);
+  run('Client regressions', process.execPath, ['--test', '--test-concurrency=4', ...clientTests]);
   run('Web/Worker build', process.execPath, ['scripts/build.mjs']);
   run('Worker and private relay regressions', process.execPath, [
     '--test',

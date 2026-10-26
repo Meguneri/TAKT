@@ -27,7 +27,7 @@ if (useVerifiedReleaseReceipt()) {
 } else {
 const tests = readdirSync(new URL('../tests/', import.meta.url))
   .filter(name => /^test_.*client\.mjs$/.test(name)).sort().map(name => `tests/${name}`);
-const result = spawnSync(process.execPath, ['--test', ...tests], {cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
+const result = spawnSync(process.execPath, ['--test', '--test-concurrency=4', ...tests], {cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 180000, killSignal: 'SIGKILL'});
 if (result.error || result.status !== 0) {
   // CI pipes are asynchronous: process.exit would truncate the failing test
   // near the end of a large TAP report. Flush diagnostics before stopping.

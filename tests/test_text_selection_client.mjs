@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import test from 'node:test';
+import test, {before, after} from 'node:test';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const script=readFileSync(new URL('../static/js/text-formatting.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+let sharedBrowser;
+before(async()=>{sharedBrowser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true,timeout:20000});});
+after(async()=>{await sharedBrowser?.close();});
+const selectionTest=(title,body)=>test(title,{timeout:45000},async context=>{
+  const abort=()=>{void sharedBrowser?.close().catch(()=>{});};
+  context.signal.addEventListener('abort',abort,{once:true});
+  try {await body();} finally {context.signal.removeEventListener('abort',abort);}
+});
 const androidAgent='Mozilla/5.0 (Linux; Android 14; Test) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
 
 async function fixture(browser,{mobile=false,native=false,inline=false,keyboard=false}={}) {
@@ -51,8 +59,8 @@ async function openContext(page,input) {
   await page.locator('[data-text-format-context]').waitFor({state:'visible'});
 }
 
-test('desktop selection context formats only the selected substring and keeps native undo',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('desktop selection context formats only the selected substring and keeps native undo',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser);
     assert.equal(await page.locator('.text-formatting-toggle').count(),0,'The composer has no permanent Aa control');
@@ -64,11 +72,11 @@ test('desktop selection context formats only the selected substring and keeps na
     await page.keyboard.press('Control+Z');assert.equal(await input.inputValue(),'начало СЛОВО конец');
     assert.equal(await page.locator('[data-text-format-context]:visible').count(),0);
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('selection-menu Escape and keyboard activation never cancel or submit the inline edit',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('selection-menu Escape and keyboard activation never cancel or submit the inline edit',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{inline:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);
@@ -81,11 +89,11 @@ test('selection-menu Escape and keyboard activation never cancel or submit the i
     assert.equal(await input.inputValue(),'начало __СЛОВО__ конец');
     assert.deepEqual(await page.evaluate(()=>({cancel:editorEvents.cancel,submit:editorEvents.submit})),{cancel:0,submit:0});
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('native selection snapshots reject changed owners, reset sessions and remote draft replacements',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('native selection snapshots reject changed owners, reset sessions and remote draft replacements',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true,native:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);
@@ -103,11 +111,11 @@ test('native selection snapshots reject changed owners, reset sessions and remot
     await page.getByLabel('Пароль').fill('password');await page.getByLabel('Пароль').focus();
     assert.equal(await page.evaluate(()=>TaktTextFormatting.nativeSelectionAvailable()),false);
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('a delayed link dialog cannot format text in another account',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('a delayed link dialog cannot format text in another account',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser);
     await input.fill('начало СЛОВО конец');await select(input,7,12);await openContext(page,input);
@@ -116,11 +124,11 @@ test('a delayed link dialog cannot format text in another account',async()=>{
     await dialog.locator('input[type="url"]').fill('https://example.com');await page.evaluate(()=>window.ownerKey='2:10');
     await dialog.locator('button[type="submit"]').click();assert.equal(await input.inputValue(),'начало СЛОВО конец');
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('mobile browser formatting follows text selection within the visual keyboard viewport',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('mobile browser formatting follows text selection within the visual keyboard viewport',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true,keyboard:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);
@@ -132,11 +140,11 @@ test('mobile browser formatting follows text selection within the visual keyboar
     assert.ok(geometry.top>=geometry.viewportTop-1&&geometry.bottom<=geometry.viewportBottom+1,JSON.stringify(geometry));
     await page.locator('[data-text-format="underline"]').click();assert.equal(await input.inputValue(),'начало __СЛОВО__ конец');
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('native Android selection keeps its ActionMode without a duplicate browser formatting popup',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('native Android selection keeps its ActionMode without a duplicate browser formatting popup',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true,native:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);await page.waitForTimeout(250);
@@ -146,11 +154,11 @@ test('native Android selection keeps its ActionMode without a duplicate browser 
     assert.equal(await input.inputValue(),'начало **СЛОВО** конец');
     assert.equal(await page.locator('[data-text-format-context]:visible').count(),0);
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('formatting labels and shortcuts stay readable at 200 percent text size',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('formatting labels and shortcuts stay readable at 200 percent text size',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true,keyboard:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);
@@ -164,11 +172,11 @@ test('formatting labels and shortcuts stay readable at 200 percent text size',as
     });
     assert.ok(layout.scrollWidth<=layout.clientWidth+1,JSON.stringify(layout));assert.deepEqual(layout.clipped,[]);
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('editing menu preserves cut, copy, paste and undo on the exact inline selection',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('editing menu preserves cut, copy, paste and undo on the exact inline selection',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{inline:true});
     await page.evaluate(()=>{
@@ -186,11 +194,11 @@ test('editing menu preserves cut, copy, paste and undo on the exact inline selec
     await page.waitForFunction(()=>document.querySelector('textarea').value==='начало НОВОЕ конец');
     assert.deepEqual(await page.evaluate(()=>({cancel:editorEvents.cancel,submit:editorEvents.submit})),{cancel:0,submit:0});
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('asynchronous clipboard reads cannot paste into another owner or reset session',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('asynchronous clipboard reads cannot paste into another owner or reset session',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{inline:true});
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:()=>new Promise(resolve=>window.finishClipboard=resolve)}}));
@@ -206,11 +214,11 @@ test('asynchronous clipboard reads cannot paste into another owner or reset sess
       assert.equal(await input.inputValue(),'начало СЛОВО конец');
     }
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('the mobile formatting list can scroll with a finger while preserving the selected text',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('the mobile formatting list can scroll with a finger while preserving the selected text',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true,keyboard:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);
@@ -227,11 +235,11 @@ test('the mobile formatting list can scroll with a finger while preserving the s
     assert.deepEqual(await input.evaluate(node=>[node.selectionStart,node.selectionEnd]),[7,12]);
     assert.equal(await input.inputValue(),'начало СЛОВО конец');
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('the mobile selection affordance never steals ordinary Space or IME candidate keys',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('the mobile selection affordance never steals ordinary Space or IME candidate keys',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true});
     await input.fill('начало СЛОВО конец');await select(input,7,12);
@@ -253,11 +261,11 @@ test('the mobile selection affordance never steals ordinary Space or IME candida
       assert.equal(await page.locator('[data-text-format-context]:visible').count(),0);
     }
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
 
-test('a delayed mobile selection menu is invalidated by reset, owner or remote text changes',async()=>{
-  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+selectionTest('a delayed mobile selection menu is invalidated by reset, owner or remote text changes',async()=>{
+  const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true});
     for(const change of ['reset','owner','remote']) {
@@ -272,5 +280,5 @@ test('a delayed mobile selection menu is invalidated by reset, owner or remote t
       assert.equal(await page.locator('[data-text-format-context]:visible').count(),0,change);
     }
     await context.close();
-  } finally {await browser.close();}
+  } finally {for(const context of browser.contexts())await context.close();}
 });
