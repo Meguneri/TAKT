@@ -1053,7 +1053,7 @@ test('Cosmos keeps one eager full-quality panorama without swapping image source
     };
   };
   const full = mockImage('/full.jpg');
-  const context = vm.createContext({ Promise, cosmosPanorama: full });
+  const context = vm.createContext({ Promise, cosmosPanorama: full, mobileLayoutPreference: {matches:false} });
   vm.runInContext(`${section('  let cosmosPanoramaPromise =', '  const mobileLayoutPreference =')}
     globalThis.load = loadCosmosPanorama;`, context);
   const loading = context.load();
@@ -1079,7 +1079,7 @@ test('Cosmos retries the full panorama after a temporary image error', async () 
     };
   };
   const full = mockImage('/full.jpg');
-  const context = vm.createContext({ Promise, cosmosPanorama: full });
+  const context = vm.createContext({ Promise, cosmosPanorama: full, mobileLayoutPreference: {matches:false} });
   vm.runInContext(`${section('  let cosmosPanoramaPromise =', '  const mobileLayoutPreference =')}
     globalThis.load = loadCosmosPanorama;`, context);
   const failed = context.load();

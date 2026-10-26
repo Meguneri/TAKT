@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0d1525">
-  <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r"></script>
+  <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)"></script>
   <meta name="application-name" content="Такт">
   <meta name="apple-mobile-web-app-title" content="Такт">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -27,7 +27,7 @@
 </head>
 <body>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
-    <img class="cosmos-panorama" data-cosmos-panorama data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" alt="" decoding="async" fetchpriority="high">
+    <img class="cosmos-panorama" data-cosmos-panorama data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)" alt="" decoding="async" fetchpriority="high">
     <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830p"></canvas>
   </div>
   <svg class="icon-sprite" aria-hidden="true">

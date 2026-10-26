@@ -62,6 +62,7 @@ run('Android notification enable, FCM registration and per-chat mute audit', 'au
 run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
+run('Desktop Cosmos resolution, HiDPI preload and mobile SVG isolation', 'audit-cosmos-resolution.mjs');
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });
 run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });

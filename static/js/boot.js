@@ -17,10 +17,16 @@
   } catch { /* The default theme remains usable when storage is blocked. */ }
   // The selected Cosmos theme keeps its eager, full-quality panorama. Other
   // themes leave bandwidth to the UI; choosing Cosmos later loads this URL.
-  const cosmosImage = document.currentScript?.dataset.cosmosImage;
-  if (root.dataset.themeVariant === 'cosmos' && cosmosImage) {
+  const cosmosData = document.currentScript?.dataset;
+  const cosmosImage = cosmosData?.cosmosImage;
+  const mobileCosmos = window.matchMedia?.('(max-width: 820px), (pointer: coarse) and (max-height: 520px)')?.matches;
+  if (root.dataset.themeVariant === 'cosmos' && cosmosImage && !mobileCosmos) {
     const preload = document.createElement('link');
     preload.rel = 'preload'; preload.as = 'image'; preload.href = cosmosImage;
+    if (cosmosData.cosmosSrcset) {
+      preload.imageSrcset = cosmosData.cosmosSrcset;
+      preload.imageSizes = cosmosData.cosmosSizes;
+    }
     preload.fetchPriority = 'high';
     document.head.append(preload);
   }

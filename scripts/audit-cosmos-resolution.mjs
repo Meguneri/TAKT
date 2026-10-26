@@ -1,0 +1,94 @@
+// Real app image selection: preserve the existing crop, tint, layout and motion.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {resolve} from 'node:path';
+import {chromium} from 'playwright-core';
+import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+
+const root=process.cwd(),output=resolve(root,'output/ui-audit',`cosmos-resolution-${Date.now()}`);mkdirSync(output,{recursive:true});
+const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const value=socket.address().port;socket.close(()=>done(value));});});
+const base=`http://127.0.0.1:${port}`;
+const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_FEEDS_ENABLED:'0',TAKT_FCM_SERVICE_ACCOUNT_B64:'',TAKT_FCM_SERVICE_ACCOUNT_JSON:'',TAKT_FCM_SERVICE_ACCOUNT_FILE:'',TAKT_VAPID_PRIVATE_KEY:'',TAKT_ALERT_WEBHOOK_URL:''};
+const log=openSync(resolve(output,'server.log'),'w');
+const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
+const report={scenarios:[],errors:[]};let browser,page;
+const geometry=()=>{
+  const rect=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};};
+  const image=document.querySelector('[data-cosmos-panorama]'),style=getComputedStyle(image);
+  return{app:rect('.app-shell'),rail:rect('.nav-rail'),list:rect('.list-panel'),chat:rect('.chat-panel'),panorama:rect('[data-cosmos-panorama]'),
+    panoramaLayout:{left:style.left,top:style.top,width:style.width,height:style.height,origin:style.transformOrigin},filter:style.filter,objectPosition:style.objectPosition,objectFit:style.objectFit};
+};
+try {
+  let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
+  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  let baseline;
+  const cases=[['before-1440p',2560,1440,1,'cosmos','cosmos-real-sky-fast.jpg',true],
+    ['compact',1280,720,1,'cosmos','cosmos-real-sky-fast.jpg'],['full-hd',1920,1080,1,'cosmos','cosmos-real-sky.jpg'],
+    ['desktop-1440p',2560,1440,1,'cosmos','cosmos-real-sky-6000.webp'],['high-dpi',1440,900,2,'cosmos','cosmos-real-sky-6000.webp'],
+    ['desktop-4k',3840,2160,1,'cosmos','cosmos-real-sky-6000.webp'],['motion-1440p',2560,1440,1,'cosmos','cosmos-real-sky-6000.webp',false,true],
+    ['mobile',390,844,3,'cosmos',null],['graphite',1920,1080,1,'graphite',null]];
+  for(const[name,width,height,deviceScaleFactor,theme,expected,old=false,motion=false]of cases){
+    const context=await browser.newContext({viewport:{width,height},deviceScaleFactor,reducedMotion:motion?'no-preference':'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
+    await context.addInitScript(theme=>localStorage.setItem('takt.theme',theme),theme);
+    const auth=await(await context.request.post(base+'/api/auth/demo')).json();
+    const appearance=await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
+    assert.equal(appearance.status(),200,'Fixture account and local theme agree before loading the page');
+    page=await context.newPage();
+    if(old)await page.route(base+'/',async route=>{const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replace(/ data-cosmos-(?:srcset|sizes)="[^"]*"/g,'')});});
+    const requested=[];page.on('request',request=>{if(/cosmos-real-sky/.test(request.url()))requested.push(new URL(request.url()).pathname.split('/').at(-1));});
+    page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
+    await page.goto(base);await page.evaluate(()=>document.fonts.ready);await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    if(expected){
+      await page.waitForFunction(()=>{const image=document.querySelector('[data-cosmos-panorama]');return image.complete&&image.naturalWidth>0&&image.classList.contains('is-ready');});
+      const current=await page.locator('[data-cosmos-panorama]').evaluate(image=>new URL(image.currentSrc).pathname.split('/').at(-1));
+      assert.equal(current,expected,`${name}: resolution matches the actual render budget`);
+      assert.deepEqual(requested,[expected],`${name}: preload and panorama request exactly one candidate`);
+      const bounds=await page.evaluate(geometry);
+      if(old)baseline=bounds;
+      if(name==='desktop-1440p'){
+        // The preserved passive drift has a different phase in each new context.
+        const{panorama:before,...beforeLayout}=baseline,{panorama:after,...afterLayout}=bounds;
+        assert.deepEqual(afterLayout,beforeLayout,'App layout, cover crop, overscan and tint stay identical');
+        assert.ok(Math.abs(after.width-before.width)<.01&&Math.abs(after.height-before.height)<.01,'Parallax scale is preserved');
+      }
+      if(!old){
+        const pixels={'cosmos-real-sky-fast.jpg':2560,'cosmos-real-sky.jpg':3200,'cosmos-real-sky-6000.webp':6000}[current];
+        const required=Math.max(bounds.panorama.width,bounds.panorama.height*2)*deviceScaleFactor;
+        assert.ok(pixels>=required-3,`${name}: ${pixels} source pixels cover ${required} display pixels`);
+      }
+      if(old||name==='desktop-1440p'){
+        await page.screenshot({path:resolve(output,`${name}.png`)});
+        await page.screenshot({path:resolve(output,`${name}-detail.png`),clip:{x:1550,y:580,width:850,height:480}});
+      }
+      const scenario={name,width,height,deviceScaleFactor,current,requested:[...requested],passed:true};
+      if(motion){
+        await page.bringToFront();
+        const before=await page.locator('[data-cosmos-panorama]').evaluate(node=>getComputedStyle(node).transform);
+        await page.mouse.move(width*.8,height*.3);
+        const frames=await page.evaluate(()=>new Promise(done=>{const times=[];const frame=time=>{times.push(time);if(times.length===46)done(times.slice(1).map((time,i)=>time-times[i]));else requestAnimationFrame(frame);};requestAnimationFrame(frame);}));
+        const p95=frames.slice().sort((a,b)=>a-b)[Math.floor(frames.length*.95)];
+        assert.ok(p95<120,`Background animation stalled: p95=${p95}ms`);
+        assert.notEqual(await page.locator('[data-cosmos-panorama]').evaluate(node=>getComputedStyle(node).transform),before,'The original parallax keeps moving');
+        scenario.frameP95Ms=p95;
+      }
+      if(name==='compact'){
+        await page.locator('[data-cosmos-panorama]').evaluate(node=>globalThis.auditPanorama=node);
+        await page.setViewportSize({width:2560,height:1440});
+        await page.waitForFunction(()=>document.querySelector('[data-cosmos-panorama]').currentSrc.includes('cosmos-real-sky-6000.webp'));
+        assert.equal(await page.locator('[data-cosmos-panorama]').evaluate(node=>node===globalThis.auditPanorama),true,'Resize keeps the same panorama element');
+        scenario.resizeRequested=[...requested];assert.deepEqual(requested,['cosmos-real-sky-fast.jpg','cosmos-real-sky-6000.webp']);
+      }
+      report.scenarios.push(scenario);
+    }else{
+      await page.waitForFunction(()=>!document.querySelector('#messenger-app').classList.contains('is-booting'));
+      assert.deepEqual(requested,[],`${name}: no unused raster panorama download`);
+      if(name==='mobile')assert.match(await page.locator('[data-cosmos-parallax]').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile\.svg/);
+      report.scenarios.push({name,width,height,deviceScaleFactor,requested,passed:true});
+    }
+    console.log('Passed',name);await context.close();
+  }
+  assert.deepEqual(report.errors,[]);
+}catch(error){report.failure=error.stack;process.exitCode=1;if(page&&!page.isClosed())await page.screenshot({path:resolve(output,'failure.png')}).catch(()=>{});console.error(error.stack);}
+finally{writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));await browser?.close();server.stdin.end();await new Promise(done=>{if(server.exitCode!==null){done();return;}const timer=setTimeout(()=>{server.kill();done();},5000);server.once('exit',()=>{clearTimeout(timer);done();});});console.log(resolve(output,'report.json'));}

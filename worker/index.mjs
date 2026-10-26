@@ -16,6 +16,7 @@ const appIcon512 = __APP_ICON_512_JSON__;
 const appIconDeep192 = __APP_ICON_DEEP_192_JSON__;
 const appIconAiry192 = __APP_ICON_AIRY_192_JSON__;
 const cosmosSky = __COSMOS_SKY_JSON__;
+const cosmosDetails = __COSMOS_DETAILS_JSON__;
 const cosmosMobile = __COSMOS_MOBILE_JSON__;
 const socialPreview = __SOCIAL_PREVIEW_JSON__;
 const gaiaStars = __GAIA_STARS_JSON__;
@@ -3729,6 +3730,10 @@ async function handleRequest(request, env, context) {
     if (url.pathname === '/assets/icons/app-icon-deep-192.png') return png(appIconDeep192);
     if (url.pathname === '/assets/icons/app-icon-airy-192.png') return png(appIconAiry192);
     if (url.pathname === '/assets/images/cosmos-real-sky-fast.jpg') return jpeg(cosmosSky);
+    const cosmosDetail = cosmosDetails[url.pathname.replace(/^\/assets\/images\//, '')];
+    if (url.pathname.startsWith('/assets/images/') && typeof cosmosDetail?.data === 'string') return new Response(Uint8Array.from(atob(cosmosDetail.data), c => c.charCodeAt(0)), {headers: {
+      'content-type': cosmosDetail.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
+    }});
     if (url.pathname === '/assets/images/cosmos-mobile.svg') return new Response(cosmosMobile, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' } });
     if (url.pathname === '/assets/images/og.png') return png(socialPreview);
     if (url.pathname === '/assets/data/gaia-nearby-stars.csv') return new Response(gaiaStars, { headers: {

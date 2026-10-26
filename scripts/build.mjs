@@ -61,7 +61,7 @@ html = html
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-192\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-192.png?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-deep-192\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-deep-192.png?v=$1')
   .replace(/\{\{ url_for\('static', filename='icons\/app-icon-airy-192\.png'\) \}\}\?v=([^\"']+)/g, '/assets/icons/app-icon-airy-192.png?v=$1')
-  .replace(/\{\{ url_for\('static', filename='images\/cosmos-real-sky-fast\.jpg'\) \}\}\?v=([^\"']+)/g, '/assets/images/cosmos-real-sky-fast.jpg?v=$1')
+  .replace(/\{\{ url_for\('static', filename='images\/(cosmos-real-sky(?:-fast)?\.jpg|cosmos-real-sky-6000\.webp)'\) \}\}\?v=([^\s\"']+)/g, '/assets/images/$1?v=$2')
   .replace(/\{\{ url_for\('static', filename='data\/gaia-nearby-stars\.csv'\) \}\}\?v=([^\"']+)/g, '/assets/data/gaia-nearby-stars.csv?v=$1');
 
 const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, appIconDeep192, appIconAiry192, cosmosSky, gaiaStars, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
@@ -106,6 +106,9 @@ await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
 await cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
 await cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
 await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
+for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp']) {
+  await cp(resolve(root, 'static/images', name), resolve(dist, 'assets/images', name));
+}
 await cp(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), resolve(dist, 'assets', 'images', 'cosmos-mobile.svg'));
 await cp(socialPreviewPath, resolve(dist, 'assets', 'images', 'og.png'));
 await cp(gaiaStarsPath, resolve(dist, 'assets', 'data', 'gaia-nearby-stars.csv'));
@@ -153,6 +156,9 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_DEEP_192_JSON__', JSON.stringify(appIconDeep192.toString('base64')))
   .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
+  .replace('__COSMOS_DETAILS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
+    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'],
+  ].map(async ([name, type]) => [name, {type, data: (await readFile(resolve(root, 'static/images', name))).toString('base64')}])))))
   .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
   .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))
   .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))

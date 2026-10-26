@@ -945,10 +945,16 @@
   });
 
   const loadCosmosPanorama = () => {
-    if (!cosmosPanorama) return Promise.resolve(false);
+    if (!cosmosPanorama || mobileLayoutPreference.matches) return Promise.resolve(false);
     if (cosmosPanoramaPromise) return cosmosPanoramaPromise;
     const attempt = (async () => {
       cosmosPanorama.fetchPriority = 'high';
+      // Match the eager preload and choose one image before starting the request.
+      // Sizes include the existing overscan, cover crop and parallax scale.
+      if (cosmosPanorama.dataset.cosmosSrcset) {
+        cosmosPanorama.sizes = cosmosPanorama.dataset.cosmosSizes;
+        cosmosPanorama.srcset = cosmosPanorama.dataset.cosmosSrcset;
+      }
       if (!cosmosPanorama.getAttribute('src') || (cosmosPanorama.complete && !cosmosPanorama.naturalWidth)) cosmosPanorama.src = cosmosPanorama.dataset.cosmosSrc;
       const loaded = await waitForCosmosImage(cosmosPanorama);
       if (!loaded) return false;

@@ -10,6 +10,21 @@ GigaGalaxy Zoom Milky Way panorama by ESO/S. Brunier.
 
 The required credit is displayed whenever the Cosmos theme is active.
 
+## Desktop resolution variants
+
+The panorama keeps its existing composition, CSS tint, overscan and parallax.
+The responsive image and preload select the same candidate from 2560, 3200 and
+6000 pixel widths, accounting for the cover crop and display pixel ratio. They
+do not load a small preview before replacing it. Mobile retains `cosmos-mobile.svg`.
+
+`cosmos-real-sky-6000.webp` is a 6000×3000 WebP encoding of the same ESO photograph,
+downloaded from https://cdn.eso.org/images/large/eso0932a.jpg on 26 October 2026.
+Pillow encoding: quality 90, method 6; original dimensions and ICC profile retained,
+without cropping, sharpening, colour changes or generated detail. It is 5,286,526
+bytes, below the existing 8 MiB per-file static cache limit. The photo and attribution
+remain ESO/S. Brunier under the policy linked above. Files are bundled locally for
+native builds; startup does not contact ESO, and builds do not re-download the source.
+
 ## Social preview
 
 `og.png` is a 1731×909 card generated on 2026-09-03 with one built-in ImageGen
