@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "local-windows-chrome",
+  "description": "Only the bundled Windows interface may use the main window's minimize, maximize and close controls.",
+  "windows": ["main"],
+  "local": true,
+  "platforms": ["windows"],
+  "permissions": ["allow-native-window-control"]
+}

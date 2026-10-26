@@ -5,18 +5,18 @@ import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync } from 'nod
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
-import { resolveAuditPython } from './audit-python.mjs';
+import { resolveAuditPython, resolveAuditBrowser } from './audit-python.mjs';
 const root=process.cwd(), output=resolve(root,'output/ui-audit',`send-draft-${Date.now()}`);
 mkdirSync(output,{recursive:true});
 const socket=createServer();await new Promise(done=>socket.listen(0,'127.0.0.1',done));
 const port=socket.address().port;await new Promise(done=>socket.close(done));
 const base=`http://127.0.0.1:${port}`;
 const log=openSync(resolve(output,'server.log'),'w');
-const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env:{...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',PORT:String(port)},stdio:['pipe',log,log]});closeSync(log);
+const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env:{...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',PORT:String(port)},stdio:['pipe',log,log],windowsHide:true});closeSync(log);
 let browser, closing=false;const report=[];
 try {
  for(let i=0;i<100;i++){try{if((await fetch(base+'/api/version')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
- browser=await chromium.launch({executablePath:process.env.TAKT_BROWSER||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+ browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
  for(const width of [1280,390]) {
   const context=await browser.newContext({viewport:{width,height:844},isMobile:width<820,hasTouch:width<820,serviceWorkers:'block'});
   const auth=await (await context.request.post(base+'/api/auth/demo')).json();

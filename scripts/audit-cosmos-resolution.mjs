@@ -75,8 +75,20 @@ try {
       }
       if(name==='compact'){
         await page.locator('[data-cosmos-panorama]').evaluate(node=>globalThis.auditPanorama=node);
+        await page.waitForFunction(()=>{const retained=document.querySelector('[data-cosmos-retained]');return retained?.complete&&retained.naturalWidth>0;});
+        let releaseDetail,requestedDetail;
+        const waiting=new Promise(done=>{requestedDetail=done;});
+        await page.route('**/cosmos-real-sky-6000.webp?*',async route=>{requestedDetail();await new Promise(done=>{releaseDetail=done;});await route.continue().catch(()=>{});});
         await page.setViewportSize({width:2560,height:1440});
-        await page.waitForFunction(()=>document.querySelector('[data-cosmos-panorama]').currentSrc.includes('cosmos-real-sky-6000.webp'));
+        try{
+          await waiting;
+          await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-cosmos-retained]')).visibility==='visible');
+          const frames=await page.evaluate(()=>new Promise(done=>{const samples=[];const frame=()=>{samples.push([...document.querySelectorAll('.cosmos-panorama')].some(image=>image.complete&&image.naturalWidth>0&&getComputedStyle(image).visibility==='visible'));if(samples.length===16)done(samples);else requestAnimationFrame(frame);};requestAnimationFrame(frame);}));
+          assert.equal(frames.every(Boolean),true,'A decoded panorama remains painted while a maximized window waits for its larger source');
+          scenario.retainedResizeFrames=frames.length;
+          await page.screenshot({path:resolve(output,'resize-waiting-for-detail.png')});
+        }finally{releaseDetail?.();}
+        await page.waitForFunction(()=>{const image=document.querySelector('[data-cosmos-panorama]');return image.currentSrc.includes('cosmos-real-sky-6000.webp')&&image.complete&&image.naturalWidth>0&&getComputedStyle(image).visibility==='visible';});
         assert.equal(await page.locator('[data-cosmos-panorama]').evaluate(node=>node===globalThis.auditPanorama),true,'Resize keeps the same panorama element');
         scenario.resizeRequested=[...requested];assert.deepEqual(requested,['cosmos-real-sky-fast.jpg','cosmos-real-sky-6000.webp']);
       }

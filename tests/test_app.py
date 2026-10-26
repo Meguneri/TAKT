@@ -2739,7 +2739,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     page = client.get("/")
     assert b'rel="icon" type="image/svg+xml"' in page.data
     assert page.data.count(b"icons/favicon.svg") == 2
-    assert page.data.count(b'data-takt-icon="meeting"') == 6
+    assert page.data.count(b'data-takt-icon="meeting"') == 4
+    assert b'connection-brand' not in page.data
     assert b'rel="manifest"' in page.data
     assert b'rel="apple-touch-icon" sizes="180x180"' in page.data
     assert b'<html lang="ru" data-theme="dark" data-shell-version="' in page.data

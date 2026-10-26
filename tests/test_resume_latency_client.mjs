@@ -101,12 +101,12 @@ test('offline cancels a stalled refresh so online can fetch immediately and stil
   const context = vm.createContext({ cachedStartupPending: false, serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => pending.push(resolve)), openChat: async () => {},
-    cancelStartupJson: () => cancellations++, checkConnection() {}, flushOperationalMetrics() {},
+    cancelStartupJson: () => cancellations++, checkConnection() {}, flushOperationalMetrics() {}, connectionGeneration: 0, connectionProbe: null,
     app: { classList: { contains: () => true } },
     window: { addEventListener: (name, callback) => listeners.set(name, callback) },
   });
   vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
-    + section("  window.addEventListener('online', () => { void resumeForegroundSync();", '  window.setInterval(() => { if (!document.hidden) void checkConnection();')
+    + section("  window.addEventListener('online', () => {", '  window.setInterval(() => { if (!document.hidden) void checkConnection();')
     + 'globalThis.resume=resumeForegroundSync;', context);
   const abandoned = context.resume();
   listeners.get('offline')();
@@ -153,7 +153,7 @@ test('real event handler commits the complete backlog once and retains authorita
     app: { classList: { contains: (name) => name === 'chat-open' } },
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => false, presenceSurfaceActive: () => true,
     conversationCanMarkRead: () => true, confirmReadWhileComposing: (id) => { readConfirms.push(id); return Promise.resolve(true); },
-    playIncomingRealtimeSound() {}, animateBrandMessage() {},
+    playIncomingRealtimeSound() {}, animateBrandMessage() {}, invalidatePeerProfilePages() {},
     persistConversationSnapshot: async payload => persisted.push(payload),
     scheduleRealtimeRefresh: (...args) => refreshes.push(args) });
   vm.runInContext(section('  const chatMessageNotificationAllowed =', '  const notificationModeCursors =')

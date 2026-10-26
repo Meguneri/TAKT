@@ -113,7 +113,7 @@ try {
     await page.locator('[data-action="send"]').click();
     await page.waitForFunction(body => [...document.querySelectorAll('.message-row')].some(row => row.textContent.includes(body)), body);
     await context.setOffline(false);
-    await page.locator('[data-connection-notice][data-state="connected"]:visible').waitFor();
+    await page.waitForFunction(() => !document.querySelector('#messenger-app').classList.contains('is-connection-lost'), null, {timeout: 6000});
     await page.screenshot({ path: resolve(output, `${name}-recovered.png`) });
     await page.waitForFunction(body => [...document.querySelectorAll('.message-row')].some(row => row.textContent.includes(body) && /^\d+$/.test(row.dataset.messageId)), body, { timeout: 20000 });
     await page.locator('[data-connection-notice]:visible').waitFor({ state: 'hidden' });
@@ -123,15 +123,17 @@ try {
     }, body);
     assert.equal(delivered, 1, 'Queued message must arrive exactly once.');
     // Server failure while the device remains online gets a distinct status.
-    await context.route('**/api/version?connection=*', route => route.abort());
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    // Block the API as well as its health check: a healthy history/event
+    // response must correctly clear an obsolete failed health probe.
+    await context.setOffline(true);
+    await context.route('**/api/**', route => route.abort());
+    await context.setOffline(false);
     await page.locator('[data-connection-notice][data-state="unavailable"]:visible').waitFor();
     assert.match((await checkNotice()).text, /Связь прервалась/);
     await page.waitForTimeout(350);
     await page.screenshot({ path: resolve(output, `${name}-server-unavailable.png`) });
-    await context.unroute('**/api/version?connection=*');
-    await page.locator('[data-connection-notice]:visible button').click();
-    await page.locator('[data-connection-notice][data-state="connected"]:visible').waitFor();
+    await context.unroute('**/api/**');
+    await page.waitForFunction(() => !document.querySelector('#messenger-app').classList.contains('is-connection-lost'), null, {timeout: 6000});
     await page.locator('[data-connection-notice]:visible').waitFor({ state: 'hidden' });
     // Opening and closing a floating menu leaves the composer draft intact.
     await page.locator('[data-message-input]').fill('Черновик\nЕщё строка\nИ ещё строка');

@@ -2281,7 +2281,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
     currentCall: null,
     document: { hidden: false },
     app: { classList: { contains: () => true } },
-    applyRealtimeMessagePreview() {},
+    applyRealtimeMessagePreview() {}, invalidatePeerProfilePages() {},
     removeConversationMessage() {},
     applyRealtimeReceipt() {},
     refreshHeaderStatus() {},
@@ -2337,7 +2337,7 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
     currentCall: null,
     document: { hidden: false },
     app: { classList: { contains: (name) => name === 'chat-open' && chatOpen } },
-    applyRealtimeMessagePreview() {},
+    applyRealtimeMessagePreview() {}, invalidatePeerProfilePages() {},
     removeConversationMessage() {},
     applyRealtimeReceipt() {},
     refreshHeaderStatus() {},
@@ -2540,11 +2540,11 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
     /if \(document\.activeElement !== input\) \{[\s\S]*input\.setSelectionRange/);
 });
 
-test('boot screen and floating menus hide controls and cosmos attribution beneath them', () => {
+test('boot screen hides controls while floating menus preserve Cosmos attribution', () => {
   assert.match(css, /\.app-boot-screen \{[^}]*z-index: 100/);
   assert.match(css, /\.messenger-app\.is-booting \.rail-bottom \{ visibility: hidden; \}/);
   assert.match(css, /body:has\(\.messenger-app\.is-booting\) \.cosmos-credit/);
-  assert.match(css, /body:has\(\.message-menu:not\(\[hidden\]\)\) \.cosmos-credit/);
+  assert.doesNotMatch(css, /body:has\(\.message-menu:not\(\[hidden\]\)\) \.cosmos-credit/);
   assert.match(script, /app\.classList\.add\('is-initializing'\)/);
   assert.match(script, /window\.requestAnimationFrame\(\(\) => window\.requestAnimationFrame\(\(\) => \{/);
   assert.match(script, /app\.classList\.contains\('is-initializing'\) \|\| motionPreference\.matches/);
@@ -3407,7 +3407,7 @@ test('message backgrounds stay translucent in every theme and selected color', (
 test('sent quotes are fully visible and composer expansion retains the jump action', () => {
   const longText = `${'Длинное сообщение с подробностями. '.repeat(9)}\nПоследняя строка.`;
   const strong = { textContent: '' };
-  const small = { textContent: '' };
+  const small = { textContent: '', replaceChildren() { this.textContent = ''; } };
   const expand = { hidden: true, textContent: '', attrs: {}, setAttribute(key, value) { this.attrs[key] = value; } };
   const preview = { hidden: true, replaceChildren() {} };
   const classes = new Set();
@@ -3419,6 +3419,7 @@ test('sent quotes are fully visible and composer expansion retains the jump acti
       '[data-action="toggle-reply-preview"]': expand })[selector]; },
   };
   const context = vm.createContext({ replying, replyTarget: null, compactMediaPreview: () => null,
+    appendHotsText: (node, text) => { node.textContent += text; }, syncComposerState() {},
     serverState: { chats: [{ id: 7 }] }, activeChatId: 7,
     tr: (ru) => ru, messageInput: { focus() {} }, scheduleDraftSave() {} });
   const previewStart = script.indexOf('  const compactMessagePreviewText =');

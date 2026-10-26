@@ -47,9 +47,10 @@ function previewHarness(){
   const owner={userId:1,peerId:2,chatId:7,kind:'media',controller:null};
   const context=vm.createContext({AbortController,peerProfilePreview:owner,peerProfilePreviewRevision:0,
     peerProfileDialog:{open:true,querySelectorAll:()=>tabs},serverState:{current_user:{id:1}},
-    peerProfileResults:{classList:{toggle(){}},setAttribute(key,value){attributes.set(key,value);},removeAttribute(key){attributes.delete(key);},replaceChildren(){items.length=0;},append(...next){items.push(...next);}},
+    peerProfileResults:{dataset:{},get children(){return items;},get childElementCount(){return items.length;},classList:{toggle(){}},setAttribute(key,value){attributes.set(key,value);},removeAttribute(key){attributes.delete(key);},replaceChildren(...next){items.splice(0,items.length,...next);},append(...next){items.push(...next);}},
     peerProfileStatus:status,peerProfileRetry:retry,tr:ru=>ru,window:{setTimeout(){return 1;},clearTimeout(){}},
-    sharedAttachments:message=>message.attachments||[],renderSharedItems:message=>(message.attachments?.length?message.attachments:[message]).map(item=>({...item})),
+    peerProfileWarm:null,peerProfileCacheEpoch:0,conversationCache:new Map(),cachedPeerProfilePage:()=>null,rememberPeerProfilePage(){},peerProfilePageKey:(chat,kind)=>`${chat}:${kind}`,
+    sharedAttachments:message=>message.attachments||[],renderSharedItems:message=>(message.attachments?.length?message.attachments:[message]).map(item=>({...item,dataset:{sharedPreviewKey:String(item.id)}})),
     requestJson:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject})),
   });
   vm.runInContext(`${section('  const resetPeerProfilePreview =','  const startPeerProfilePreview =')} globalThis.load=loadPeerProfilePreview;globalThis.reset=resetPeerProfilePreview;`,context);
@@ -103,4 +104,37 @@ test('profile thumbnails open their own gallery without replacing normal convers
     vm.runInContext(`${section('  const openMediaViewer =','  const openStandaloneMedia =')} globalThis.open=openMediaViewer;`,context);context.open(trigger);
     assert.equal(context.mediaViewer.open,true);assert.equal(context.viewerSource,trigger);assert.equal(context.viewerIndex,0);
   }
+});
+
+function pageCacheHarness(){
+  const requests=[],images=[];
+  const context=vm.createContext({AbortController,peerProfilePages:new Map(),peerProfileWarm:null,peerProfileCacheEpoch:0,
+    peerProfileDialog:{open:false},peerProfilePreview:null,serverState:{current_user:{id:1},chats:[{id:7,last_message_id:20}]},
+    window:{setTimeout:()=>1,clearTimeout(){}},requestJson:(url,options)=>new Promise(resolve=>requests.push({url,options,resolve})),
+    sharedAttachments:message=>message.attachments||[],attachmentPreviewUrl:item=>`${item.url}?preview=thumb`,cachedMediaPreview:()=>null,
+    Image:class{decoding='';addEventListener(){}},readyMediaPreviewEpoch:0,rememberMediaPreview(){},loadImageSource:(_image,url)=>images.push(url),
+  });
+  vm.runInContext(`${section('  const peerProfilePageKey =','  const resetPeerProfilePreview =')}globalThis.cache={get:cachedPeerProfilePage,put:rememberPeerProfilePage,warm:warmPeerProfilePreview,invalidate:invalidatePeerProfilePages};`,context);
+  return{context,requests,images};
+}
+
+test('prepared profile pages are scoped to account and chat version and bounded in memory',()=>{
+  const h=pageCacheHarness(),payload={messages:[{id:20}]};h.context.cache.put(7,'media',payload);assert.equal(h.context.cache.get(7,'media'),payload);
+  h.context.serverState.current_user.id=2;assert.equal(h.context.cache.get(7,'media'),null);h.context.serverState.current_user.id=1;
+  h.context.serverState.chats[0].last_message_id=21;assert.equal(h.context.cache.get(7,'media'),null);
+  for(let i=1;i<=30;i++)h.context.cache.put(i,'media',payload);assert.equal(h.context.peerProfilePages.size,12);
+  h.context.cache.invalidate();assert.equal(h.context.peerProfilePages.size,0);
+});
+
+test('warming coalesces requests, downloads only six tiny previews, and ignores unrelated chat changes',async()=>{
+  const h=pageCacheHarness(),first=h.context.cache.warm(7),second=h.context.cache.warm(7);assert.equal(first,second);assert.equal(h.requests.length,1);
+  h.context.cache.invalidate(8);assert.equal(h.requests[0].options.signal.aborted,false);
+  h.requests[0].resolve({messages:[{id:20,attachments:Array.from({length:12},(_,i)=>({url:`/api/attachments/${i+1}`}))}]});await first;
+  assert.equal(h.images.length,6);assert.ok(h.images.every(url=>url.endsWith('preview=thumb')));assert.ok(h.context.cache.get(7,'media'));
+  await h.context.cache.warm(7);assert.equal(h.requests.length,1,'An already prepared page is reused');
+});
+
+test('an authentication reset cancels warm requests and rejects late pages even for the same account',async()=>{
+  const h=pageCacheHarness(),first=h.context.cache.warm(7);h.context.cache.invalidate();assert.equal(h.requests[0].options.signal.aborted,true);
+  h.requests[0].resolve({messages:[{id:20}]});await first;assert.equal(h.context.cache.get(7,'media'),null);assert.equal(h.images.length,0);
 });

@@ -6,7 +6,9 @@ param(
 
     [string]$KeyPath = (Join-Path $env:USERPROFILE '.ssh\takt_vps_codex_ed25519'),
 
-    [string]$StatusPath = (Join-Path $env:TEMP 'takt-deploy-last.log')
+    [string]$StatusPath = (Join-Path $env:TEMP 'takt-deploy-last.log'),
+
+    [switch]$SkipRetention
 )
 
 $ErrorActionPreference = 'Stop'
@@ -156,12 +158,16 @@ ln -sfn "$release" "$deployment_root/current"
 
 # Keep bounded recovery points only after a verified backup and healthy switch.
 # This policy never touches dependencies, build caches or user attachments.
+if [ '__SKIP_RETENTION__' = '1' ]; then
+  printf 'TAKT_DEPLOY_STEP retention-skipped\n'
+else
 data_root="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")"
 test -n "$data_root"
 python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" > "$release/retention-plan.json"
 retention_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$release/retention-plan.json")"
 python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" --apply-plan "$retention_sha" > "$release/retention-result.json"
 printf 'TAKT_DEPLOY_STEP retention-applied\n'
+fi
 
 printf 'TAKT_DEPLOY_OK health=%s commit=%.12s release=%s\n' \
   "$health" "$expected_commit" "$release"
@@ -175,6 +181,7 @@ $remoteArchive = "/tmp/takt-source-$shortCommit-$deploymentId.tar.gz"
 $remoteScript = $remoteScript.Replace('__COMMIT__', $Commit)
 $remoteScript = $remoteScript.Replace('__SHORT_COMMIT__', $shortCommit)
 $remoteScript = $remoteScript.Replace('__REMOTE_ARCHIVE__', $remoteArchive)
+$remoteScript = $remoteScript.Replace('__SKIP_RETENTION__', $(if ($SkipRetention) { '1' } else { '0' }))
 $sourceBytes = [Text.Encoding]::UTF8.GetBytes($remoteScript)
 $compressedStream = New-Object IO.MemoryStream
 $gzipStream = New-Object IO.Compression.GZipStream($compressedStream, [IO.Compression.CompressionMode]::Compress)

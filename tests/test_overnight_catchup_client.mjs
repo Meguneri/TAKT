@@ -49,6 +49,7 @@ function catchupHarness(count = 1000) {
   const requests = [], renders = [], failures = [], persisted = [];
   const context = vm.createContext({
     activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0,
+    invalidatePeerProfilePages() {},
     historyNavigationEpoch: 1, pendingConversationViewport: null,
     serverState: { current_user: { id: 1 }, chats: [{ ...server.chat }] },
     conversationCache: cache, conversationCacheLimit: 24, conversationDirty: new Set(),

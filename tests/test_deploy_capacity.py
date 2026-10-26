@@ -37,3 +37,11 @@ def test_server_archive_contains_every_docker_input_without_native_caches():
     assert not {'src-tauri', 'node_modules', 'artifacts', '.build-temp', 'instance'} & set(paths)
     assert SOURCE.index('health" != healthy') < SOURCE.index('--apply-plan "$retention_sha"')
 
+
+def test_deployment_can_preserve_all_historical_files_without_skipping_backup():
+    assert '[switch]$SkipRetention' in SOURCE
+    assert SOURCE.index('backup-verified') < SOURCE.index("if [ '__SKIP_RETENTION__' = '1' ]")
+    skipped, retained = SOURCE.split("if [ '__SKIP_RETENTION__' = '1' ]; then", 1)[1].split('\nelse\n', 1)
+    assert 'retention-skipped' in skipped and '--apply-plan' not in skipped
+    assert '--apply-plan' in retained.split('\nfi\n', 1)[0]
+

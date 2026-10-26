@@ -133,6 +133,22 @@ test('leaving a read-only feed stores no draft and preserves an ordinary chat dr
   assert.equal(h.context.localComposerDrafts.get('1:7'), ordinary);
 });
 
+test('drop quality survives draft storage, restart and preparation independently of the global switch', async () => {
+  const h=harness();
+  h.context.composerAttachmentDrafts.set(7,[{id:'original',file:new File(['original-bytes'],'photo.jpg',{type:'image/jpeg'}),kind:'image',compression:false}]);
+  await h.context.api.persistDraft();assert.equal(h.db.drafts.get('1:7').attachments[0].compression,false);
+  const restarted=harness(h.db).context;await restarted.api.restoreComposerDrafts();restarted.api.applyDraft(7);
+  assert.equal(restarted.composerAttachmentDrafts.get(7)[0].compression,false);
+  const calls=[];restarted.prepareAttachmentForUpload=async(file,kind,_transcript,compression)=>{calls.push(compression);return{file,fileName:file.name,kind};};
+  const snapshot=restarted.api.captureLocalComposer();await restarted.api.prepareComposerItems(snapshot);assert.deepEqual(calls,[false]);
+  restarted.composerAttachmentDrafts.get(7)[0].compression=true;const changed=restarted.api.captureLocalComposer();assert.notEqual(changed.revision,snapshot.revision);assert.equal(changed.attachments[0].compression,true);
+});
+
+test('a reply with no comment creates an empty text body with its exact excerpt', async () => {
+  const h=harness();const items=await h.context.api.prepareComposerItems({userId:1,chatId:7,body:'',reply:{id:22,body:'Исходный текст',quote:'текст'},attachments:[]});
+  assert.equal(items.length,1);assert.equal(items[0].body,'');assert.equal(items[0].reply.quote,'текст');
+});
+
 test('restart restores last keystrokes, reply and saved files with fresh preview URLs', async () => {
   const { context, db } = harness();
   const file = new File(['image'], 'photo.png', { type: 'image/png' });

@@ -70,6 +70,17 @@ MESSAGE_IDN_ZONES = frozenset(json.loads(
 ))
 
 
+def conceal_message_spoilers(value: str) -> str:
+    """Hide complete spoiler spans before clipping a preview; keep code literal."""
+    return re.sub(r"```[\s\S]*?```|`[^`]*`|\\[\s\S]|https?://[^\s<>]+|\|\|[\s\S]+?\|\|",
+                  lambda match: "Скрытый текст" if match[0].startswith("||") else match[0], str(value or ""))
+
+
+def message_preview_slice(value: str, limit: int = 240) -> str:
+    value = str(value or "")
+    return (conceal_message_spoilers(value) if len(value) > limit else value)[:limit]
+
+
 def message_links(body: str | None) -> list[str]:
     """Detect the same web-link text as the clients; shared fixtures guard parity."""
     value = str(body or "")
@@ -132,7 +143,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 36
+DATABASE_SCHEMA_VERSION = 38
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -169,7 +180,7 @@ NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 LINK_PREVIEW_METADATA_MAX_BYTES = 64 * 1024
 APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "light"}
-MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite"}
+MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite", "rose", "amber", "cyan", "indigo", "mint", "raspberry", "plum"}
 
 
 SCHEMA = """
@@ -218,6 +229,7 @@ CREATE TABLE IF NOT EXISTS messages (
     body TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')),
     reply_to_id INTEGER REFERENCES messages(id),
+    reply_quote TEXT NOT NULL DEFAULT '',
     forwarded_from_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
@@ -355,7 +367,7 @@ CREATE TABLE IF NOT EXISTS chat_notification_settings (
 CREATE TABLE IF NOT EXISTS user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'light')),
-    message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite')),
+    message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS message_reactions (
@@ -370,6 +382,7 @@ CREATE TABLE IF NOT EXISTS drafts (
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     body TEXT NOT NULL DEFAULT '',
     reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    reply_quote TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
 );
@@ -1266,9 +1279,24 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     for name, definition in (
         ("delivered_at", "TEXT"), ("deleted_at", "TEXT"), ("transcript", "TEXT NOT NULL DEFAULT ''"), ("client_id", "TEXT"),
         ("forwarded_from_id", "INTEGER REFERENCES messages(id) ON DELETE SET NULL"),
+        ("reply_quote", "TEXT NOT NULL DEFAULT ''"),
     ):
         if name not in table_columns(connection, "messages"):
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+    if "reply_quote" not in table_columns(connection, "drafts"):
+        connection.execute("ALTER TABLE drafts ADD COLUMN reply_quote TEXT NOT NULL DEFAULT ''")
+    appearance_sql = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='user_appearance_settings'").fetchone()[0]
+    if "'rose'" not in appearance_sql:
+        # Preserve every saved preference while widening SQLite's CHECK.
+        connection.execute("ALTER TABLE user_appearance_settings RENAME TO user_appearance_settings_v37")
+        connection.execute("""CREATE TABLE user_appearance_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','light')),
+    message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
+    updated_at TEXT NOT NULL
+)""")
+        connection.execute("INSERT INTO user_appearance_settings SELECT user_id,theme,message_color,updated_at FROM user_appearance_settings_v37")
+        connection.execute("DROP TABLE user_appearance_settings_v37")
     if "client_id" not in table_columns(connection, "attachments"):
         connection.execute("ALTER TABLE attachments ADD COLUMN client_id TEXT")
     if "spoiler" not in table_columns(connection, "attachments"):
@@ -1404,7 +1432,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0036_native_push_refresh_ordering", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0038_message_color_presets", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1926,6 +1954,7 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "forward": {"id": row["forwarded_from_id"], "sender": row["forwarded_sender"]} if row["forwarded_from_id"] else None,
         "reply": {
             "id": row["reply_to_id"],
+            **({"quote": row["reply_quote"]} if row["reply_quote"] else {}),
             "body": "Стикер" if reply_media and reply_media["kind"] == "sticker" else "GIF" if reply_media else row["reply_body"],
             "sender": row["reply_sender"],
             "attachment": reply_attachments[0] if reply_attachments else None,
@@ -2076,7 +2105,8 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
         reply_media = provider_media_from_body(reply_body)
         result["last_reply"] = {
             "id": reply_id,
-            "body": ("Стикер" if reply_media["kind"] == "sticker" else "GIF") if reply_media else reply_body[:240],
+            "quote": str(result.get("last_reply_quote") or ""),
+            "body": ("Стикер" if reply_media["kind"] == "sticker" else "GIF") if reply_media else message_preview_slice(reply_body),
             "sender": str(result.get("last_reply_sender") or ""),
             "attachment": reply_attachment_data,
             "attachments": [reply_attachment_data] if reply_attachment_data else [],
@@ -2204,7 +2234,7 @@ def event_payload_json(payload: dict[str, Any]) -> str:
                 "attachments_updated", "initiator_id", "signal_id", "mentioned"):
         value = payload.get(key)
         if isinstance(value, str) and key in text_fields:
-            compact[key] = value[:80 if key == "client_id" else 200]
+            compact[key] = message_preview_slice(value, 200) if key == "body" else value[:80 if key == "client_id" else 200]
         elif isinstance(value, (int, bool)) or (value is None and key in payload):
             compact[key] = value
     return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
@@ -2232,12 +2262,12 @@ def emit_chat_event(
     )
 
 
-def emit_draft_event(connection: sqlite3.Connection, user_id: int, chat_id: int, body: str = "", reply_to_id: int | None = None) -> int:
+def emit_draft_event(connection: sqlite3.Connection, user_id: int, chat_id: int, body: str = "", reply_to_id: int | None = None, reply_quote: str = "") -> int:
     updated_at = utc_now()
     result = connection.execute(
         "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)",
         (user_id, chat_id, event_payload_json({"action": "draft-changed", "body": body,
-                                                "reply_to_id": reply_to_id, "updated_at": updated_at}), updated_at),
+                                                "reply_to_id": reply_to_id, "reply_quote": reply_quote, "updated_at": updated_at}), updated_at),
     )
 
     return int(result.lastrowid)
@@ -2338,7 +2368,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
     message = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
     raw_body = str(message["body"] if message else "")
     media = provider_media_from_body(raw_body)
-    body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else raw_body[:240])
+    body = system_event_label(raw_body) or ("Стикер" if media and media["kind"] == "sticker" else "GIF" if media else message_preview_slice(raw_body))
     serialized_message = serialize_message(message, sender_id) if message else None
     event_payload: dict[str, Any] = {
         "message_id": message_id, "sender_id": sender_id,
@@ -2358,7 +2388,8 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
         event_payload["reply_to_id"] = quoted["id"]
         event_payload["reply"] = {
             "id": quoted["id"], "sender": str(quoted.get("sender") or ""),
-            "body": str(quoted.get("body") or "")[:240],
+            "quote": str(quoted.get("quote") or ""),
+            "body": message_preview_slice(quoted.get("body")),
             "attachment": quoted.get("attachment"), "attachments": quoted.get("attachments") or [],
             "media": quoted.get("media"),
         }
@@ -2561,7 +2592,7 @@ def enqueue_message_push(connection, config, message_id: int) -> None:
 
 def plain_message_summary(raw_body, attachment=None, attachment_count=1):
     """Human-readable labels for notifications; never rewrite stored bodies/events."""
-    body = str(raw_body or "")
+    body = conceal_message_spoilers(raw_body)
     media = provider_media_from_body(body)
     event_label = system_event_label(body)
     if event_label:
@@ -4254,7 +4285,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
-                   m.reply_to_id AS last_reply_to_id, last_quoted.body AS last_reply_body,
+                   m.reply_to_id AS last_reply_to_id, m.reply_quote AS last_reply_quote, last_quoted.body AS last_reply_body,
                    last_quoted.deleted_at AS last_reply_deleted_at,
                    last_quoted_sender.display_name AS last_reply_sender,
                    (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
@@ -4328,7 +4359,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             serialized_inbox.append(data)
         drafts = connection.execute(
             """
-            SELECT d.chat_id, d.body, d.reply_to_id, d.updated_at,
+            SELECT d.chat_id, d.body, d.reply_to_id, d.reply_quote, d.updated_at,
                    quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
                    sender.display_name AS reply_sender
             FROM drafts d JOIN chats c ON c.id = d.chat_id
@@ -4369,7 +4400,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "chats": [chat_for_user(connection, row, user_id, summaries) for row in chats],
             "feeds": feeds,
             "inbox": serialized_inbox,
-            "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "sender": item["reply_sender"]} if item["reply_to_id"] and not item["reply_deleted_at"] else None} for item in drafts],
+            "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "quote": item["reply_quote"], "media": provider_media_from_body(str(item["reply_body"] or "")), "sender": item["reply_sender"]} if item["reply_to_id"] and not item["reply_deleted_at"] else None} for item in drafts],
             "calls": serialized_calls,
             "incoming_call": incoming_call,
             "session_count": session_count,
@@ -5044,12 +5075,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return blocked
         payload = request.get_json(silent=True) or {}
         body = str(payload.get("body", "")).strip()
-        if not body:
+        if not body and not isinstance(payload.get("reply_to_id"), int):
             return jsonify({"error": "Сообщение не может быть пустым"}), 400
         if len(body) > MESSAGE_TEXT_MAX_CHARACTERS:
             return jsonify({"error": "Сообщение длиннее 12000 символов"}), 400
         client_id = str(payload.get("client_id", "")).strip()[:80] or None
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
+        reply_quote = str(payload.get("reply_quote") or "")
         if denied := authorize_message_publication(connection, chat_id, user_id):
             return denied
         if client_id:
@@ -5058,14 +5090,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 connection.rollback()
                 return jsonify({"message": serialize_message(existing, user_id), "reply": None, "duplicate": True})
         if reply_to_id is not None:
-            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
+            reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 connection.rollback()
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
+            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and reply_quote not in reply["body"]):
+                connection.rollback()
+                return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
+        elif reply_quote:
+            connection.rollback()
+            return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400
         created_at = utc_now()
         cursor = connection.execute(
-            "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)",
-            (chat_id, user_id, body, reply_to_id, client_id, created_at),
+            "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?, ?)",
+            (chat_id, user_id, body, reply_to_id, reply_quote, client_id, created_at),
         )
         message_id = int(cursor.lastrowid)
         if not cursor.rowcount and client_id:
@@ -5222,14 +5260,19 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if len(message_body) > MESSAGE_TEXT_MAX_CHARACTERS:
             return jsonify({"error": "Сообщение длиннее 12000 символов"}), 400
         reply_value = str(request.form.get("reply_to_id", "")).strip()
+        reply_quote = str(request.form.get("reply_quote", ""))
         try:
             reply_to_id = int(reply_value) if reply_value else None
         except ValueError:
             return jsonify({"error": "Некорректное исходное сообщение"}), 400
         if reply_to_id is not None:
-            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
+            reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
+            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and reply_quote not in reply["body"]):
+                return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
+        elif reply_quote:
+            return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400
         try:
             attachment_position = int(request.form.get("position", 0))
             attachment_total = int(request.form.get("total", 1))
@@ -5353,8 +5396,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if message_created:
             stored_body = message_body or ("Голосовое сообщение" if attachment_kind == "voice" else (f"Медиа · {attachment_total}" if attachment_total > 1 else upload.filename[:240]))
             cursor = connection.execute(
-                "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (chat_id, user_id, stored_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, reply_to_id, message_client_id, created_at),
+                "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (chat_id, user_id, stored_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, reply_to_id, reply_quote, message_client_id, created_at),
             )
             message_id = int(cursor.lastrowid) if cursor.rowcount else 0
             if not cursor.rowcount and message_client_id:
@@ -5752,10 +5795,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.rollback()
             return readonly
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
+        reply_quote = str(payload.get("reply_quote") or "")
         if reply_to_id:
-            reply = connection.execute("SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
+            reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено"}), 400
+            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and reply_quote not in reply["body"]):
+                return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
+        elif reply_quote:
+            return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400
         if not body.strip() and not reply_to_id:
             connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
             event_cursor = emit_draft_event(connection, user_id, chat_id)
@@ -5764,13 +5812,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         updated_at = utc_now()
         connection.execute(
             """
-            INSERT INTO drafts (user_id, chat_id, body, reply_to_id, updated_at) VALUES (?, ?, ?, ?, ?)
+            INSERT INTO drafts (user_id, chat_id, body, reply_to_id, reply_quote, updated_at) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id, chat_id) DO UPDATE SET body = excluded.body,
-                reply_to_id = excluded.reply_to_id, updated_at = excluded.updated_at
+                reply_to_id = excluded.reply_to_id, reply_quote = excluded.reply_quote, updated_at = excluded.updated_at
             """,
-            (user_id, chat_id, body, reply_to_id, updated_at),
+            (user_id, chat_id, body, reply_to_id, reply_quote, updated_at),
         )
-        event_cursor = emit_draft_event(connection, user_id, chat_id, body, reply_to_id)
+        event_cursor = emit_draft_event(connection, user_id, chat_id, body, reply_to_id, reply_quote)
         connection.commit()
         return jsonify({"ok": True, "chat_id": chat_id, "updated_at": updated_at, "event_cursor": event_cursor})
 

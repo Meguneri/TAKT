@@ -24,6 +24,13 @@ const onestCyrillicExt = __ONEST_CYRILLIC_EXT_FONT_JSON__;
 const onestCyrillic = __ONEST_CYRILLIC_FONT_JSON__;
 const onestLatin = __ONEST_LATIN_FONT_JSON__;
 
+const concealMessageSpoilers = value => String(value || '').replace(/```[\s\S]*?```|`[^`]*`|\\[\s\S]|https?:\/\/[^\s<>]+|\|\|[\s\S]+?\|\|/g,
+  match => match.startsWith('||') ? 'Скрытый текст' : match);
+const messagePreviewSlice = (value, limit=240) => {
+  const body = String(value || '');
+  return (body.length > limit ? concealMessageSpoilers(body) : body).slice(0, limit);
+};
+
 const ERROR_CODE_BY_STATUS = new Map([
   [400, 'BAD_REQUEST'], [401, 'AUTH_REQUIRED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'],
   [405, 'METHOD_NOT_ALLOWED'], [409, 'CONFLICT'], [413, 'PAYLOAD_TOO_LARGE'], [415, 'UNSUPPORTED_MEDIA_TYPE'],
@@ -106,7 +113,7 @@ const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'light']);
-const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite']);
+const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
 const STICKER_PREFIX = '__TAKT_STICKER__:1:';
@@ -1371,6 +1378,7 @@ const messageJson = (row, userId) => {
   forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
   reply: row.reply_to_id && !row.reply_deleted_at ? {
     id: row.reply_to_id,
+    ...(row.reply_quote ? {quote: row.reply_quote} : {}),
     body: replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body,
     sender: row.reply_sender,
     attachment: replyAttachments[0] || null,
@@ -1488,10 +1496,10 @@ async function emitChatEvent(db, chatId, kind, payload = {}, excludedUserId = nu
   if (statements.length) await db.batch(statements);
 }
 
-async function emitDraftEvent(db, chatId, userId, body = '', replyToId = null) {
+async function emitDraftEvent(db, chatId, userId, body = '', replyToId = null, replyQuote = '') {
   const now = new Date().toISOString();
   const result = await db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'chat', ?, ?)")
-    .bind(userId, chatId, eventPayload({ action: 'draft-changed', body, reply_to_id: replyToId, updated_at: now }), now).run();
+    .bind(userId, chatId, eventPayload({ action: 'draft-changed', body, reply_to_id: replyToId, reply_quote: replyQuote, updated_at: now }), now).run();
   return Number(result.meta.last_row_id);
 }
 
@@ -1664,7 +1672,7 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     sender_id: senderId,
     client_id: serialized?.client_id || null,
     sender: sender?.display_name || '',
-    body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || '').slice(0, 240)),
+    body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : messagePreviewSlice(message?.body)),
     kind: serialized?.kind || 'text',
     avatar: serialized?.avatar || '',
     attachment: serialized?.attachment || null,
@@ -1672,7 +1680,8 @@ async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
     media: serialized?.media || media,
     ...(serialized?.reply ? { reply_to_id: serialized.reply.id, reply: {
       id: serialized.reply.id, sender: String(serialized.reply.sender || ''),
-      body: String(serialized.reply.body || '').slice(0, 240),
+      quote: String(serialized.reply.quote || ''),
+      body: messagePreviewSlice(serialized.reply.body),
       attachment: serialized.reply.attachment, attachments: serialized.reply.attachments || [],
       media: serialized.reply.media,
     } } : {}),
@@ -1848,7 +1857,7 @@ async function state(db, user, feedsEnabled = false) {
     ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
   `).bind(user.id).all();
   const drafts = await db.prepare(`
-    SELECT d.chat_id, d.body, d.reply_to_id, d.updated_at,
+    SELECT d.chat_id, d.body, d.reply_to_id, d.reply_quote, d.updated_at,
            quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
            sender.display_name AS reply_sender
     FROM drafts d
@@ -1895,7 +1904,7 @@ async function state(db, user, feedsEnabled = false) {
     appearance,
     chats: chatItems,
     inbox: inboxItems,
-    drafts: drafts.results.map((draft) => ({ ...draft, reply: draft.reply_to_id && !draft.reply_deleted_at ? { id: draft.reply_to_id, body: draft.reply_body, sender: draft.reply_sender } : null })),
+    drafts: drafts.results.map((draft) => ({ ...draft, reply: draft.reply_to_id && !draft.reply_deleted_at ? { id: draft.reply_to_id, body: draft.reply_body, quote: draft.reply_quote || '', media: providerMediaFromBody(draft.reply_body), sender: draft.reply_sender } : null })),
     calls: callItems,
     incoming_call: incomingCall,
     session_count: sessionCount.total,
@@ -2081,7 +2090,7 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
   if (blocked) return blocked;
   const payload = await request.json().catch(() => ({}));
   const body = String(payload.body || '').trim();
-  if (!body) return json({ error: 'Сообщение не может быть пустым' }, 400);
+  if (!body && !Number.isInteger(payload.reply_to_id)) return json({ error: 'Сообщение не может быть пустым' }, 400);
   if ([...body].length > 12000) return json({ error: 'Сообщение длиннее 12000 символов' }, 400);
   const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
   if (clientId) {
@@ -2092,13 +2101,17 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
     }
   }
   const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
+  const replyQuote = String(payload.reply_quote || '');
   if (replyToId !== null) {
-    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
+    const reply = await db.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
+    if ([...replyQuote].length > 12000 || (replyQuote && !reply.body.includes(replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
+  } else if (replyQuote) {
+    return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
   }
   const createdAt = new Date().toISOString();
-  const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?)")
-    .bind(chatId, user.id, body, replyToId, clientId, createdAt).run();
+  const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?, ?)")
+    .bind(chatId, user.id, body, replyToId, replyQuote, clientId, createdAt).run();
   const storedMessage = result.meta.changes
     ? { id: result.meta.last_row_id }
     : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
@@ -2566,7 +2579,7 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
   ]);
   const media = providerMediaFromBody(message?.body || '');
   const senderName = sender?.display_name || 'Такт';
-  const body = systemEventLabel(message?.body || '') || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : String(message?.body || 'Новое сообщение').slice(0, 240));
+  const body = systemEventLabel(message?.body || '') || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : concealMessageSpoilers(message?.body || 'Новое сообщение').slice(0, 240));
   const title = chat?.kind === 'group' ? senderName + ' · ' + chat.title : senderName;
   const unreadCounts = new Map();
   let nextSubscription = 0;
@@ -2792,11 +2805,15 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const messageBody = String(form.get('body') || '').trim();
   if ([...messageBody].length > 12000) return json({ error: 'Сообщение длиннее 12000 символов' }, 400);
   const replyValue = String(form.get('reply_to_id') || '').trim();
+  const replyQuote = String(form.get('reply_quote') || '');
   const replyToId = replyValue && /^\d+$/.test(replyValue) ? Number(replyValue) : null;
   if (replyValue && !replyToId) return json({ error: 'Некорректное исходное сообщение' }, 400);
   if (replyToId !== null) {
-    const reply = await env.DB.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
+    const reply = await env.DB.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || Number(reply.chat_id) !== Number(chatId)) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
+    if ([...replyQuote].length > 12000 || (replyQuote && !reply.body.includes(replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
+  } else if (replyQuote) {
+    return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
   }
   const position = Number(form.get('position') || 0);
   const total = Number(form.get('total') || 1);
@@ -2882,8 +2899,8 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   let messageCreated = !storedMessage;
   if (messageCreated) {
     const body = messageBody || (kind === 'voice' ? 'Голосовое сообщение' : (total > 1 ? `Медиа · ${total}` : file.name.slice(0, 240)));
-    const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(chatId, user.id, body, kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, replyToId, messageClientId, now).run();
+    const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(chatId, user.id, body, kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, replyToId, replyQuote, messageClientId, now).run();
     storedMessage = message.meta.changes
       ? { id: message.meta.last_row_id, chat_id: chatId }
       : await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first();
@@ -3144,9 +3161,13 @@ async function saveDraft(request, db, chatId, user) {
   const body = String(payload.body || '');
   if ([...body].length > 12000) return json({ error: 'Черновик длиннее 12000 символов' }, 400);
   const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
+  const replyQuote = String(payload.reply_quote || '');
   if (replyToId) {
-    const reply = await db.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
+    const reply = await db.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено' }, 400);
+    if ([...replyQuote].length > 12000 || (replyQuote && !reply.body.includes(replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
+  } else if (replyQuote) {
+    return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
   }
   if (!body.trim() && !replyToId) {
     await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
@@ -3155,11 +3176,11 @@ async function saveDraft(request, db, chatId, user) {
   }
   const updatedAt = new Date().toISOString();
   await db.prepare(`
-    INSERT INTO drafts (user_id, chat_id, body, reply_to_id, updated_at) VALUES (?, ?, ?, ?, ?)
+    INSERT INTO drafts (user_id, chat_id, body, reply_to_id, reply_quote, updated_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, chat_id) DO UPDATE SET body = excluded.body,
-      reply_to_id = excluded.reply_to_id, updated_at = excluded.updated_at
-  `).bind(user.id, chatId, body, replyToId, updatedAt).run();
-  const eventCursor = await emitDraftEvent(db, chatId, user.id, body, replyToId);
+      reply_to_id = excluded.reply_to_id, reply_quote = excluded.reply_quote, updated_at = excluded.updated_at
+  `).bind(user.id, chatId, body, replyToId, replyQuote, updatedAt).run();
+  const eventCursor = await emitDraftEvent(db, chatId, user.id, body, replyToId, replyQuote);
   return json({ ok: true, chat_id: chatId, updated_at: updatedAt, event_cursor: eventCursor });
 }
 
@@ -3955,4 +3976,4 @@ export default {
   }
 };
 
-export { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };
+export { concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };

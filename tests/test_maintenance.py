@@ -187,7 +187,7 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-        ).fetchone()[0] == "0036_native_push_refresh_ordering"
+        ).fetchone()[0] == "0038_message_color_presets"
     connection.close()
 
 
@@ -229,7 +229,7 @@ def test_push_refresh_migration_preserves_v35_registration_and_defaults_sequence
     app_module.init_database(application)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT token,refresh_secret_hash,refresh_version FROM native_push_subscriptions').fetchone() == ('token', 'hash', 0)
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 36
+        assert db.execute('PRAGMA user_version').fetchone()[0] == DATABASE_SCHEMA_VERSION
         with sqlite3.connect(':memory:') as migration:
             migration.execute('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT,applied_at TEXT)')
             migration.execute('CREATE TABLE native_push_subscriptions(id INTEGER PRIMARY KEY)')
@@ -237,7 +237,7 @@ def test_push_refresh_migration_preserves_v35_registration_and_defaults_sequence
             migrated = migration.execute('PRAGMA table_info(native_push_subscriptions)').fetchall()[-1]
             current = db.execute('PRAGMA table_info(native_push_subscriptions)').fetchall()[-1]
             assert migrated[1:] == current[1:]
-    assert len(list((tmp_path / 'backups').glob('pre-migration-v35-to-v36-*.sqlite3'))) == 1
+    assert len(list((tmp_path / 'backups').glob(f'pre-migration-v35-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3'))) == 1
 
 
 def test_failed_sqlite_migration_rolls_back_without_touching_legacy_data(tmp_path, monkeypatch):

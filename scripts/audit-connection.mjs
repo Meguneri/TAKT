@@ -52,6 +52,7 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
     await page.waitForTimeout(450);
+    await context.setOffline(true);
     await page.evaluate((target) => {
       document.documentElement.dataset.appShell = 'native';
       document.documentElement.dataset.nativePlatform = target;
@@ -61,13 +62,12 @@ try {
       const notice = document.querySelector('.chat-panel > [data-connection-notice]');
       const header = document.querySelector('.chat-header');
       const line = notice.getBoundingClientRect(), top = header.getBoundingClientRect();
-      const mark = notice.querySelector('.connection-brand');
+      const mark = document.querySelector(document.documentElement.dataset.nativePlatform === 'android' ? '.mobile-list-brand .takt-brand' : '.brand-icon');
       return { visible: !notice.hidden && getComputedStyle(notice).display !== 'none',
         width: line.width, headerWidth: top.width, top: line.top, headerBottom: top.bottom,
         position: getComputedStyle(notice).position, radius: getComputedStyle(notice).borderRadius,
-        animation: getComputedStyle(mark).animationName,
-        actualPath: document.querySelector('#icon-takt-mark path')?.getAttribute('d'),
-        sidebarPath: document.querySelector('.brand-mark .takt-brand path')?.getAttribute('d'),
+        animation: mark.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => frame.rotate)),
+        duplicateMark: Boolean(notice.querySelector('.takt-brand')),
         status: notice.querySelector('[data-connection-copy]')?.textContent,
       };
     });
@@ -76,10 +76,13 @@ try {
     assert.ok(Math.abs(state.top - state.headerBottom) <= 2, `${platform}: line is not below the header`);
     assert.equal(state.position, 'relative');
     assert.equal(state.radius, '0px');
-    assert.equal(state.animation, 'takt-connection-spin');
-    assert.equal(state.actualPath, state.sidebarPath, `${platform}: status mark is not the real Takt mark`);
+    assert.equal(state.animation, true, `${platform}: the primary mark rotates`);
+    assert.equal(state.duplicateMark, false, `${platform}: the status line has no duplicate logo`);
     assert.equal(state.status, 'Нет интернета');
     await page.screenshot({ path: resolve(output, `${platform}.png`) });
+    await context.setOffline(false);
+    await page.waitForFunction(() => !document.querySelector('#messenger-app').classList.contains('is-connection-lost'), null, {timeout: 5000});
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-connection-notice]')].every(notice => notice.hidden), null, {timeout: 3000});
     await context.close();
   }
   process.stdout.write(`${output}\n`);

@@ -13,7 +13,7 @@
     root.dataset.theme = theme === 'light' ? 'light' : 'dark';
     if (theme === 'cosmos' || theme === 'graphite') root.dataset.themeVariant = theme;
     const messageColor = localStorage.getItem('takt.message-color');
-    if (['blue', 'violet', 'teal', 'green', 'coral', 'graphite'].includes(messageColor)) root.dataset.messageColor = messageColor;
+    if (['blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'].includes(messageColor)) root.dataset.messageColor = messageColor;
   } catch { /* The default theme remains usable when storage is blocked. */ }
   // The selected Cosmos theme keeps its eager, full-quality panorama. Other
   // themes leave bandwidth to the UI; choosing Cosmos later loads this URL.

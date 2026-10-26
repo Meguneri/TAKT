@@ -95,6 +95,7 @@ export const schemaStatements = [
     body TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'voice', 'system')),
     reply_to_id INTEGER REFERENCES messages(id),
+    reply_quote TEXT NOT NULL DEFAULT '',
     forwarded_from_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
     attachment_id INTEGER REFERENCES attachments(id),
     created_at TEXT NOT NULL,
@@ -139,6 +140,7 @@ export const schemaStatements = [
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     body TEXT NOT NULL DEFAULT '',
     reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    reply_quote TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
   )`,

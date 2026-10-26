@@ -28,7 +28,7 @@ function notificationHarness() {
     conversationCache: new Map(chats.map((chat) => [chat.id, { chat: { ...chat } }])),
     conversationDirty: new Set(), remoteTypingByChat: new Map(), currentCall: null,
     app: { querySelector: () => button, querySelectorAll: () => [], classList: { contains: () => true } }, tr: (ru) => ru,
-    applyRealtimeMessagePreview: (event) => { previews.push(event.chat_id); return false; },
+    applyRealtimeMessagePreview: (event) => { previews.push(event.chat_id); return false; }, invalidatePeerProfilePages() {},
     scheduleRealtimeRefresh: (...flags) => refreshes.push(flags), conversationCanMarkRead: () => false,
     syncAppBadge() {}, syncTabNotification() {},
     nativeNotificationsSupported: () => true, nativeFcmSupported: () => false,

@@ -110,6 +110,28 @@ async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), Str
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+fn native_window_control(window: tauri::Window, action: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Window controls are restricted to the main window".into());
+    }
+    #[cfg(target_os = "windows")]
+    let result = match action.as_str() {
+        "minimize" => window.minimize(),
+        "maximize" => match window.is_maximized() {
+            Ok(true) => window.unmaximize(),
+            Ok(false) => window.maximize(),
+            Err(error) => Err(error),
+        },
+        "close" => window.close(),
+        _ => return Err("Unsupported window control".into()),
+    };
+    #[cfg(target_os = "windows")]
+    return result.map_err(|error| error.to_string());
+    #[cfg(not(target_os = "windows"))]
+    { let _ = action; Err("Custom window controls are available on Windows".into()) }
+}
+
 #[cfg(test)]
 mod external_link_tests {
     use super::external_web_url;
@@ -435,6 +457,7 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
+                window.set_decorations(false)?;
                 set_titlebar_icon(&window.as_ref().window())?;
                 search_shortcut::install(&window)?;
             }
@@ -461,6 +484,7 @@ pub fn run() {
             play_native_notification_sound,
             show_native_notification,
             open_external_url,
+            native_window_control,
             #[cfg(target_os = "macos")]
             pinterest::pinterest_open,
             #[cfg(target_os = "macos")]

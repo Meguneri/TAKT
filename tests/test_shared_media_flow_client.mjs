@@ -17,7 +17,7 @@ function flowHarness() {
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: {dataset: {}},
     sharedDialog: {open: true, addEventListener(name, fn) {dialogListeners[name] = fn;}, querySelector: () => shell},
     sharedRequestToken: 0, sharedController: null, sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
-    serverState: {current_user: {id: 1}}, resetPeerProfilePreview() {},
+    serverState: {current_user: {id: 1}}, resetPeerProfilePreview() {}, invalidatePeerProfilePages() {}, app: {querySelector() {}},
     window: {setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame(fn) {frames.push(fn); return frames.length;}, cancelAnimationFrame() {}},
     tr: ru => ru, renderSharedItems: (message, kind, chatId) => [{...message, kind, chatId}],
     renderSharedMessage: (message, kind, chatId) => ({...message, kind, chatId}),

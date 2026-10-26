@@ -17,12 +17,45 @@
   const start = async () => {
     const invoke = window.__TAURI__?.core?.invoke;
     if (typeof invoke !== 'function') throw new Error('Native bridge is unavailable');
-    const token = await invoke('native_transport_token');
-    if (typeof token !== 'string' || token.length < 32) throw new Error('Native transport token is unavailable');
     document.documentElement.dataset.nativePlatform = /Android/i.test(navigator.userAgent) ? 'android'
       : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? 'macos'
         : /Windows/i.test(navigator.userAgent) ? 'windows' : 'other';
+    if (document.documentElement.dataset.nativePlatform === 'windows') {
+      const toolbar = document.querySelector('[data-windows-titlebar]');
+      if (toolbar) {
+        const home = document.createComment('Windows window controls'); toolbar.before(home);
+        let dialogs = [...document.querySelectorAll('dialog[open]')];
+        const placeControls = (records = []) => {
+          for (const record of records) {
+            if (record.target.tagName !== 'DIALOG') continue;
+            dialogs = dialogs.filter(dialog => dialog !== record.target);
+            if (record.target.open && record.target.isConnected) dialogs.push(record.target);
+          }
+          dialogs = dialogs.filter(dialog => dialog.open && dialog.isConnected);
+          const modal = dialogs.at(-1);
+          // HTML modal dialogs make the rest of the document inert. Keep the
+          // actual controls in the top dialog while it is open, then return
+          // the same node; window close/minimize must remain usable everywhere.
+          if (modal) { if (toolbar.parentElement !== modal) modal.append(toolbar); }
+          else if (toolbar.previousSibling !== home) home.after(toolbar);
+        };
+        new MutationObserver(placeControls).observe(document.documentElement, {subtree: true, attributes: true, attributeFilter: ['open']});
+        document.addEventListener('close', () => placeControls(), true);
+        placeControls();
+      }
+      toolbar?.addEventListener('click', event => {
+        const action = event.target.closest('[data-window-control]')?.dataset.windowControl;
+        if (!action) return;
+        event.stopPropagation(); void invoke('native_window_control', {action}).catch(() => {});
+      });
+      toolbar?.addEventListener('dblclick', event => {
+        if (event.target.closest('button')) return;
+        event.preventDefault(); void invoke('native_window_control', {action: 'maximize'}).catch(() => {});
+      });
+    }
 
+    const token = await invoke('native_transport_token');
+    if (typeof token !== 'string' || token.length < 32) throw new Error('Native transport token is unavailable');
     const scheme = location.protocol === 'http:' || location.protocol === 'https:'
       ? location.protocol
       : 'takt-api:';

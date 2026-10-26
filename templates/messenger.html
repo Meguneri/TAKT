@@ -26,6 +26,14 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/account-security.css') }}?v=__RELEASE_VERSION__">
 </head>
 <body>
+  <div class="windows-titlebar" data-windows-titlebar data-tauri-drag-region>
+    <span data-tauri-drag-region>Такт</span>
+    <div class="windows-window-controls">
+      <button type="button" data-window-control="minimize" aria-label="Свернуть"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+      <button type="button" data-window-control="maximize" aria-label="Развернуть или восстановить"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg></button>
+      <button type="button" data-window-control="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+    </div>
+  </div>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
     <img class="cosmos-panorama" data-cosmos-panorama data-cosmos-src="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)" alt="" decoding="async" fetchpriority="high">
     <canvas class="cosmos-starfield" data-cosmos-starfield data-cosmos-catalog-url="{{ url_for('static', filename='data/gaia-nearby-stars.csv') }}?v=20260830p"></canvas>
@@ -155,7 +163,6 @@
           </div>
         </header>
         <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
-          <span class="connection-indicator" aria-hidden="true"><svg class="takt-brand connection-brand" data-takt-icon="meeting" viewBox="0 0 64 64"><use href="#icon-takt-mark"/></svg><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
           <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
           <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
         </div>
@@ -183,9 +190,8 @@
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
-          <span><svg class="ui-icon"><use href="#icon-paperclip"/></svg></span>
-          <strong>Отпустите файлы, чтобы отправить</strong>
-          <small>До 100 МБ на файл</small>
+            <div class="attachment-drop-choice" data-drop-compress="true"><span><svg class="ui-icon"><use href="#icon-image"/></svg></span><strong>Со сжатием</strong><small>Оптимизировать фотографии<br>Остальные файлы — без изменений</small></div>
+            <div class="attachment-drop-choice" data-drop-compress="false"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><strong>Без сжатия</strong><small>Сохранить исходное качество<br>До 100 МБ на файл</small></div>
         </div>
         <header class="chat-header">
           <button class="mobile-back" type="button" data-action="mobile-back" aria-label="Назад"><svg class="ui-icon"><use href="#icon-back"/></svg></button>
@@ -200,7 +206,6 @@
           </div>
         </header>
         <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
-          <span class="connection-indicator" aria-hidden="true"><svg class="takt-brand connection-brand" data-takt-icon="meeting" viewBox="0 0 64 64"><use href="#icon-takt-mark"/></svg><svg class="ui-icon"><use data-connection-icon href="#icon-restore"/></svg></span>
           <div class="connection-content"><strong data-connection-copy></strong><div class="connection-detail"><span data-connection-detail></span></div></div>
           <button type="button" data-action="retry-connection" aria-label="Повторить подключение"><svg class="ui-icon" aria-hidden="true"><use href="#icon-restore"/></svg><span>Повторить</span></button>
         </div>
@@ -237,7 +242,7 @@
             <label class="attachment-compression">
               <input type="checkbox" checked data-compress-uploads>
               <span aria-hidden="true"></span>
-              <div><strong>Оптимизировать фотографии</strong><small>Высокое качество, меньше размер. Выключите, чтобы отправлять фото без изменений.</small></div>
+                <div><strong>Сжатие фотографий: <b data-compression-state>включено</b></strong><small data-compression-description>Тумблер вправо: фото оптимизируются. Влево: исходные файлы без сжатия.</small></div>
             </label>
           </div>
           <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
@@ -807,6 +812,13 @@
           <button type="button" role="radio" aria-checked="false" aria-label="Зелёный" title="Зелёный" data-action="set-message-color" data-message-color-choice="green"><span class="message-color-swatch message-color-green"></span></button>
           <button type="button" role="radio" aria-checked="false" aria-label="Коралловый" title="Коралловый" data-action="set-message-color" data-message-color-choice="coral"><span class="message-color-swatch message-color-coral"></span></button>
           <button type="button" role="radio" aria-checked="false" aria-label="Графитовый" title="Графитовый" data-action="set-message-color" data-message-color-choice="graphite"><span class="message-color-swatch message-color-graphite"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Розовый" title="Розовый" data-action="set-message-color" data-message-color-choice="rose"><span class="message-color-swatch message-color-rose"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Янтарный" title="Янтарный" data-action="set-message-color" data-message-color-choice="amber"><span class="message-color-swatch message-color-amber"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Голубой" title="Голубой" data-action="set-message-color" data-message-color-choice="cyan"><span class="message-color-swatch message-color-cyan"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Индиго" title="Индиго" data-action="set-message-color" data-message-color-choice="indigo"><span class="message-color-swatch message-color-indigo"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Мятный" title="Мятный" data-action="set-message-color" data-message-color-choice="mint"><span class="message-color-swatch message-color-mint"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Малиновый" title="Малиновый" data-action="set-message-color" data-message-color-choice="raspberry"><span class="message-color-swatch message-color-raspberry"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Сливовый" title="Сливовый" data-action="set-message-color" data-message-color-choice="plum"><span class="message-color-swatch message-color-plum"></span></button>
         </div>
         <small>Применяется ко всем вашим сообщениям.</small>
       </div>
@@ -863,6 +875,7 @@
         <button type="button" data-message-reaction="👍">👍</button><button type="button" data-message-reaction="❤️">❤️</button><button type="button" data-message-reaction="😂">😂</button><button type="button" data-message-reaction="😮">😮</button><button type="button" data-message-reaction="🙏">🙏</button>
       </div>
       <button type="button" data-action="menu-reply">Ответить</button>
+      <button type="button" data-action="menu-quote">Цитировать фрагмент</button>
       <button type="button" data-action="menu-forward">Переслать</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
@@ -884,6 +897,7 @@
   <script defer src="{{ url_for('static', filename='js/hots-catalog.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/account-security.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/startup-cache.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/text-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

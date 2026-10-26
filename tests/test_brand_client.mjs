@@ -32,7 +32,7 @@ test('brand feedback coalesces incoming bursts and stops on backgrounding',()=>{
   const mark={classList:{add:c=>classes.add(c),remove:c=>classes.delete(c)}};
   const context=vm.createContext({
     app:{querySelector:()=>mark,classList:{toggle(){}}},document:{hidden:false,addEventListener:(_event,fn)=>visibility=fn},
-    motionPreference:{matches:false},window:{setTimeout:fn=>{callback=fn;schedules++;return schedules;},clearTimeout(){}},
+    motionPreference:{matches:false},syncConnectionBrandAnimation(){},window:{setTimeout:fn=>{callback=fn;schedules++;return schedules;},clearTimeout(){}},
   });
   vm.runInContext(source.slice(source.indexOf('  let brandMessageTimer ='),source.indexOf('  const refreshVisiblePresence ='))+'globalThis.animate=animateBrandMessage;',context);
   context.animate();context.animate();assert.equal(schedules,1);assert.ok(classes.has('is-message'));

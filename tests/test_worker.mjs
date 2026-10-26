@@ -5,9 +5,16 @@ import { inflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 
-import worker, { consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
+import worker, { concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
+test('Worker spoilers are masked before notification and preview clipping', () => {
+  const source='Начало ||'+'секрет '.repeat(100)+'|| конец';
+  assert.equal(messagePreviewSlice(source),'Начало Скрытый текст конец');
+  assert.equal(messagePreviewSlice('||секрет||'),'||секрет||');
+  assert.equal(concealMessageSpoilers('Привет ||секрет||!'),'Привет Скрытый текст!');
+  for(const literal of ['`||код||`','```||код||```','\\||обычный текст','https://example.com/a||b||c'])assert.equal(concealMessageSpoilers(literal),literal);
+});
 const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
@@ -64,6 +71,7 @@ test('Worker realtime message includes its own photo and reply on first paint', 
   } }; } };
   const context = vm.createContext({
     messageSql: () => 'serialized-message', messageJson: () => serialized,
+    messagePreviewSlice,
     providerMediaFromBody: () => null, systemEventLabel: () => null,
     chatEventStatements: async (...args) => [args],
   });
@@ -113,6 +121,7 @@ test('Worker retries a failed message fanout without duplicating inbox or events
     }};
     const context = vm.createContext({
       mentionsUsername,
+      messagePreviewSlice,
       messageSql: condition => `SELECT m.* FROM messages m WHERE ${condition}`,
       messageJson: row => ({kind: row.kind, client_id: row.client_id, avatar: '', attachment: null, attachments: []}),
       providerMediaFromBody: () => null, systemEventLabel: () => null,
@@ -905,7 +914,7 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /form\.append\('body', item\.body\)/);
   assert.match(messengerSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
   assert.match(workerSource, /const messageBody = String\(form\.get\('body'\)/);
-  assert.match(workerSource, /reply_to_id, client_id, created_at/);
+  assert.match(workerSource, /reply_to_id, reply_quote, client_id, created_at/);
   assert.match(messengerCss, /\.message-media-album/);
   assert.match(messengerCss, /--scrollbar-thumb-hover/);
   assert.match(messengerCss, /\*::-webkit-scrollbar-thumb:hover/);
@@ -1589,7 +1598,7 @@ test('notification rules respect quiet hours and exact mentions', () => {
 test('Worker draft acknowledgements identify the exact emitted event for save and clear', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {
-    sqlite.exec(`CREATE TABLE drafts (user_id INTEGER, chat_id INTEGER, body TEXT, reply_to_id INTEGER, updated_at TEXT, PRIMARY KEY(user_id,chat_id));
+    sqlite.exec(`CREATE TABLE drafts (user_id INTEGER, chat_id INTEGER, body TEXT, reply_to_id INTEGER, reply_quote TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY(user_id,chat_id));
       CREATE TABLE realtime_events (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, kind TEXT, payload TEXT, created_at TEXT);`);
     const db = { prepare(sql) { const statement = sqlite.prepare(sql); return { args: [], bind(...args) { this.args=args; return this; },
       async run() { const result=statement.run(...this.args); return { meta: { last_row_id:Number(result.lastInsertRowid) } }; } }; } };

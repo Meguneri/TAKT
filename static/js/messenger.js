@@ -39,7 +39,7 @@
   const initialThemeMeta = document.querySelector('meta[name="theme-color"]');
   if (initialThemeMeta) initialThemeMeta.content = themeMetaColors[initialTheme];
 
-  const messageColorSequence = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite'];
+  const messageColorSequence = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'];
   const normalizeMessageColor = (value) => messageColorSequence.includes(value) ? value : 'auto';
   const initialMessageColor = (() => {
     try { return normalizeMessageColor(localStorage.getItem('takt.message-color') || 'auto'); }
@@ -847,6 +847,9 @@
   let peerProfileUser = null;
   let peerProfilePreview = null;
   let peerProfilePreviewRevision = 0;
+  const peerProfilePages = new Map();
+  let peerProfileWarm = null;
+  let peerProfileCacheEpoch = 0;
   let menuChatId = null;
   let trashedChatItems = [];
   let editingMessageId = null;
@@ -919,6 +922,7 @@
   let cosmosInteractionTimer = 0;
   let cosmosWindowFocused = document.hasFocus();
   const cosmosHaloCache = new Map();
+  let cosmosRetainedPanorama = null;
   const activeAnimations = new WeakMap();
   let cosmosPanoramaPromise = null;
   let mobileChatDismissed = false;
@@ -960,6 +964,7 @@
       if (!loaded) return false;
       try { await cosmosPanorama.decode?.(); } catch { /* load already confirmed usable pixels */ }
       cosmosPanorama.classList.add('is-ready');
+      void retainCosmosDuringResize();
       return true;
     })();
     cosmosPanoramaPromise = attempt;
@@ -967,6 +972,42 @@
       if (!loaded && cosmosPanoramaPromise === attempt) cosmosPanoramaPromise = null;
     });
     return attempt;
+  };
+
+  const retainCosmosDuringResize = async () => {
+    if (!cosmosPanorama?.currentSrc || typeof Image !== 'function' || cosmosRetainedPanorama) return;
+    const frame = () => {
+      // Starting from a clone with src/srcset would briefly request the small
+      // fallback even when the eager preload chose a larger candidate.
+      const image = new Image(); image.className = cosmosPanorama.className; image.alt = ''; image.decoding = 'async';
+      image.dataset.cosmosRetained = ''; image.style.cssText = cosmosPanorama.style.cssText; image.style.visibility = 'hidden';
+      return image;
+    };
+    let retained = frame(); retained.src = cosmosPanorama.currentSrc; cosmosRetainedPanorama = retained;
+    cosmosPanorama.before(retained);
+    try { await retained.decode(); } catch { retained.remove(); cosmosRetainedPanorama = null; return; }
+    let revision = 0;
+    window.addEventListener('resize', () => {
+      if (mobileLayoutPreference.matches || !retained.complete || !retained.naturalWidth) return;
+      const token = ++revision;
+      retained.style.transform = cosmosPanorama.style.transform;
+      retained.style.visibility = 'visible'; cosmosPanorama.style.visibility = 'hidden';
+      // Native maximize starts a new responsive candidate request. Keep an
+      // independently decoded frame while selection, transfer and decode settle.
+      window.requestAnimationFrame(() => window.requestAnimationFrame(async () => {
+        if (!await waitForCosmosImage(cosmosPanorama)) return;
+        try { await cosmosPanorama.decode(); } catch { return; }
+        if (token !== revision) return;
+        cosmosPanorama.style.visibility = ''; retained.style.visibility = 'hidden';
+        if (retained.src !== cosmosPanorama.currentSrc) {
+          const updated = frame(); updated.src = cosmosPanorama.currentSrc;
+          try { await updated.decode(); } catch { return; }
+          if (token !== revision) return;
+          updated.style.transform = cosmosPanorama.style.transform;
+          retained.replaceWith(updated); retained = updated; cosmosRetainedPanorama = updated;
+        }
+      }));
+    }, {passive: true});
   };
 
   const mobileLayoutPreference = window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)');
@@ -1369,6 +1410,7 @@
     const x = -(passiveX * 13 + cosmosPointerX * 7);
     const y = -(passiveY * 9 + cosmosPointerY * 5);
     if (cosmosPanorama) cosmosPanorama.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(1.08)`;
+    if (cosmosRetainedPanorama) cosmosRetainedPanorama.style.transform = cosmosPanorama.style.transform;
   };
 
   const drawCosmosStarfield = (timestamp = performance.now(), motion = cosmosMotionAt(timestamp)) => {
@@ -2004,7 +2046,8 @@
     return tr('Файл', 'File');
   };
   const compactMessagePreviewText = (message) => {
-    const body = String(message?.body || '');
+    let body = String(message?.body || '');
+    if (globalThis.TaktTextFormatting) body = globalThis.TaktTextFormatting.plain(globalThis.TaktTextFormatting.parse(body), {hideSpoilers: true, hiddenLabel: tr('Скрытый текст', 'Hidden text')});
     const attachments = message?.attachments || (message?.attachment ? [message.attachment] : []);
     const attachment = message?.attachment || attachments[0] || null;
     const attachmentCount = Number(message?.attachment_count || attachments.length || (attachment ? 1 : 0));
@@ -2014,7 +2057,9 @@
     );
     if (attachment && (!body || generatedAttachmentText)) return attachmentPreviewLabel(attachment, attachmentCount || 1);
     if (message?.media && (!body || body === 'GIF' || body === 'Стикер')) return body || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
-    return body || tr('Вложение', 'Attachment');
+    if (!body && message?.reply) return `${tr('Ответ', 'Reply')}: ${compactMessagePreviewText({...message.reply, body: message.reply.quote || message.reply.body})}`;
+    if (!body && message?.reply_to_id) return tr('Ответ на сообщение', 'Reply to a message');
+    return body || (message?.id ? tr('Сообщение', 'Message') : tr('Вложение', 'Attachment'));
   };
 
   const quoteNeedsExpansion = (text) => String(text || '').length > 100 || /\r|\n/.test(String(text || ''));
@@ -2036,13 +2081,14 @@
     return /^(?:Медиа|Media)(?: · \d+)?$/.test(normalized);
   };
   const chatCardMediaPreview = (chat, emptyText) => {
-    const senderPrefix = !chat.last_message
+    const senderPrefix = !(chat.last_message || chat.last_message_id)
       ? ''
       : chat.last_sender_id === serverState.current_user.id ? `${tr('Вы', 'You')}: `
         : chat.kind === 'group' && chat.last_sender ? `${chat.last_sender}: ` : '';
     const rawPreview = chat.last_message || '';
-    const previewText = rawPreview || chat.last_attachment || chat.last_media
+    const previewText = rawPreview || chat.last_attachment || chat.last_media || chat.last_message_id
       ? messageSummaryText({ body: rawPreview, attachment: chat.last_attachment,
+        id: chat.last_message_id, reply: chat.last_reply, reply_to_id: chat.last_reply_to_id,
         attachment_count: Number(chat.last_attachment_count || 1), media: chat.last_media }) : '';
     const hasMedia = Boolean(chat.last_attachment || chat.last_media);
     const preview = make('span', `chat-card-preview${hasMedia ? ' has-media-preview' : ''}`);
@@ -2408,7 +2454,7 @@
   };
 
   const syncComposerState = () => {
-    const hasContent = Boolean(messageInput.value.trim()) || composerDraftAttachments().length > 0;
+    const hasContent = Boolean(messageInput.value.trim() || replyTarget?.id) || composerDraftAttachments().length > 0;
     const textTooLong = syncComposerCharacterCount() > messageTextLimit;
     const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
     const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
@@ -2729,10 +2775,11 @@
       attachment: message.attachment || message.attachments?.[0] || null,
       attachments: message.attachments || (message.attachment ? [message.attachment] : []),
       media: message.media || null,
+      quote: String(message.quote || ''),
     };
     replying.querySelector('strong').textContent = `${tr('Ответ', 'Reply')}: ${replyTarget.sender}`;
-    const replyPreviewText = compactMessagePreviewText(replyTarget);
-    replying.querySelector('small').textContent = replyPreviewText;
+    const replyPreviewText = replyTarget.quote ? compactMessagePreviewText({body: replyTarget.quote}) : compactMessagePreviewText(replyTarget);
+    const copy = replying.querySelector('small'); copy.replaceChildren(); appendHotsText(copy, replyPreviewText);
     replying.classList.remove('is-expanded');
     const expand = replying.querySelector('[data-action="toggle-reply-preview"]');
     if (expand) {
@@ -2747,6 +2794,7 @@
       previewSlot.hidden = !preview;
     }
     replying.hidden = false;
+    syncComposerState();
     if (focus) { messageInput.focus(); scheduleDraftSave(); }
   };
 
@@ -2756,6 +2804,31 @@
   let connectionNoticeTimer = 0;
   let connectionDisplayState = null;
   let connectionHadDisruption = false;
+  let connectionRetryTimer = 0;
+  const connectionBrandSpins = new WeakMap();
+  const syncConnectionBrandAnimation = (lost = app.classList.contains('is-connection-lost')) => {
+    app.querySelectorAll('.brand-icon, .mobile-list-brand .takt-brand').forEach(element => {
+      if (typeof element.animate !== 'function') return;
+      const current = connectionBrandSpins.get(element);
+      if (document.hidden || motionPreference.matches) { current?.spin?.cancel(); current?.settle?.cancel(); connectionBrandSpins.delete(element); return; }
+      const spinning = lost && !document.hidden && !motionPreference.matches;
+      if (spinning) {
+        if (current?.spin) return;
+        const angle = parseFloat(window.getComputedStyle(element).rotate) || 0;
+        current?.settle?.cancel();
+        const spin = element.animate([{rotate: `${angle}deg`}, {rotate: `${angle + 360}deg`}], {duration: 4200, iterations: Infinity, easing: 'linear'});
+        connectionBrandSpins.set(element, {spin, angle});
+      } else if (current?.spin) {
+        const angle = (current.angle + (Number(current.spin.currentTime) || 0) / 4200 * 360) % 360;
+        current.spin.cancel();
+        const target = angle > 180 ? 360 : 0;
+        if (motionPreference.matches || document.hidden) { connectionBrandSpins.delete(element); return; }
+        const settle = element.animate([{rotate: `${angle}deg`}, {rotate: `${target}deg`}], {duration: Math.max(240, Math.min(900, Math.abs(target - angle) * 6)), easing: 'cubic-bezier(.16,.72,.25,1)'});
+        connectionBrandSpins.set(element, {settle});
+        settle.finished.then(() => { if (connectionBrandSpins.get(element)?.settle === settle) { settle.cancel(); connectionBrandSpins.delete(element); } }).catch(() => {});
+      }
+    });
+  };
   function canReachServer() {
     // Android WebView and desktop network monitors can report offline while
     // the app's actual API transport still reaches the server.
@@ -2765,6 +2838,7 @@
     connectionState = state;
     app.classList.toggle('is-offline', state === 'offline');
     app.classList.toggle('is-connection-lost', state === 'offline' || state === 'unavailable' || (state === 'connecting' && connectionHadDisruption));
+    syncConnectionBrandAnimation(state === 'offline' || state === 'unavailable' || (state === 'connecting' && connectionHadDisruption));
     // Routine probes must not replay an announcement or restart its timers.
     if (connectionDisplayState === state && !refresh) return;
     connectionDisplayState = state;
@@ -2791,7 +2865,6 @@
       notice.dataset.state = state;
       notice.querySelector('[data-connection-copy]').textContent = labels[state] || '';
       notice.querySelector('[data-connection-detail]').textContent = details[state] || '';
-      notice.querySelector('[data-connection-icon]').setAttribute('href', `#icon-${state === 'connected' ? 'check' : state === 'offline' ? 'cloud-off' : 'restore'}`);
       const retry = notice.querySelector('button');
       retry.disabled = state === 'connecting';
       retry.hidden = state === 'connected';
@@ -2815,15 +2888,19 @@
           if (animation) animation.addEventListener('finish', finish, { once: true });
           else finish();
         });
-      }, 1800);
+      }, 0);
     }
   };
-  const checkConnection = async () => {
-    if (connectionProbe) return;
+  const checkConnection = async ({interactive = false} = {}) => {
+    if (connectionProbe) {
+      if (!interactive) return;
+      ++connectionGeneration; connectionProbe.abort(); connectionProbe = null;
+    }
+    window.clearTimeout(connectionRetryTimer); connectionRetryTimer = 0;
     const generation = ++connectionGeneration;
     const controller = new AbortController(); connectionProbe = controller;
     const wasDisconnected = connectionState !== 'connected';
-    if (wasDisconnected) renderConnectionState('connecting');
+    if (wasDisconnected && (interactive || connectionState === 'connecting')) renderConnectionState('connecting');
     try {
       const response = await waitForClientOperation((async () => {
         const result = await fetch(`/api/version?connection=${Date.now()}`, { cache: 'no-store', signal: controller.signal, credentials: 'same-origin' });
@@ -2831,17 +2908,44 @@
         const data = await result.json();
         if (typeof data.release !== 'string' || !data.release) throw new Error('Invalid server response');
         return data;
-      })(), 8000, () => controller.abort());
+      })(), 3000, () => controller.abort());
       if (generation !== connectionGeneration || !response) return;
-      if (cachedStartupPending) { void resumeStartupSession(); return; }
       renderConnectionState('connected');
+      if (cachedStartupPending) { void resumeStartupSession(); return; }
       if (wasDisconnected && serverState?.current_user) {
         scheduleOutboxFlush(); void poll();
-        if (!realtimeRunning) startRealtime();
+        restartRealtime();
       }
     } catch {
       if (generation === connectionGeneration) renderConnectionState(navigator.onLine === false ? 'offline' : 'unavailable');
-    } finally { if (connectionProbe === controller) connectionProbe = null; }
+    } finally {
+      if (connectionProbe === controller) connectionProbe = null;
+      if (generation === connectionGeneration && connectionState !== 'connected') {
+        connectionRetryTimer = window.setTimeout(() => { if (!document.hidden) void checkConnection(); }, 2000);
+      }
+    }
+  };
+  globalThis.TaktConnectionStatus = {
+    success() {
+      if (connectionState === 'connected') return;
+      ++connectionGeneration; connectionProbe?.abort(); connectionProbe = null;
+      window.clearTimeout(connectionRetryTimer); connectionRetryTimer = 0;
+      renderConnectionState('connected');
+      if (serverState?.current_user && !cachedStartupPending) {
+        const userId = Number(serverState.current_user.id); scheduleOutboxFlush();
+        // Let the successful event response finish applying its cursor before
+        // waking a stream that might still be sleeping in reconnect backoff.
+        window.setTimeout(() => {
+          if (connectionState === 'connected' && !cachedStartupPending && Number(serverState?.current_user?.id) === userId) { restartRealtime(); void poll(); }
+        }, 0);
+      }
+    },
+    failure() {
+      if (connectionState !== 'connected') return;
+      renderConnectionState(navigator.onLine === false ? 'offline' : 'unavailable');
+      window.clearTimeout(connectionRetryTimer);
+      connectionRetryTimer = window.setTimeout(() => { if (!document.hidden) void checkConnection(); }, 1000);
+    },
   };
 
   const requestJson = async (url, options = {}) => {
@@ -2867,6 +2971,7 @@
     try { response = await fetch(url, { ...options, headers, credentials: 'same-origin' }); }
     catch (error) {
       if (error.name === 'AbortError') throw error;
+      globalThis.TaktConnectionStatus?.failure();
       const networkError = new Error(tr('Не удалось связаться с сервером. Проверьте соединение и повторите попытку.', 'Could not reach the server. Check your connection and retry.'));
       networkError.code = 'NETWORK_UNAVAILABLE';
       throw networkError;
@@ -2877,6 +2982,7 @@
     if (options.signal?.aborted || generation !== startupViewGeneration) {
       throw new DOMException('Request superseded', 'AbortError');
     }
+    if (response.status < 500) globalThis.TaktConnectionStatus?.success();
     if (!response.ok) {
       if (response.status === 401 && data.code === 'SESSION_REVOKED') {
         if (!hostedAuth) setAuthMode('login');
@@ -3366,7 +3472,7 @@
       return;
     }
     const nextRow = messageRow(message, chatKind, showIdentity);
-    if (current) { releaseObservedMedia(current); current.replaceWith(nextRow); } else {
+    if (current) { retainMessageMedia(current, nextRow, message); releaseObservedMedia(current); current.replaceWith(nextRow); } else {
       messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
       // The composer has already collapsed. Keep the end anchored while the
       // row animates instead of racing native smooth scroll with resize events.
@@ -3495,6 +3601,7 @@
     form.append('total', String(total));
     if (position === 0 && item.body) form.append('body', item.body);
     if (position === 0 && item.reply?.id) form.append('reply_to_id', String(item.reply.id));
+    if (position === 0 && item.reply?.quote) form.append('reply_quote', item.reply.quote);
     if (attachment.width) form.append('width', String(attachment.width));
     if (attachment.height) form.append('height', String(attachment.height));
     if (attachment.transcript) form.append('transcript', attachment.transcript);
@@ -3565,7 +3672,7 @@
     const endpoint = item.type === 'media' ? 'media' : 'messages';
     const body = item.type === 'media'
       ? { ...item.mediaPayload, client_id: item.clientId }
-      : { body: item.body, reply_to_id: item.reply?.id || null, client_id: item.clientId };
+      : { body: item.body, reply_to_id: item.reply?.id || null, reply_quote: item.reply?.quote || '', client_id: item.clientId };
     return requestOutboxJson(`/api/chats/${item.chatId}/${endpoint}`, { method: 'POST', body: JSON.stringify(body) });
   };
 
@@ -5724,7 +5831,7 @@
   };
 
   const syncNavigationSemantics = () => {
-    const settingsOpen = !profilePopover.hidden || settingsDialog.open;
+    const settingsOpen = mobileLayoutPreference.matches && (!profilePopover.hidden || settingsDialog.open);
     const update = (button, active) => {
       if (!button) return;
       if (active) button.setAttribute('aria-current', 'page');
@@ -7708,6 +7815,15 @@
 
   const messageBodyElement = (body) => {
     const paragraph = make('p', 'message-body');
+    if (globalThis.TaktTextFormatting) return globalThis.TaktTextFormatting.render(paragraph, body, (target, text) => {
+      let cursor = 0;
+      for (const match of extractMessageLinks(text)) {
+        appendHotsText(target, text.slice(cursor, match.index));
+        const link = make('a', 'message-link', match.text); link.href = match.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        target.append(link); cursor = match.end;
+      }
+      appendHotsText(target, text.slice(cursor));
+    });
     const value = String(body || '');
     let cursor = 0;
     for (const match of extractMessageLinks(value)) {
@@ -7818,6 +7934,43 @@
     && String(visibleBody || '').length <= 72;
 
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
+
+  const retainMessageMedia = (currentRow, nextRow, message) => {
+    const sameClient = Boolean(message.client_id && currentRow?.dataset.outboxClientId === message.client_id);
+    if (!currentRow || currentRow.dataset.messageAuthorKey !== messageAuthorKey(message)
+      || (currentRow.dataset.messageId !== String(message.id) && !sameClient)) return;
+    const previous = [...currentRow.querySelectorAll('.message-media > .message-media-open')];
+    const replacements = [...nextRow.querySelectorAll('.message-media > .message-media-open')];
+    if (previous.length !== replacements.length) return;
+    replacements.forEach((button, index) => {
+      const old = previous[index], figure = button.parentElement;
+      if (old.dataset.mediaKind !== button.dataset.mediaKind
+        || old.parentElement.classList.contains('is-spoiler') !== figure.classList.contains('is-spoiler')
+        || (old.dataset.mediaUrl !== button.dataset.mediaUrl && (!sameClient || old.dataset.mediaTitle !== button.dataset.mediaTitle))) return;
+      const frame = old.querySelector('.attachment-preview-retained')
+        || old.querySelector('img.attachment-preview-upgrade') || old.querySelector('img');
+      const image = button.querySelector('img');
+      if (!image || !frame?.complete || !frame.naturalWidth) return;
+      // Move the decoded node itself: its local Blob URL may be revoked as soon
+      // as the send is acknowledged. Never reuse it for another message/author.
+      mediaFullObserver?.unobserve(frame);
+      delete frame.dataset.fullMediaUrl; delete frame.dataset.fullMediaVisible;
+      frame.classList.remove('attachment-preview-upgrade'); frame.classList.add('attachment-preview-retained');
+      frame.style.opacity = '1'; frame.setAttribute('aria-hidden', 'true'); button.append(frame);
+      figure.classList.remove('is-loading', 'is-unavailable');
+      const retire = async () => {
+        if (image.dataset.previewQuality === 'thumb' && image.dataset.fullMediaVisible !== 'true') return;
+        try { await image.decode?.(); } catch { return; }
+        if (frame.parentElement !== button || !image.naturalWidth) return;
+        image.removeEventListener('load', retire);
+        frame.style.opacity = '0';
+        window.setTimeout(() => { if (frame.parentElement === button) frame.remove(); },
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
+      };
+      image.addEventListener('load', retire);
+      if (image.complete && image.naturalWidth) void retire();
+    });
+  };
 
   const retainMessageAvatar = (currentRow, nextRow, message) => {
     const current = currentRow?.querySelector?.(':scope > .message-author-avatar');
@@ -8067,13 +8220,13 @@
       const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
       quoteIcon.setAttribute('aria-hidden', 'true');
       const quoteCopy = make('span', 'message-quote-copy');
-      const quoteText = compactMessagePreviewText({ ...message.reply, body: replyBody });
+      const quoteText = message.reply.quote ? compactMessagePreviewText({body: message.reply.quote}) : compactMessagePreviewText({ ...message.reply, body: replyBody });
       const quoteHeading = make('strong', 'message-quote-heading');
       const quoteAuthor = make('span', 'message-quote-author', replySender);
       quoteAuthor.title = replySender;
       quoteHeading.append(quoteIcon, quoteAuthor);
-      const quoteContent = make('span', 'message-quote-text', quoteText);
-      const quoteLink = replyLinkPresentation(message.reply);
+      const quoteContent = make('span', 'message-quote-text'); appendHotsText(quoteContent, quoteText);
+      const quoteLink = message.reply.quote ? null : replyLinkPresentation(message.reply);
       if (quoteLink) {
         quote.classList.add('is-link-quote');
         quote.title = quoteLink.original;
@@ -8109,8 +8262,9 @@
       isGeneratedAlbumBody(message, visibleBody)
       || (attachmentCount <= 1 && message.attachment && visibleBody && visibleBody === message.attachment.name)
     );
-    if (!message.media && !repeatsAttachmentName && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) {
-      bubble.append(messageBodyElement(visibleBody));
+    if (!message.media && !repeatsAttachmentName && (visibleBody || !message.reply) && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) {
+      const fallback = message.reply_to_id && message.provisional ? tr('Ответ на сообщение', 'Reply to a message') : tr('Сообщение недоступно', 'Message unavailable');
+      bubble.append(messageBodyElement(visibleBody || fallback));
       const linkPreview = messageLinkPreview(visibleBody);
       if (linkPreview) bubble.append(linkPreview);
     }
@@ -8587,6 +8741,7 @@
           if (existing) {
             const replacesCursor = existing === cursor;
             retainMessageAvatar(existing, row, message);
+            retainMessageMedia(existing, row, message);
             releaseObservedMedia(existing);
             existing.replaceWith(row);
             if (replacesCursor) cursor = row;
@@ -9125,6 +9280,9 @@
       && Number(chatId) === Number(activeChatId)
       && app.classList.contains('chat-open') && presenceSurfaceActive() && !pinterestActive;
     for (const event of events) {
+      if (event.kind === 'message' || (event.kind === 'chat' && ['message-edited', 'message-deleted'].includes(event.payload?.action))) {
+        invalidatePeerProfilePages(event.chat_id);
+      }
       if (event.kind === 'typing') {
         const chatId = Number(event.chat_id);
         const userId = Number(event.payload?.user_id);
@@ -9191,11 +9349,15 @@
         const key = composerKey(draftChatId);
         const local = localComposerDrafts.get(key);
         if (!local?.dirty && !local?.pendingItems && !composerSendLocks.has(key)) {
+          const priorReply = (serverState.drafts || []).find(draft => Number(draft.chat_id) === draftChatId)?.reply;
           const drafts = (serverState.drafts || []).filter((draft) => Number(draft.chat_id) !== draftChatId);
           const body = String(event.payload.body || '');
           const replyId = Number(event.payload.reply_to_id || 0);
+          const reply = replyId ? [local?.reply, priorReply, ...(conversationCache.get(draftChatId)?.messages || [])].find(message => Number(message?.id) === replyId) : null;
+          if (replyId && !reply) refreshState = true;
           if (body.trim() || replyId) drafts.push({ chat_id: draftChatId, body,
-            reply_to_id: replyId || null, reply: replyId && local?.reply?.id === replyId ? local.reply : null,
+            reply_to_id: replyId || null, reply: replyId ? {...reply, id: replyId, quote: String(event.payload.reply_quote || '')} : null,
+            reply_quote: String(event.payload.reply_quote || ''),
             updated_at: event.payload.updated_at });
           serverState.drafts = drafts;
           if (draftChatId === Number(activeChatId)) applyDraft(draftChatId);
@@ -9591,10 +9753,10 @@
     if (chat?.read_only || chat?.feed_key) return null;
     const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
     if (chatId !== Number(activeChatId)) return previous || null;
-    const attachments = composerDraftAttachments(chatId).map(({ id, file, kind, spoiler }) => ({ id, file, kind, spoiler }));
+    const attachments = composerDraftAttachments(chatId).map(({ id, file, kind, spoiler, compression }) => ({ id, file, kind, spoiler, compression }));
     const editing = previous?.editingDraft || previous;
     if (editing && editing.body === messageInput.value && JSON.stringify(editing.reply) === JSON.stringify(replyTarget)
-        && editing.attachments.length === attachments.length && editing.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler))) return previous;
+        && editing.attachments.length === attachments.length && editing.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler) && attachment.compression === attachments[index].compression)) return previous;
     const snapshot = {
       key, userId, chatId, body: messageInput.value, reply: replyTarget ? { ...replyTarget } : null,
       attachments,
@@ -9730,7 +9892,7 @@
         const empty = !snapshot.body.trim() && !snapshot.reply?.id;
         await enqueueOutboxOperation({ key: `draft-${snapshot.userId}-${snapshot.chatId}`, chatId: snapshot.chatId,
           method: empty ? 'DELETE' : 'PUT', url: `/api/chats/${snapshot.chatId}/draft`, operation: 'draft',
-          payload: empty ? undefined : { body: snapshot.body, reply_to_id: snapshot.reply?.id || null }, reply: snapshot.reply, draftRevision: snapshot.revision });
+          payload: empty ? undefined : { body: snapshot.body, reply_to_id: snapshot.reply?.id || null, reply_quote: snapshot.reply?.quote || '' }, reply: snapshot.reply, draftRevision: snapshot.revision });
       });
       draftSyncChains.set(snapshot.key, sync);
       void sync.finally(() => { if (draftSyncChains.get(snapshot.key) === sync) draftSyncChains.delete(snapshot.key); }).catch(() => {});
@@ -9765,7 +9927,10 @@
     applyingComposerDraft = true;
     try {
       messageInput.value = draft?.body || '';
-      if (draft?.reply) showReplyTarget(draft.reply, false); else clearReply();
+      if (draft?.reply) {
+        const source = (conversationCache.get(Number(chatId))?.messages || []).find(message => Number(message.id) === Number(draft.reply.id));
+        showReplyTarget({...draft.reply, ...source, quote: draft.reply.quote || ''}, false);
+      } else clearReply();
       messageInput.dispatchEvent(new Event('input'));
       renderComposerAttachments(chatId);
     } finally { applyingComposerDraft = false; }
@@ -10196,6 +10361,7 @@
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       if (!focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
+      if (chatChanged) void warmPeerProfilePreview(chatId);
       if (chatChanged && reveal) recordUiMetric('chat_open_ms', 'history', Date.now() - openStarted);
       if (pendingConversationViewport && Number(pendingConversationViewport.chatId) === chatId) {
         pendingConversationViewport = null;
@@ -10302,6 +10468,55 @@
     for (const [key, value] of Object.entries(bounds)) peerProfileDialog.style.setProperty(`--peer-profile-${key}`, `${value}px`);
   };
 
+  const peerProfilePageKey = (chatId, kind) => `${Number(serverState?.current_user?.id)}:${Number(chatId)}:${kind}`;
+  const cachedPeerProfilePage = (chatId, kind) => {
+    const key = peerProfilePageKey(chatId, kind), cached = peerProfilePages.get(key);
+    const latest = Number(serverState?.chats.find(chat => Number(chat.id) === Number(chatId))?.last_message_id || 0);
+    if (!cached || cached.latest !== latest || Date.now() - cached.at > 60000) return null;
+    peerProfilePages.delete(key); peerProfilePages.set(key, cached);
+    return cached.payload;
+  };
+  const rememberPeerProfilePage = (chatId, kind, payload) => {
+    const key = peerProfilePageKey(chatId, kind); peerProfilePages.delete(key);
+    peerProfilePages.set(key, {payload, at: Date.now(),
+      latest: Number(serverState?.chats.find(chat => Number(chat.id) === Number(chatId))?.last_message_id || 0)});
+    while (peerProfilePages.size > 12) peerProfilePages.delete(peerProfilePages.keys().next().value);
+  };
+  const invalidatePeerProfilePages = (chatId = null) => {
+    if (!chatId) ++peerProfileCacheEpoch;
+    const prefix = `${Number(serverState?.current_user?.id)}:${Number(chatId)}:`;
+    for (const key of peerProfilePages.keys()) if (!chatId || key.startsWith(prefix)) peerProfilePages.delete(key);
+    if (!chatId || Number(peerProfileWarm?.chatId) === Number(chatId)) { peerProfileWarm?.controller.abort(); peerProfileWarm = null; }
+    if (chatId && peerProfileDialog.open && Number(peerProfilePreview?.chatId) === Number(chatId)) void loadPeerProfilePreview();
+  };
+  const warmPeerProfilePreview = (chatId) => {
+    if (cachedPeerProfilePage(chatId, 'media')) return Promise.resolve();
+    const key = peerProfilePageKey(chatId, 'media');
+    if (peerProfileWarm?.key === key) return peerProfileWarm.promise;
+    peerProfileWarm?.controller.abort();
+    const controller = new AbortController(), epoch = peerProfileCacheEpoch, userId = Number(serverState?.current_user?.id);
+    const request = {key, chatId, controller, promise: null}; peerProfileWarm = request;
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    request.promise = requestJson(`/api/chats/${chatId}/shared?kind=media&limit=6`, {signal: controller.signal}).then(payload => {
+      if (controller.signal.aborted || epoch !== peerProfileCacheEpoch || userId !== Number(serverState?.current_user?.id)) return null;
+      rememberPeerProfilePage(chatId, 'media', payload);
+      // Only six small authenticated thumbnails for the selected conversation;
+      // never prefetch provider originals, videos or all chats in the account.
+      let budget = 6;
+      for (const message of payload.messages || []) for (const attachment of sharedAttachments(message, 'media')) {
+        if (budget-- <= 0) break;
+        const url = attachmentPreviewUrl(attachment, 'thumb');
+        if (!/\/api\/attachments\/\d+/.test(url) || cachedMediaPreview(url)) continue;
+        const image = new Image(), previewEpoch = readyMediaPreviewEpoch;
+        image.decoding = 'async'; image.addEventListener('load', () => {
+          if (!controller.signal.aborted && epoch === peerProfileCacheEpoch) rememberMediaPreview(url, image, previewEpoch);
+        }, {once: true}); loadImageSource(image, url, {retries: 0});
+      }
+      return payload;
+    }).catch(() => null).finally(() => { window.clearTimeout(timeout); if (peerProfileWarm === request) peerProfileWarm = null; });
+    return request.promise;
+  };
+
   const resetPeerProfilePreview = (clear = false) => {
     ++peerProfilePreviewRevision;
     peerProfilePreview?.controller?.abort(); peerProfilePreview = null;
@@ -10322,24 +10537,43 @@
     });
     peerProfileResults.setAttribute('aria-labelledby', `peer-profile-tab-${kind}`);
     peerProfileResults.classList.toggle('is-media', kind === 'media');
-    peerProfileResults.replaceChildren(); peerProfileResults.setAttribute('aria-busy', 'true');
+    const previousKind = peerProfileResults.dataset.kind;
+    if (previousKind !== kind) peerProfileResults.replaceChildren();
+    peerProfileResults.dataset.kind = kind; peerProfileResults.setAttribute('aria-busy', 'true');
     peerProfileRetry.hidden = true;
-    peerProfileStatus.textContent = tr('Загружаем материалы…', 'Loading shared items…');
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
-    try {
-      const payload = await requestJson(`/api/chats/${owner.chatId}/shared?kind=${kind}&limit=${limit}`, {signal: controller.signal});
-      if (!current()) return;
-      let count = 0;
+    const show = (payload) => {
+      const retained = new Map([...peerProfileResults.children].map(card => [card.dataset.sharedPreviewKey, card]));
+      const cards = [];
       for (const message of payload.messages || []) {
-        if (count >= limit) break;
-        const attachments = sharedAttachments(message, kind).slice(0, limit - count);
+        if (cards.length >= limit) break;
+        const attachments = sharedAttachments(message, kind).slice(0, limit - cards.length);
         const bounded = {...message, attachments, attachment: attachments[0] || null};
-        const items = renderSharedItems(bounded, kind, owner.chatId).slice(0, limit - count);
-        peerProfileResults.append(...items); count += items.length;
+        const items = renderSharedItems(bounded, kind, owner.chatId, {compact: kind === 'media', eager: true}).slice(0, limit - cards.length);
+        cards.push(...items.map(card => retained.get(card.dataset.sharedPreviewKey) || card));
       }
-      peerProfileStatus.textContent = count ? '' : payload.next_before
+      peerProfileResults.replaceChildren(...cards);
+      peerProfileStatus.textContent = cards.length ? '' : payload.next_before
         ? tr('Остальные материалы доступны в полном разделе.', 'More items are available in the full shared section.')
         : tr('Здесь пока ничего нет.', 'Nothing shared here yet.');
+    };
+    const cached = cachedPeerProfilePage(owner.chatId, kind);
+    if (cached) { show(cached); peerProfileResults.removeAttribute('aria-busy'); owner.controller = null; return; }
+    if (kind === 'media') {
+      const recent = conversationCache.get(owner.chatId);
+      const messages = (recent?.messages || []).filter(message => !message.deleted && (sharedAttachments(message, kind).length || message.media)).slice().reverse();
+      if (messages.length) show({messages});
+    }
+    peerProfileStatus.textContent = peerProfileResults.childElementCount ? '' : tr('Загружаем материалы…', 'Loading shared items…');
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    const epoch = peerProfileCacheEpoch;
+    try {
+      const warming = kind === 'media' && peerProfileWarm?.key === peerProfilePageKey(owner.chatId, kind) ? peerProfileWarm : null;
+      if (warming) controller.signal.addEventListener('abort', () => warming.controller.abort(), {once: true});
+      const payload = warming ? await warming.promise : await requestJson(`/api/chats/${owner.chatId}/shared?kind=${kind}&limit=${limit}`, {signal: controller.signal});
+      if (!current()) return;
+      if (!payload || controller.signal.aborted) throw new Error('Preview request cancelled');
+      if (epoch === peerProfileCacheEpoch) rememberPeerProfilePage(owner.chatId, kind, payload);
+      show(payload);
     } catch {
       if (!current()) return;
       peerProfileStatus.textContent = tr('Не удалось загрузить материалы.', 'Could not load shared items.');
@@ -11055,7 +11289,7 @@
         preparation.index = index + 1; preparation.completed = index; preparation.phase = 'preparing';
         if (Number(activeChatId) === snapshot.chatId) renderComposerAttachments(snapshot.chatId);
       }
-      const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind), 30000);
+      const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind, '', attachment.compression), 30000);
       if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
       item.spoiler = Boolean(attachment.spoiler);
       prepared.push(item);
@@ -11068,7 +11302,7 @@
     if (!groups.length) groups.push({ clientId: crypto.randomUUID(), type: 'text' });
     return groups.map((item, index) => ({
       ...item, userId: snapshot.userId, chatId: snapshot.chatId,
-      body: index === 0 && snapshot.body.trim() ? snapshot.body.trim() : item.fileName || tr('Медиа', 'Media'),
+      body: item.type === 'text' ? snapshot.body.trim() : index === 0 && snapshot.body.trim() ? snapshot.body.trim() : item.fileName || tr('Медиа', 'Media'),
       reply: index === 0 ? snapshot.reply : null, createdAt: new Date(Date.now() + index).toISOString(),
       status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     }));
@@ -11127,7 +11361,7 @@
     return sent && current.startsWith(sent) ? current.slice(sent.length) : current;
   };
   const composerEditingDraft = (editing) => ({ ...editing,
-    attachments: editing.attachments.map(({id, kind, spoiler}) => ({id, kind, spoiler})),
+    attachments: editing.attachments.map(({id, kind, spoiler, compression}) => ({id, kind, spoiler, compression})),
   });
   const composerFollowingDraft = (editing, sent) => ({
     ...editing, body: composerTextAfterSend(editing.body, sent.body),
@@ -11142,7 +11376,7 @@
     if (chat?.read_only || chat?.feed_key) return;
     let snapshot = localComposerDrafts.get(composerKey(chatId));
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
-    if (!snapshot || (!snapshot.body.trim() && !snapshot.attachments.length)) return;
+    if (!snapshot || (!snapshot.body.trim() && !snapshot.reply?.id && !snapshot.attachments.length)) return;
     const sendingBody = messageInput.value;
     if (messageTextLength(snapshot.body) > messageTextLimit) {
       syncComposerCharacterCount();
@@ -11205,11 +11439,11 @@
     }
   };
 
-  const compressImageForUpload = async (file) => {
+  const compressImageForUpload = async (file, enabled = compressUploads) => {
     const type = String(file?.type || '').toLowerCase();
     // Screenshots and already optimized/animated formats keep their exact bytes.
     // Drawing WebP/APNG/AVIF onto canvas could silently flatten their animation.
-    if (!compressUploads || !['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(type) || file.size < 1024 * 1024) return file;
+    if (!enabled || !['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(type) || file.size < 1024 * 1024) return file;
     let bitmap;
     try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
     catch {
@@ -11306,11 +11540,11 @@
     } finally { URL.revokeObjectURL(url); }
   };
 
-  const prepareAttachmentForUpload = async (file, kind = 'file', transcript = '') => {
+  const prepareAttachmentForUpload = async (file, kind = 'file', transcript = '', compression) => {
     if (!file) return null;
     let uploadFile = file;
     if (kind === 'image') {
-      try { uploadFile = await compressImageForUpload(file); }
+      try { uploadFile = await compressImageForUpload(file, compression); }
       catch { uploadFile = file; }
     }
     const uploadLimit = 100 * 1024 * 1024;
@@ -11336,7 +11570,7 @@
     const chatId = Number(targetChatId);
     const userId = Number(messageContext.userId || serverState?.current_user?.id);
     if (!file || !chatId || !userId || Number(serverState?.current_user?.id) !== userId) return false;
-    const prepared = await prepareAttachmentForUpload(file, kind, transcript);
+    const prepared = await prepareAttachmentForUpload(file, kind, transcript, messageContext.compression);
     if (!prepared || Number(serverState?.current_user?.id) !== userId
       || messageContext.cancelled?.()
       || (messageContext.recordingEpoch != null && messageContext.recordingEpoch !== recordingOwnerEpoch)) return false;
@@ -11355,7 +11589,7 @@
     if (!chatId || !userId || stagedAttachments.length < 2) return false;
     const attachments = [];
     for (const attachment of stagedAttachments) {
-      const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind);
+      const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind, '', attachment.compression);
       if (prepared) attachments.push({ ...prepared, spoiler: Boolean(attachment.spoiler) });
     }
     if (Number(serverState?.current_user?.id) !== userId) return false;
@@ -11377,10 +11611,22 @@
   };
 
   const dragHasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
-  const showAttachmentDropZone = () => {
+  const dropCompression = (event) => {
+    const bounds = attachmentDropZone.getBoundingClientRect();
+    const inside = event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+    if (!inside) return null;
+    return bounds.width <= 520 ? event.clientY < bounds.top + bounds.height / 2 : event.clientX < bounds.left + bounds.width / 2;
+  };
+  const showAttachmentDropZone = (event = null) => {
     if (!activeChatId || messageInput.disabled || !attachmentDropZone) return;
     attachmentDropZone.hidden = false;
     attachmentDropZone.setAttribute('aria-hidden', 'false');
+    const area = messageArea.getBoundingClientRect(), panel = chatPanel.getBoundingClientRect();
+    attachmentDropZone.style.top = `${Math.max(8, area.top - panel.top + 8)}px`;
+    attachmentDropZone.style.bottom = `${Math.max(8, panel.bottom - area.bottom + 8)}px`;
+    attachmentDropZone.classList.toggle('is-stacked', attachmentDropZone.getBoundingClientRect().width <= 520);
+    const compression = event ? dropCompression(event) : null;
+    attachmentDropZone.querySelectorAll('[data-drop-compress]').forEach(choice => choice.classList.toggle('is-active', compression !== null && String(compression) === choice.dataset.dropCompress));
     chatPanel.classList.add('is-dragging-files');
   };
   const hideAttachmentDropZone = () => {
@@ -11460,7 +11706,7 @@
     if (key === Number(activeChatId)) renderComposerAttachments(key);
   };
 
-  const stageComposerFiles = (files, { asFile = false } = {}) => {
+  const stageComposerFiles = (files, { asFile = false, compression } = {}) => {
     const chatId = Number(activeChatId);
     if (!chatId || messageInput.disabled) return false;
     const current = composerDraftAttachments(chatId);
@@ -11479,7 +11725,7 @@
       const type = String(file.type || '').toLowerCase();
       const kind = asFile ? 'file' : type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
       return {
-        id: crypto.randomUUID(), file, kind,
+        id: crypto.randomUUID(), file, kind, compression,
         previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
       };
     });
@@ -11514,7 +11760,8 @@
 
   const copyMessageToClipboard = async (message) => {
     if (!message) return;
-    const body = String(message.body || '');
+    const raw = String(message.body || '');
+    const body = globalThis.TaktTextFormatting ? globalThis.TaktTextFormatting.plain(globalThis.TaktTextFormatting.parse(raw)) : raw;
     if (body) {
       try {
         await navigator.clipboard.writeText(body);
@@ -11802,9 +12049,10 @@
       return /^(image|video)\//.test(mime) === (kind === 'media');
     });
 
-  const renderSharedMessage = (message, kind, chatId) => {
+  const renderSharedMessage = (message, kind, chatId, {compact = false, eager = false} = {}) => {
     const card = make('article', 'shared-card');
     const attachments = sharedAttachments(message, kind);
+    card.dataset.sharedPreviewKey = JSON.stringify([chatId, message.id, kind, attachments, message.media, message.body]);
     if (!['files', 'links'].includes(kind)) {
       const mediaItems = attachments.length ? attachments.map((attachment) => ({
         attachment, url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
@@ -11827,17 +12075,20 @@
         preview.setAttribute('aria-label', tr(`Открыть ${item.title || 'медиа'}`, `Open ${item.title || 'media'}`));
         if (item.attachment) {
           const image = attachmentPreviewImage(item.attachment, 'thumb');
+          if (eager) image.loading = 'eager';
           preview.append(image);
           if (item.kind === 'video') preview.append(make('span', 'video-play-indicator'));
         } else if (item.kind === 'video') {
-          const image = make('img', 'video-thumbnail'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+          const image = make('img', 'video-thumbnail'); image.alt = ''; image.loading = eager ? 'eager' : 'lazy'; image.decoding = 'async';
           loadImageSource(image, item.previewUrl || item.url); preview.append(image, make('span', 'video-play-indicator'));
         } else if (item.previewUrl || item.url) {
-          const image = make('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+          const image = make('img'); image.alt = ''; image.loading = eager ? 'eager' : 'lazy'; image.decoding = 'async';
           loadImageSource(image, item.previewUrl || item.url); preview.append(image);
         } else preview.innerHTML = iconMarkup('file');
         const typeLabel = item.kind === 'video' ? tr('Видео', 'Video') : item.kind === 'gif' ? 'GIF' : item.kind === 'sticker' ? tr('Стикер', 'Sticker') : tr('Фото', 'Photo');
-        preview.append(make('span', 'shared-media-type', typeLabel));
+        const badge = make('span', compact ? 'shared-media-kind' : 'shared-media-type', compact ? '' : typeLabel);
+        if (compact) { if (item.kind === 'gif') badge.textContent = 'GIF'; else badge.innerHTML = iconMarkup(item.kind === 'video' ? 'play' : 'image'); badge.title = typeLabel; }
+        preview.append(badge);
         if (index === 3 && mediaItems.length > 4) preview.append(make('span', 'shared-preview-more', `+${mediaItems.length - 3}`));
         if (item.attachment?.spoiler) {
           const frame = make('div', 'shared-spoiler-frame'); frame.append(preview);
@@ -11873,21 +12124,23 @@
       }
       card.append(links);
     }
-    const source = make('button', 'shared-source', tr('К сообщению', 'Go to message'));
-    source.type = 'button'; source.dataset.sharedMessageId = message.id; source.dataset.sharedChatId = chatId;
-    card.append(source);
+    if (!compact) {
+      const source = make('button', 'shared-source', tr('К сообщению', 'Go to message'));
+      source.type = 'button'; source.dataset.sharedMessageId = message.id; source.dataset.sharedChatId = chatId;
+      card.append(source);
+    }
     return card;
   };
 
-  const renderSharedItems = (message, kind, chatId) => {
-    if (['files', 'links'].includes(kind)) return [renderSharedMessage(message, kind, chatId)];
+  const renderSharedItems = (message, kind, chatId, options = {}) => {
+    if (['files', 'links'].includes(kind)) return [renderSharedMessage(message, kind, chatId, options)];
     const attachments = sharedAttachments(message, kind);
     if (!attachments.length && !message.media) return [];
     const items = attachments.length
       ? attachments.map((attachment) => ({ ...message, attachments: [attachment], attachment, media: null }))
       : [message];
     return items.map((item) => {
-      const card = renderSharedMessage(item, kind, chatId);
+      const card = renderSharedMessage(item, kind, chatId, options);
       card.classList.add('shared-media-card');
       return card;
     });
@@ -11987,6 +12240,9 @@
     if (sharedDialog.open) { sharedScrollTop = event.target.scrollTop; scheduleSharedMore(); }
   }, { passive: true });
   const resetSharedContext = () => {
+    globalThis.TaktTextFormatting?.reset();
+    app.querySelector?.('[data-quote-dialog]')?.close?.();
+    invalidatePeerProfilePages();
     // Auth success/renewal has its own epoch, including a login to the same user.
     // Do not let a delayed close relabel the previous user's cache as the new user.
     ++sharedRequestToken; sharedController?.abort(); sharedController = null;
@@ -12304,6 +12560,36 @@
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
   };
 
+  const openQuoteFragment = (message) => {
+    if (!message?.id || message.deleted || !message.body || message.media || messageInput.disabled) return;
+    const userId = Number(serverState?.current_user?.id), chatId = Number(activeChatId);
+    app.querySelector('[data-quote-dialog]')?.close();
+    const dialog = make('dialog', 'quote-fragment-dialog'); dialog.dataset.quoteDialog = '';
+    dialog.setAttribute('aria-label', tr('Цитировать фрагмент', 'Quote an excerpt'));
+    const shell = make('div', 'dialog-shell quote-fragment-shell');
+    const heading = make('h2', '', tr('Выберите фрагмент', 'Select an excerpt'));
+    const hint = make('p', '', tr('Выделите нужные слова. Комментарий к цитате можно не добавлять.', 'Select the words you want. Your own comment is optional.'));
+    const input = make('textarea'); input.readOnly = true; input.value = message.body;
+    input.setAttribute('aria-label', tr('Текст исходного сообщения', 'Original message text'));
+    const status = make('small'); status.setAttribute('aria-live', 'polite');
+    const actions = make('div', 'quote-fragment-actions');
+    const cancel = make('button', '', tr('Отмена', 'Cancel')); cancel.type = 'button'; cancel.addEventListener('click', () => dialog.close());
+    const confirm = make('button', '', tr('Цитировать выделенное', 'Quote selection')); confirm.type = 'button';
+    const sync = () => { const count = input.selectionEnd - input.selectionStart; confirm.disabled = !count;
+      status.textContent = tr(`Выделено символов: ${count}`, `Selected characters: ${count}`); };
+    input.addEventListener('select', sync); input.addEventListener('keyup', sync); input.addEventListener('pointerup', sync);
+    confirm.addEventListener('click', () => {
+      const current = messagesById.get(String(message.id));
+      const quote = input.value.slice(input.selectionStart, input.selectionEnd);
+      if (userId !== Number(serverState?.current_user?.id) || chatId !== Number(activeChatId) || current?.deleted || !quote) { dialog.close(); return; }
+      if (!String(current?.body || '').includes(quote)) { status.textContent = tr('Сообщение изменилось. Откройте выбор фрагмента заново.', 'The message changed. Open excerpt selection again.'); return; }
+      dialog.close(); showReplyTarget({...current, quote}); scheduleDraftSave();
+    });
+    actions.append(cancel, confirm); shell.append(heading, hint, input, status, actions); dialog.append(shell); app.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), {once: true}); openAppDialog(dialog);
+    input.focus(); input.setSelectionRange(0, input.value.length); sync();
+  };
+
   const openMessageMenu = (target, coordinates = null) => {
     const row = target.closest('.message-row');
     const message = messagesById.get(String(row?.dataset.messageId));
@@ -12315,6 +12601,8 @@
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
     const replyAction = messageMenu.querySelector('[data-action="menu-reply"]');
     if (replyAction) replyAction.hidden = readOnly;
+    const quoteAction = messageMenu.querySelector('[data-action="menu-quote"]');
+    if (quoteAction) quoteAction.hidden = readOnly || !message.body || Boolean(message.media) || message.pending || message.failed;
     messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
@@ -12661,6 +12949,7 @@
     save.title = tr('Сохранить', 'Save');
     actions.append(cancel, save); footer.append(actions);
     form.append(input, error, conflict, footer);
+    globalThis.TaktTextFormatting?.bind(input, {notify: showToast, owner: () => `${Number(serverState?.current_user?.id)}:${Number(activeChatId)}`});
     form.addEventListener('submit', (event) => { event.preventDefault(); saveInlineMessageEdit(form); });
     let inlineIsComposing = false;
     let inlineCompositionEndedAt = 0;
@@ -13611,7 +13900,7 @@
       syncSoundControl(); unlockSounds();
       if (soundsEnabled) playSound('incoming');
     }
-    if (action === 'retry-connection') void checkConnection();
+    if (action === 'retry-connection') void checkConnection({interactive: true});
     if (action === 'copy-diagnostics') {
       const info = JSON.stringify({ web: app.dataset.release, shell: nativeUpdateState()?.installed_version || (document.documentElement.dataset.appShell === 'native' ? 'unknown' : 'browser'), platform: navigator.userAgentData?.platform || navigator.platform, connection: connectionState, nativeConnection: window.taktNativeConnectionInfo || null, viewport: `${window.innerWidth}×${window.innerHeight}` }, null, 2);
       void Promise.resolve().then(() => navigator.clipboard.writeText(info)).then(() => showToast(tr('Техническая информация скопирована', 'Technical information copied'))).catch(() => showToast(tr('Не удалось скопировать информацию', 'Could not copy information')));
@@ -13776,7 +14065,7 @@
       target.setAttribute('aria-expanded', String(expanded));
       target.textContent = expanded ? tr('Свернуть', 'Collapse') : tr('Развернуть', 'Expand');
     }
-    if (action === 'cancel-reply') { clearReply(); scheduleDraftSave(); }
+    if (action === 'cancel-reply') { clearReply(); syncComposerState(); scheduleDraftSave(); }
     if (action === 'later') openLater(target);
     if (action === 'restore') {
       const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
@@ -13848,6 +14137,7 @@
     if (action === 'restore-chat') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void restoreTrashedChat(chatId); }
     if (action === 'delete-chat-permanently') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void deleteTrashedChat(chatId); }
     if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
+    if (action === 'menu-quote') { const message = menuMessage; closeFloatingMenus(); openQuoteFragment(message); }
     if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
@@ -14574,8 +14864,18 @@
     if (files.length) stageComposerFiles(files, { asFile: fileInput.dataset.asFile === 'true' });
     fileInput.value = '';
   });
+  const syncCompressionUI = () => {
+    const state = app.querySelector('[data-compression-state]'), description = app.querySelector('[data-compression-description]');
+    if (state) state.textContent = compressUploads ? tr('включено', 'on') : tr('выключено', 'off');
+    if (description) description.textContent = compressUploads
+      ? tr('Вправо — сжатие включено. Большие JPEG/HEIC оптимизируются; PNG, GIF и видео не изменяются.', 'Right — compression is on. Large JPEG/HEIC photos are optimized; PNG, GIF and videos stay unchanged.')
+      : tr('Влево — сжатие выключено. Фото отправляются без изменений, в исходном качестве.', 'Left — compression is off. Photos are sent unchanged, in their original quality.');
+  };
+  syncCompressionUI();
+  globalThis.TaktTextFormatting?.bind(messageInput, {notify: showToast, owner: () => `${Number(serverState?.current_user?.id)}:${Number(activeChatId)}`});
   compressUploadsInput?.addEventListener('change', () => {
     compressUploads = compressUploadsInput.checked;
+    syncCompressionUI();
     try { localStorage.setItem('takt.compressUploads', compressUploads ? 'on' : 'off'); } catch {}
   });
   const fileDropSurface = document;
@@ -14583,13 +14883,13 @@
     if (!dragHasFiles(event)) return;
     event.preventDefault();
     fileDragDepth += 1;
-    showAttachmentDropZone();
+    showAttachmentDropZone(event);
   });
   fileDropSurface.addEventListener('dragover', (event) => {
     if (!dragHasFiles(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    showAttachmentDropZone();
+    showAttachmentDropZone(event);
   });
   fileDropSurface.addEventListener('dragleave', (event) => {
     if (!fileDragDepth) return;
@@ -14600,8 +14900,12 @@
     if (!dragHasFiles(event)) return;
     event.preventDefault();
     const files = [...(event.dataTransfer?.files || [])];
+    const compression = attachmentDropZone.hidden ? undefined : dropCompression(event);
     hideAttachmentDropZone();
-    if (files.length) stageComposerFiles(files);
+    if (files.length) stageComposerFiles(files, {compression: compression ?? undefined});
+  });
+  document.addEventListener('dragstart', event => {
+    if (event.target.closest?.('.provider-media.is-sticker, [data-media-kind="sticker"], .hero-sticker-option, .hots-emoji')) event.preventDefault();
   });
   document.addEventListener('dragend', hideAttachmentDropZone);
   window.addEventListener('blur', hideAttachmentDropZone);
@@ -14618,6 +14922,8 @@
   }, { passive: true });
   const blockingConversationSwipeControl = (target) => {
     const control = target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');
+    const formatted = target.closest?.('.text-format-spoiler, a.text-format-link');
+    if (formatted?.closest('.message-body') && formatted.closest('.message-row[data-message-id]')) return null;
     const quote = target.closest?.('.message-quote[data-reply-id]');
     // A quote is a tap target inside the containing message, and its text,
     // icon and passive thumbnail also belong to that message's swipe surface.
@@ -14654,7 +14960,8 @@
   };
   messageArea.addEventListener('click', (event) => {
     const quoteRow = event.target.closest?.('.message-quote[data-reply-id]')?.closest('.message-row[data-message-id]');
-    if (messagePointerGesture?.pointerType !== 'touch' || !isSwipeGeneratedPreviewClick(event, quoteRow)) return;
+    const formattedRow = event.target.closest?.('.text-format-spoiler, a.text-format-link')?.closest('.message-row[data-message-id]');
+    if (messagePointerGesture?.pointerType !== 'touch' || !isSwipeGeneratedPreviewClick(event, quoteRow || formattedRow)) return;
     // The touch compatibility click must not jump to the quoted source after
     // replying to the containing message. Taps, mouse and Enter keep the jump.
     event.preventDefault();
@@ -15145,7 +15452,7 @@
   app.addEventListener('scroll', pauseCosmosForInteraction, { capture: true, passive: true });
   app.addEventListener('input', pauseCosmosForInteraction, { passive: true });
   document.addEventListener('visibilitychange', syncCosmosAnimation);
-  motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); syncCosmosAnimation(); });
+  motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); syncCosmosAnimation(); syncConnectionBrandAnimation(); });
   mobileLayoutPreference.addEventListener?.('change', syncMobilePanelAccessibility);
   syncMobilePanelAccessibility();
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
@@ -15286,9 +15593,9 @@
     const chatId = Number(event.detail?.chatId || pendingChatId);
     if (chatId && serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
   });
-  window.addEventListener('online', () => { void resumeForegroundSync(); void checkConnection(); void flushOperationalMetrics(); });
+  window.addEventListener('online', () => { ++connectionGeneration; connectionProbe?.abort(); connectionProbe = null; void resumeForegroundSync(); void checkConnection({interactive: true}); void flushOperationalMetrics(); });
   window.addEventListener('offline', () => { suspendForegroundSync(); void checkConnection(); });
-  window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 10000);
+  window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 5000);
   let brandMessageTimer = 0;
   const animateBrandMessage = () => {
     if (document.hidden || motionPreference.matches || brandMessageTimer) return;
@@ -15301,6 +15608,7 @@
   };
   const syncBrandVisibility = () => {
     app.classList.toggle('brand-motion-paused', document.hidden);
+    syncConnectionBrandAnimation();
     if (document.hidden) {
       window.clearTimeout(brandMessageTimer); brandMessageTimer = 0;
       app.querySelector('.takt-brand.is-message')?.classList.remove('is-message');
@@ -15361,7 +15669,7 @@
     settings?.classList.toggle('is-active', open);
     settings?.setAttribute('aria-expanded', String(open));
     app.querySelectorAll('.rail-button[data-view]').forEach((button) => {
-      button.classList.toggle('is-active', !open && !pinterestActive && button.dataset.view === currentView);
+      button.classList.toggle('is-active', (!mobileLayoutPreference.matches || !open) && !pinterestActive && button.dataset.view === currentView);
     });
     syncNavigationSemantics();
   };

@@ -14,6 +14,7 @@ function harness(){
  let pending;let timeout;let now=0;let nextTimer=0;const timers=new Map();
  const context=vm.createContext({AbortController,activeAnimations:new WeakMap(),playMotion:()=>null,window:{clearTimeout:id=>timers.delete(id),setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,at:now+delay});return id;}},navigator:{onLine:true},serverState:null,app:{classList:{toggle(name,on){if(on)appClasses.add(name);else appClasses.delete(name);}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
  context.cachedStartupPending = false;
+ context.document = {hidden: false};
  vm.runInContext(section("  let connectionState =","  const requestJson =")+'globalThis.api={checkConnection,renderConnectionState,get:()=>connectionState};',context);
  const advance=ms=>{now+=ms;for(const [id,timer] of timers){if(timer.at<=now){timers.delete(id);timer.callback();}}};
  return {context,notice,copy,detail,retry,advance,classes:noticeClasses,appClasses,render:state=>context.api.renderConnectionState(state),probe:()=>context.api.checkConnection(),get:()=>context.api.get(),pending:()=>pending,timeout:()=>timeout()};
@@ -29,6 +30,15 @@ test('a failed probe with browser offline flag still shows offline',async()=>{
  h.pending().reject(Error('network'));await p;
  assert.equal(h.get(),'offline');assert.match(h.copy.textContent,/Нет интернета/);
 });
+
+test('a failed connection retries itself and an ordinary successful API request clears a false offline indication',async()=>{
+ const h=harness();const first=h.probe();h.pending().reject(Error('network'));await first;
+ h.advance(2000);assert.equal(h.get(),'unavailable','Automatic retries keep the status text stable');
+ h.pending().resolve({ok:true,json:async()=>({release:'test'})});await new Promise(setImmediate);assert.equal(h.get(),'connected');
+ const stale=h.probe();h.context.TaktConnectionStatus.failure();assert.equal(h.get(),'unavailable');
+ h.context.TaktConnectionStatus.success();assert.equal(h.get(),'connected');assert.equal(h.pending().signal.aborted,true);
+ h.pending().reject(Error('late failure'));await stale;assert.equal(h.get(),'connected','An old failed probe cannot override a newer successful request');
+});
 test('server failure is distinct from browser offline and retry recovers',async()=>{const h=harness();const p=h.probe();assert.equal(h.get(),'connecting');h.pending().reject(Error('network'));await p;assert.equal(h.get(),'unavailable');assert.equal(h.retry.disabled,false);const r=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await r;assert.equal(h.get(),'connected');assert.equal(h.copy.textContent,'Снова на связи');h.advance(1800);assert.equal(h.notice.hidden,true);});
 test('browser offline event shares the in-flight probe and accepts a real success',async()=>{
  const h=harness();const p=h.probe();const old=h.pending();h.context.navigator.onLine=false;
@@ -39,7 +49,7 @@ test('browser offline event shares the in-flight probe and accepts a real succes
 test('connection probes coalesce and reject invalid captive portal responses',async()=>{const h=harness();const p=h.probe();const first=h.pending();await h.probe();assert.equal(h.pending(),first);first.resolve({ok:true,json:async()=>({html:'login'})});await p;assert.equal(h.get(),'unavailable');});
 test('recovery flushes the existing queue and resumes sync once, without opening a chat',async()=>{
  const h=harness(); const calls=[];
- Object.assign(h.context,{serverState:{current_user:{id:7}},realtimeRunning:false,scheduleOutboxFlush:()=>calls.push('queue'),poll:()=>calls.push('poll'),startRealtime:()=>calls.push('realtime')});
+ Object.assign(h.context,{serverState:{current_user:{id:7}},realtimeRunning:false,scheduleOutboxFlush:()=>calls.push('queue'),poll:()=>calls.push('poll'),restartRealtime:()=>calls.push('realtime')});
  h.context.navigator.onLine=false;const disconnected=h.probe();h.pending().reject(Error('offline'));await disconnected;
  h.context.navigator.onLine=true;
  const recovered=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await recovered;
@@ -47,16 +57,28 @@ test('recovery flushes the existing queue and resumes sync once, without opening
  const healthy=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await healthy;
  assert.deepEqual(calls,['queue','poll','realtime']);
 });
-test('connection status is one solid line with the real Takt mark',()=>{
+test('connection status is one solid text line and only the main Takt mark rotates',()=>{
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
  assert.match(stylesheet,/\.connection-notice \{[^}]*position: relative;[^}]*width: 100%;[^}]*border-radius: 0;[^}]*background: var\(--surface-solid\);/s);
  assert.match(stylesheet,/\.connection-content > strong \{[^}]*overflow-wrap: anywhere;/);
  assert.match(stylesheet,/\.connection-notice button \{[^}]*width: 44px;[^}]*min-height: 44px;/);
  assert.doesNotMatch(stylesheet,/\.connection-notice\.is-compact/);
- assert.match(stylesheet,/\.is-connection-lost \.brand-icon \{[^}]*animation: takt-connection-spin/);
- assert.match(page,/data-connection-notice[\s\S]*?data-takt-icon="meeting"[\s\S]*?data-connection-copy/);
+ assert.match(source,/element\.animate\(\[\{rotate:/);
+ assert.doesNotMatch(page,/connection-brand/);
  assert.doesNotMatch(stylesheet,/\.list-panel, \.chat-panel \{ position: relative; \}/);
  assert.ok(stylesheet.lastIndexOf('.chat-panel { position: fixed;') > stylesheet.lastIndexOf('.chat-panel, .chat-header { position: relative;'), 'mobile fixed chat positioning must win the cascade');
+});
+
+test('a network relapse resumes the visible settling angle without snapping the mark',()=>{
+ const animations=[];
+ const element={animate(frames,options){const animation={frames,options,currentTime:350,cancelled:false,finished:new Promise(()=>{}),cancel(){this.cancelled=true;}};animations.push(animation);return animation;}};
+ const context=vm.createContext({WeakMap,document:{hidden:false},motionPreference:{matches:false},app:{querySelectorAll:()=>[element]},window:{getComputedStyle:()=>({rotate:animations.length===2&&!animations[1].cancelled?'17deg':'0deg'})}});
+ vm.runInContext(section('  const connectionBrandSpins =','  function canReachServer()')+'globalThis.sync=syncConnectionBrandAnimation;',context);
+ context.sync(true);context.sync(false);
+ assert.equal(animations[1].frames[0].rotate,'30deg');
+ assert.equal(animations[1].frames[1].rotate,'0deg');
+ context.sync(true);assert.equal(animations[2].frames[0].rotate,'17deg');
+ context.motionPreference.matches=true;context.sync(true);assert.equal(animations[2].cancelled,true);
 });
 test('IME confirmation and mobile Enter do not send a message',()=>{
  const handlers={};let sent=0,prevented=0;

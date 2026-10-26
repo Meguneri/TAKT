@@ -1,0 +1,75 @@
+// Isolated real-app coverage for excerpts, formatting and explicit drop quality.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdirSync,openSync,closeSync,writeFileSync,readFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {resolve} from 'node:path';
+import {chromium} from 'playwright-core';
+import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+const root=process.cwd(),output=resolve(root,'output/ui-audit',`composer-design-${Date.now()}`);mkdirSync(output,{recursive:true});
+const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>done(port));});});
+const base=`http://127.0.0.1:${port}`;
+const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_FEEDS_ENABLED:'0',TAKT_FCM_SERVICE_ACCOUNT_B64:'',TAKT_FCM_SERVICE_ACCOUNT_JSON:'',TAKT_FCM_SERVICE_ACCOUNT_FILE:'',TAKT_VAPID_PRIVATE_KEY:'',TAKT_ALERT_WEBHOOK_URL:''};
+const log=openSync(resolve(output,'server.log'),'w'),server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
+const report={scenarios:[],errors:[]};let browser,page;
+try{
+  let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
+  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  for(const[name,width,height]of [['desktop',1440,1000],['phone',390,844]]){
+    const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,reducedMotion:'no-preference',serviceWorkers:'block'});
+    const auth=await(await context.request.post(base+'/api/auth/demo')).json(),headers={'X-CSRF-Token':auth.csrf_token};
+    await context.request.patch(base+'/api/preferences/appearance',{headers,data:{theme:'cosmos',message_color:'rose'}});
+    const text='Начало. Нужный отрывок ✨. Конец.';
+    const source=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:text}})).json()).message;
+    page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
+    await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();const input=page.locator('[data-message-input]');await page.locator(`.message-row[data-message-id="${source.id}"]`).waitFor();
+    await input.fill('Форматирование');await input.focus();await page.keyboard.press('Control+A');await page.keyboard.press('Control+B');assert.equal(await input.inputValue(),'**Форматирование**');
+    const sentFormat=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
+    const formatted=(await(await sentFormat).json()).message;await page.locator(`.message-row[data-message-id="${formatted.id}"] .message-body strong`).waitFor();
+    await page.locator(`.message-row[data-message-id="${source.id}"]`).evaluate((node,x)=>node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:x,clientY:200})),width-60);await page.locator('[data-action="menu-quote"]').click();
+    const quote=page.locator('[data-quote-dialog]');await quote.waitFor({state:'visible'});await quote.locator('textarea').evaluate(node=>{const start=node.value.indexOf('Нужный');node.setSelectionRange(start,start+'Нужный отрывок ✨'.length);node.dispatchEvent(new Event('select'));});
+    await quote.getByRole('button',{name:'Цитировать выделенное'}).click();assert.equal(await input.inputValue(),'');assert.equal(await page.locator('.send-button').isEnabled(),true);
+    const sentQuote=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
+    const quoted=(await(await sentQuote).json()).message;assert.equal(quoted.body,'');assert.equal(quoted.reply.quote,'Нужный отрывок ✨');
+    const quoteRow=page.locator(`.message-row[data-message-id="${quoted.id}"]`);await quoteRow.waitFor();assert.equal(await quoteRow.locator('.message-quote-text').innerText(),'Нужный отрывок ✨');assert.equal(await quoteRow.locator('.message-body').count(),0);
+    await page.screenshot({path:resolve(output,`${name}-quotes.png`)});
+    const sticker=(await(await context.request.post(base+'/api/chats/1/media',{headers,data:{provider:'takt',kind:'sticker',provider_id:'hots-murky'}})).json()).message;
+    await page.locator(`.message-row[data-message-id="${sticker.id}"]`).waitFor();
+    const dragBlocked=await page.locator(`.message-row[data-message-id="${sticker.id}"] .provider-media img`).evaluate(node=>{const event=new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()});node.dispatchEvent(event);return event.defaultPrevented;});assert.equal(dragBlocked,true);
+    const emoji=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:':hots_murky_angry:'}})).json()).message;
+    const emojiReply=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:'',reply_to_id:emoji.id}})).json()).message;
+    await page.locator(`.message-row[data-message-id="${emojiReply.id}"] .message-quote-text .hots-emoji`).waitFor();
+    if(name==='phone'){
+      const spoiler=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:'||Скрытый текст||'}})).json()).message;
+      const button=page.locator(`.message-row[data-message-id="${spoiler.id}"] .text-format-spoiler`);await button.waitFor();
+      await button.evaluate(node=>{const r=node.getBoundingClientRect(),x=r.x+r.width*.75,y=r.y+r.height/2;for(const[type,dx]of [['pointerdown',0],['pointermove',-80],['pointerup',-80]])node.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,button:0,pointerId:17,pointerType:'touch',clientX:x+dx,clientY:y}));node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));});
+      assert.equal(await button.getAttribute('aria-expanded'),'false','A reply swipe does not reveal a text spoiler');assert.equal(await page.locator('[data-replying]').isVisible(),true);await page.locator('[data-action="cancel-reply"]').click();
+    }
+    for(const compressed of [true,false]){
+      const filename=`drop-${name}-${compressed}.jpg`;
+      const originalSize=await page.evaluate(async filename=>{
+        const canvas=document.createElement('canvas');canvas.width=1800;canvas.height=1400;const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(canvas.width,canvas.height);let seed=1;
+        for(let i=0;i<pixels.data.length;i+=4){seed=(seed*1664525+1013904223)>>>0;pixels.data[i]=seed&255;pixels.data[i+1]=(seed>>>8)&255;pixels.data[i+2]=(seed>>>16)&255;pixels.data[i+3]=255;}ctx.putImageData(pixels,0,0);
+        const blob=await new Promise(done=>canvas.toBlob(done,'image/jpeg',1));window.__dropAuditFile=new File([blob],filename,{type:'image/jpeg'});const transfer=new DataTransfer();transfer.items.add(window.__dropAuditFile);document.dispatchEvent(new DragEvent('dragenter',{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:innerWidth/2,clientY:innerHeight/2}));return blob.size;
+      },filename);assert.ok(originalSize>1024*1024);
+      const zone=page.locator('[data-attachment-drop-zone]');await zone.waitFor({state:'visible'});
+      const geometry=await zone.evaluate(node=>{const area=document.querySelector('.message-area').getBoundingClientRect(),r=node.getBoundingClientRect(),choices=[...node.children].map(choice=>{const b=choice.getBoundingClientRect();return{x:b.x,y:b.y,width:b.width,height:b.height};});return{inside:r.top>=area.top&&r.bottom<=area.bottom&&r.left>=area.left&&r.right<=area.right,choices};});
+      assert.equal(geometry.inside,true,JSON.stringify(geometry));assert.ok(Math.abs(geometry.choices[0].width-geometry.choices[1].width)<1&&Math.abs(geometry.choices[0].height-geometry.choices[1].height)<1);
+      await page.screenshot({path:resolve(output,`${name}-drop-zones.png`)});
+      const choice=zone.locator(`[data-drop-compress="${compressed}"]`),bounds=await choice.boundingBox();
+      await page.evaluate(({x,y})=>{const transfer=new DataTransfer();transfer.items.add(window.__dropAuditFile);for(const type of ['dragover','drop'])document.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:x,clientY:y}));},{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2});
+      await page.locator('.composer-attachment').first().waitFor();
+      // Sample painted frames across optimistic row replacement and the server
+      // acknowledgement, rather than merely inspecting transition declarations.
+      await page.evaluate(filename=>{const stem=filename.replace(/\.[^.]+$/,'');window.__mediaFrames=[];window.__sampleMedia=true;let seen=false;const sample=()=>{const button=[...document.querySelectorAll('.message-area .message-media-open')].find(node=>node.dataset.mediaTitle?.startsWith(stem));if(button){const visible=[...button.querySelectorAll('img')].some(image=>image.complete&&image.naturalWidth&&parseFloat(getComputedStyle(image).opacity)>.01);if(visible)seen=true;if(seen)window.__mediaFrames.push(visible);}else if(seen)window.__mediaFrames.push(false);if(window.__sampleMedia)requestAnimationFrame(sample);};requestAnimationFrame(sample);},filename);
+      const sentPhoto=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/attachments')&&response.request().method()==='POST');await page.locator('.send-button').click();const response=await sentPhoto;assert.equal(response.status(),201);
+      const photo=(await response.json()).message;await page.locator(`.message-row[data-message-id="${photo.id}"] img:not(.attachment-preview-retained)`).waitFor();await page.waitForTimeout(750);
+      const frames=await page.evaluate(()=>{window.__sampleMedia=false;return window.__mediaFrames;});assert.ok(frames.length>5);assert.equal(frames.every(Boolean),true,'The sent preview must stay painted across acknowledgement');
+      if(compressed)assert.ok(photo.attachment.size<originalSize*.85,JSON.stringify({compressed:photo.attachment.size,originalSize}));else assert.equal(photo.attachment.size,originalSize);
+      report.scenarios.push({name,compressed,originalSize,uploadedSize:photo.attachment.size,continuousFrames:frames.length,passed:true});
+    }
+    await context.close();console.log('Passed',name);
+  }
+  assert.deepEqual(report.errors,[]);
+}catch(error){report.error=error.stack;process.exitCode=1;if(page&&!page.isClosed())await page.screenshot({path:resolve(output,'failure.png')}).catch(()=>{});console.error(error.stack);}
+finally{writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));await browser?.close();server.stdin.end();await new Promise(done=>{if(server.exitCode!==null)return done();const timer=setTimeout(()=>{server.kill();done();},5000);server.once('exit',()=>{clearTimeout(timer);done();});});console.log(resolve(output,'report.json'));}

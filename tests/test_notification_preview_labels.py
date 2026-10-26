@@ -10,6 +10,7 @@ from test_push_outbox_integration import fixture
 @pytest.mark.parametrize('kind,body,expected', [
     ('text', ':hots_brightwing_happy:', 'Эмодзи'),
     ('text', 'Привет :hots_brightwing_happy:!', 'Привет Эмодзи!'),
+    ('text', 'Привет ||секрет||!', 'Привет Скрытый текст!'),
     ('image', '', 'Фото'), ('video', '', 'Видео'),
     ('image', 'Подпись к фотографии', 'Подпись к фотографии'),
 ])
@@ -31,3 +32,13 @@ def test_push_uses_human_labels_without_changing_messages(tmp_path, monkeypatch,
     with sqlite3.connect(application.config['DATABASE']) as db:
         stored = db.execute('SELECT body FROM messages WHERE id=?', (message_id,)).fetchone()[0]
     assert stored == (body or ('image.jpg' if kind == 'image' else 'movie.mp4'))
+
+
+def test_spoilers_are_masked_before_preview_clipping():
+    source = 'Начало ||' + 'секрет ' * 100 + '|| конец'
+    assert app_module.message_preview_slice(source) == 'Начало Скрытый текст конец'
+    assert app_module.message_preview_slice('||секрет||') == '||секрет||'
+    for literal in ['`||код||`', '```||код||```', r'\||обычный текст', 'https://example.com/a||b||c']:
+        assert app_module.conceal_message_spoilers(literal) == literal
+    compact = app_module.event_payload_json({'body': source, 'extra': 'x' * 13000})
+    assert 'секрет' not in compact

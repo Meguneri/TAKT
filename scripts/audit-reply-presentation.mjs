@@ -95,7 +95,7 @@ try {
       assert.equal(await row(explicit.id).locator('.message-link-preview').count(), 1);
     }
     assert.equal(await row(photoReply.id).locator('.message-quote-preview img').count(), 1);
-    assert.equal(await row(photoReply.id).locator('.message-quote-copy > span').textContent(), 'Фотография');
+    assert.equal(await row(photoReply.id).locator('.message-quote-copy > span').textContent(), baseline ? 'Фотография' : 'Фото');
     const quote = row(linkReply.id).locator('.message-quote');
     await quote.scrollIntoViewIfNeeded();
     if (!baseline) {

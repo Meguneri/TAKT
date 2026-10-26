@@ -57,10 +57,11 @@ try{
   for(const[name,width,height,theme,largeText,motion=false]of cases){
     const context=await browser.newContext({viewport:{width,height},reducedMotion:motion?'no-preference':'reduce',isMobile:width<=667,hasTouch:width<=667,serviceWorkers:'block'});
     await context.addInitScript(({theme,largeText})=>{localStorage.setItem('takt.theme',theme);if(largeText)document.addEventListener('DOMContentLoaded',()=>document.documentElement.style.fontSize='200%');},{theme,largeText});
-    await context.request.post(base+'/api/auth/demo');const page=await context.newPage();activePage=page;page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
-    let failLinks=false,holdMedia=false;const pending=[];
+    const auth=await(await context.request.post(base+'/api/auth/demo')).json();await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});const page=await context.newPage();activePage=page;page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
+    let failLinks=false,holdMedia=false,previewRequests=0;const pending=[];
     await page.route('**/api/chats/*/shared?*',async route=>{
       const url=new URL(route.request().url());
+      if(url.searchParams.get('kind')==='media'&&url.searchParams.get('limit')==='6')previewRequests++;
       if(failLinks&&url.searchParams.get('kind')==='links'){failLinks=false;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture retry'})});return;}
       if(holdMedia&&url.searchParams.get('kind')==='media'){await new Promise(done=>pending.push(done));}
       await route.continue().catch(()=>{});
@@ -80,6 +81,9 @@ try{
     await settled(shell);
     await page.waitForFunction(()=>!document.querySelector('[data-peer-profile-results]').hasAttribute('aria-busy'));
     assert.equal(await dialog.locator('[data-peer-profile-results] [data-open-media]').count(),6,'Profile shows a bounded real preview');
+    assert.equal(await dialog.locator('[data-peer-profile-results].is-media .shared-source').count(),0,'The profile grid has no source-button rows');
+    assert.equal(await dialog.locator('[data-peer-profile-results] .shared-media-kind').count(),6);
+    assert.equal(await dialog.locator('[data-peer-profile-results] img[loading="eager"]').count(),6);
     assert.deepEqual(await geometry(page),before,`${name}: opening profile must not alter the app layout, wallpaper, history or draft`);
     const pane=await shell.evaluate(node=>{const r=node.getBoundingClientRect(),style=getComputedStyle(node);return{x:r.x,y:r.y,width:r.width,height:r.height,background:style.backgroundColor,blur:style.backdropFilter,horizontalOverflow:node.scrollWidth>node.clientWidth+1};});
     assert.equal(pane.horizontalOverflow,false);assert.ok(pane.x>=0&&pane.y>=0&&pane.x+pane.width<=width+1&&pane.y+pane.height<=height+1,JSON.stringify(pane));assert.match(pane.blur,/blur/);
@@ -90,7 +94,9 @@ try{
     await dialog.locator('[data-peer-profile-kind="links"]').focus();await page.keyboard.press('Home');assert.equal(await dialog.locator('[data-peer-profile-kind="media"]').getAttribute('aria-selected'),'true');
     await page.keyboard.press('Escape');assert.equal(await dialog.evaluate(node=>node.open),false);assert.deepEqual(await geometry(page),before);
     if(motion)for(let i=0;i<6;i++){assert.deepEqual(await geometry(page),before,`${name}: unchanged layout during exit animation`);await page.waitForTimeout(25);}
+    const priorRequests=previewRequests;holdMedia=true;
     await page.locator('.chat-profile-trigger').click();await settled(shell);await page.waitForFunction(()=>!document.querySelector('[data-peer-profile-results]').hasAttribute('aria-busy'));
+    assert.equal(previewRequests,priorRequests,'Reopening uses the prepared page without waiting for the network');holdMedia=false;
     await dialog.locator('[data-open-media]').first().click();await page.locator('[data-media-viewer]').waitFor({state:'visible'});await page.locator('[data-action="close-media-viewer"]').click();await dialog.waitFor({state:'visible'});
     await dialog.locator('[data-peer-shared-materials]').click();await page.locator('[data-shared-dialog]').waitFor({state:'visible'});assert.equal(await dialog.evaluate(node=>node.open),false);
     await page.keyboard.press('Escape');
