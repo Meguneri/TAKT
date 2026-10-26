@@ -12949,7 +12949,7 @@
     save.title = tr('Сохранить', 'Save');
     actions.append(cancel, save); footer.append(actions);
     form.append(input, error, conflict, footer);
-    globalThis.TaktTextFormatting?.bind(input, {notify: showToast, owner: () => `${Number(serverState?.current_user?.id)}:${Number(activeChatId)}`});
+    globalThis.TaktTextFormatting?.bind(input, {notify: showToast, owner: () => `${Number(serverState?.current_user?.id)}:${Number(activeChatId)}:edit:${messageId}`});
     form.addEventListener('submit', (event) => { event.preventDefault(); saveInlineMessageEdit(form); });
     let inlineIsComposing = false;
     let inlineCompositionEndedAt = 0;
@@ -15121,6 +15121,7 @@
     });
   });
   const handleNativeBack = () => {
+    if (globalThis.TaktTextFormatting?.closeMenu?.()) return true;
     if (exitInlineVideoFullscreen) { exitInlineVideoFullscreen(); return true; }
     const openDialog = topAppDialog();
     if (openDialog === mediaViewer) { closeMediaViewer(); return true; }

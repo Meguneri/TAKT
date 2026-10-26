@@ -23,7 +23,15 @@ try{
     const source=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:text}})).json()).message;
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();const input=page.locator('[data-message-input]');await page.locator(`.message-row[data-message-id="${source.id}"]`).waitFor();
-    await input.fill('Форматирование');await input.focus();await page.keyboard.press('Control+A');await page.keyboard.press('Control+B');assert.equal(await input.inputValue(),'**Форматирование**');
+    await input.fill('До Форматирование После');await input.focus();
+    const composerBefore=await page.locator('.composer').boundingBox();
+    assert.equal(await page.locator('.text-formatting-toggle').count(),0);
+    await input.evaluate(node=>{node.setSelectionRange(3,17);node.dispatchEvent(new Event('select',{bubbles:true}));});
+    if(name==='desktop')await input.dispatchEvent('contextmenu',{clientX:width-260,clientY:height-100});
+    await page.locator('[data-formatting-submenu]').click();
+    await page.screenshot({path:resolve(output,`${name}-selection-menu.png`)});
+    const composerAfter=await page.locator('.composer').boundingBox();assert.ok(Math.abs(composerBefore.height-composerAfter.height)<1&&Math.abs(composerBefore.y-composerAfter.y)<1,'Selection menu must not move the composer');
+    await page.locator('[data-text-format="bold"]').click();assert.equal(await input.inputValue(),'До **Форматирование** После');
     const sentFormat=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
     const formatted=(await(await sentFormat).json()).message;await page.locator(`.message-row[data-message-id="${formatted.id}"] .message-body strong`).waitFor();
     await page.locator(`.message-row[data-message-id="${source.id}"]`).evaluate((node,x)=>node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:x,clientY:200})),width-60);await page.locator('[data-action="menu-quote"]').click();

@@ -38,3 +38,62 @@ test('integrated Windows bar preserves controls, dragging region and browser/mac
     await page.evaluate(()=>{delete document.documentElement.dataset.appShell;delete document.documentElement.dataset.nativePlatform;});assert.equal(await page.locator('.messenger-app').evaluate(node=>node.getBoundingClientRect().top),0);
   }finally{await browser.close();}
 });
+
+test('Windows chrome never covers media, fullscreen or short-window dialog actions',async()=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  const bar=pageHtml.match(/<div class="windows-titlebar"[\s\S]+?<\/div>\s*<\/div>/)[0];
+  const viewer=pageHtml.match(/<dialog class="media-viewer"[\s\S]+?<\/dialog>/)[0];
+  const from=source.indexOf("    if (document.documentElement.dataset.nativePlatform === 'windows')"),to=source.indexOf("    const token = await invoke('native_transport_token');",from);
+  try {
+    for(const [width,height] of [[1280,820],[1280,420],[390,844]]) {
+      const page=await browser.newPage({viewport:{width,height}});
+      await page.setContent(`<html data-app-shell="native" data-native-platform="windows" data-theme="dark" data-theme-variant="cosmos"><style>${css}</style>${bar}<div class="messenger-app"><div class="app-shell"></div></div>${viewer}<dialog class="youtube-dialog is-app-fullscreen"><section class="dialog-shell youtube-shell"><header class="dialog-header"><h2>YouTube</h2><button type="button" id="youtube-close">Закрыть</button></header></section></dialog><dialog id="tall-dialog"><section class="dialog-shell" style="height:100dvh"><header class="dialog-header"><h2>Настройки</h2><button type="button" id="settings-close">Закрыть</button></header></section></dialog></html>`);
+      await page.addScriptTag({content:`window.commands=[];window.clicked=[];document.addEventListener('click',event=>{if(event.target.closest('[data-viewer-download]'))window.clicked.push('download');});const invoke=async(command,args)=>window.commands.push([command,args.action]);${source.slice(from,to)}`});
+      for(const [selector,video] of [['.media-viewer',false],['.media-viewer',true],['.youtube-dialog',false],['#tall-dialog',false]]) {
+        await page.locator(selector).evaluate((dialog,video)=>{dialog.classList.toggle('is-video-viewer',video);dialog.showModal();},video);
+        const state=await page.locator(selector).evaluate(dialog=>{
+          const bar=document.querySelector('.windows-titlebar').getBoundingClientRect();
+          const actions=[...dialog.querySelectorAll('.media-viewer-actions > :not([hidden]), .dialog-header > button')].filter(node=>node.getClientRects().length>0).map(node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,hit:node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};});
+          return {barBottom:bar.bottom,actions};
+        });
+        assert.ok(state.actions.length>0);
+        assert.ok(state.actions.every(action=>action.top>=state.barBottom&&action.bottom<=height&&action.hit),`${width}x${height} ${selector}: ${JSON.stringify(state)}`);
+        await page.locator('[data-window-control="minimize"]').click();
+        await page.locator(selector).evaluate(dialog=>{dialog.close();dialog.classList.remove('is-video-viewer');});
+      }
+      await page.locator('.media-viewer').evaluate(dialog=>dialog.showModal());await page.locator('[data-viewer-download]').click();assert.deepEqual(await page.evaluate(()=>window.clicked),['download']);
+      await page.locator('.media-viewer').evaluate(dialog=>dialog.close());
+      const style=await page.locator('.windows-titlebar').evaluate(node=>({background:getComputedStyle(node).backgroundColor,border:getComputedStyle(node).borderBottomWidth,blur:getComputedStyle(node).backdropFilter}));
+      assert.deepEqual(style,{background:'rgba(0, 0, 0, 0)',border:'0px',blur:'none'},'The window controls share the app wallpaper without a separate opaque band');
+      await page.close();
+    }
+  } finally {await browser.close();}
+});
+
+test('Windows inset follows the visible viewport and leaves browser, Android and macOS untouched',async()=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  const bar=pageHtml.match(/<div class="windows-titlebar"[\s\S]+?<\/div>\s*<\/div>/)[0];
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.setContent(`<html data-app-shell="native" data-native-platform="windows"><style>${css}</style>${bar}<div class="messenger-app chat-open"><div class="app-shell"><section class="chat-panel"><header class="chat-header">Чат</header></section></div></div><dialog class="peer-profile-dialog"><section class="dialog-shell peer-profile-shell"><header class="dialog-header"><button>Закрыть профиль</button></header></section></dialog><div class="message-youtube-player is-app-fullscreen"><details class="message-video-menu"><summary>Полный экран</summary></details></div></html>`);
+    await page.evaluate(()=>{document.documentElement.style.setProperty('--takt-viewport-height','500px');});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const appBounds=await page.locator('.messenger-app').evaluate(node=>({bottom:node.getBoundingClientRect().bottom,top:node.getBoundingClientRect().top,height:getComputedStyle(node).height,inset:getComputedStyle(document.documentElement).getPropertyValue('--takt-window-chrome-height'),viewport:getComputedStyle(node).getPropertyValue('--takt-viewport-height')}));
+    assert.equal(appBounds.bottom,500,`A narrow Windows window preserves the visible keyboard viewport: ${JSON.stringify(appBounds)}`);
+    assert.equal(await page.locator('.chat-header').evaluate(node=>node.getBoundingClientRect().top),34,'The chat does not apply the window inset a second time');
+    const inline=await page.locator('.message-youtube-player').evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom};});assert.deepEqual(inline,{top:34,bottom:844});
+    await page.locator('.peer-profile-dialog').evaluate(dialog=>dialog.showModal());
+    const profile=await page.locator('.peer-profile-shell').evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom};});assert.ok(profile.top>=34&&profile.bottom<=844,JSON.stringify(profile));
+    await page.locator('.peer-profile-dialog').evaluate(dialog=>dialog.close());await page.close();
+    for(const platform of ['android','macos','browser']) {
+      const isolated=await browser.newPage({viewport:{width:platform==='android'?390:1280,height:844}});
+      const attributes=platform==='browser'?'':`data-app-shell="native" data-native-platform="${platform}"`;
+      await isolated.setContent(`<html ${attributes}><style>${css}</style>${bar}<dialog class="media-viewer"><section class="media-viewer-shell"><header class="media-viewer-header"><div class="media-viewer-actions"><button>Закрыть</button></div></header></section></dialog></html>`);
+      await isolated.locator('dialog').evaluate(dialog=>dialog.showModal());
+      assert.equal(await isolated.locator('.windows-titlebar').isVisible(),false);
+      const bounds=await isolated.locator('dialog').evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,height:r.height,chrome:getComputedStyle(document.documentElement).getPropertyValue('--takt-window-chrome-height')};});
+      assert.deepEqual(bounds,{top:0,height:844,chrome:''},platform);await isolated.close();
+    }
+  } finally {await browser.close();}
+});

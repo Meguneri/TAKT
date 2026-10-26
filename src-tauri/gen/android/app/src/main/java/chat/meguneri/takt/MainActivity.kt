@@ -1,6 +1,7 @@
 package chat.meguneri.takt
 
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -12,6 +13,7 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
+  private var textSelectionMenu: NativeTextSelectionMenu? = null
   private var backRequestPending = false
   private val nativeInsetsBridge = NativeInsetsBridge()
   private val appStateBridge = AppStateBridge()
@@ -77,6 +79,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onPause() {
+    textSelectionMenu?.close()
     appStateBridge.persistSession()
     TaktFirebaseMessagingService.appForeground = false
     NativePushBridge.clearVisibleConversation(this)
@@ -86,6 +89,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    textSelectionMenu?.close()
+    textSelectionMenu = null
     videoLayoutBridge.setFullscreen(false, false)
     downloadBridge.close()
     appUpdateBridge.close()
@@ -96,6 +101,16 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     nativePushBridge.captureIntent(intent)
+  }
+
+  override fun onActionModeStarted(mode: ActionMode) {
+    super.onActionModeStarted(mode)
+    textSelectionMenu?.started(mode)
+  }
+
+  override fun onActionModeFinished(mode: ActionMode) {
+    textSelectionMenu?.finished(mode)
+    super.onActionModeFinished(mode)
   }
 
   private fun dispatchAppState(active: Boolean) {
@@ -127,7 +142,9 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onWebViewCreate(webView: WebView) {
+    textSelectionMenu?.close()
     appWebView = webView
+    textSelectionMenu = NativeTextSelectionMenu(this, webView)
     webView.addJavascriptInterface(nativeInsetsBridge, "TaktNativeInsets")
     webView.addJavascriptInterface(appStateBridge, "TaktNativeAppState")
     webView.addJavascriptInterface(LauncherIconBridge(this), "TaktLauncherIcons")

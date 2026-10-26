@@ -73,41 +73,163 @@
     }
     return {value:value.slice(0,from)+replacement+value.slice(to),replacement,from,to,start:from+inset,end:selectionEnd??from+replacement.length-inset};
   };
+  const bindings = new WeakMap();
+  let activeContext = null, nativeSelection = null, bindingEpoch = 0, listenersReady = false;
+  const labels = {bold:'Жирный',italic:'Курсив',underline:'Подчёркнутый',strike:'Зачёркнутый',code:'Моноширинный',pre:'Блок кода',quote:'Цитата',spoiler:'Скрытый',link:'Добавить ссылку',clear:'Без форматирования'};
+  const shortcuts = {bold:'Ctrl+B',italic:'Ctrl+I',underline:'Ctrl+U',strike:'Ctrl+Shift+X',code:'Ctrl+Shift+M',quote:'Ctrl+Shift+.',spoiler:'Ctrl+Shift+P',link:'Ctrl+K',clear:'Ctrl+Shift+N'};
+  const capture = controller => ({controller,input:controller.input,value:controller.input.value,owner:controller.owner(),epoch:bindingEpoch,start:controller.input.selectionStart,end:controller.input.selectionEnd});
+  const valid = range => Boolean(range && range.epoch === bindingEpoch && range.input.isConnected && !range.input.disabled && !range.input.readOnly && !range.controller.composing && range.owner === range.controller.owner() && range.value === range.input.value);
+  const selected = input => Boolean(input && bindings.has(input) && !input.disabled && !input.readOnly && !bindings.get(input).composing && input.selectionEnd > input.selectionStart);
+  const nativeAndroid = () => document.documentElement.dataset.appShell === 'native' && document.documentElement.dataset.nativePlatform === 'android';
+  const touchSelection = () => window.matchMedia?.('(pointer: coarse), (hover: none)').matches;
+  const restoreRange = range => { range.input.focus({preventScroll:true}); range.input.setSelectionRange(range.start,range.end); };
+  const closeMenu = (restoreFocus=false) => {
+    const context=activeContext;if(!context)return false;activeContext=null;
+    context.range.controller.suppressAuto=true;window.clearTimeout(context.range.controller.selectionTimer);
+    try { context.menu.hidePopover?.(); } catch {}
+    context.menu.remove();
+    if(restoreFocus&&valid(context.range))restoreRange(context.range);
+    return true;
+  };
+  const selectionRect = range => {
+    const input=range.input,rect=input.getBoundingClientRect(),style=getComputedStyle(input),mirror=document.createElement('div');
+    for(const key of ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','wordSpacing','textIndent','paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','boxSizing','tabSize'])mirror.style[key]=style[key];
+    Object.assign(mirror.style,{position:'fixed',visibility:'hidden',pointerEvents:'none',left:`${rect.left-input.scrollLeft}px`,top:`${rect.top-input.scrollTop}px`,width:`${rect.width}px`,whiteSpace:'pre-wrap',overflowWrap:'break-word',borderStyle:'solid'});
+    mirror.setAttribute('aria-hidden','true');mirror.append(document.createTextNode(range.value.slice(0,range.start)));
+    const span=document.createElement('span');span.textContent=range.value.slice(range.start,range.end)||' ';mirror.append(span);document.body.append(mirror);
+    const boxes=[...span.getClientRects()],visible=boxes.find(box=>box.bottom>rect.top&&box.top<rect.bottom&&box.right>rect.left&&box.left<rect.right);
+    const box=visible?{left:visible.left,right:visible.right,top:Math.max(visible.top,rect.top),bottom:Math.min(visible.bottom,rect.bottom)}:rect;mirror.remove();return box;
+  };
+  const positionMenu = context => {
+    if(activeContext!==context||!valid(context.range)){closeMenu();return;}
+    const viewport=window.visualViewport,ox=viewport?.offsetLeft||0,oy=viewport?.offsetTop||0,width=viewport?.width||innerWidth,height=viewport?.height||innerHeight;
+    const chrome=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--takt-window-chrome-height'))||0;
+    const menu=context.menu;menu.style.maxHeight=`${Math.max(44,height-chrome-16)}px`;
+    const box=menu.getBoundingClientRect(),anchor=context.point||selectionRect(context.range);
+    const x=context.point?anchor.x:anchor.left;
+    let y=context.point?anchor.y:anchor.top-box.height-8;
+    if(!context.point&&y<oy+chrome+8)y=anchor.bottom+8;
+    menu.style.left=`${Math.max(ox+8,Math.min(x,ox+width-box.width-8))}px`;
+    menu.style.top=`${Math.max(oy+chrome+8,Math.min(y,oy+height-box.height-8))}px`;
+  };
+  const openContext = (controller,{point=null,compact=false}={}) => {
+    window.clearTimeout(controller.selectionTimer);
+    const range=capture(controller);if(!valid(range)||range.end<=range.start)return false;
+    closeMenu();
+    const menu=document.createElement('div');menu.className='text-format-context';menu.dataset.textFormatContext='';menu.setAttribute('role','menu');menu.setAttribute('aria-label','Действия с выделенным текстом');menu.setAttribute('popover','manual');
+    const primary=document.createElement('div'),styles=document.createElement('div');styles.hidden=true;styles.className='text-format-context-styles';
+    const context={menu,range,point,primary,styles,compact};activeContext=context;
+    const action=(label,callback,hint='')=>{const button=document.createElement('button');button.type='button';button.tabIndex=-1;button.setAttribute('role','menuitem');const text=document.createElement('span');text.textContent=label;button.append(text);if(hint){const small=document.createElement('small');small.textContent=hint;button.append(small);}button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();callback();});return button;};
+    if(!compact){
+      for(const[kind,label,hint]of [['undo','Отменить','Ctrl+Z'],['redo','Повторить','Ctrl+Shift+Z'],['cut','Вырезать','Ctrl+X'],['copy','Копировать','Ctrl+C'],['paste','Вставить','Ctrl+V'],['selectAll','Выбрать всё','Ctrl+A']])primary.append(action(label,()=>controller.edit(kind,range),hint));
+      primary.append(document.createElement('hr'));
+    }
+    const formatting=action('Форматирование',()=>{if(!valid(range)){closeMenu();return;}primary.hidden=true;styles.hidden=false;positionMenu(context);});formatting.dataset.formattingSubmenu='';formatting.setAttribute('aria-haspopup','menu');formatting.append(document.createTextNode(' ›'));primary.append(formatting);
+    const back=action('‹ Назад',()=>{styles.hidden=true;primary.hidden=false;positionMenu(context);});back.className='text-format-context-back';styles.append(back);
+    for(const[kind,label]of Object.entries(labels)){const button=action(label,()=>{closeMenu();kind==='link'?controller.chooseLink(range):controller.apply(kind,'',range);},shortcuts[kind]);button.dataset.textFormat=kind;styles.append(button);}
+    menu.append(primary,styles);menu.addEventListener('pointerdown',event=>event.preventDefault());
+    (controller.input.closest('dialog[open]')||document.body).append(menu);
+    try { menu.showPopover?.(); } catch {}
+    positionMenu(context);return true;
+  };
+  const initialize = () => {
+    if(listenersReady)return;listenersReady=true;
+    document.addEventListener('pointerdown',event=>{if(activeContext&&!activeContext.menu.contains(event.target))closeMenu();},true);
+    document.addEventListener('keydown',event=>{
+      const context=activeContext;if(!context)return;
+      const inside=context.menu.contains(event.target),atInput=event.target===context.range.input;
+      if(!inside&&!atInput)return;
+      if(event.isComposing||event.keyCode===229||context.range.controller.composing){closeMenu();return;}
+      // The touch selection affordance must not turn ordinary typing or an
+      // IME candidate into a menu command while the textarea keeps focus.
+      if(atInput&&context.compact&&context.styles.hidden&&!['Escape','ArrowDown','ArrowUp'].includes(event.key)){closeMenu();return;}
+      if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeMenu(true);return;}
+      if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Enter',' '].includes(event.key)){
+        event.preventDefault();event.stopImmediatePropagation();
+        const buttons=[...(context.styles.hidden?context.primary:context.styles).querySelectorAll('button')];
+        const current=buttons.indexOf(document.activeElement);
+        if(event.key==='Enter'||event.key===' '){(current>=0?buttons[current]:buttons[0])?.click();return;}
+        if(event.key==='ArrowRight'&&context.styles.hidden){context.primary.querySelector('[data-formatting-submenu]').click();return;}
+        if(event.key==='ArrowLeft'&&!context.styles.hidden){context.styles.querySelector('button').click();return;}
+        buttons[(current+(event.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus();return;
+      }
+      if(event.key==='Tab'){closeMenu(true);return;}
+      if(inside){event.preventDefault();event.stopImmediatePropagation();}else closeMenu();
+    },true);
+    document.addEventListener('selectionchange',()=>bindings.get(document.activeElement)?.scheduleSelection());
+    window.addEventListener('resize',()=>{if(activeContext)positionMenu(activeContext);});
+    window.visualViewport?.addEventListener('resize',()=>{if(activeContext)positionMenu(activeContext);});
+    window.visualViewport?.addEventListener('scroll',()=>{if(activeContext)positionMenu(activeContext);});
+    document.addEventListener('scroll',event=>{if(activeContext&&!activeContext.menu.contains(event.target))positionMenu(activeContext);},true);
+    window.addEventListener('blur',()=>closeMenu());
+  };
   const bind = (input,{onChange=()=>{},notify=()=>{},owner=()=>''}={}) => {
-    if(!input||input.dataset.formattingBound)return;input.dataset.formattingBound='true';
-    const labels={bold:'Жирный',italic:'Курсив',underline:'Подчёркнутый',strike:'Зачёркнутый',code:'Моноширинный',pre:'Блок кода',quote:'Цитата',spoiler:'Скрытый',link:'Ссылка',clear:'Без форматирования'};
-    const toolbar=document.createElement('div');toolbar.className='text-formatting-toolbar';toolbar.hidden=true;toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','Форматирование текста');
-    const toggle=document.createElement('button');toggle.type='button';toggle.className='text-formatting-toggle';toggle.textContent='Aa';toggle.title='Форматирование текста';toggle.setAttribute('aria-label',toggle.title);toggle.setAttribute('aria-expanded','false');
-    const row=input.closest('.composer-row');
-    if(row){row.before(toolbar);row.insertBefore(toggle,row.querySelector('.emoji-button')||input);}else{input.before(toolbar,toggle);}
-    const preview=document.createElement('div');preview.className='text-formatting-preview';preview.hidden=true;toolbar.after(preview);
-    const refresh=()=>{preview.replaceChildren();preview.hidden=toolbar.hidden||!parse(input.value).some(node=>node.type!=='text');if(!preview.hidden)render(preview,input.value);};
-    const apply=(kind,href='')=>{
-      if(input.disabled||input.readOnly)return;
-      const start=input.selectionStart,end=input.selectionEnd,result=transform(input.value,start,end,kind,href);if(!result)return;
-      input.focus({preventScroll:true});input.setSelectionRange(result.from,result.to);
+    if(!input||bindings.has(input))return bindings.get(input);input.dataset.formattingBound='true';initialize();
+    const controller={input,owner,composing:false,selectionTimer:0,suppressAuto:false};bindings.set(input,controller);
+    const apply=(kind,href='',range=capture(controller))=>{
+      if(!valid(range))return false;
+      const result=transform(input.value,range.start,range.end,kind,href);if(!result)return false;
+      closeMenu();restoreRange({...range,start:result.from,end:result.to});
       const inserted=document.execCommand?.('insertText',false,result.replacement);
       if(!inserted){input.setRangeText(result.replacement,result.from,result.to,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}
-      input.setSelectionRange(result.start,result.end);onChange();refresh();
+      input.setSelectionRange(result.start,result.end);onChange();return true;
     };
-    const chooseLink=()=>{
-      const range={start:input.selectionStart,end:input.selectionEnd,value:input.value,owner:owner()};
+    const chooseLink=(range=capture(controller))=>{
+      if(!valid(range))return false;closeMenu();
       const dialog=document.createElement('dialog');dialog.className='text-format-link-dialog';
       const form=document.createElement('form');form.method='dialog';const label=document.createElement('label');label.textContent='Ссылка';const field=document.createElement('input');field.type='url';field.placeholder='https://';field.required=true;label.append(field);
       const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Отмена';cancel.addEventListener('click',()=>dialog.close());
-      const save=document.createElement('button');save.type='submit';save.textContent='Добавить';form.append(label,cancel,save);dialog.append(form);document.body.append(dialog);openDialogs.add(dialog);
-      form.addEventListener('submit',event=>{event.preventDefault();if(!safeLink(field.value)){notify('Укажите ссылку http:// или https://');return;}if(input.isConnected&&input.value===range.value&&!input.disabled&&range.owner===owner()){input.setSelectionRange(range.start,range.end);apply('link',field.value);}dialog.close();});
-      dialog.addEventListener('close',()=>{openDialogs.delete(dialog);dialog.remove();if(!dialog.dataset.cancelFocus&&input.isConnected&&!input.disabled&&range.owner===owner())input.focus({preventScroll:true});},{once:true});dialog.showModal();field.focus();
+      const save=document.createElement('button');save.type='submit';save.textContent='Добавить';form.append(label,cancel,save);dialog.append(form);document.body.append(dialog);openDialogs.add(dialog);let committed=false;
+      form.addEventListener('submit',event=>{event.preventDefault();const href=safeLink(field.value);if(!href){notify('Укажите ссылку http:// или https://');return;}dialog.close();if(valid(range))committed=apply('link',href,range);});
+      dialog.addEventListener('close',()=>{openDialogs.delete(dialog);dialog.remove();if(!committed&&!dialog.dataset.cancelFocus&&valid(range))restoreRange(range);},{once:true});dialog.showModal();field.focus();return true;
     };
-    for(const[kind,label]of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.textFormat=kind;button.addEventListener('pointerdown',event=>event.preventDefault());button.addEventListener('click',event=>{event.stopPropagation();kind==='link'?chooseLink():apply(kind);});toolbar.append(button);}
-    toolbar.addEventListener('keydown',event=>event.stopPropagation());toggle.addEventListener('click',event=>{event.stopPropagation();toolbar.hidden=!toolbar.hidden;toggle.setAttribute('aria-expanded',String(!toolbar.hidden));refresh();input.focus({preventScroll:true});});
-    input.addEventListener('input',refresh);
+    const edit=async(kind,range)=>{
+      closeMenu();if(!valid(range))return;restoreRange(range);
+      if(kind==='selectAll'){input.select();return;}
+      if(kind==='paste'){
+        try {const text=await navigator.clipboard.readText();if(valid(range)){restoreRange(range);const inserted=document.execCommand?.('insertText',false,text);if(!inserted){input.setRangeText(text,range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}onChange();}}
+        catch {if(valid(range)){restoreRange(range);if(!document.execCommand?.('paste'))notify('Для вставки используйте Ctrl+V или системное меню выделения');}}
+        return;
+      }
+      if(kind==='copy'||kind==='cut'){
+        let copied=false;try{copied=document.execCommand?.('copy');}catch{}
+        if(!copied){try{await navigator.clipboard.writeText(range.value.slice(range.start,range.end));copied=true;}catch{notify('Не удалось скопировать выделенный текст');}}
+        if(kind==='cut'&&copied&&valid(range)){restoreRange(range);const deleted=document.execCommand?.('insertText',false,'');if(!deleted){input.setRangeText('',range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}onChange();}return;
+      }
+      document.execCommand?.(kind);onChange();
+    };
+    const scheduleSelection=()=>{
+      window.clearTimeout(controller.selectionTimer);
+      if(controller.suppressAuto||!touchSelection()||nativeAndroid())return;
+      const scheduledEpoch=bindingEpoch,scheduledOwner=owner(),scheduledValue=input.value;
+      controller.selectionTimer=window.setTimeout(()=>{
+        if(controller.suppressAuto||bindingEpoch!==scheduledEpoch||owner()!==scheduledOwner||input.value!==scheduledValue)return;
+        if(document.activeElement!==input||!selected(input)){if(activeContext?.range.input===input)closeMenu();return;}
+        if(activeContext?.range.input===input){activeContext.range=capture(controller);positionMenu(activeContext);return;}
+        openContext(controller,{compact:true});
+      },140);
+    };
+    Object.assign(controller,{apply,chooseLink,edit,scheduleSelection,refresh:()=>{if(activeContext?.range.input===input&&!valid(activeContext.range))closeMenu();}});
+    input.addEventListener('input',controller.refresh);input.addEventListener('select',scheduleSelection);
+    input.addEventListener('pointerdown',()=>{controller.suppressAuto=false;});
+    input.addEventListener('pointerup',()=>{controller.suppressAuto=false;scheduleSelection();});
+    input.addEventListener('compositionstart',()=>{controller.composing=true;closeMenu();});input.addEventListener('compositionend',()=>{controller.composing=false;});
+    input.addEventListener('contextmenu',event=>{if(nativeAndroid()||!selected(input))return;event.preventDefault();event.stopPropagation();openContext(controller,{point:event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:null});});
     input.addEventListener('keydown',event=>{
-      if(event.isComposing||!(event.ctrlKey||event.metaKey)||event.altKey)return;
+      if(event.isComposing||controller.composing)return;
+      controller.suppressAuto=false;
+      if((event.shiftKey&&event.key==='F10')||event.key==='ContextMenu'){
+        if(selected(input)){event.preventDefault();event.stopImmediatePropagation();openContext(controller);}return;
+      }
+      if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
       const key=/^Key[A-Z]$/.test(event.code)?event.code.slice(3).toLowerCase():event.code==='Period'?'.':event.key.toLowerCase(),kind=event.shiftKey?({x:'strike',m:'code',p:'spoiler',n:'clear','.':'quote'})[key]:({b:'bold',i:'italic',u:'underline',k:'link'})[key];
       if(!kind)return;event.preventDefault();event.stopImmediatePropagation();kind==='link'?chooseLink():apply(kind);
     },true);
-    return {apply,refresh};
+    return controller;
   };
-  window.TaktTextFormatting={parse,plain,render,transform,bind,safeLink,reset(){for(const dialog of openDialogs){dialog.dataset.cancelFocus='true';dialog.close();}}};
+  window.TaktTextFormatting={parse,plain,render,transform,bind,safeLink,closeMenu,
+    nativeSelectionAvailable(){const input=document.activeElement;if(!selected(input)){nativeSelection=null;return false;}nativeSelection=capture(bindings.get(input));return true;},
+    applyNativeSelection(kind){const range=nativeSelection;if(!Object.hasOwn(labels,kind)||!valid(range)||document.activeElement!==range.input||!selected(range.input))return false;nativeSelection=null;const current={...range,start:range.input.selectionStart,end:range.input.selectionEnd};return kind==='link'?range.controller.chooseLink(current):range.controller.apply(kind,'',current);},
+    reset(){bindingEpoch++;nativeSelection=null;const controller=bindings.get(document.activeElement);if(controller){controller.suppressAuto=true;window.clearTimeout(controller.selectionTimer);}closeMenu();for(const dialog of openDialogs){dialog.dataset.cancelFocus='true';dialog.close();}}
+  };
 })();

@@ -24,7 +24,7 @@ test('formatting preserves ordinary URLs, emoji tokens, escapes and safe explici
   assert.equal(api.transform('**текст**',0,9,'bold').value,'текст');
 });
 
-test('toolbar and shortcuts keep editing, undo and safe rendering working on phone and desktop',async()=>{
+test('selection menu and shortcuts keep editing, undo and safe rendering working on phone and desktop',async()=>{
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   try{
     for(const width of [390,1440]){
@@ -34,7 +34,7 @@ test('toolbar and shortcuts keep editing, undo and safe rendering working on pho
       const input=page.locator('textarea');await input.fill('Точный текст');await input.focus();await page.keyboard.press('Control+A');await page.keyboard.press('Control+B');
       assert.equal(await input.inputValue(),'**Точный текст**');await page.keyboard.press('Control+Z');assert.equal(await input.inputValue(),'Точный текст');
       await input.selectText();await input.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'и',code:'KeyB',ctrlKey:true,bubbles:true,cancelable:true})));assert.equal(await input.inputValue(),'**Точный текст**');await page.keyboard.press('Control+B');assert.equal(await input.inputValue(),'Точный текст');
-      await page.locator('.text-formatting-toggle').click();await input.selectText();await page.locator('[data-text-format="underline"]').click();assert.equal(await input.inputValue(),'__Точный текст__');
+      assert.equal(await page.locator('.text-formatting-toggle').count(),0);await input.selectText();await page.keyboard.press('Shift+F10');await page.locator('[data-formatting-submenu]').click();await page.locator('[data-text-format="underline"]').click();assert.equal(await input.inputValue(),'__Точный текст__');
       const result=await page.evaluate(()=>{
         const node=document.querySelector('#message');TaktTextFormatting.render(node,'***bold*** <img src=x onerror=alert(1)> ||secret|| [**ok**](https://example.com)');
         return {bold:node.querySelector('strong em').textContent,unsafe:!!node.querySelector('img'),spoiler:node.querySelector('.text-format-spoiler').getAttribute('aria-expanded'),url:node.querySelector('a').href,linkBold:!!node.querySelector('a strong')};
