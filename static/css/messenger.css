@@ -4036,6 +4036,7 @@ dialog.peer-profile-dialog > .dialog-shell.peer-profile-shell > .dialog-header {
 html[data-app-shell="native"][data-native-platform="windows"] dialog:not(.media-viewer):not(.peer-profile-dialog):not(.is-app-fullscreen) { --dialog-safe-top: max(var(--takt-window-chrome-height), var(--takt-native-safe-top, env(safe-area-inset-top, 0px))); inset-block: var(--takt-window-chrome-height) 0; max-height: var(--takt-window-viewport-height); }
 html[data-app-shell="native"][data-native-platform="windows"] .media-viewer { inset: 0; height: 100dvh; max-height: none; margin: 0; }
 html[data-app-shell="native"][data-native-platform="windows"] .media-viewer-shell { grid-template-rows: calc(76px + var(--takt-window-chrome-height)) minmax(0, 1fr) 42px; }
+html[data-app-shell="native"][data-native-platform="windows"] .media-viewer.is-video-viewer .media-viewer-shell { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 html[data-app-shell="native"][data-native-platform="windows"] .media-viewer-header { padding-top: calc(14px + var(--takt-window-chrome-height)); }
 html[data-app-shell="native"][data-native-platform="windows"] .youtube-dialog.is-app-fullscreen { inset: var(--takt-window-chrome-height) 0 0; height: calc(100dvh - var(--takt-window-chrome-height)); max-height: calc(100dvh - var(--takt-window-chrome-height)); margin: 0; }
 html[data-app-shell="native"][data-native-platform="windows"] .youtube-dialog.is-app-fullscreen > .youtube-shell { height: 100%; max-height: 100%; }
@@ -4045,7 +4046,6 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
   html[data-app-shell="native"][data-native-platform="windows"] dialog:not(.media-viewer):not(.peer-profile-dialog):not(.is-app-fullscreen) { inset-block: calc(var(--takt-viewport-top, 0px) + var(--dialog-safe-top) + 8px) calc(var(--takt-viewport-bottom, 0px) + var(--dialog-safe-bottom) + 8px); max-height: var(--dialog-available-height); }
   html[data-app-shell="native"][data-native-platform="windows"] .media-viewer-shell { grid-template-rows: calc(66px + var(--takt-window-chrome-height)) minmax(0, 1fr) 36px; }
   html[data-app-shell="native"][data-native-platform="windows"] .media-viewer-header { padding-top: calc(10px + var(--takt-window-chrome-height)); }
-  html[data-app-shell="native"][data-native-platform="windows"] .media-viewer.is-video-viewer .media-viewer-shell { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 }
 .message-row.has-media .message-media-open > img.attachment-preview-upgrade { z-index: 2; }
 @media (prefers-reduced-motion: reduce) { .message-row.has-media .message-media-open > img.attachment-preview-retained { transition: none; } }

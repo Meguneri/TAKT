@@ -58,6 +58,15 @@ test('Windows chrome never covers media, fullscreen or short-window dialog actio
         });
         assert.ok(state.actions.length>0);
         assert.ok(state.actions.every(action=>action.top>=state.barBottom&&action.bottom<=height&&action.hit),`${width}x${height} ${selector}: ${JSON.stringify(state)}`);
+        if(video){
+          const playback=await page.locator(selector).evaluate(dialog=>{
+            dialog.querySelector('[data-media-viewer-image]').hidden=true;
+            for(const selector of ['[data-media-viewer-video]','[data-viewer-video-play]','[data-media-viewer-video-controls]'])dialog.querySelector(selector).hidden=false;
+            const stage=dialog.querySelector('[data-media-viewer-stage]'),play=dialog.querySelector('[data-viewer-video-play]'),r=play.getBoundingClientRect();
+            return {height:parseFloat(getComputedStyle(stage).height),viewport:dialog.getBoundingClientRect().height,playHit:play.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+          });
+          assert.ok(playback.height>=playback.viewport-1&&playback.playHit,`${width}x${height}: full video stage and central play remain available: ${JSON.stringify(playback)}`);
+        }
         await page.locator('[data-window-control="minimize"]').click();
         await page.locator(selector).evaluate(dialog=>{dialog.close();dialog.classList.remove('is-video-viewer');});
       }
