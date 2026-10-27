@@ -185,7 +185,10 @@ function upgrade(textarea) {
       else if (tr.selectionSet) host.dispatchEvent(new Event('select', {bubbles: true}));
     },
     handleDOMEvents: {
-      dragstart: (_view, event) => {event.preventDefault(); return true;},
+      dragstart: (_view, event) => {
+        if (!event.target.closest?.('img[data-takt-emoji]')) return false;
+        event.preventDefault(); return true;
+      },
       click: (_view, event) => {if (event.target.closest('a')) event.preventDefault(); return false;},
     },
     // Images/files stay in the attachment pipeline; browser HTML is parsed by

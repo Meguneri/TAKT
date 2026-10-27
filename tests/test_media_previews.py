@@ -24,6 +24,8 @@ if mode == 'gevent':
     from gevent import monkey
     monkey.patch_all()
     native_sleep = monkey.get_original('time', 'sleep')
+    native_lock = monkey.get_original('_thread', 'allocate_lock')
+    native_thread = monkey.get_original('_thread', 'start_new_thread')
 else:
     native_sleep = time.sleep
 from concurrent.futures import ThreadPoolExecutor
@@ -46,8 +48,35 @@ class BoundedExecutor:
         return future
 
 original = takt_media._generate
+if mode == 'gevent':
+    # A native latch keeps both real workers occupied until prewarming returns.
+    # The watchdog releases a broken synchronous-submit path so it fails with a
+    # useful assertion rather than hanging the subprocess. Cold imports, disk
+    # metadata and Windows thread startup do not stand in for queue backpressure.
+    generation_release = native_lock()
+    generation_release.acquire()
+    release_state = native_lock()
+    released = False
+    prewarm_blocked = False
+    def release_generation(watchdog=False):
+        global released, prewarm_blocked
+        with release_state:
+            if not released:
+                released = True
+                prewarm_blocked = watchdog
+                generation_release.release()
+            return not prewarm_blocked
+    def release_watchdog():
+        if generation_release.acquire(timeout=2):
+            generation_release.release()
+        else:
+            release_generation(watchdog=True)
 def delayed(*args):
-    native_sleep(.2)
+    if mode == 'gevent':
+        with generation_release:
+            pass
+    else:
+        native_sleep(.2)
     return original(*args)
 takt_media._generate = delayed
 if mode != 'gevent':
@@ -60,13 +89,14 @@ with TemporaryDirectory(prefix='takt-preview-regression-') as directory:
         Image.new('RGB', (64, 48), 'blue').save(source, 'JPEG')
     if mode == 'gevent':
         import gevent
-        started = time.monotonic()
+        native_thread(release_watchdog, ())
         for source in sources:
             takt_media.warm_attachment_previews(source, 'image/jpeg')
-        assert time.monotonic() - started < .15, 'prewarming waited for the bounded pool'
+        nonblocking = release_generation()
         jobs = [gevent.spawn(takt_media.attachment_preview, source, 'image/jpeg', 'display') for source in sources]
         gevent.joinall(jobs, timeout=3, raise_error=True)
         assert all(job.ready() and job.value for job in jobs), 'cold previews failed to finish'
+        assert nonblocking, 'prewarming waited for the bounded pool before releasing preview generation'
     else:
         futures = [takt_media._preview_future(source, 'image/jpeg')[1] for source in sources]
         for future in futures:

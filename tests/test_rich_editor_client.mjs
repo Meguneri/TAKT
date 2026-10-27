@@ -22,6 +22,18 @@ async function fixture({mobile=false,native=false,value=''}={}) {
 }
 const state=page=>page.evaluate(()=>({wire:editor.value,plain:editor.plainValue,html:editor.innerHTML,start:editor.selectionStart,end:editor.selectionEnd,direction:editor.selectionDirection,selected:editor.richEditor.selectedText()}));
 
+test('rich composition preserves text dragging while custom emoji cannot become a file drop',async()=>{
+  const {context,page}=await fixture({value:'обычный текст :hots_murky_happy:'});
+  try {
+    const result=await page.evaluate(()=>{
+      const drag=target=>{const event=new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()});target.dispatchEvent(event);return event.defaultPrevented;};
+      editor.focus();editor.setSelectionRange(0,7);
+      return {text:drag(editor.querySelector('p')),emoji:drag(editor.querySelector('img[data-takt-emoji]'))};
+    });
+    assert.deepEqual(result,{text:false,emoji:true});
+  }finally{await context.close();}
+});
+
 test('actual rich bundle roundtrips safe wire syntax, nested marks, quotes, code and blank lines',async()=>{
   const {context,page}=await fixture();
   try {
