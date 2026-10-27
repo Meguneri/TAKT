@@ -15,17 +15,22 @@ const report={scenarios:[],errors:[]};let browser,page;
 try{
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
   browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
-  for(const[name,width,height]of [['desktop',1440,1000],['phone',390,844]]){
-    const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,reducedMotion:'no-preference',serviceWorkers:'block'});
+  for(const[name,width,height]of [['desktop',1440,1000],['phone',390,844],['phone-small',320,740]]){
+    const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,reducedMotion:width===320?'reduce':'no-preference',serviceWorkers:'block'});
+    if(width===320)await context.addInitScript(()=>{
+      const decode=HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode=function(){const result=decode.call(this);return this.src.startsWith('blob:')?result.then(()=>new Promise(done=>setTimeout(done,250))):result;};
+    });
     const auth=await(await context.request.post(base+'/api/auth/demo')).json(),headers={'X-CSRF-Token':auth.csrf_token};
     await context.request.patch(base+'/api/preferences/appearance',{headers,data:{theme:'cosmos',message_color:'rose'}});
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
     let holdPreviews=true;const previewWaiters=[];
     await page.route('**/api/attachments/*?preview=*',async route=>{if(holdPreviews)await new Promise(done=>previewWaiters.push(done));await route.continue().catch(()=>{});});
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.composer').waitFor();
-    for(const[count,longName]of [[1,true],[3,false]]){
+    for(const[count,longName,withCaption]of [[1,true,true],[1,false,false],[3,false,true]]){
       holdPreviews=true;
-      const caption=`${name}: ${count} photos with caption`,stem=longName?'photo-'+('x'.repeat(242)):`album-${name}`;
+      const stem=longName?'photo-'+('x'.repeat(242)):`album-${name}`;
+      const caption=withCaption?`${name}: ${count} photos with caption`:`${stem}-0.jpg`;
       await page.evaluate(async({count,stem})=>{
         const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1280;
         const context=canvas.getContext('2d'),transfer=new DataTransfer();
@@ -38,7 +43,7 @@ try{
         const input=document.querySelector('[data-file-input]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
       },{count,stem});
       await page.locator('.composer-attachment').nth(count-1).waitFor();
-      await page.locator('[data-message-input]').fill(caption);
+      await page.locator('[data-message-input]').fill(withCaption?caption:'');
       await page.evaluate(caption=>{
         window.__handoffFrames=[];window.__handoffRunning=true;let seen=false;
         const sample=()=>{
@@ -50,8 +55,10 @@ try{
             for(let node=image;node&&node!==document.body;node=node.parentElement){const style=getComputedStyle(node);if(style.display==='none'||style.visibility==='hidden'||Number(style.opacity)<.02)return false;}
             const figure=image.closest('figure');const cover=figure&&getComputedStyle(figure,'::after');return !cover||Number(cover.opacity)<.98;
           }));
-          if(frames.some(Boolean))seen=true;
-          if(seen)window.__handoffFrames.push({id:row?.dataset.messageId,frames,widths:buttons.map(button=>button.querySelector('img')?.naturalWidth||0)});
+          // A fully transparent entrance-animation frame paints no bubble.
+          // Once the bubble paints, its first frame must already contain pixels.
+          if(row&&Number(getComputedStyle(row).opacity)>.02)seen=true;
+          if(seen)window.__handoffFrames.push({id:row?.dataset.messageId,frames,widths:buttons.map(button=>button.querySelector('img')?.naturalWidth||0),sizes:buttons.map(button=>{const rect=button.getBoundingClientRect();return[rect.width,rect.height];}),opacity:row&&getComputedStyle(row).opacity,images:buttons.map(button=>[...button.querySelectorAll('img')].map(image=>({opacity:getComputedStyle(image).opacity,cover:getComputedStyle(image.closest('figure'),'::after').opacity,classes:image.closest('figure').className})))});
           if(window.__handoffRunning)requestAnimationFrame(sample);
         };requestAnimationFrame(sample);
       },caption);
@@ -71,7 +78,7 @@ try{
       const samples=await page.evaluate(()=>{window.__handoffRunning=false;return window.__handoffFrames;});
       const gaps=samples.filter(frame=>frame.frames.length!==count||!frame.frames.every(Boolean));
       const pending=samples.filter(frame=>frame.id?.startsWith('pending-'));
-      report.scenarios.push({name,count,longName,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
+      report.scenarios.push({name,count,longName,withCaption,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
       assert.ok(samples.length>20,'Sample the real optimistic and confirmed rows');
       assert.equal(gaps.length,0,JSON.stringify(report.scenarios.at(-1)));
       assert.ok(pending.length&&pending.every(frame=>frame.widths.every(width=>width>0&&width<=1280)),'Pending bubbles decode bounded prepared previews, preserving full originals for the viewer');

@@ -67,7 +67,7 @@ test('outbox uses bounded prepared images while keeping originals, animated GIFs
     URL:{createObjectURL(blob){const url=`blob:fixture-${urls.size}`;urls.set(url,blob);return url;},revokeObjectURL(url){released.push(url);}},
     serverState:{current_user:{id:1,display_name:'You'}},tr:value=>value});
   const section=(first,last)=>source.slice(source.indexOf(first),source.indexOf(last,source.indexOf(first)));
-  vm.runInContext('const outboxObjectUrls=new Map();'+section('  const outboxPreviewUrl =','  const registerOutboxOperation =')
+  vm.runInContext('const outboxObjectUrls=new Map(),outboxPreparedFrames=new Map();'+section('  const outboxPreviewUrl =','  const registerOutboxOperation =')
     +section('  const outboxMessage =','  const removeOutboxVisual =')
     +'globalThis.api={outboxMessage,releaseOutboxPreview,outboxObjectUrls};',context);
   const original=new Blob(['large original']),preview=new Blob(['prepared display']);
@@ -88,4 +88,34 @@ test('outbox uses bounded prepared images while keeping originals, animated GIFs
   context.api.releaseOutboxPreview('single');
   assert.equal(context.api.outboxObjectUrls.size,0);
   assert.equal(released.length,urls.size,'No prepared or original object URLs survive settlement');
+});
+
+test('first-frame preparation waits for decode and discards stale, revoked or failed frames',async()=>{
+  for(const outcome of ['ready','account','chat','epoch','revoked','decode-error']){
+    const decodes=[];
+    const context=vm.createContext({Blob,Map,Number,String,Boolean,Promise,
+      activeChatId:7,serverState:{current_user:{id:1}},readyMediaPreviewEpoch:0,
+      outboxObjectUrls:new Map(),outboxPreparedFrames:new Map(),
+      URL:{createObjectURL:()=> 'blob:prepared',revokeObjectURL(){}},
+      Image:class {decode(){return new Promise((resolve,reject)=>decodes.push({resolve,reject,image:this}));}removeAttribute(name){delete this[name];}},
+      waitForClientOperation:promise=>promise,
+    });
+    vm.runInContext(source.slice(source.indexOf('  const outboxPreviewUrl ='),source.indexOf('  const registerOutboxOperation ='))
+      +';globalThis.prepare=prepareOutboxPreviewFrames;globalThis.release=releaseOutboxPreview;',context);
+    const item={userId:1,chatId:7,clientId:'photo',type:'attachment',fileType:'image/jpeg',preview:new Blob(['bounded preview'])};
+    const preparation=context.prepare(item);
+    assert.equal(context.outboxPreparedFrames.size,0,'An undecoded image must never enter the first-frame pool');
+    assert.equal(decodes.length,1);
+    if(outcome==='account')context.serverState.current_user.id=2;
+    if(outcome==='chat')context.activeChatId=8;
+    if(outcome==='epoch')context.readyMediaPreviewEpoch++;
+    if(outcome==='revoked')context.release(item.clientId);
+    if(outcome==='decode-error')decodes[0].reject(new Error('invalid local preview'));else decodes[0].resolve();
+    await preparation;
+    assert.equal(context.outboxPreparedFrames.size,outcome==='ready'?1:0,outcome);
+    if(outcome==='ready'){
+      assert.equal(context.outboxPreparedFrames.get('blob:prepared'),decodes[0].image,'Keep the decoded node itself');
+      context.release(item.clientId);assert.equal(context.outboxPreparedFrames.size,0);
+    }
+  }
 });

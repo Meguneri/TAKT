@@ -1736,11 +1736,13 @@
     url.searchParams.set('playback', '1');
     return url.href;
   };
+  const outboxPreparedFrames = new Map();
   const readyMediaPreviews = new Map();
   let readyMediaPreviewBytes = 0;
   let readyMediaPreviewEpoch = 0;
   const clearReadyMediaPreviews = () => {
     readyMediaPreviews.clear(); readyMediaPreviewBytes = 0; readyMediaPreviewEpoch += 1;
+    outboxPreparedFrames.clear();
   };
   const cachedMediaPreview = (url) => {
     const cached = readyMediaPreviews.get(url);
@@ -1771,11 +1773,13 @@
   };
   const attachmentPreviewImage = (attachment, variant, onLoad, onUnavailable, videoFallback) => {
     const cacheEpoch = readyMediaPreviewEpoch;
-    const image = document.createElement('img');
+    const previewUrl = attachmentPreviewUrl(attachment, variant);
+    const prepared = outboxPreparedFrames.get(previewUrl);
+    outboxPreparedFrames.delete(previewUrl);
+    const image = prepared || document.createElement('img');
     image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
     if (previewableAttachmentKind(attachment.content_type) === 'video') image.className = 'video-thumbnail';
-    const previewUrl = attachmentPreviewUrl(attachment, variant);
-    const initialUrl = variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
+    const initialUrl = !prepared && variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
     let thumbnailReady = false;
     let readyNotified = false;
@@ -1931,7 +1935,12 @@
         else useOriginal();
       }, url, 2);
     } });
-    loadPreview(initialUrl);
+    if (prepared) {
+      // The composer remains visible until this bounded frame is decoded.
+      // Use that exact node; reassigning src would restart the first paint.
+      thumbnailReady = true;
+      notifyReady(image);
+    } else loadPreview(initialUrl);
     return image;
   };
   const attachmentPreviewUpgrades = [];
@@ -3373,9 +3382,30 @@
     const prefix = `${clientId}:`;
     for (const [key, url] of outboxObjectUrls) {
       if (!key.startsWith(prefix)) continue;
+      outboxPreparedFrames.delete(url);
       URL.revokeObjectURL(url);
       outboxObjectUrls.delete(key);
     }
+  };
+
+  const prepareOutboxPreviewFrames = async (item) => {
+    if (Number(activeChatId) !== Number(item.chatId)
+      || Number(serverState?.current_user?.id) !== Number(item.userId)) return;
+    const epoch = readyMediaPreviewEpoch;
+    const attachments = item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : [];
+    // Only small prepared stills; GIF playback and original files stay intact.
+    await Promise.all(attachments.filter(attachment => attachment.preview instanceof Blob && attachment.fileType !== 'image/gif').map(async attachment => {
+      const url = outboxPreviewUrl(item, attachment, true);
+      if (outboxPreparedFrames.has(url)) return;
+      const image = new Image(); image.decoding = 'async'; image.src = url;
+      try { await waitForClientOperation(image.decode(), 2500); }
+      catch { image.removeAttribute('src'); return; }
+      if (epoch !== readyMediaPreviewEpoch || Number(activeChatId) !== Number(item.chatId)
+        || Number(serverState?.current_user?.id) !== Number(item.userId)
+        || ![...outboxObjectUrls.values()].includes(url)) return;
+      outboxPreparedFrames.set(url, image);
+      while (outboxPreparedFrames.size > 16) outboxPreparedFrames.delete(outboxPreparedFrames.keys().next().value);
+    }));
   };
 
   const registerOutboxOperation = (item) => {
@@ -3876,7 +3906,9 @@
   };
 
   const enqueueOutboxItem = async (item) => {
-    await putOutboxItem(item); renderOutboxItem(item, true); scheduleOutboxFlush();
+    await putOutboxItem(item); await prepareOutboxPreviewFrames(item);
+    if (Number(serverState?.current_user?.id) !== Number(item.userId)) return;
+    renderOutboxItem(item, true); scheduleOutboxFlush();
     if (Number(activeChatId) === Number(item.chatId) && conversationCache.get(Number(item.chatId))?.focus_message_id) {
       void openChat(item.chatId, false, true, true, 0);
     }
@@ -11389,6 +11421,7 @@
     writeComposerJournal(cleared);
     // The send intent survives a failed cleanup; recovery reuses every client_id.
     await writeComposerRecord(cleared).catch(showComposerSaveError);
+    await Promise.all(queuedAdditions.map(prepareOutboxPreviewFrames));
     beforeRender?.();
     if (Number(serverState?.current_user?.id) === snapshot.userId) {
       queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));

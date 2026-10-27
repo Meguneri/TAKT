@@ -99,7 +99,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     clearComposerAttachments: (chatId) => context.composerAttachmentDrafts.delete(chatId),
     clearReply: () => { context.replyTarget = null; }, showReplyTarget: (reply) => { context.replyTarget = reply; }, Event: class {},
     enqueueOutboxOperation: async (item) => { context.lastDraftOperation = item; },
-    renderOutboxItem() {}, scheduleOutboxFlush() {}, closeFloatingMenus() {}, stopTyping() {}, focusComposer() {},
+    renderOutboxItem() {}, prepareOutboxPreviewFrames: async () => {}, scheduleOutboxFlush() {}, closeFloatingMenus() {}, stopTyping() {}, focusComposer() {},
     conversationCache: new Map(), openChat() {},
     prepareAttachmentForUpload: async (file, kind) => ({ clientId: randomUUID(), file, fileName: file.name, kind }),
   });
