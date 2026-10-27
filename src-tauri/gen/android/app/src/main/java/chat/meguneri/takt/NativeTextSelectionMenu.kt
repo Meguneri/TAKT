@@ -16,13 +16,20 @@ internal class NativeTextSelectionMenu(private val activity: Activity, private v
       val menu = mode.menu
       menu.removeGroup(FORMATTING_GROUP)
       val russian = activity.resources.configuration.locales[0].language == "ru"
-      val submenu = menu.addSubMenu(FORMATTING_GROUP, FORMATTING_ITEM, Menu.CATEGORY_SECONDARY,
-        if (russian) "Форматирование" else "Formatting")
-      submenu.item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-      actions.forEachIndexed { index, action ->
-        submenu.add(FORMATTING_GROUP, FORMATTING_ITEM + index + 1, index,
-          if (russian) action.russian else action.english)
-          .setOnMenuItemClickListener { apply(action.kind) }
+      if (actions.size == 1 && actions[0].kind == "reply") {
+        menu.add(FORMATTING_GROUP, FORMATTING_ITEM, Menu.CATEGORY_SECONDARY,
+          if (russian) "Ответить" else "Reply")
+          .setShowAsActionFlags(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+          .setOnMenuItemClickListener { apply("reply") }
+      } else {
+        val submenu = menu.addSubMenu(FORMATTING_GROUP, FORMATTING_ITEM, Menu.CATEGORY_SECONDARY,
+          if (russian) "Форматирование" else "Formatting")
+        submenu.item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        actions.forEachIndexed { index, action ->
+          submenu.add(FORMATTING_GROUP, FORMATTING_ITEM + index + 1, index,
+            if (russian) action.russian else action.english)
+            .setOnMenuItemClickListener { apply(action.kind) }
+        }
       }
       mode.invalidate()
     },

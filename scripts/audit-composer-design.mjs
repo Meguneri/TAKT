@@ -19,7 +19,7 @@ try{
     const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,reducedMotion:'no-preference',serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json(),headers={'X-CSRF-Token':auth.csrf_token};
     await context.request.patch(base+'/api/preferences/appearance',{headers,data:{theme:'cosmos',message_color:'rose'}});
-    const text='Начало. Нужный отрывок ✨. Конец.';
+    const text='Начало. **Нужный** отрывок ✨. Конец.';
     const source=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:text}})).json()).message;
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();const input=page.locator('[data-message-input][data-rich-editor]');await page.locator(`.message-row[data-message-id="${source.id}"]`).waitFor();
@@ -29,7 +29,11 @@ try{
     assert.equal(await page.locator('.text-formatting-toggle').count(),0);
     await input.evaluate(node=>{node.setSelectionRange(3,17);node.dispatchEvent(new Event('select',{bubbles:true}));});
     if(name==='desktop')await input.dispatchEvent('contextmenu',{clientX:width-260,clientY:height-100});
-    await page.locator('[data-formatting-submenu]').click();
+    if(name==='desktop'){
+      await page.locator('[data-formatting-submenu]').hover();
+      await page.locator('[data-text-format="bold"]').waitFor({state:'visible'});
+      assert.equal(await page.locator('.text-format-context-primary').isVisible(),true,'Hover opens a side submenu without replacing the main actions');
+    }else await page.locator('[data-formatting-submenu]').click();
     await page.screenshot({path:resolve(output,`${name}-selection-menu.png`)});
     const composerAfter=await page.locator('.composer').boundingBox();assert.ok(Math.abs(composerBefore.height-composerAfter.height)<1&&Math.abs(composerBefore.y-composerAfter.y)<1,'Selection menu must not move the composer');
     await page.locator('[data-text-format="bold"]').click();assert.equal(await input.evaluate(node=>node.value),'До **Форматирование** После');
@@ -38,9 +42,27 @@ try{
     await page.screenshot({path:resolve(output,`${name}-rich-formatting.png`)});
     const sentFormat=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
     const formatted=(await(await sentFormat).json()).message;await page.locator(`.message-row[data-message-id="${formatted.id}"] .message-body strong`).waitFor();
-    await page.locator(`.message-row[data-message-id="${source.id}"]`).evaluate((node,x)=>node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:x,clientY:200})),width-60);await page.locator('[data-action="menu-quote"]').click();
-    const quote=page.locator('[data-quote-dialog]');await quote.waitFor({state:'visible'});await quote.locator('textarea').evaluate(node=>{const start=node.value.indexOf('Нужный');node.setSelectionRange(start,start+'Нужный отрывок ✨'.length);node.dispatchEvent(new Event('select'));});
-    await quote.getByRole('button',{name:'Цитировать выделенное'}).click();assert.equal(await input.evaluate(node=>node.value),'');assert.equal(await page.locator('.send-button').isEnabled(),true);
+    await page.waitForFunction(()=>document.querySelector('.view-card[data-chat-id="1"] .chat-card-preview-copy strong')?.textContent==='Форматирование');
+    assert.equal(await page.locator('.view-card[data-chat-id="1"] .chat-card-preview-copy strong').textContent(),'Форматирование');
+    await input.evaluate(node=>node.blur());
+    await page.locator(`.message-row[data-message-id="${source.id}"] .message-body`).evaluate(node=>{
+      const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+      const all=node.textContent,start=all.indexOf('Нужный'),end=start+'Нужный отрывок ✨'.length,range=document.createRange();let offset=0;
+      for(const text of nodes){const next=offset+text.length;if(start>=offset&&start<next)range.setStart(text,start-offset);if(end>offset&&end<=next)range.setEnd(text,end-offset);offset=next;}
+      const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+      node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:200}));
+    });
+    if(name==='phone'){
+      await page.waitForFunction(()=>document.querySelector('.message-row.is-text-selected'));
+      assert.equal(await page.locator(`.message-row[data-message-id="${source.id}"] .message-body`).evaluate(node=>getComputedStyle(node).userSelect),'text');
+      assert.equal(await page.evaluate(()=>TaktMessageSelection.nativeSelectionAvailable()),true);
+      // Mobile browser keeps native text handles, then uses the existing more
+      // action. Android adds Reply directly to that same native selection bar.
+      await page.locator(`.message-row[data-message-id="${source.id}"] .message-menu-trigger`).click();
+    }
+    await page.locator('[data-action="menu-reply"]').click();
+    assert.equal(await page.locator('[data-quote-dialog]').count(),0);
+    assert.equal(await input.evaluate(node=>node.value),'');assert.equal(await page.locator('.send-button').isEnabled(),true);
     const sentQuote=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
     const quoted=(await(await sentQuote).json()).message;assert.equal(quoted.body,'');assert.equal(quoted.reply.quote,'Нужный отрывок ✨');
     const quoteRow=page.locator(`.message-row[data-message-id="${quoted.id}"]`);await quoteRow.waitFor();assert.equal(await quoteRow.locator('.message-quote-text').innerText(),'Нужный отрывок ✨');assert.equal(await quoteRow.locator('.message-body').count(),0);
@@ -95,6 +117,22 @@ try{
       if(compressed)assert.ok(photo.attachment.size<originalSize*.85,JSON.stringify({compressed:photo.attachment.size,originalSize}));else assert.equal(photo.attachment.size,originalSize);
       report.scenarios.push({name,compressed,originalSize,uploadedSize:photo.attachment.size,continuousFrames:frames.length,passed:true});
     }
+    await page.locator('[data-action="shared-materials"]').evaluate(node=>node.click());
+    const shared=page.locator('[data-shared-dialog]');await shared.waitFor({state:'visible'});
+    await shared.locator('.shared-preview').first().waitFor();
+    const tiles=await shared.locator('.shared-media-card').evaluateAll(cards=>cards.map(card=>{
+      const image=card.querySelector('.shared-preview').getBoundingClientRect(),style=getComputedStyle(card);
+      return {padding:parseFloat(style.padding),square:Math.abs(image.width-image.height)<1,icons:!!card.querySelector('.shared-media-kind'),sourceOverlay:!!card.querySelector('.shared-source.is-overlay')};
+    }));
+    assert.ok(tiles.length>=2&&tiles.every(tile=>tile.padding===0&&tile.square&&tile.icons&&tile.sourceOverlay),JSON.stringify(tiles));
+    await page.screenshot({path:resolve(output,`${name}-shared-tiles.png`)});
+    await shared.evaluate(node=>node.close());
+    await input.fill('Черновик после Escape');await input.focus();await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>!document.querySelector('.view-card.is-active'));
+    // Reopen from the list: exiting must save the rich draft and one Escape
+    // from the focused editor must suffice; no intermediate click is needed.
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    assert.equal(await input.evaluate(node=>node.value),'Черновик после Escape');
     await context.close();console.log('Passed',name);
   }
   assert.deepEqual(report.errors,[]);

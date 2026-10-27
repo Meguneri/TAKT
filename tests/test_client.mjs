@@ -2946,7 +2946,11 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
   assert.match(css, /\.message-menu > button \{ min-height: 48px;/);
   assert.match(html, /class="message-menu" role="menu" aria-label="Действия с сообщением"/);
   assert.match(script, /const clearMobileMessageSelection = \(\) => \{[\s\S]*?selection\.removeAllRanges\(\)/);
-  assert.match(section("  app.addEventListener('contextmenu'", "  app.addEventListener('keydown'"), /event\.preventDefault\(\);[\s\S]*?mobileLayoutPreference\.matches[\s\S]*?clearMobileMessageSelection\(\);[\s\S]*?openMessageMenu\(message/);
+  const context = section("  app.addEventListener('contextmenu'", "  app.addEventListener('keydown'");
+  assert.match(context, /mobileLayoutPreference\.matches && selectedReplyFragment[\s\S]*return;/);
+  assert.match(context, /event\.preventDefault\(\);[\s\S]*?openMessageMenu\(message/);
+  assert.match(section('  const openMessageMenu =', '  const closeMessageMenu ='), /menuReplySelection = selectedReplyFragment\(message\);[\s\S]*clearMobileMessageSelection\(\)/);
+  assert.match(css, /\.message-row:not\(\.is-editing\) \.message-body \{ user-select: text;/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-row:not\(\.is-editing\)[\s\S]*?-webkit-user-select: none;[\s\S]*?-webkit-touch-callout: none;/);
 });
 

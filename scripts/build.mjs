@@ -131,7 +131,10 @@ const headers = {
   'x-content-type-options': 'nosniff'
 };
 
+const formattingSource = await readFile(resolve(root, 'static/js/text-formatting.js'), 'utf8');
+const formattingParser = formattingSource.slice(formattingSource.indexOf('  const marks ='), formattingSource.indexOf('  const render ='));
 const worker = (await readFile(workerPath, 'utf8'))
+  .replace('__FORMATTED_MESSAGE_PLAIN__', () => `(() => {${formattingParser}\nreturn value => plain(parse(value));})()`)
   .replace('__PAGE_JSON__', JSON.stringify(html))
   .replace('__HEADERS_JSON__', JSON.stringify(headers))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))

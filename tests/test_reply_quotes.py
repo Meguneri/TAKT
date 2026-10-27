@@ -1,8 +1,29 @@
 import io
 import sqlite3
+import pytest
 from pathlib import Path
 import app as app_module
 from test_app import auth_headers, demo_login, image_bytes, make_test_app
+
+
+@pytest.mark.parametrize('body,quote', [
+    ('До **жирный** и *курсив* после', 'ный и кур'),
+    ('До [название](https://example.com) после', 'название после'),
+    ('> первая\n> **вторая**', 'первая\nвторая'),
+    ('`**буквально**`', r'\*\*буквально\*\*'),
+])
+def test_visible_excerpt_crosses_formatting_without_dialog_or_source_markup(tmp_path, body, quote):
+    application = make_test_app(tmp_path)
+    client = application.test_client()
+    headers = auth_headers(demo_login(client))
+    source = client.post('/api/chats/1/messages', headers=headers, json={'body': body}).get_json()['message']
+    payload = {'body': '', 'reply_to_id': source['id'], 'reply_quote': quote}
+    reply = client.post('/api/chats/1/messages', headers=headers, json=payload)
+    assert reply.status_code == 201
+    assert reply.get_json()['message']['reply']['quote'] == quote
+    assert client.put('/api/chats/1/draft', headers=headers, json=payload).status_code == 200
+    assert client.post('/api/chats/1/messages', headers=headers, json={**payload, 'reply_quote': 'поддельная цитата'}).status_code == 400
+    assert client.put('/api/chats/1/draft', headers=headers, json={**payload, 'reply_quote': '```\n\n```'}).status_code == 400
 
 
 def test_quote_only_reply_roundtrip_validation_and_device_draft(tmp_path):

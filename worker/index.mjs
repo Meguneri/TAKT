@@ -1,4 +1,6 @@
 const page = __PAGE_JSON__;
+const visibleMessageText = __FORMATTED_MESSAGE_PLAIN__;
+const replyQuoteMatches = (source, quote) => source.includes(quote) || Boolean(visibleMessageText(quote) && visibleMessageText(source).includes(visibleMessageText(quote)));
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
@@ -2105,7 +2107,7 @@ async function sendMessage(request, db, chatId, user, runtime = null) {
   if (replyToId !== null) {
     const reply = await db.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
-    if ([...replyQuote].length > 12000 || (replyQuote && !reply.body.includes(replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
+    if ([...replyQuote].length > 12000 || (replyQuote && !replyQuoteMatches(reply.body, replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
   } else if (replyQuote) {
     return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
   }
@@ -2811,7 +2813,7 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   if (replyToId !== null) {
     const reply = await env.DB.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || Number(reply.chat_id) !== Number(chatId)) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
-    if ([...replyQuote].length > 12000 || (replyQuote && !reply.body.includes(replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
+    if ([...replyQuote].length > 12000 || (replyQuote && !replyQuoteMatches(reply.body, replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
   } else if (replyQuote) {
     return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
   }
@@ -3165,7 +3167,7 @@ async function saveDraft(request, db, chatId, user) {
   if (replyToId) {
     const reply = await db.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
     if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено' }, 400);
-    if ([...replyQuote].length > 12000 || (replyQuote && !reply.body.includes(replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
+    if ([...replyQuote].length > 12000 || (replyQuote && !replyQuoteMatches(reply.body, replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
   } else if (replyQuote) {
     return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
   }
@@ -3976,4 +3978,4 @@ export default {
   }
 };
 
-export { concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };
+export { visibleMessageText, replyQuoteMatches, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };

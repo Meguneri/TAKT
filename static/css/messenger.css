@@ -658,6 +658,21 @@ html[data-theme="dark"][data-theme-variant="graphite"] .takt-rich-editor[data-em
 .text-format-context small { max-width: 100%; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .text-format-context hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
 .text-format-context-back { color: var(--muted) !important; }
+.text-format-context.is-cascade { overflow: visible; }
+.text-format-context.is-cascade > .text-format-context-primary { max-height: inherit; overflow: auto; }
+.text-format-context.is-cascade > .text-format-context-styles { position: absolute; width: 256px; max-width: calc(100vw - 16px); padding: 5px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-strong); border-radius: 12px; background: color-mix(in srgb, var(--surface-solid) 96%, transparent); box-shadow: 0 12px 36px rgba(0,0,0,.25); backdrop-filter: blur(12px); }
+.chat-card-preview-copy :is(strong, em, u, s, code) { font-size: inherit; }
+.chat-card-preview-copy code { font-family: ui-monospace, Consolas, monospace; }
+.chat-card-preview-copy :is(.text-format-quote, .text-format-pre) { display: inline; margin: 0; padding: 0; border: 0; background: transparent; }
+.shared-results.is-media > .shared-card.shared-media-card { position: relative; padding: 0; border: 0; background: transparent; contain-intrinsic-size: auto 110px; }
+.shared-results.is-media .shared-media-card > :is(strong, small) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.shared-results.is-media .shared-preview-grid { margin: 0; border-radius: 10px; }
+.shared-results.is-media .shared-media-kind { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 6px; background: rgba(12,12,24,.58); color: #fff; font-size: 9px; font-weight: 750; pointer-events: none; }
+.shared-results.is-media .shared-media-kind .ui-icon { width: 16px; height: 16px; }
+.shared-results.is-media .shared-source.is-overlay { position: absolute; z-index: 2; top: 4px; right: 4px; display: grid; place-items: center; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: rgba(12,12,24,.58); color: #fff; opacity: 0; transition: opacity 120ms ease; }
+.shared-results.is-media .shared-source.is-overlay .ui-icon { width: 16px; height: 16px; }
+.shared-results.is-media .shared-card:hover .shared-source.is-overlay, .shared-results.is-media .shared-card:focus-within .shared-source.is-overlay { opacity: 1; }
+@media (pointer: coarse) { .shared-results.is-media .shared-source.is-overlay { width: 44px; height: 44px; min-height: 44px; opacity: 1; } }
 .text-format-context [data-text-format="bold"] > span { font-weight: 750; }
 .text-format-context [data-text-format="italic"] > span { font-style: italic; }
 .text-format-context [data-text-format="underline"] > span { text-decoration: underline; }
@@ -675,13 +690,7 @@ html[data-theme="dark"][data-theme-variant="graphite"] .takt-rich-editor[data-em
 .text-format-spoiler-content { transition: filter 180ms ease, opacity 180ms ease; }
 .message-media-open > :is(.video-play-indicator, .video-preview-meta) { z-index: 3; }
 .text-format-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.quote-fragment-shell { width: min(580px, calc(100vw - 24px)); display: grid; gap: 12px; }
-.quote-fragment-shell h2 { margin: 0; font-size: 19px; }
-.quote-fragment-shell p, .quote-fragment-shell small { margin: 0; color: var(--muted); line-height: 1.5; }
-.quote-fragment-shell textarea { width: 100%; min-height: min(180px, 32dvh); max-height: 45dvh; padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--soft); font: inherit; line-height: 1.6; resize: vertical; user-select: text; }
-.quote-fragment-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.quote-fragment-actions button, .text-format-link-dialog button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--text); font: inherit; cursor: pointer; }
-.quote-fragment-actions button:last-child { color: var(--primary); background: var(--soft-blue); }
+.text-format-link-dialog button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--text); font: inherit; cursor: pointer; }
 .text-format-link-dialog { width: min(420px, calc(100vw - 28px)); padding: 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface-solid); color: var(--text); }
 .text-format-link-dialog label { display: grid; gap: 10px; margin-bottom: 14px; }
 .text-format-link-dialog input { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; color: var(--text); background: var(--soft); }
@@ -2492,6 +2501,8 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
     -webkit-user-select: none;
     -webkit-touch-callout: none;
   }
+  .message-row:not(.is-editing) .message-body { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+  .message-row.is-text-selected .message-quick-actions { display: block; opacity: 1; pointer-events: auto; }
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {

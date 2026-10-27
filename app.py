@@ -76,6 +76,76 @@ def conceal_message_spoilers(value: str) -> str:
                   lambda match: "Скрытый текст" if match[0].startswith("||") else match[0], str(value or ""))
 
 
+def visible_message_text(value: str, depth: int = 0) -> str:
+    """The editor's portable formatting, as visible text, for excerpt validation."""
+    text, result, index = str(value or ""), [], 0
+    if depth >= 6:
+        return text
+    while index < len(text):
+        token = re.search(r"[\\\[*_~|`>\n]|https?://|mailto:|:hots_", text[index:], re.I)
+        if token is None:
+            result.append(text[index:]); break
+        if token.start():
+            result.append(text[index:index + token.start()]); index += token.start(); continue
+        rest = text[index:]
+        if rest[0] == "\\" and len(rest) > 1 and rest[1] in "[]\\*_~|`>":
+            result.append(rest[1]); index += 2; continue
+        atom = re.match(r":hots_[a-z]+_[a-z]+:|(?:https?://|mailto:)[^\s<>]+", rest, re.I)
+        if atom:
+            result.append(atom[0]); index += len(atom[0]); continue
+        if rest.startswith("***"):
+            end = text.find("***", index + 3)
+            if end > index + 3:
+                result.append(visible_message_text(text[index + 3:end], depth + 1)); index = end + 3; continue
+        if rest[0] == "`":
+            fence = re.match(r"`+", rest)[0]; end = text.find(fence, index + len(fence))
+            while end >= 0 and ((end and text[end - 1] == "`") or text[end + len(fence):end + len(fence) + 1] == "`"):
+                end = text.find(fence, end + len(fence))
+            if end > index + len(fence):
+                body = text[index + len(fence):end]
+                if len(fence) >= 3 and (body.startswith("\n") or len(fence) == 3):
+                    body = re.sub(r"^\n|\n$", "", body)
+                elif body.startswith(" ") and body.endswith(" ") and body.strip(" "):
+                    body = body[1:-1]
+                result.append(body); index = end + len(fence); continue
+            result.append(fence); index += len(fence); continue
+        if (index == 0 or text[index - 1] == "\n") and rest.startswith("> "):
+            quote = re.match(r"> [^\n]*(?:\n> [^\n]*)*", rest)[0]
+            result.append(visible_message_text(re.sub(r"^> ", "", quote, flags=re.M), depth + 1)); index += len(quote); continue
+        if rest[0] == "[":
+            link = re.match(r"\[((?:\\.|[^\]])+)\]\(([^\s)]+)\)", rest)
+            if link:
+                try:
+                    url = urlsplit(link[2]); safe = url.scheme in ("http", "https") and url.hostname and not url.username and not url.password
+                except ValueError:
+                    safe = False
+                result.append(visible_message_text(re.sub(r"\\([\[\]\\])", r"\1", link[1]), depth + 1) if safe else link[0])
+                index += len(link[0]); continue
+        matched = False
+        for mark in ("**", "__", "~~", "||", "*"):
+            if not rest.startswith(mark): continue
+            end = text.find(mark, index + len(mark))
+            while end >= 0:
+                slashes, before = 0, end - 1
+                while before >= 0 and text[before] == "\\": slashes += 1; before -= 1
+                if slashes % 2 or (mark == "*" and ((end and text[end - 1] == "*") or text[end + 1:end + 2] == "*")):
+                    end = text.find(mark, end + 1); continue
+                if mark == "**" and text[end + 2:end + 3] == "*": end += 1
+                break
+            if end <= index + len(mark): continue
+            result.append(visible_message_text(text[index + len(mark):end], depth + 1)); index = end + len(mark); matched = True; break
+        if not matched:
+            result.append(text[index]); index += 1
+    return "".join(result)
+
+
+def reply_quote_matches(source: str, quote: str) -> bool:
+    if quote in source:
+        return True
+    visible = visible_message_text(quote)
+    return bool(visible) and visible in visible_message_text(source)
+
+
 def message_preview_slice(value: str, limit: int = 240) -> str:
     value = str(value or "")
     return (conceal_message_spoilers(value) if len(value) > limit else value)[:limit]
@@ -5094,7 +5164,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if not reply or int(reply["chat_id"]) != chat_id:
                 connection.rollback()
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
-            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and reply_quote not in reply["body"]):
+            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and not reply_quote_matches(reply["body"], reply_quote)):
                 connection.rollback()
                 return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
         elif reply_quote:
@@ -5269,7 +5339,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
-            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and reply_quote not in reply["body"]):
+            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and not reply_quote_matches(reply["body"], reply_quote)):
                 return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
         elif reply_quote:
             return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400
@@ -5800,7 +5870,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
             if not reply or int(reply["chat_id"]) != chat_id:
                 return jsonify({"error": "Исходное сообщение не найдено"}), 400
-            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and reply_quote not in reply["body"]):
+            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and not reply_quote_matches(reply["body"], reply_quote)):
                 return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
         elif reply_quote:
             return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400

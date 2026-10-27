@@ -81,8 +81,9 @@ test('a network relapse resumes the visible settling angle without snapping the 
  context.motionPreference.matches=true;context.sync(true);assert.equal(animations[2].cancelled,true);
 });
 test('IME confirmation and mobile Enter do not send a message',()=>{
- const handlers={};let sent=0,prevented=0,stopped=0;
+ const handlers={};let sent=0,prevented=0,stopped=0,backs=0;
  const context=vm.createContext({Date,messageInput:{value:'',addEventListener:(name,fn,options)=>{handlers[name]=fn;if(name==='keydown')assert.equal(options,true,'Application send keys run before ProseMirror consumes Enter');}},sendMessage:()=>sent++,mobileLayoutPreference:{matches:false},composerIsComposing:false,composerCompositionEndedAt:0,replyTarget:null,composerDraftAttachments:()=>[],window:{matchMedia:()=>({matches:true})},latestEditableOwnMessage:()=>null});
+ context.document={querySelector:()=>null};context.handleNativeBack=()=>{backs++;return true;};
  vm.runInContext(section("  messageInput.addEventListener('compositionstart'", "  fileInput.addEventListener('change'"),context);
  const keydown=(properties={})=>handlers.keydown({key:'Enter',defaultPrevented:false,preventDefault(){this.defaultPrevented=true;prevented++;},stopImmediatePropagation(){stopped++;},...properties});
  keydown({isComposing:true});
@@ -97,6 +98,10 @@ test('IME confirmation and mobile Enter do not send a message',()=>{
  keydown({defaultPrevented:true});assert.equal(sent,0,'A formatting menu owns an already handled Enter');
  keydown();
  assert.equal(sent,1); assert.equal(prevented,1);assert.equal(stopped,1,'A sent Enter must not also create a ProseMirror paragraph');
+ keydown({key:'Escape'});
+ assert.equal(backs,1,'Escape reaches the app back stack before the rich editor consumes it');
+ assert.equal(prevented,2);assert.equal(stopped,2);
+ keydown({key:'Escape',defaultPrevented:true});assert.equal(backs,1,'A selection menu owns an already handled Escape');
 });
 
 test('selection inside a message suppresses app actions while unrelated selection does not',()=>{

@@ -38,6 +38,21 @@ class TextSelectionFormattingSessionTest {
     assertTrue(mode.actions.contains("format:clear"))
   }
 
+  @Test fun selectedMessageAddsOnlyReplyAndKeepsTheNativeCopyAction() {
+    val h = Harness()
+    val mode = Mode()
+    h.session.started(mode)
+    h.reply(false)
+    assertTrue(h.pending.single().first.contains("TaktMessageSelection"))
+    h.reply(true)
+    assertEquals(listOf("cut", "copy", "paste", "format:reply"), mode.actions)
+    assertFalse(mode.click!!("bold"))
+    assertTrue(mode.click!!("reply"))
+    assertTrue(h.pending.single().first.contains("applyNativeReply"))
+    h.reply(true)
+    assertTrue(mode.finished)
+  }
+
   @Test fun unrelatedOrCollapsedSelectionsKeepOnlyTheNativeMenu() {
     val h = Harness()
     val mode = Mode()

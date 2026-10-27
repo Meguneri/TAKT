@@ -60,12 +60,13 @@
   };
   const plain = (nodes, options={}) => nodes.map(node=>node.type==='spoiler'&&options.hideSpoilers
     ? (options.hiddenLabel||'Скрытый текст') : node.children?plain(node.children,options):node.text||'').join('');
-  const render = (parent,value,appendPlain=(node,text)=>node.append(document.createTextNode(text))) => {
+  const render = (parent,value,appendPlain=(node,text)=>node.append(document.createTextNode(text)),options={}) => {
     const append=(target,nodes,inLink=false)=>nodes.forEach(item=>{
       if(item.type==='text'){if(inLink)target.append(document.createTextNode(item.text));else appendPlain(target,item.text);return;}
+      if(options.summary&&item.type==='spoiler'){appendPlain(target,options.hiddenLabel||'Скрытый текст');return;}
       const tags={bold:'strong',italic:'em',underline:'u',strike:'s',code:'code',pre:'code',quote:'span',spoiler:'button',link:'a'};
-      const node=document.createElement(tags[item.type]||'span');node.className=`text-format-${item.type}`;
-      if(item.type==='link'){node.href=item.url;node.target='_blank';node.rel='noopener noreferrer';}
+      const node=document.createElement(options.summary&&['link','quote','pre'].includes(item.type)?'span':tags[item.type]||'span');node.className=`text-format-${item.type}`;
+      if(item.type==='link'&&!options.summary){node.href=item.url;node.target='_blank';node.rel='noopener noreferrer';}
       let content=node;
       if(item.type==='spoiler'){node.type='button';node.setAttribute('aria-label','Скрытый текст');node.setAttribute('aria-expanded','false');content=document.createElement('span');content.className='text-format-spoiler-content';node.append(content);node.addEventListener('click',event=>{const expanded=node.getAttribute('aria-expanded')==='true';if(expanded&&event.target.closest('a'))return;event.preventDefault();event.stopPropagation();node.setAttribute('aria-expanded',String(!expanded));});}
       if(item.children)append(content,item.children,inLink||item.type==='link');else content.textContent=item.text;
@@ -98,7 +99,7 @@
   const restoreRange = range => { range.input.focus({preventScroll:true}); range.input.setSelectionRange(range.start,range.end); };
   const closeMenu = (restoreFocus=false) => {
     const context=activeContext;if(!context)return false;activeContext=null;
-    context.range.controller.suppressAuto=true;window.clearTimeout(context.range.controller.selectionTimer);
+    context.range.controller.suppressAuto=true;window.clearTimeout(context.range.controller.selectionTimer);window.clearTimeout(context.hoverTimer);
     try { context.menu.hidePopover?.(); } catch {}
     context.menu.remove();
     if(restoreFocus&&valid(context.range))restoreRange(context.range);
@@ -125,6 +126,14 @@
     if(!context.point&&y<oy+chrome+8)y=anchor.bottom+8;
     menu.style.left=`${Math.max(ox+8,Math.min(x,ox+width-box.width-8))}px`;
     menu.style.top=`${Math.max(oy+chrome+8,Math.min(y,oy+height-box.height-8))}px`;
+    if(context.cascade&&!context.styles.hidden){
+      const trigger=context.formatting.getBoundingClientRect(),panel=context.styles;
+      panel.style.maxHeight=`${Math.max(44,height-chrome-16)}px`;
+      const bounds=panel.getBoundingClientRect(),parent=menu.getBoundingClientRect();
+      const right=parent.right+3,left=parent.left-bounds.width-3;
+      panel.style.left=`${Math.max(ox+8,Math.min(right+bounds.width<=ox+width-8?right:left,ox+width-bounds.width-8))-parent.left-menu.clientLeft}px`;
+      panel.style.top=`${Math.max(oy+chrome+8,Math.min(trigger.top-5,oy+height-bounds.height-8))-parent.top-menu.clientTop}px`;
+    }
   };
   const openContext = (controller,{point=null,compact=false}={}) => {
     window.clearTimeout(controller.selectionTimer);
@@ -132,14 +141,25 @@
     closeMenu();
     const menu=document.createElement('div');menu.className='text-format-context';menu.dataset.textFormatContext='';menu.setAttribute('role','menu');menu.setAttribute('aria-label','Действия с выделенным текстом');menu.setAttribute('popover','manual');
     const primary=document.createElement('div'),styles=document.createElement('div');styles.hidden=true;styles.className='text-format-context-styles';
-    const context={menu,range,point,primary,styles,compact};activeContext=context;
+    primary.className='text-format-context-primary';
+    const context={menu,range,point,primary,styles,compact,cascade:!compact&&!touchSelection()};activeContext=context;
     const action=(label,callback,hint='')=>{const button=document.createElement('button');button.type='button';button.tabIndex=-1;button.setAttribute('role','menuitem');const text=document.createElement('span');text.textContent=label;button.append(text);if(hint){const small=document.createElement('small');small.textContent=hint;button.append(small);}button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();callback();});return button;};
     if(!compact){
       for(const[kind,label,hint]of [['undo','Отменить','Ctrl+Z'],['redo','Повторить','Ctrl+Shift+Z'],['cut','Вырезать','Ctrl+X'],['copy','Копировать','Ctrl+C'],['paste','Вставить','Ctrl+V'],['selectAll','Выбрать всё','Ctrl+A']])primary.append(action(label,()=>controller.edit(kind,range),hint));
       primary.append(document.createElement('hr'));
     }
-    const formatting=action('Форматирование',()=>{if(!valid(range)){closeMenu();return;}primary.hidden=true;styles.hidden=false;positionMenu(context);});formatting.dataset.formattingSubmenu='';formatting.setAttribute('aria-haspopup','menu');formatting.append(document.createTextNode(' ›'));primary.append(formatting);
-    const back=action('‹ Назад',()=>{styles.hidden=true;primary.hidden=false;positionMenu(context);});back.className='text-format-context-back';styles.append(back);
+    const showStyles=()=>{if(!valid(range)){closeMenu();return;}window.clearTimeout(context.hoverTimer);primary.hidden=!context.cascade;styles.hidden=false;context.formatting.setAttribute('aria-expanded','true');positionMenu(context);};
+    const hideStyles=()=>{styles.hidden=true;primary.hidden=false;context.formatting.setAttribute('aria-expanded','false');positionMenu(context);};
+    const formatting=action('Форматирование',showStyles);context.formatting=formatting;formatting.dataset.formattingSubmenu='';formatting.setAttribute('aria-haspopup','menu');formatting.setAttribute('aria-expanded','false');formatting.append(document.createTextNode(' ›'));primary.append(formatting);
+    const back=action('‹ Назад',hideStyles);back.className='text-format-context-back';back.hidden=context.cascade;styles.append(back);
+    if(context.cascade){
+      menu.classList.add('is-cascade');styles.setAttribute('role','menu');styles.setAttribute('aria-label','Форматирование');
+      formatting.addEventListener('pointerenter',showStyles);
+      const scheduleHide=()=>{context.hoverTimer=window.setTimeout(()=>{if(activeContext===context)hideStyles();},180);};
+      formatting.addEventListener('pointerleave',scheduleHide);styles.addEventListener('pointerleave',scheduleHide);
+      styles.addEventListener('pointerenter',()=>window.clearTimeout(context.hoverTimer));
+      primary.addEventListener('pointerover',event=>{if(!event.target.closest('[data-formatting-submenu]'))scheduleHide();});
+    }
     for(const[kind,label]of Object.entries(labels)){const button=action(label,()=>{closeMenu();kind==='link'?controller.chooseLink(range):controller.apply(kind,'',range);},shortcuts[kind]);button.dataset.textFormat=kind;styles.append(button);}
     menu.append(primary,styles);menu.addEventListener('pointerdown',event=>event.preventDefault());
     (controller.input.closest('dialog[open]')||document.body).append(menu);
@@ -160,11 +180,12 @@
       if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeMenu(true);return;}
       if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Enter',' '].includes(event.key)){
         event.preventDefault();event.stopImmediatePropagation();
-        const buttons=[...(context.styles.hidden?context.primary:context.styles).querySelectorAll('button')];
+        const panel=context.cascade&&context.primary.contains(document.activeElement)?context.primary:context.styles.hidden?context.primary:context.styles;
+        const buttons=[...panel.querySelectorAll('button')].filter(button=>!button.hidden);
         const current=buttons.indexOf(document.activeElement);
         if(event.key==='Enter'||event.key===' '){(current>=0?buttons[current]:buttons[0])?.click();return;}
-        if(event.key==='ArrowRight'&&context.styles.hidden){context.primary.querySelector('[data-formatting-submenu]').click();return;}
-        if(event.key==='ArrowLeft'&&!context.styles.hidden){context.styles.querySelector('button').click();return;}
+        if(event.key==='ArrowRight'&&(context.styles.hidden||panel===context.primary)){context.formatting.click();context.styles.querySelector('[data-text-format]')?.focus();return;}
+        if(event.key==='ArrowLeft'&&!context.styles.hidden){context.styles.querySelector('button').click();context.formatting.focus();return;}
         buttons[(current+(event.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus();return;
       }
       if(event.key==='Tab'){closeMenu(true);return;}
@@ -260,7 +281,7 @@
     return controller;
   };
   window.TaktTextFormatting={parse,plain,render,transform,bind,safeLink,closeMenu,
-    nativeSelectionAvailable(){const input=document.activeElement;if(!selected(input)){nativeSelection=null;return false;}nativeSelection=capture(bindings.get(input));return true;},
+    nativeSelectionAvailable(){const input=document.activeElement;if(!selected(input)||(input.isRich&&!input.contains(window.getSelection?.()?.anchorNode))){nativeSelection=null;return false;}nativeSelection=capture(bindings.get(input));return true;},
     applyNativeSelection(kind){const range=nativeSelection;if(!Object.hasOwn(labels,kind)||!valid(range)||document.activeElement!==range.input||!selected(range.input))return false;nativeSelection=null;const current={...range,start:range.input.selectionStart,end:range.input.selectionEnd};return kind==='link'?range.controller.chooseLink(current):range.controller.apply(kind,'',current);},
     reset(){bindingEpoch++;nativeSelection=null;const controller=bindings.get(document.activeElement);if(controller){controller.suppressAuto=true;window.clearTimeout(controller.selectionTimer);}closeMenu();for(const dialog of openDialogs){dialog.dataset.cancelFocus='true';dialog.close();}}
   };

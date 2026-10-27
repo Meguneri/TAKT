@@ -58,6 +58,7 @@ try {
   run('Worker and private relay regressions', process.execPath, [
     '--test',
     'tests/test_worker.mjs',
+    'tests/test_visible_formatting_worker.mjs',
     'tests/test_feeds_worker.mjs',
     'tests/test_performance_worker.mjs',
     'tests/test_security_worker.mjs',

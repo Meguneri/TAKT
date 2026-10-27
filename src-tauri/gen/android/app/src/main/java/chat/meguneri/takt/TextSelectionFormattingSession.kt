@@ -14,19 +14,28 @@ internal class TextSelectionFormattingSession<Mode : Any>(
   private var generation = 0L
   private var applying = false
   private var available = false
+  private var replyOnly = false
 
   fun started(mode: Mode) {
     active?.let(remove)
     active = mode
     applying = false
     available = false
+    replyOnly = false
     val request = ++generation
     if (!allowed()) return
     evaluate("window.TaktTextFormatting?.nativeSelectionAvailable?.() === true") { selected ->
       if (!current(mode, request)) return@evaluate
       available = selected
       if (selected) install(mode, actions) { kind -> apply(mode, request, kind) }
-      else remove(mode)
+      else evaluate("window.TaktMessageSelection?.nativeSelectionAvailable?.() === true") { replySelected ->
+        if (current(mode, request)) {
+          available = replySelected
+          replyOnly = replySelected
+          if (replySelected) install(mode, listOf(replyAction)) { kind -> apply(mode, request, kind) }
+          else remove(mode)
+        }
+      }
     }
   }
 
@@ -50,11 +59,14 @@ internal class TextSelectionFormattingSession<Mode : Any>(
     active === mode && generation == request && allowed()
 
   private fun apply(mode: Mode, request: Long, kind: String): Boolean {
-    if (!current(mode, request) || !available || applying || actions.none { it.kind == kind }) return false
+    if (!current(mode, request) || !available || applying
+      || (if (replyOnly) kind != "reply" else actions.none { it.kind == kind })) return false
     applying = true
     // Only a fixed allowlisted command is interpolated. The JS implementation
     // checks its captured input/owner/value and reads the current handle range.
-    evaluate("window.TaktTextFormatting?.applyNativeSelection?.(\"$kind\") === true") { applied ->
+    val command = if (replyOnly) "window.TaktMessageSelection?.applyNativeReply?.() === true"
+      else "window.TaktTextFormatting?.applyNativeSelection?.(\"$kind\") === true"
+    evaluate(command) { applied ->
       if (!current(mode, request)) return@evaluate
       applying = false
       if (applied) {
@@ -69,6 +81,7 @@ internal class TextSelectionFormattingSession<Mode : Any>(
   }
 
   companion object {
+    val replyAction = Action("reply", "Ответить", "Reply")
     val actions = listOf(
       Action("bold", "Жирный", "Bold"),
       Action("italic", "Курсив", "Italic"),

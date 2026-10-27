@@ -1863,13 +1863,15 @@
             window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
               if (!current()) { display.remove(); return; }
               display.style.opacity = '1';
-              window.setTimeout(async () => {
-                if (current() && !originalVisible()) {
-                  image.dataset.previewQuality = 'display';
-                  image.src = previewUrl;
-                  try { await image.decode?.(); } catch {}
-                }
-                display.remove();
+              window.setTimeout(() => {
+                if (!current() || originalVisible()) { display.remove(); return; }
+                // Promote the decoded, already painted frame itself. Copying
+                // its URL back to the thumbnail starts another image load and
+                // can discard the only visible frame on a cache/network miss.
+                display.classList.remove('attachment-preview-upgrade');
+                display.removeAttribute('aria-hidden');
+                image.replaceWith(display);
+                parent.dispatchEvent(new Event('takt-preview-ready'));
               }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
             }));
           } else {
@@ -2101,7 +2103,15 @@
     const preview = make('span', `chat-card-preview${hasMedia ? ' has-media-preview' : ''}`);
     const mediaThumb = compactMediaPreview(hasMedia ? { attachment: chat.last_attachment, media: chat.last_media } : null, 'chat-card-media-thumb');
     if (mediaThumb) preview.append(mediaThumb);
-    preview.append(make('span', 'chat-card-preview-copy', previewText ? `${senderPrefix}${previewText}` : emptyText));
+    const copy = make('span', 'chat-card-preview-copy');
+    const formatting = globalThis.TaktTextFormatting;
+    const plainBody = formatting?.plain(formatting.parse(rawPreview), {hideSpoilers: true, hiddenLabel: tr('Скрытый текст', 'Hidden text')});
+    if (rawPreview && formatting && previewText === plainBody?.replace(/:hots_[a-z0-9_-]+:/g, tr('Эмодзи', 'Emoji'))) {
+      copy.append(document.createTextNode(senderPrefix));
+      formatting.render(copy, rawPreview, (node, text) => node.append(document.createTextNode(text.replace(/:hots_[a-z0-9_-]+:/g, tr('Эмодзи', 'Emoji')))),
+        {summary: true, hiddenLabel: tr('Скрытый текст', 'Hidden text')});
+    } else copy.textContent = previewText ? `${senderPrefix}${previewText}` : emptyText;
+    preview.append(copy);
     return preview;
   };
   const avatarInitials = (value) => {
@@ -2782,7 +2792,7 @@
       attachment: message.attachment || message.attachments?.[0] || null,
       attachments: message.attachments || (message.attachment ? [message.attachment] : []),
       media: message.media || null,
-      quote: String(message.quote || ''),
+      quote: String(message.quote ?? (focus && typeof selectedReplyFragment === 'function' ? selectedReplyFragment(message)?.quote : '') ?? ''),
     };
     replying.querySelector('strong').textContent = `${tr('Ответ', 'Reply')}: ${replyTarget.sender}`;
     const replyPreviewText = replyTarget.quote ? compactMessagePreviewText({body: replyTarget.quote}) : compactMessagePreviewText(replyTarget);
@@ -7975,15 +7985,18 @@
       frame.style.opacity = '1'; frame.setAttribute('aria-hidden', 'true'); button.append(frame);
       figure.classList.remove('is-loading', 'is-unavailable');
       const retire = async () => {
-        if (image.dataset.previewQuality === 'thumb' && image.dataset.fullMediaVisible !== 'true') return;
-        try { await image.decode?.(); } catch { return; }
-        if (frame.parentElement !== button || !image.naturalWidth) return;
+        const ready = button.querySelector('img:not(.attachment-preview-retained):not(.attachment-preview-upgrade)');
+        if (!ready || (ready.dataset.previewQuality === 'thumb' && ready.dataset.fullMediaVisible !== 'true')) return;
+        try { await ready.decode?.(); } catch { return; }
+        if (frame.parentElement !== button || !ready.naturalWidth) return;
         image.removeEventListener('load', retire);
+        button.removeEventListener('takt-preview-ready', retire);
         frame.style.opacity = '0';
         window.setTimeout(() => { if (frame.parentElement === button) frame.remove(); },
           window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
       };
       image.addEventListener('load', retire);
+      button.addEventListener('takt-preview-ready', retire);
       if (image.complete && image.naturalWidth) void retire();
     });
   };
@@ -10206,6 +10219,7 @@
   };
 
   const closeActiveConversation = (swipeOffset = 0) => {
+    globalThis.TaktMessageSelection?.reset();
     if (!activeChatId) return;
     const closingChatId = activeChatId;
     swipeCloseInteractionDeadline = Number(swipeOffset) > 0 ? Date.now() + 1000 : 0;
@@ -12068,7 +12082,7 @@
       return /^(image|video)\//.test(mime) === (kind === 'media');
     });
 
-  const renderSharedMessage = (message, kind, chatId, {compact = false, eager = false} = {}) => {
+  const renderSharedMessage = (message, kind, chatId, {compact = false, eager = false, sourceAction = false} = {}) => {
     const card = make('article', 'shared-card');
     const attachments = sharedAttachments(message, kind);
     card.dataset.sharedPreviewKey = JSON.stringify([chatId, message.id, kind, attachments, message.media, message.body]);
@@ -12143,8 +12157,9 @@
       }
       card.append(links);
     }
-    if (!compact) {
-      const source = make('button', 'shared-source', tr('К сообщению', 'Go to message'));
+    if (!compact || sourceAction) {
+      const source = make('button', `shared-source${compact ? ' is-overlay' : ''}`, compact ? '' : tr('К сообщению', 'Go to message'));
+      if (compact) { source.innerHTML = iconMarkup('reply'); source.title = tr('К сообщению', 'Go to message'); source.setAttribute('aria-label', source.title); }
       source.type = 'button'; source.dataset.sharedMessageId = message.id; source.dataset.sharedChatId = chatId;
       card.append(source);
     }
@@ -12200,7 +12215,7 @@
       payload.messages.forEach((message) => {
         if (sharedSeenMessages.has(Number(message.id))) return;
         sharedSeenMessages.add(Number(message.id));
-        const items = renderSharedItems(message, kind, chatId);
+        const items = renderSharedItems(message, kind, chatId, {compact: !['files', 'links'].includes(kind), sourceAction: true});
         appendedItems += items.length;
         sharedResults.append(...items);
       });
@@ -12260,7 +12275,7 @@
   }, { passive: true });
   const resetSharedContext = () => {
     globalThis.TaktTextFormatting?.reset();
-    app.querySelector?.('[data-quote-dialog]')?.close?.();
+    globalThis.TaktMessageSelection?.reset();
     invalidatePeerProfilePages();
     // Auth success/renewal has its own epoch, including a login to the same user.
     // Do not let a delayed close relabel the previous user's cache as the new user.
@@ -12579,35 +12594,58 @@
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
   };
 
-  const openQuoteFragment = (message) => {
-    if (!message?.id || message.deleted || !message.body || message.media || messageInput.disabled) return;
-    const userId = Number(serverState?.current_user?.id), chatId = Number(activeChatId);
-    app.querySelector('[data-quote-dialog]')?.close();
-    const dialog = make('dialog', 'quote-fragment-dialog'); dialog.dataset.quoteDialog = '';
-    dialog.setAttribute('aria-label', tr('Цитировать фрагмент', 'Quote an excerpt'));
-    const shell = make('div', 'dialog-shell quote-fragment-shell');
-    const heading = make('h2', '', tr('Выберите фрагмент', 'Select an excerpt'));
-    const hint = make('p', '', tr('Выделите нужные слова. Комментарий к цитате можно не добавлять.', 'Select the words you want. Your own comment is optional.'));
-    const input = make('textarea'); input.readOnly = true; input.value = message.body;
-    input.setAttribute('aria-label', tr('Текст исходного сообщения', 'Original message text'));
-    const status = make('small'); status.setAttribute('aria-live', 'polite');
-    const actions = make('div', 'quote-fragment-actions');
-    const cancel = make('button', '', tr('Отмена', 'Cancel')); cancel.type = 'button'; cancel.addEventListener('click', () => dialog.close());
-    const confirm = make('button', '', tr('Цитировать выделенное', 'Quote selection')); confirm.type = 'button';
-    const sync = () => { const count = input.selectionEnd - input.selectionStart; confirm.disabled = !count;
-      status.textContent = tr(`Выделено символов: ${count}`, `Selected characters: ${count}`); };
-    input.addEventListener('select', sync); input.addEventListener('keyup', sync); input.addEventListener('pointerup', sync);
-    confirm.addEventListener('click', () => {
-      const current = messagesById.get(String(message.id));
-      const quote = input.value.slice(input.selectionStart, input.selectionEnd);
-      if (userId !== Number(serverState?.current_user?.id) || chatId !== Number(activeChatId) || current?.deleted || !quote) { dialog.close(); return; }
-      if (!String(current?.body || '').includes(quote)) { status.textContent = tr('Сообщение изменилось. Откройте выбор фрагмента заново.', 'The message changed. Open excerpt selection again.'); return; }
-      dialog.close(); showReplyTarget({...current, quote}); scheduleDraftSave();
-    });
-    actions.append(cancel, confirm); shell.append(heading, hint, input, status, actions); dialog.append(shell); app.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), {once: true}); openAppDialog(dialog);
-    input.focus(); input.setSelectionRange(0, input.value.length); sync();
+  const selectedReplyFragment = (message) => {
+    if (!message?.id || message.deleted || message.pending || message.failed) return null;
+    const selection = window.getSelection?.();
+    const body = messageArea.querySelector(`.message-row[data-message-id="${message?.id}"] .message-body`);
+    if (!body || !selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+    const range = selection.getRangeAt(0);
+    if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return null;
+    if ([...body.querySelectorAll('.text-format-spoiler[aria-expanded="false"]')].some(node => range.intersectsNode(node))) return null;
+    const fragment = range.cloneContents();
+    fragment.querySelectorAll('img.hots-emoji').forEach(image => image.replaceWith(document.createTextNode(image.alt || '')));
+    const text = fragment.textContent || '';
+    const formatting = globalThis.TaktTextFormatting;
+    const source = formatting ? formatting.plain(formatting.parse(message.body || '')) : String(message.body || '');
+    if (!text.trim() || !source.includes(text)) return null;
+    const quote = text.replace(/(?:https?:\/\/|mailto:)[^\s<>]+|:hots_[a-z]+_[a-z]+:|[\\[\]*_~|`>]/g, value => value.length === 1 ? '\\' + value : value);
+    return {quote, body: message.body, messageId: String(message.id), chatId: Number(activeChatId), userId: Number(serverState?.current_user?.id)};
   };
+  let menuReplySelection = null;
+  let nativeReplySelection = null;
+  window.TaktMessageSelection = {
+    nativeSelectionAvailable() {
+      const range = window.getSelection?.();
+      const element = range?.anchorNode?.nodeType === 1 ? range.anchorNode : range?.anchorNode?.parentElement;
+      const message = messagesById.get(String(element?.closest('.message-row')?.dataset.messageId));
+      const chat = serverState?.chats?.find(item => Number(item.id) === Number(activeChatId));
+      nativeReplySelection = !messageInput.disabled && !chat?.read_only && !chat?.feed_key && !message?.pending && !message?.deleted
+        ? selectedReplyFragment(message) : null;
+      return Boolean(nativeReplySelection);
+    },
+    applyNativeReply() {
+      const previous = nativeReplySelection; nativeReplySelection = null;
+      const message = messagesById.get(previous?.messageId);
+      if (!previous || previous.body !== message?.body || previous.userId !== Number(serverState?.current_user?.id)
+        || previous.chatId !== Number(activeChatId) || messageInput.disabled) return false;
+      const selected = selectedReplyFragment(message);
+      if (!selected || selected.messageId !== previous.messageId) return false;
+      showReplyTarget({...message, quote: selected.quote}); scheduleDraftSave(); return true;
+    },
+    reset() { nativeReplySelection = null; },
+  };
+  document.addEventListener('selectionchange', () => {
+    const range = window.getSelection?.();
+    const element = range?.anchorNode?.nodeType === 1 ? range.anchorNode : range?.anchorNode?.parentElement;
+    const row = range && !range.isCollapsed ? element?.closest('.message-body')?.closest('.message-row') : null;
+    messageArea.querySelectorAll('.is-text-selected').forEach(item => {if (item !== row) item.classList.remove('is-text-selected');});
+    row?.classList.add('is-text-selected');
+  });
+  app.addEventListener('pointerdown', event => {
+    const trigger = event.target.closest?.('[data-action="message-menu"]');
+    const row = trigger?.closest('.message-row');
+    if (row && hasSelectedTextWithin(row)) event.preventDefault();
+  }, true);
 
   const openMessageMenu = (target, coordinates = null) => {
     const row = target.closest('.message-row');
@@ -12616,12 +12654,11 @@
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
     row.classList.add('has-open-menu');
     menuMessage = message;
+    menuReplySelection = selectedReplyFragment(message);
     const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
     const replyAction = messageMenu.querySelector('[data-action="menu-reply"]');
     if (replyAction) replyAction.hidden = readOnly;
-    const quoteAction = messageMenu.querySelector('[data-action="menu-quote"]');
-    if (quoteAction) quoteAction.hidden = readOnly || !message.body || Boolean(message.media) || message.pending || message.failed;
     messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
@@ -14190,8 +14227,15 @@
     if (action === 'trash-chat') { const chatId = Number(menuChatId); if (chatId) void moveChatToTrash(chatId); }
     if (action === 'restore-chat') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void restoreTrashedChat(chatId); }
     if (action === 'delete-chat-permanently') { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void deleteTrashedChat(chatId); }
-    if (action === 'menu-reply') { if (menuMessage) showReplyTarget(menuMessage); closeFloatingMenus(); scheduleDraftSave(); }
-    if (action === 'menu-quote') { const message = menuMessage; closeFloatingMenus(); openQuoteFragment(message); }
+    if (action === 'menu-reply') {
+      const message = messagesById.get(String(menuMessage?.id));
+      const selected = menuReplySelection;
+      closeFloatingMenus(); menuReplySelection = null;
+      if (selected && (selected.body !== message?.body || selected.chatId !== Number(activeChatId) || selected.userId !== Number(serverState?.current_user?.id))) {
+        showToast(tr('Сообщение изменилось. Выделите нужный текст ещё раз.', 'The message changed. Select the text again.')); return;
+      }
+      if (message) { showReplyTarget({...message, quote: selected?.quote || ''}); scheduleDraftSave(); }
+    }
     if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
@@ -14595,12 +14639,8 @@
       // A right click may extend an existing text selection before the
       // contextmenu event fires. It must still open Takt's message actions;
       // selected text remains available to copy with the keyboard.
+      if (mobileLayoutPreference.matches && selectedReplyFragment(messagesById.get(String(message.dataset.messageId)))) return;
       event.preventDefault();
-      if (mobileLayoutPreference.matches) {
-        clearMobileMessageSelection();
-        openMessageMenu(message, { x: event.clientX, y: event.clientY });
-        return;
-      }
       openMessageMenu(message, { x: event.clientX, y: event.clientY });
       return;
     }
@@ -14905,6 +14945,12 @@
     if (event.defaultPrevented) return;
     const compositionJustEnded = typeof composerCompositionEndedAt !== 'undefined' && Date.now() - composerCompositionEndedAt < 80;
     if ((typeof composerIsComposing !== 'undefined' && composerIsComposing) || event.isComposing || event.keyCode === 229 || compositionJustEnded) return;
+    if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
+      // ProseMirror consumes Escape at the target. Apply the app's existing
+      // back stack first, while selection menus still own document capture.
+      if (handleNativeBack()) { event.preventDefault(); event.stopImmediatePropagation(); }
+      return;
+    }
     if (event.key === 'ArrowUp' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !messageInput.value && !replyTarget && !composerDraftAttachments().length
       && window.matchMedia('(pointer: fine)').matches) {
