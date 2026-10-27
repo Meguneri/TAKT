@@ -1778,6 +1778,12 @@
     const initialUrl = variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
     let thumbnailReady = false;
+    let readyNotified = false;
+    const notifyReady = (loaded) => {
+      if (readyNotified) return;
+      readyNotified = true;
+      onLoad?.(loaded);
+    };
     const current = () => cacheEpoch === readyMediaPreviewEpoch && image.isConnected !== false;
     const originalVisible = () => previewUrl !== attachment.url && image.getAttribute('src')
       && new URL(image.getAttribute('src'), location.href).href === new URL(attachment.url, location.href).href;
@@ -1856,7 +1862,7 @@
             // Crossfade a fully decoded frame above the existing thumbnail.
             // Keeping that thumbnail intact avoids a blank/progressive repaint
             // while the visible image switches its source on Android WebView.
-            display.alt = ''; display.classList.add('attachment-preview-upgrade');
+            display.alt = ''; display.className = image.className; display.classList.add('attachment-preview-upgrade');
             display.dataset.previewQuality = 'display'; display.style.opacity = '0';
             display.style.objectFit = window.getComputedStyle(image).objectFit;
             display.setAttribute('aria-hidden', 'true'); parent.append(display);
@@ -1871,6 +1877,9 @@
                 display.classList.remove('attachment-preview-upgrade');
                 display.removeAttribute('aria-hidden');
                 image.replaceWith(display);
+                // A failed thumbnail never fired its load callback. Promoting
+                // the decoded display must still settle the reserved figure.
+                notifyReady(display);
                 parent.dispatchEvent(new Event('takt-preview-ready'));
               }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
             }));
@@ -1889,7 +1898,7 @@
       if (!current()) return;
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
-      onLoad?.(image);
+      notifyReady(image);
       if (image.src === previewUrl && image.dataset.previewQuality === 'display') rememberMediaPreview(previewUrl, image, cacheEpoch);
     }, { once: true });
     const useOriginal = () => {

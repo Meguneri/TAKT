@@ -10,16 +10,18 @@ const script=`${section('  const isNativeApiImageSource =','  const previewableA
 const previewableAttachmentKind=()=> 'image',recordUiMetric=()=>{};
 ${section('  const attachmentPreviewUrl =','  const prepareVideoThumbnail =')}
 const figure=document.querySelector('figure'),button=figure.querySelector('button');
-const baseImage=attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display',()=>figure.classList.remove('is-loading'));
+window.previewNotifications=0;
+const baseImage=attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display',()=>{window.previewNotifications++;figure.classList.remove('is-loading');});
 baseImage.crossOrigin='anonymous';button.append(baseImage);
 window.frames=[];let seen=false;
 const sample=()=>{const visible=[...button.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth&&getComputedStyle(img).opacity>.02);if(visible)seen=true;if(seen)frames.push(visible);requestAnimationFrame(sample);};requestAnimationFrame(sample);`;
-test('decoded display frame stays visible when a repeated uncached source request would fail', {timeout:20000},async()=>{
+for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:20000},async()=>{
   let displayRequests=0;const svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#17bfc8"/></svg>';
   const server=createServer((req,res)=>{
     if(req.url==='/'){res.setHeader('content-type','text/html');res.end(`<style>figure{width:240px;height:150px}button{position:relative;width:100%;height:100%;padding:0;border:0;background:#33224c}img{position:absolute;inset:0;width:100%;height:100%}.is-loading img{opacity:0}.attachment-preview-upgrade{transition:opacity 220ms}</style><div class="message-row has-media"><figure class="message-media attachment-image is-loading"><button class="message-media-open"></button></figure></div>`);return;}
     const display=req.url.includes('preview=display');if(display)displayRequests++;
-    setTimeout(()=>{res.writeHead(display&&displayRequests>1?503:200,{'content-type':'image/svg+xml','cache-control':'no-store','access-control-allow-origin':'*'});res.end(display&&displayRequests>1?'temporarily unavailable':svg);},display?90:30);
+    const failed=display?displayRequests>1:thumbFailed;
+    setTimeout(()=>{res.writeHead(failed?503:200,{'content-type':'image/svg+xml','cache-control':'no-store','access-control-allow-origin':'*'});res.end(failed?'temporarily unavailable':svg);},display?90:30);
   });
   await new Promise(done=>server.listen(0,'127.0.0.1',done));let browser;
   try{
@@ -31,6 +33,7 @@ test('decoded display frame stays visible when a repeated uncached source reques
       const output=`output/ui-audit/crossfade-${Date.now()}-${width}`;mkdirSync(output,{recursive:true});
       await page.screenshot({path:output+'/frame.png'});writeFileSync(output+'/report.json',JSON.stringify({width,frames:frames.length,gaps:frames.filter(v=>!v).length,displayRequests}));
       assert.ok(frames.length>20);assert.equal(frames.filter(v=>!v).length,0,`Displayed photo vanished at ${width}px`);
+      assert.deepEqual(await page.evaluate(()=>({loading:document.querySelector('figure').classList.contains('is-loading'),notifications:window.previewNotifications})),{loading:false,notifications:1});
       await page.close();
     }
   }finally{await browser?.close();await new Promise(done=>server.close(done));}
