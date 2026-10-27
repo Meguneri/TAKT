@@ -27,10 +27,16 @@ try {
     let blocked=0;
     await page.route('**/api/preferences/appearance',route=>{if(route.request().method()==='PATCH'){blocked++;return route.abort();}return route.continue();});
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
-    await page.locator(width<821?'[data-mobile-theme-choice="cosmos"]':'[data-theme-choice="cosmos"]').evaluate(button=>button.click());
+    // Wait for the actual aborted PATCH instead of assuming that background
+    // preference delivery starts within 350 ms on every release machine.
+    await Promise.all([
+      page.waitForEvent('requestfailed',{predicate:request=>request.method()==='PATCH'
+        &&new URL(request.url()).pathname==='/api/preferences/appearance',timeout:15000}),
+      page.locator(width<821?'[data-mobile-theme-choice="cosmos"]':'[data-theme-choice="cosmos"]').evaluate(button=>button.click()),
+    ]);
     await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='cosmos');
     await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('takt.appearance-pending.v1:')));
-    await page.waitForTimeout(350);assert.ok(blocked>0,'Reproduce failed appearance delivery');
+    assert.ok(blocked>0,'Reproduce failed appearance delivery');
     // No init script reseeds storage: the new document must recover the local
     // choice even after receiving the server's still-old dark appearance.
     await page.reload();await page.locator('.view-card[data-chat-id="1"]').waitFor();
