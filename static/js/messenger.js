@@ -10493,12 +10493,16 @@
     }
   };
 
+  const replyFocusTimers = new WeakMap();
   const focusConversationMessage = (row, smooth = true) => {
     if (!row) return false;
     releaseConversationEnd();
     row.scrollIntoView({ block: 'center', behavior: smooth && !motionPreference.matches ? 'smooth' : 'auto' });
     row.classList.remove('is-reply-focus'); void row.offsetWidth; row.classList.add('is-reply-focus');
-    window.setTimeout(() => row.classList.remove('is-reply-focus'), 1100);
+    window.clearTimeout(replyFocusTimers.get(row));
+    replyFocusTimers.set(row, window.setTimeout(() => {
+      row.classList.remove('is-reply-focus'); replyFocusTimers.delete(row);
+    }, 1100));
     return true;
   };
 

@@ -130,6 +130,9 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .mac-window-toolbar { display: none; }
 .windows-titlebar { display: none; }
 html[data-app-shell="native"][data-native-platform="windows"] { --takt-window-chrome-height: 34px; --takt-window-viewport-height: calc(100dvh - var(--takt-window-chrome-height)); --takt-native-safe-top: env(safe-area-inset-top, 0px); --takt-native-safe-right: env(safe-area-inset-right, 0px); --takt-native-safe-bottom: env(safe-area-inset-bottom, 0px); --takt-native-safe-left: env(safe-area-inset-left, 0px); }
+/* Contain the app's titlebar margin: a collapsed body margin adds a hidden
+   34px page scroll range that scrollIntoView can move along with chat history. */
+html[data-app-shell="native"][data-native-platform="windows"] body { display: flow-root; }
 html[data-app-shell="native"][data-native-platform="windows"] .windows-titlebar { position: fixed; inset: 0 0 auto; z-index: 90; display: flex; align-items: center; justify-content: space-between; height: var(--takt-window-chrome-height); padding-left: 14px; border: 0; color: var(--muted); background: transparent; user-select: none; -webkit-user-select: none; font-size: 12px; }
 html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-window-chrome-height)); margin-top: var(--takt-window-chrome-height); }
 .windows-window-controls { height: 100%; display: flex; }
