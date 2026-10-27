@@ -22,7 +22,8 @@ try{
     const text='Начало. Нужный отрывок ✨. Конец.';
     const source=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:text}})).json()).message;
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
-    await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();const input=page.locator('[data-message-input]');await page.locator(`.message-row[data-message-id="${source.id}"]`).waitFor();
+    await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();const input=page.locator('[data-message-input][data-rich-editor]');await page.locator(`.message-row[data-message-id="${source.id}"]`).waitFor();
+    assert.deepEqual(await input.evaluate(node=>({tag:node.tagName,rich:node.isRich,editable:node.isContentEditable})),{tag:'DIV',rich:true,editable:true});
     await input.fill('До Форматирование После');await input.focus();
     const composerBefore=await page.locator('.composer').boundingBox();
     assert.equal(await page.locator('.text-formatting-toggle').count(),0);
@@ -31,16 +32,34 @@ try{
     await page.locator('[data-formatting-submenu]').click();
     await page.screenshot({path:resolve(output,`${name}-selection-menu.png`)});
     const composerAfter=await page.locator('.composer').boundingBox();assert.ok(Math.abs(composerBefore.height-composerAfter.height)<1&&Math.abs(composerBefore.y-composerAfter.y)<1,'Selection menu must not move the composer');
-    await page.locator('[data-text-format="bold"]').click();assert.equal(await input.inputValue(),'До **Форматирование** После');
+    await page.locator('[data-text-format="bold"]').click();assert.equal(await input.evaluate(node=>node.value),'До **Форматирование** После');
+    assert.equal(await input.locator('strong').innerText(),'Форматирование');
+    assert.equal(await input.innerText(),'До Форматирование После','Formatting displays the final text without wire delimiters');
+    await page.screenshot({path:resolve(output,`${name}-rich-formatting.png`)});
     const sentFormat=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
     const formatted=(await(await sentFormat).json()).message;await page.locator(`.message-row[data-message-id="${formatted.id}"] .message-body strong`).waitFor();
     await page.locator(`.message-row[data-message-id="${source.id}"]`).evaluate((node,x)=>node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:x,clientY:200})),width-60);await page.locator('[data-action="menu-quote"]').click();
     const quote=page.locator('[data-quote-dialog]');await quote.waitFor({state:'visible'});await quote.locator('textarea').evaluate(node=>{const start=node.value.indexOf('Нужный');node.setSelectionRange(start,start+'Нужный отрывок ✨'.length);node.dispatchEvent(new Event('select'));});
-    await quote.getByRole('button',{name:'Цитировать выделенное'}).click();assert.equal(await input.inputValue(),'');assert.equal(await page.locator('.send-button').isEnabled(),true);
+    await quote.getByRole('button',{name:'Цитировать выделенное'}).click();assert.equal(await input.evaluate(node=>node.value),'');assert.equal(await page.locator('.send-button').isEnabled(),true);
     const sentQuote=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/messages')&&response.request().method()==='POST');await page.locator('.send-button').click();
     const quoted=(await(await sentQuote).json()).message;assert.equal(quoted.body,'');assert.equal(quoted.reply.quote,'Нужный отрывок ✨');
     const quoteRow=page.locator(`.message-row[data-message-id="${quoted.id}"]`);await quoteRow.waitFor();assert.equal(await quoteRow.locator('.message-quote-text').innerText(),'Нужный отрывок ✨');assert.equal(await quoteRow.locator('.message-body').count(),0);
     await page.screenshot({path:resolve(output,`${name}-quotes.png`)});
+    // Android's system selection actions use the same rich range, and must
+    // reject a captured range after the draft changes or selection collapses.
+    await input.fill('native guard');await input.focus();
+    const nativeGuard=await input.evaluate(node=>{
+      node.setSelectionRange(0,6);const available=window.TaktTextFormatting.nativeSelectionAvailable();
+      node.value='changed draft';node.dispatchEvent(new Event('input',{bubbles:true}));
+      const staleRejected=!window.TaktTextFormatting.applyNativeSelection('italic');
+      node.value='native guard';node.setSelectionRange(0,6);window.TaktTextFormatting.nativeSelectionAvailable();
+      const applied=window.TaktTextFormatting.applyNativeSelection('italic');
+      node.setSelectionRange(0,0);const collapsedRejected=!window.TaktTextFormatting.nativeSelectionAvailable();
+      return{available,staleRejected,applied,collapsedRejected,wire:node.value,visible:node.innerText};
+    });
+    assert.deepEqual(nativeGuard,{available:true,staleRejected:true,applied:true,collapsedRejected:true,wire:'*native* guard',visible:'native guard'});
+    await input.fill('');
+    report.scenarios.push({name,richFormatting:true,selectedRangeOnly:true,nativeSelectionGuard:true,quoteOnly:true});
     const sticker=(await(await context.request.post(base+'/api/chats/1/media',{headers,data:{provider:'takt',kind:'sticker',provider_id:'hots-murky'}})).json()).message;
     await page.locator(`.message-row[data-message-id="${sticker.id}"]`).waitFor();
     const dragBlocked=await page.locator(`.message-row[data-message-id="${sticker.id}"] .provider-media img`).evaluate(node=>{const event=new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()});node.dispatchEvent(event);return event.defaultPrevented;});assert.equal(dragBlocked,true);

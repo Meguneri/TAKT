@@ -162,7 +162,7 @@ async function overnight(layout, count) {
       { id: fixture.lastMessageId, body: fixture.latestBody }, { timeout: 3000 });
     result.latestVisibleMs = Date.now() - started;
     assert.ok(result.latestVisibleMs < 3000, `${result.name}: latest message took ${result.latestVisibleMs} ms`);
-    assert.equal(await h.page.locator('[data-message-input]').inputValue(), draft);
+    assert.equal(await h.page.locator('[data-message-input]').evaluate(node=>node.value), draft);
     const resumedPages = h.pages.slice(priorPageCount);
     assert.ok(resumedPages.length > 0 && resumedPages.length <= 2, `${result.name}: unbounded catch-up ${resumedPages.length} history requests`);
     const latest = resumedPages.at(-1).payload;
@@ -206,7 +206,7 @@ async function overnight(layout, count) {
       { id: previous.id, body: previous.body }, { timeout: 3000 });
     result.previousPageCursor = cursor;
     result.previousMessageVisible = previous.id;
-    assert.equal(await h.page.locator('[data-message-input]').inputValue(), draft);
+    assert.equal(await h.page.locator('[data-message-input]').evaluate(node=>node.value), draft);
     await h.page.screenshot({ path: resolve(output, `${result.name}-older.png`) });
   } catch (error) {
     result.failureUi = await h.page.evaluate(() => ({
@@ -248,7 +248,7 @@ async function interruptedNetwork(layout) {
     await h.page.waitForFunction(({ id, body }) => document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent === body,
       { id: fixture.lastMessageId, body: fixture.latestBody }, { timeout: 3000 });
     result.latestVisibleMs = Date.now() - started;
-    assert.equal(await h.page.locator('[data-message-input]').inputValue(), draft);
+    assert.equal(await h.page.locator('[data-message-input]').evaluate(node=>node.value), draft);
     assert.ok(requests >= 2 && requests <= 3, `Network recovery must replace the stalled request without a request storm: ${requests}`);
     result.historyRequests = requests;
     result.oldRequestHeld = true;
@@ -286,7 +286,7 @@ async function coldSlowCache(layout) {
     await h.page.waitForFunction(({ id, body }) => document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent === body,
       { id: fixture.lastMessageId, body: fixture.latestBody }, { timeout: 3000 });
     result.latestVisibleMs = Date.now() - started;
-    assert.equal(await h.page.locator('[data-message-input]').inputValue(), draft);
+    assert.equal(await h.page.locator('[data-message-input]').evaluate(node=>node.value), draft);
     const held = await h.page.evaluate(() => window.auditHeldCache.length);
     assert.ok(held >= 2, `Archive and media reads must both still be withheld: ${held}`);
     result.archiveAndMediaReadsHeld = held;

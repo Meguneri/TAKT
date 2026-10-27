@@ -46,12 +46,12 @@ try {
   await page.waitForFunction(()=>document.querySelector('[data-message-input]').value==='');
   await input.evaluate(el=>{
    window.__draftWrites=[];
-   const descriptor=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');
+   const descriptor=Object.getOwnPropertyDescriptor(el,'value') || Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');
    Object.defineProperty(el,'value',{get(){return descriptor.get.call(this);},set(value){window.__draftWrites.push(value);descriptor.set.call(this,value);},configurable:true});
   });
   releaseEcho();
   await page.waitForTimeout(600);
-  assert.equal(await input.inputValue(),'');
+  assert.equal(await input.evaluate(node=>node.value),'');
   assert.equal((await page.evaluate(()=>window.__draftWrites)).includes(text),false,'A stale event must never restore the sent body, even briefly');
   // A genuinely later edit from another session is still accepted.
   await context.request.put(base+'/api/chats/1/draft',{headers,data:{body:'Новый черновик с другого устройства'}});
@@ -82,7 +82,7 @@ try {
   await page.waitForTimeout(1200);
   let history=await (await context.request.get(base+'/api/chats/1/messages?peek=1')).json();
   assert.equal(history.messages.filter(m=>m.body===lostBody).length,1);
-  assert.equal(await input.inputValue(),'');
+  assert.equal(await input.evaluate(node=>node.value),'');
   // Retry-After must preserve order inside a chat after offline sends.
   const firstBody=`Порядок первый ${width}`, secondBody=`Порядок второй ${width}`;
   let limited=false;

@@ -51,6 +51,16 @@ test('a failed tiny thumbnail immediately tries an available clear preview', asy
   assert.equal(h.timers.size, 0);
 });
 
+test('an unreadable prepared outbox preview reaches its original immediately without a server preparation backoff',async()=>{
+  const h=harness();let unavailable=0;
+  const image=h.create(1,{attachment:{url:'blob:original',local_preview_url:'blob:prepared'},onUnavailable:()=>{unavailable++;}});
+  assert.equal(image.src,'blob:prepared');
+  h.loads[0].options.onError();await settle();
+  assert.equal(h.loads.at(-1).url,'blob:original');
+  assert.equal(h.timers.size,0);
+  h.loads.at(-1).options.onError();assert.equal(unavailable,1);
+});
+
 test('a nine-photo album limits clear-preview upgrades and recovers temporary errors', async () => {
   const h = harness(); const images = Array.from({length: 9}, (_, i) => h.create(i + 1));
   const thumbs = [...h.loads];

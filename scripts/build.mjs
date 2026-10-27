@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promise
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import './build-spelling.mjs';
+import './build-rich-editor.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
@@ -52,6 +53,7 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
   .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
   .replaceAll("{{ url_for('static', filename='js/text-formatting.js') }}", '/assets/js/text-formatting.js')
+  .replaceAll("{{ url_for('static', filename='js/rich-editor.js') }}", '/assets/js/rich-editor.js')
   .replaceAll("{{ url_for('static', filename='css/account-security.css') }}", '/assets/css/account-security.css')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
@@ -92,6 +94,7 @@ await cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/ho
 await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
 await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
 await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
+await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
 await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
 await cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});
 await cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
@@ -138,6 +141,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
     ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
     ['js/text-formatting.js', 'text/javascript; charset=utf-8'],
+    ['js/rich-editor.js', 'text/javascript; charset=utf-8'],
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
     ['css/account-security.css', 'text/css; charset=utf-8'],

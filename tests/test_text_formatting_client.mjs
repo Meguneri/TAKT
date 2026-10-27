@@ -52,6 +52,24 @@ test('untrusted long bracket sequences keep the formatter responsive',()=>{
   }
 });
 
+test('variable backtick fences preserve literal code and inline padding',()=>{
+  const cases=[
+    ['``a`b``','code','a`b'],
+    ['````a``b````','code','a``b'],
+    ['```` a```b ````','code','a```b'],
+    ['`` `edge` ``','code','`edge`'],
+    ['`  spaced  `','code',' spaced '],
+    ['`   `','code','   '],
+    ['```legacy```','pre','legacy'],
+    ['````\nconst fence = ```;\n````','pre','const fence = ```;'],
+    ['`````\none ```` two\n`````','pre','one ```` two'],
+  ];
+  for(const[value,type,text]of cases){const nodes=api.parse(value);assert.equal(nodes.length,1,value);assert.equal(nodes[0].type,type,value);assert.equal(nodes[0].text,text,value);}
+  for(const value of ['``unclosed ` literal','```unclosed `` literal'])assert.equal(api.plain(api.parse(value)),value);
+  assert.equal(api.plain(api.parse('начало\n\\> обычный текст')),'начало\n> обычный текст');
+  assert.equal(api.parse('\\> обычный текст')[0].type,'text');
+});
+
 test('previews conceal nested spoilers while explicit copy and clear keep the text',()=>{
   const nodes=api.parse('Начало **||секрет||** и `||буквально||` конец');
   assert.equal(api.plain(nodes,{hideSpoilers:true}),'Начало Скрытый текст и ||буквально|| конец');

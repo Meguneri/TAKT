@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
@@ -22,10 +23,13 @@ test('sending and confirming media keeps a decoded frame until its replacement i
       const result=await page.evaluate(async()=>{
         const blob=new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="violet"/></svg>'],{type:'image/svg+xml'});
         const url=URL.createObjectURL(blob);
-        const row=(id,client,src,spoiler=false)=>{
+        const row=(id,client,src,spoiler=false,title='photo.svg')=>{
           const node=document.createElement('article');node.className='message-row has-media';
           Object.assign(node.dataset,{messageId:id,outboxClientId:client,messageAuthorKey:'1'});
-          node.innerHTML=`<figure class="message-media attachment-image ${src?'':'is-loading'} ${spoiler?'is-spoiler':''}"><button class="message-media-open" data-media-kind="image" data-media-title="photo.svg" data-media-url="${src||'/server-original'}"><img data-preview-quality="display" ${src?`src="${src}"`:''}></button></figure>`;
+          node.innerHTML=`<figure class="message-media attachment-image ${src?'':'is-loading'} ${spoiler?'is-spoiler':''}"><button class="message-media-open" data-media-kind="image"><img data-preview-quality="display"></button></figure>`;
+          node.querySelector('button').dataset.mediaTitle=title;
+          node.querySelector('button').dataset.mediaUrl=src||'/server-original';
+          if(src)node.querySelector('img').src=src;
           return node;
         };
         const old=row('pending-a','a',url);document.querySelector('main').append(old);const original=old.querySelector('img');await original.decode();
@@ -43,10 +47,45 @@ test('sending and confirming media keeps a decoded frame until its replacement i
         const unrelated=row('11','b','');window.retain(next,unrelated,{id:11,client_id:'b',sender_id:1});
         const isolated=!unrelated.querySelector('.attachment-preview-retained');
         const spoiler=row('10','a','',true);window.retain(next,spoiler,{id:10,client_id:'a',sender_id:1});
-        return{held,continuous,retired,isolated,spoilerSafe:!spoiler.querySelector('.attachment-preview-retained')};
+        const title='photo-'+('x'.repeat(242))+'.svg';
+        const long=row('pending-long','long',incoming.src,false,title);document.querySelector('main').append(long);
+        await long.querySelector('img').decode();
+        const normalized=row('12','long','',false,title.slice(0,240));
+        window.retain(long,normalized,{id:12,client_id:'long',sender_id:1});long.replaceWith(normalized);
+        const normalizedNameSafe=Boolean(normalized.querySelector('.attachment-preview-retained'));
+        return{held,continuous,retired,isolated,spoilerSafe:!spoiler.querySelector('.attachment-preview-retained'),normalizedNameSafe};
       });
-      assert.deepEqual(result,{held:true,continuous:true,retired:true,isolated:true,spoilerSafe:true},String(width));
+      assert.deepEqual(result,{held:true,continuous:true,retired:true,isolated:true,spoilerSafe:true,normalizedNameSafe:true},String(width));
       await page.close();
     }
   }finally{await browser.close();}
+});
+
+test('outbox uses bounded prepared images while keeping originals, animated GIFs and URL cleanup intact',()=>{
+  const urls=new Map(),released=[];
+  const context=vm.createContext({Blob,Map,Number,String,Boolean,
+    URL:{createObjectURL(blob){const url=`blob:fixture-${urls.size}`;urls.set(url,blob);return url;},revokeObjectURL(url){released.push(url);}},
+    serverState:{current_user:{id:1,display_name:'You'}},tr:value=>value});
+  const section=(first,last)=>source.slice(source.indexOf(first),source.indexOf(last,source.indexOf(first)));
+  vm.runInContext('const outboxObjectUrls=new Map();'+section('  const outboxPreviewUrl =','  const registerOutboxOperation =')
+    +section('  const outboxMessage =','  const removeOutboxVisual =')
+    +'globalThis.api={outboxMessage,releaseOutboxPreview,outboxObjectUrls};',context);
+  const original=new Blob(['large original']),preview=new Blob(['prepared display']);
+  const photo={clientId:'single',type:'attachment',status:'sending',kind:'image',file:original,preview,fileType:'image/jpeg'};
+  const message=context.api.outboxMessage(photo);
+  assert.equal(urls.get(message.attachment.url),original,'Gallery/download still receive the original bytes');
+  assert.equal(urls.get(message.attachment.local_preview_url),preview,'Pending bubble decodes its existing bounded preview');
+  assert.equal(context.api.outboxMessage(photo).attachment.local_preview_url,message.attachment.local_preview_url,'Progress updates share object URLs');
+  const album={clientId:'album',type:'album',status:'sending',attachments:[
+    {...photo,clientId:'a'}, {...photo,clientId:'b',fileType:'video/mp4',kind:'video'}, {...photo,clientId:'c',fileType:'image/gif'},
+  ]};
+  const attachments=context.api.outboxMessage(album).attachments;
+  assert.equal(urls.get(attachments[0].local_preview_url),preview);
+  assert.equal(urls.get(attachments[1].local_preview_url),preview,'Prepared video poster does not decode the full video');
+  assert.equal(attachments[2].local_preview_url,attachments[2].url,'Animated GIFs retain the original source');
+  context.api.releaseOutboxPreview('album');
+  assert.equal(context.api.outboxObjectUrls.size,2,'Settling one item releases all its album variants and preserves another pending item');
+  context.api.releaseOutboxPreview('single');
+  assert.equal(context.api.outboxObjectUrls.size,0);
+  assert.equal(released.length,urls.size,'No prepared or original object URLs survive settlement');
 });

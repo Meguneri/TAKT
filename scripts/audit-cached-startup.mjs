@@ -40,7 +40,7 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row[data-message-id]').first().waitFor();
     const composer = page.locator('[data-message-input]');
-    const input = await composer.count() ? composer : page.locator('.composer textarea');
+    const input = await composer.count() ? composer : page.locator('.composer [data-message-input]');
     const draft = `Saved local draft ${name}`;
     await input.fill(draft);
     await page.waitForFunction(() => localStorage.getItem('takt.startup.account.v1') !== null);
@@ -61,7 +61,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#messenger-app')?.classList.contains('is-booting') === false);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row[data-message-id]').first().waitFor({ timeout:5000 });
-    await page.waitForFunction(value => document.querySelector('.composer textarea')?.value === value, draft);
+    await page.waitForFunction(value => document.querySelector('.composer [data-message-input]')?.value === value, draft);
     const cachedMs = Date.now()-started;
     assert.equal(waiting, true);
     assert.deepEqual(premature, [], 'Cached identity must not issue private requests before session verification');
@@ -69,7 +69,7 @@ try {
     await page.screenshot({ path:resolve(output,name+'-cached.png') });
     // An offline send is durable, and may only leave after account validation.
     const queued = `Queued offline ${name} ${Date.now()}`;
-    await page.locator('.composer textarea').fill(queued);
+    await page.locator('.composer [data-message-input]').fill(queued);
     await page.locator('.composer [data-action="send"]').click();
     await page.getByText(queued, { exact:true }).last().waitFor();
     assert.deepEqual(premature, []);

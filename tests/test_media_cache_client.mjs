@@ -44,3 +44,9 @@ test('an overnight return reuses the clear preview without a thumbnail round tri
   api.attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display');
   assert.equal(loads[0],url);
 });
+
+test('temporary outbox Blob previews do not occupy the persistent decoded cache',()=>{
+  const {api}=setup(),url='blob:temporary-outbox';
+  api.rememberMediaPreview(url,{naturalWidth:1280,naturalHeight:960},0);
+  assert.equal(api.cachedMediaPreview(url),null);
+});

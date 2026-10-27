@@ -92,7 +92,7 @@ try {
     await panel.locator('[data-voice-cancel]').click();
     assert.equal(await panel.isVisible(),false);
     assert.equal(uploads.length,0);
-    assert.equal(await page.locator('[data-message-input]').inputValue(),draft);
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),draft);
 
     // Navigating away must not silently change the destination or lose the indicator.
     await start();
@@ -115,7 +115,7 @@ try {
 
     if(width<821) await page.locator('[data-action="mobile-back"]').click();
     await page.locator('.view-card[data-chat-id="1"]').click();
-    assert.equal(await page.locator('[data-message-input]').inputValue(),draft);
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),draft);
     await start(); await page.waitForTimeout(800);
     await page.evaluate(()=>window.auditVoiceAutoStop());
     await page.waitForFunction(()=>document.querySelector('[data-voice-recording]')?.dataset.state==='review');

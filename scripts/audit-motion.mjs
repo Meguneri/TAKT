@@ -141,7 +141,7 @@ try {
     await page.locator('[data-attachment-popover]').waitFor({ state: 'visible' });
     await page.keyboard.press('Escape');
     await page.locator('[data-attachment-popover]').waitFor({ state: 'hidden' });
-    assert.match(await page.locator('[data-message-input]').inputValue(), /Черновик/);
+    assert.match(await page.locator('[data-message-input]').evaluate(node=>node.value), /Черновик/);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await context.setOffline(true);
     await page.locator('[data-connection-notice][data-state="offline"]:visible').waitFor();
@@ -153,7 +153,7 @@ try {
       await page.locator('.list-panel [data-connection-notice]:visible').waitFor();
       assert.equal(await page.locator('[data-connection-notice]:visible').count(), 1);
       await page.locator('.view-card[data-chat-id="1"]').click();
-      assert.match(await page.locator('[data-message-input]').inputValue(), /Черновик/);
+      assert.match(await page.locator('[data-message-input]').evaluate(node=>node.value), /Черновик/);
     }
     await page.locator('.mobile-settings-button[data-action="settings"]').evaluate(button => button.click());
     await page.locator('[data-settings-dialog] [data-action="language"]').click();

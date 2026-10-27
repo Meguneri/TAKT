@@ -53,15 +53,22 @@ try {
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
-    await page.locator('[data-message-input]').fill('');
+    const composer=page.locator('[data-message-input][data-rich-editor]');
+    const composerValue=()=>composer.evaluate(node=>node.value);
+    assert.equal(await composer.evaluate(node=>node.tagName==='DIV'&&node.isRich&&node.isContentEditable),true);
+    await composer.fill('');
     await page.locator('[data-action="emoji"]').click();
     await page.locator('[data-media-tab="hots"]').click();
     assert.equal(await page.locator('[data-media-results] [data-emoji-value]').count(), 900);
     await page.waitForFunction(() => document.querySelector('[data-media-results] img')?.naturalWidth > 0);
     await page.screenshot({path: resolve(output, `${name}-emoji.png`)});
     await page.locator('[data-emoji-value=":hots_murky_happy:"]').click();
-    assert.equal(await page.locator('[data-message-input]').inputValue(), ':hots_murky_happy:');
-    assert.equal(await page.locator('[data-hots-composer-preview] img').count(), 1);
+    assert.equal(await composerValue(), ':hots_murky_happy:');
+    assert.equal(await composer.locator('img[data-takt-emoji=":hots_murky_happy:"]').count(),1,'The emoji is rendered directly inside the draft');
+    await composer.locator('img[data-takt-emoji]').evaluate(image=>image.decode());
+    assert.equal((await composer.innerText()).includes(':hots_'),false,'Wire tokens never replace the visible emoji');
+    assert.equal(await page.locator('[data-hots-composer-preview]').count(),0,'Rich drafts do not duplicate inline emoji in a separate preview');
+    await page.screenshot({path:resolve(output,`${name}-inline-draft.png`)});
     await page.locator('[data-media-tab="sticker"]').click();
     assert.equal(await page.locator('[data-hero-sticker]').count(), 90);
     assert.equal(await page.locator('[data-giphy-attribution]').isVisible(), false);
@@ -85,12 +92,12 @@ try {
     };
     assert.equal(await page.locator('[data-media-results] [data-favorite-id]').count(), 0, 'Picker has no per-tile stars');
     await favoriteFromPicker(page.locator('[data-hero-sticker="arthas"]'), '/api/media/favorites/takt/hots-arthas');
-    assert.equal(await page.locator('[data-message-input]').inputValue(), ':hots_murky_happy:');
+    assert.equal(await composerValue(), ':hots_murky_happy:');
     await page.locator('[data-hero-sticker="arthas"]').click();
     const sticker = page.locator('.message-row [data-media-url$="#arthas"]').last();
     await sticker.waitFor();
     await page.waitForFunction(() => !document.querySelector('.message-row.is-pending'));
-    assert.equal(await page.locator('[data-message-input]').inputValue(), ':hots_murky_happy:', 'Sending a sticker preserves the text draft');
+    assert.equal(await composerValue(), ':hots_murky_happy:', 'Sending a sticker preserves the text draft');
     await sticker.click();
     await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
     assert.equal(await page.locator('[data-viewer-favorite]').isVisible(), true, 'HoTS supports the same favorite action as GIPHY');
@@ -111,7 +118,7 @@ try {
     await page.locator('[data-media-viewer]').waitFor({state: 'hidden'});
     await page.locator('[data-action="send"]').click();
     await page.waitForFunction(() => document.querySelector('.message-row.is-single-emoji .hots-emoji'));
-    await page.waitForFunction(() => !document.querySelector('[data-hots-composer-preview]'));
+    await page.waitForFunction(() => !document.querySelector('[data-message-input] img[data-takt-emoji]'));
     await page.screenshot({path: resolve(output, `${name}-messages.png`)});
     // Messages must remain usable while the optional favorites request is slow.
     let releaseFavorites;
@@ -144,7 +151,7 @@ try {
     await page.locator('[data-giphy-id="takt:hots-arthas"]').click();
     await page.waitForFunction(previous => document.querySelectorAll('.message-row [data-media-url$="#arthas"]').length > previous, previousStickerCount);
     await page.waitForFunction(() => !document.querySelector('.message-row.is-pending'));
-    assert.equal(await page.locator('[data-message-input]').inputValue(), 'Сохранённый черновик');
+    assert.equal(await composerValue(), 'Сохранённый черновик');
     const persisted = await (await context.request.get(`${base}/api/chats/1/messages?peek=1`)).json();
     assert.equal(persisted.messages.filter(message => message.media?.provider === 'takt').at(-1)?.media.provider_id, 'hots-arthas');
     await page.locator('[data-action="emoji"]').click();
@@ -164,7 +171,7 @@ try {
     await page.locator('[data-media-search]').fill('Феникс');
     await page.waitForFunction(() => document.querySelectorAll('[data-media-results] [data-emoji-value]').length === 10);
     await favoriteFromPicker(page.locator('[data-emoji-value=":hots_fenix_happy:"]'), '/api/emoji/favorites');
-    assert.equal(await page.locator('[data-message-input]').inputValue(),'Сохранённый черновик','Favoriting emoji must not insert or send it');
+    assert.equal(await composerValue(),'Сохранённый черновик','Favoriting emoji must not insert or send it');
     await page.locator('[data-media-tab="emoji"]').click();
     await favoriteFromPicker(page.locator('[data-emoji-value="❤️"]').first(), '/api/emoji/favorites');
     await page.locator('[data-media-tab="favorite"]').click();
@@ -172,7 +179,8 @@ try {
     assert.equal(await page.locator('[data-media-results] [data-emoji-value]').count(),2);
     await page.screenshot({path:resolve(output,`${name}-emoji-favorites.png`)});
     await page.locator('[data-media-results] [data-emoji-value=":hots_fenix_happy:"]').click();
-    assert.ok((await page.locator('[data-message-input]').inputValue()).includes(':hots_fenix_happy:'));
+    assert.ok((await composerValue()).includes(':hots_fenix_happy:'));
+    assert.equal(await composer.locator('img[data-takt-emoji=":hots_fenix_happy:"]').count(),1);
     assert.equal(await page.locator('.message-row.is-pending').count(),0,'An emoji from favorites inserts into the draft');
     await page.reload();
     if(name!=='desktop') await page.locator('.view-card[data-chat-id="1"]').click();
@@ -200,7 +208,7 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('[data-media-viewer]').waitFor({state:'hidden'});
     await page.screenshot({path:resolve(output,`${name}-fenix-sticker.png`)});
-    report.scenarios.push({name, emoji: 900, stickers: 90, sendsPersisted: true, draftPreserved: true, viewerEscape: true,
+    report.scenarios.push({name, emoji: 900, stickers: 90, richInlineEmoji: true, sendsPersisted: true, draftPreserved: true, viewerEscape: true,
       favoritesPersisted: true, emojiFavoritesPersisted: true, fenixSentAsSticker: true, favoriteResentAsSticker: true, giphyFavoritePreserved: true, overflow});
     await context.close();
   }

@@ -63,6 +63,7 @@ run('Feed placement, quiet unread indicators and personal mute controls', 'audit
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
 run('Desktop Cosmos resolution, HiDPI preload and mobile SVG isolation', 'audit-cosmos-resolution.mjs');
+run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });
 run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });
@@ -74,6 +75,7 @@ run('Temporary preview failure recovery without original downloads', 'audit-medi
 run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
 run('Contact profile overlay, preserved chat geometry and bounded previews', 'audit-peer-profile.mjs');
 run('Formatting, excerpt replies, explicit drop quality and continuous outgoing previews', 'audit-composer-design.mjs');
+run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
 run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
 run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
 

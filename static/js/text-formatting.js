@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const openDialogs = new Set();
-  const marks = [['**','bold'],['__','underline'],['~~','strike'],['||','spoiler'],['*','italic'],['`','code']];
+  const marks = [['**','bold'],['__','underline'],['~~','strike'],['||','spoiler'],['*','italic']];
   const safeLink = value => { try { const url=new URL(value); return !url.username&&!url.password&&['https:','http:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } };
   const parse = (value, depth=0) => {
     const text=String(value||''), result=[]; let plain='', index=0, closingIndex=0;
@@ -12,10 +12,23 @@
     while(index<text.length){
       if(depth>=6){plain+=text.slice(index);break;}
       const rest=text.slice(index), emoji=rest.match(/^:hots_[a-z]+_[a-z]+:/), url=rest.match(/^(?:https?:\/\/|mailto:)[^\s<>]+/i);
-      if(rest[0]==='\\'&&/[\[\]\\*_~|`]/.test(rest[1]||'')){plain+=rest[1];index+=2;continue;}
+      if(rest[0]==='\\'&&/[\[\]\\*_~|`>]/.test(rest[1]||'')){plain+=rest[1];index+=2;continue;}
       if(emoji||url){const token=(emoji||url)[0];plain+=token;index+=token.length;continue;}
       if(rest.startsWith('***')){const end=text.indexOf('***',index+3);if(end>index+3){flush();result.push({type:'bold',children:[{type:'italic',children:parse(text.slice(index+3,end),depth+1)}]});index=end+3;continue;}}
-      if(rest.startsWith('```')){const end=text.indexOf('```',index+3);if(end>index+3){flush();result.push({type:'pre',text:text.slice(index+3,end).replace(/^\n|\n$/g,'')});index=end+3;continue;}}
+      if(rest[0]==='`'){
+        const fence=rest.match(/^`+/)[0];let end=text.indexOf(fence,index+fence.length);
+        while(end>=0&&(text[end-1]==='`'||text[end+fence.length]==='`'))end=text.indexOf(fence,end+fence.length);
+        if(end>index+fence.length){
+          flush();let body=text.slice(index+fence.length,end);
+          const pre=fence.length>=3&&(body.startsWith('\n')||fence.length===3);
+          if(pre)body=body.replace(/^\n|\n$/g,'');
+          else if(body.startsWith(' ')&&body.endsWith(' ')&&/[^ ]/.test(body))body=body.slice(1,-1);
+          result.push({type:pre?'pre':'code',text:body});index=end+fence.length;continue;
+        }
+        // An unmatched fence is literal text, rather than several shorter
+        // delimiters that could accidentally consume the following message.
+        plain+=fence;index+=fence.length;continue;
+      }
       if((index===0||text[index-1]==='\n')&&rest.startsWith('> ')){
         const match=rest.match(/^> [^\n]*(?:\n> [^\n]*)*/)[0];flush();result.push({type:'quote',children:parse(match.replace(/^> /gm,''),depth+1)});index+=match.length;continue;
       }
@@ -92,6 +105,7 @@
     return true;
   };
   const selectionRect = range => {
+    if(range.input.isRich){const rect=range.input.richEditor?.selectionRect?.();if(rect)return rect;return range.input.getBoundingClientRect();}
     const input=range.input,rect=input.getBoundingClientRect(),style=getComputedStyle(input),mirror=document.createElement('div');
     for(const key of ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','wordSpacing','textIndent','paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','boxSizing','tabSize'])mirror.style[key]=style[key];
     Object.assign(mirror.style,{position:'fixed',visibility:'hidden',pointerEvents:'none',left:`${rect.left-input.scrollLeft}px`,top:`${rect.top-input.scrollTop}px`,width:`${rect.width}px`,whiteSpace:'pre-wrap',overflowWrap:'break-word',borderStyle:'solid'});
@@ -168,6 +182,11 @@
     const controller={input,owner,composing:false,selectionTimer:0,suppressAuto:false};bindings.set(input,controller);
     const apply=(kind,href='',range=capture(controller))=>{
       if(!valid(range))return false;
+      if(input.isRich&&input.richEditor){
+        closeMenu();restoreRange(range);
+        const applied=input.richEditor.applyFormat(kind,href);
+        if(applied)onChange();return Boolean(applied);
+      }
       const result=transform(input.value,range.start,range.end,kind,href);if(!result)return false;
       closeMenu();restoreRange({...range,start:result.from,end:result.to});
       const inserted=document.execCommand?.('insertText',false,result.replacement);
@@ -187,15 +206,28 @@
       closeMenu();if(!valid(range))return;restoreRange(range);
       if(kind==='selectAll'){input.select();return;}
       if(kind==='paste'){
-        try {const text=await navigator.clipboard.readText();if(valid(range)){restoreRange(range);const inserted=document.execCommand?.('insertText',false,text);if(!inserted){input.setRangeText(text,range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}onChange();}}
+        try {
+          let text,html;
+          if(input.isRich&&navigator.clipboard.read){
+            try {const items=await navigator.clipboard.read();for(const item of items){if(item.types.includes('text/html'))html=await(await item.getType('text/html')).text();if(item.types.includes('text/plain'))text=await(await item.getType('text/plain')).text();if(html||text!==undefined)break;}}catch{}
+          }
+          if(!html&&text===undefined)text=await navigator.clipboard.readText();
+          if(valid(range)){
+            restoreRange(range);
+            if(input.isRich&&input.richEditor){if(!html||!input.richEditor.pasteHTML(html))input.richEditor.insertText(text||'');}
+            else {const inserted=document.execCommand?.('insertText',false,text);if(!inserted){input.setRangeText(text,range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}}
+            onChange();
+          }
+        }
         catch {if(valid(range)){restoreRange(range);if(!document.execCommand?.('paste'))notify('Для вставки используйте Ctrl+V или системное меню выделения');}}
         return;
       }
       if(kind==='copy'||kind==='cut'){
         let copied=false;try{copied=document.execCommand?.('copy');}catch{}
-        if(!copied){try{await navigator.clipboard.writeText(range.value.slice(range.start,range.end));copied=true;}catch{notify('Не удалось скопировать выделенный текст');}}
-        if(kind==='cut'&&copied&&valid(range)){restoreRange(range);const deleted=document.execCommand?.('insertText',false,'');if(!deleted){input.setRangeText('',range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}onChange();}return;
+        if(!copied){try{await navigator.clipboard.writeText(input.isRich?input.richEditor.selectedText():range.value.slice(range.start,range.end));copied=true;}catch{notify('Не удалось скопировать выделенный текст');}}
+        if(kind==='cut'&&copied&&valid(range)){restoreRange(range);if(input.isRich&&input.richEditor)input.richEditor.deleteSelection();else {const deleted=document.execCommand?.('insertText',false,'');if(!deleted){input.setRangeText('',range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}}onChange();}return;
       }
+      if(input.isRich&&input.richEditor&&(kind==='undo'||kind==='redo')){input.richEditor[kind]();onChange();return;}
       document.execCommand?.(kind);onChange();
     };
     const scheduleSelection=()=>{

@@ -2,10 +2,15 @@
   const workerUrl = document.currentScript?.dataset.spellingWorker;
   const attach = (input, options = {}) => {
     if (!input?.parentElement) return null;
+    // Rich editors serialize formatting for storage, but spelling offsets must
+    // follow only the text the user can see. Their DOM is owned by the editor;
+    // underlines stay in a sibling overlay so selection, IME and undo are intact.
+    const readValue = () => input.isRich ? String(input.plainValue ?? '') : input.value;
     const overlay = document.createElement('div'), mirror = document.createElement('div');
     overlay.className = 'composer-spelling-overlay'; overlay.setAttribute('aria-hidden', 'true');
     overlay.hidden = true; overlay.append(mirror); input.parentElement.append(overlay);
-    let worker, timer, idleTimer, layoutFrame, revision = 0, value = input.value, ranges = [], composing = false, retryAfter = 0, wasDisabled = input.disabled;
+    let worker, timer, idleTimer, layoutFrame, revision = 0, value = readValue(), ranges = [], composing = false, retryAfter = 0, wasDisabled = input.disabled;
+    let richVisibleRanges = [];
     const requests = new Map();
     let appliedRevision = -1;
     let rendered;
@@ -25,10 +30,48 @@
         return [next];
       });
     };
-    const clearMarks = () => { ranges = []; rendered = null; mirror.replaceChildren(); overlay.hidden = true; };
+    const clearMarks = () => { ranges = []; richVisibleRanges = []; rendered = null; mirror.replaceChildren(); overlay.hidden = true; };
+    const richLayout = (origin) => {
+      const fragment = document.createDocumentFragment();
+      let visible = 0;
+      for (const mark of richVisibleRanges) {
+        let domRanges;
+        try { domRanges = input.domRanges?.(mark.start, mark.end) || []; } catch { continue; }
+        if (!Array.isArray(domRanges)) domRanges = [domRanges];
+        const node = document.createElement('span');
+        node.className = mark.kind === 'punctuation' ? 'spelling-punctuation' : 'spelling-mistake';
+        node.textContent = value.slice(mark.start, mark.end);
+        Object.assign(node.style, {position:'absolute', left:'0', top:'0', width:'0', height:'0', fontSize:'0', lineHeight:'0', color:'transparent', textDecoration:'none'});
+        let segments = 0;
+        for (const range of domRanges) {
+          const ancestor = range?.commonAncestorContainer;
+          const element = ancestor?.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor?.parentElement;
+          // Preserve the existing exclusion for code without adding markers to
+          // the visible text or changing the offsets returned by the worker.
+          if (element?.closest?.('code, pre')) continue;
+          // Accept DOM ranges and precomputed rects; either form uses viewport
+          // coordinates and therefore follows mixed fonts, wrapping and scroll.
+          const rects = typeof range?.getClientRects === 'function' ? range.getClientRects() : [range];
+          for (const rect of rects) {
+            if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.bottom) || !(rect.width > 0) || !(rect.height > 0)) continue;
+            const line = document.createElement('span');
+            Object.assign(line.style, {position:'absolute', left:`${rect.left - origin.left}px`, top:`${rect.bottom - origin.top - 1}px`, width:`${rect.width}px`, height:'0', borderBottom:`${mark.kind === 'punctuation' ? 2 : 1}px solid ${mark.kind === 'punctuation' ? '#4a91e8' : '#d86075'}`});
+            node.append(line); segments++;
+          }
+        }
+        if (segments) { fragment.append(node); visible++; }
+      }
+      mirror.replaceChildren(fragment); overlay.hidden = !visible;
+    };
     const layout = () => {
-      if (overlay.hidden) return;
+      if (overlay.hidden && !input.isRich) return;
       const style = getComputedStyle(input), rect = input.getBoundingClientRect(), parent = input.parentElement.getBoundingClientRect();
+      if (input.isRich) {
+        Object.assign(overlay.style, { left: `${rect.left - parent.left - input.parentElement.clientLeft + input.clientLeft}px`, top: `${rect.top - parent.top - input.parentElement.clientTop + input.clientTop}px`, width: `${input.clientWidth}px`, height: `${input.clientHeight}px` });
+        Object.assign(mirror.style, {position:'absolute', inset:'0', width:'100%', height:'100%', transform:'none'});
+        richLayout({left:rect.left + input.clientLeft, top:rect.top + input.clientTop});
+        return;
+      }
       for (const property of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textAlign', 'textIndent', 'textTransform', 'direction', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft']) mirror.style[property] = style[property];
       Object.assign(overlay.style, { left: `${rect.left - parent.left - input.parentElement.clientLeft + input.clientLeft}px`, top: `${rect.top - parent.top - input.parentElement.clientTop + input.clientTop}px`, width: `${input.clientWidth}px`, height: `${input.clientHeight}px` });
       mirror.style.width = `${input.clientWidth}px`;
@@ -39,10 +82,17 @@
       layoutFrame = requestAnimationFrame(layout);
     };
     const render = () => {
-      if (value !== input.value || input.disabled || !ranges.length) { clearMarks(); return; }
-      const caret = document.activeElement === input && input.selectionStart === input.selectionEnd ? input.selectionStart : -1;
+      if (value !== readValue() || input.disabled || !ranges.length) { clearMarks(); return; }
+      const selectionStart = input.isRich ? input.plainSelectionStart : input.selectionStart;
+      const selectionEnd = input.isRich ? input.plainSelectionEnd : input.selectionEnd;
+      const caret = document.activeElement === input && selectionStart === selectionEnd ? selectionStart : -1;
       if (rendered?.value === value && rendered.ranges === ranges && rendered.caret === caret) { scheduleLayout(); return; }
       rendered = {value,ranges,caret};
+      if (input.isRich) {
+        richVisibleRanges = ranges.filter(range => range.kind === 'punctuation' || !(caret >= range.start && caret <= range.end));
+        layout();
+        return;
+      }
       const fragment = document.createDocumentFragment();
       let start = 0, visible = 0;
       for (const range of ranges) {
@@ -60,7 +110,7 @@
     const releaseWorker = () => { worker?.terminate(); worker = null; requests.clear(); clearTimeout(idleTimer); };
     const check = () => {
       timer = null;
-      if (composing || input.disabled || !input.value.trim() || Date.now() < retryAfter) return;
+      if (composing || input.disabled || !readValue().trim() || Date.now() < retryAfter) return;
       try {
         if (!worker) {
           const url = options.workerUrl || workerUrl;
@@ -69,7 +119,7 @@
           worker.onmessage = ({data}) => {
             const checkedValue = requests.get(data?.id);
             requests.delete(data?.id);
-            if (checkedValue === undefined || data.id < appliedRevision || value !== input.value || composing) return;
+            if (checkedValue === undefined || data.id < appliedRevision || value !== readValue() || composing) return;
             if (data.unavailable) { retryAfter = Date.now() + 30000; clearMarks(); return; }
             const valid = Array.isArray(data.ranges) && data.ranges.length <= 6000 && data.ranges.every((r, i, all) =>
               Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 0 && r.end > r.start && r.end <= checkedValue.length &&
@@ -81,7 +131,7 @@
           };
           worker.onerror = (event) => { event.preventDefault(); retryAfter = Date.now() + 30000; clearMarks(); releaseWorker(); };
         }
-        value = input.value;
+        value = readValue();
         requests.set(revision, value);
         while (requests.size > 8) requests.delete(requests.keys().next().value);
         worker.postMessage({id: revision, text: value.slice(0, 12000)});
@@ -91,9 +141,9 @@
     const sync = (event) => {
       const disabledChanged = wasDisabled !== input.disabled;
       wasDisabled = input.disabled;
-      if (value === input.value && !disabledChanged && !input.disabled) { scheduleLayout(); return; }
+      if (value === readValue() && !disabledChanged && !input.disabled) { scheduleLayout(); return; }
       const before = value;
-      value = input.value; revision++;
+      value = readValue(); revision++;
       if (event?.type === 'input' && typeof before === 'string' && !disabledChanged && !input.disabled) {
         ranges = remap(ranges, before, value); render();
       } else { requests.clear(); clearTimeout(timer); timer = null; clearMarks(); }

@@ -79,7 +79,7 @@ try {
     await page.screenshot({path:resolve(output,`${name}-attachment-preview.png`)});
     await page.locator('[data-action="close-media-viewer"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
-    assert.equal(await page.locator('[data-message-input]').inputValue(), 'Черновик под уведомлением');
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value), 'Черновик под уведомлением');
     assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
     await thumbnail.click();
     await page.locator('[data-action="close-media-viewer"]').click();
@@ -104,7 +104,7 @@ try {
     await toast.locator('[data-toast-dismiss]').click();
     await page.waitForTimeout(300);
     assert.equal(await page.locator('[data-toast]:popover-open').count(),0);
-    assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик под уведомлением');
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик под уведомлением');
     await page.locator('.mobile-settings-button[data-action="settings"]').evaluate(el=>el.click());
     await page.locator('[data-action="clear-cache"]').click();
     await toast.waitFor();
@@ -179,7 +179,7 @@ try {
     } else {
       assert.equal(await page.locator('[data-toast].is-visible').count(), 0, 'Background acceptance must not also create a visible fallback');
     }
-    assert.equal(await page.locator('[data-message-input]').inputValue(), 'Сохранённый черновик');
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value), 'Сохранённый черновик');
     await page.waitForTimeout(350);
     await page.screenshot({ path: resolve(output, `windows-${label}-notification.png`) });
     if (label !== 'background-retry') await page.locator('[data-toast-dismiss]').click();

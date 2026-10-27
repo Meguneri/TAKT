@@ -102,7 +102,7 @@ try{
     await page.keyboard.press('Escape');
     holdMedia=true;await page.locator('.chat-profile-trigger').click();await settled(shell);await dialog.locator('[data-action="close-peer-profile"]').click();holdMedia=false;pending.splice(0).forEach(done=>done());
     assert.equal(await dialog.evaluate(node=>node.open),false);assert.deepEqual(await geometry(page),before);
-    await page.locator('.chat-profile-trigger').click();await settled(shell);await dialog.locator('[data-peer-profile-write]').click();assert.equal(await dialog.evaluate(node=>node.open),false);assert.equal(await page.locator('[data-message-input]').inputValue(),before.draft);
+    await page.locator('.chat-profile-trigger').click();await settled(shell);await dialog.locator('[data-peer-profile-write]').click();assert.equal(await dialog.evaluate(node=>node.open),false);assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),before.draft);
     report.scenarios.push({name,width,height,theme,largeText,pane,stationaryApp:true,preservedControls:true,previewRetryAndCancellation:true,passed:true});console.log('Passed',name);await context.close();
   }
   assert.deepEqual(report.errors,[]);

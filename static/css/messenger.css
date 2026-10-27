@@ -550,15 +550,34 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
 .composer-row { position: relative; display: flex; align-items: flex-end; gap: 4px; padding: 3px 4px; border: 1px solid var(--line-strong); border-radius: 14px; background: #fbfcfe; }
 .composer-character-count { position: absolute; right: 75px; bottom: 3px; z-index: 1; padding: 1px 4px; border-radius: 5px; color: var(--muted); background: color-mix(in srgb, var(--surface-solid) 88%, transparent); font-size: 9px; font-variant-numeric: tabular-nums; line-height: 1.25; pointer-events: none; }
 .composer-character-count.is-over-limit { color: #d84d61; font-weight: 750; }
-.composer-row.has-character-count textarea { padding-right: 64px; }
-.composer textarea { flex: 1; min-height: 36px; max-height: 100px; overflow-y: hidden; padding: 7px 5px 6px; resize: none; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; line-height: 1.5; }
+.composer-row.has-character-count :is(textarea, [data-rich-editor]) { padding-right: 64px; }
+.composer :is(textarea, [data-rich-editor]) { flex: 1; min-height: 36px; max-height: 100px; overflow-y: hidden; padding: 7px 5px 6px; resize: none; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; line-height: 1.5; }
 .composer textarea::placeholder { color: #a1abb9; }
 .composer-spelling-overlay { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .composer-spelling-overlay > div { box-sizing: border-box; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
 .composer-spelling-overlay .spelling-mistake { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .composer-spelling-overlay .spelling-punctuation { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #4a91e8; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
-.composer textarea { text-underline-offset: 3px; }
-.composer textarea::spelling-error { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.composer :is(textarea, [data-rich-editor]) { text-underline-offset: 3px; }
+.composer textarea::spelling-error, .takt-rich-editor::spelling-error { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.takt-rich-editor { position: relative; box-sizing: border-box; min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; -webkit-user-select: text; user-select: text; cursor: text; }
+.takt-rich-editor > p { margin: 0; min-height: 1.5em; }
+.takt-rich-editor > p + p { margin-top: 0; }
+.takt-rich-editor[data-empty="true"]::before { content: attr(data-placeholder); position: absolute; max-width: calc(100% - 16px); overflow: hidden; color: #a1abb9; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+html[data-theme="dark"] .takt-rich-editor[data-empty="true"]::before { color: #738198; }
+html[data-theme="dark"][data-theme-variant="graphite"] .takt-rich-editor[data-empty="true"]::before { color: #7e8793; }
+.takt-rich-editor[aria-disabled="true"] { opacity: .65; cursor: default; }
+.takt-rich-editor :is(strong, b) { font-weight: 750; }
+.takt-rich-editor a { color: var(--blue-dark); text-decoration: underline; cursor: text; }
+.takt-rich-editor code { padding: 1px 3px; border-radius: 4px; background: rgba(0,0,0,.12); font-family: ui-monospace, Consolas, monospace; }
+.takt-rich-editor pre { max-width: 100%; margin: 4px 0; padding: 6px 8px; border-radius: 8px; overflow-x: auto; background: rgba(0,0,0,.12); white-space: pre; }
+.takt-rich-editor pre code { padding: 0; background: transparent; }
+.takt-rich-editor blockquote { margin: 3px 0; padding: 2px 8px; border-left: 3px solid color-mix(in srgb, var(--primary) 65%, transparent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--primary) 7%, transparent); }
+.takt-rich-editor blockquote p { margin: 0; }
+.takt-rich-editor .takt-rich-spoiler { border-radius: 3px; background: color-mix(in srgb, var(--primary) 16%, transparent); text-decoration: underline dotted color-mix(in srgb, var(--primary) 60%, transparent); text-underline-offset: 3px; }
+.takt-rich-editor .hots-emoji { width: 1.75em; height: 1.4em; vertical-align: -.25em; }
+.takt-rich-editor .ProseMirror-selectednode { outline: 2px solid var(--primary); outline-offset: 1px; border-radius: 4px; }
+.takt-rich-editor img.ProseMirror-separator { display: inline !important; width: 0 !important; height: 0 !important; margin: 0 !important; border: 0 !important; }
+.takt-rich-editor.ProseMirror-hideselection *::selection { background: transparent; }
 .attach-button, .emoji-button, .send-button { flex: 0 0 auto; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 10px; cursor: pointer; }
 .attach-button, .emoji-button { color: #75839a; background: transparent; font-size: 19px; }
 .send-button { color: white; background: linear-gradient(145deg, #6385f1, #4167df); box-shadow: 0 6px 14px rgba(59,93,200,.2); }
@@ -1772,7 +1791,7 @@ body { font-size: var(--font-ui); }
 .context-card strong { font-size: 12px; }
 .voice-player > span, .transcript p { font-size: 12px; }
 .transcript-tags span { font-size: 10px; }
-.composer textarea { min-height: 34px; padding-block: 5px 4px; font-size: 15px; }
+.composer :is(textarea, [data-rich-editor]) { min-height: 34px; padding-block: 5px 4px; font-size: 15px; }
 .view-card-heading strong, .space-card strong, .call-card-copy strong { font-size: 14.5px; }
 .view-card-heading time, .view-card-copy > span, .space-card small, .call-card-copy span { font-size: 12px; }
 .section-label { font-size: 10px; }
@@ -1848,7 +1867,7 @@ body { font-size: var(--font-ui); }
   .outgoing .message-menu-trigger { right: auto; left: -40px; }
   .composer { padding: 10px 16px 12px; }
   .composer-row { gap: 6px; padding: 6px 7px; border-radius: 18px; }
-  .composer textarea { min-height: 40px; max-height: 120px; padding: 8px 7px 7px; font-size: 16px; }
+  .composer :is(textarea, [data-rich-editor]) { min-height: 40px; max-height: 120px; padding: 8px 7px 7px; font-size: 16px; }
   .attach-button, .emoji-button, .send-button { width: 40px; height: 40px; border-radius: 12px; }
   .attach-button .ui-icon, .emoji-button .ui-icon, .send-button .ui-icon { width: 23px; height: 23px; }
   .replying { padding: 9px 14px; }
@@ -1891,7 +1910,7 @@ body { font-size: var(--font-ui); }
   .card-main > p { font-size: 14px; line-height: 1.5; }
   .message-bubble p { font-size: 15px; line-height: 1.6; }
   .message-meta { font-size: 11px; }
-  .composer textarea { font-size: 15px; }
+  .composer :is(textarea, [data-rich-editor]) { font-size: 15px; }
   .view-card-heading strong, .space-card strong, .call-card-copy strong { font-size: 15px; }
   .view-card-heading time, .view-card-copy > span, .space-card small, .call-card-copy span { font-size: 12px; }
   .view-card { gap: 12px; padding: 13px 12px; border-radius: 16px; }
@@ -2971,7 +2990,7 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
     position: absolute;
     inset: 0;
   }
-  .composer textarea, .inline-message-edit-input { font-size: max(16px, 1rem); }
+  .composer :is(textarea, [data-rich-editor]), .inline-message-edit-input { font-size: max(16px, 1rem); }
   .media-picker, .attachment-popover {
     max-height: max(0px, calc(var(--takt-viewport-height, 100dvh) - var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) - var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px)) - 96px));
     min-height: 0;
@@ -3088,7 +3107,7 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
 
   .composer { padding: 6px 8px max(8px, env(safe-area-inset-bottom, 0px)); }
   .composer-row { gap: 2px; padding: 3px; }
-  .composer textarea { min-height: 42px; padding: 8px 5px 7px; font-size: 16px; line-height: 1.4; }
+  .composer :is(textarea, [data-rich-editor]) { min-height: 42px; padding: 8px 5px 7px; font-size: 16px; line-height: 1.4; }
 }
 
 /* Android reports device-specific insets in CSS pixels through the bridge.

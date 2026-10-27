@@ -529,7 +529,7 @@ try {
       });
       await touchSwipe(point, -80);
       await page.waitForFunction(() => !document.querySelector('[data-replying]').hidden);
-      assert.equal(await input.inputValue(), draft, 'Ordinary swipe reply retains its existing draft.');
+      assert.equal(await input.evaluate(node=>node.value), draft, 'Ordinary swipe reply retains its existing draft.');
       await page.locator('[data-action="cancel-reply"]').click();
     }
     const sent = page.waitForResponse(result => result.request().method() === 'POST'

@@ -47,7 +47,7 @@ try {
     await page.goto(base);await open(1);
     if(!baseline) {
       const composer=page.locator('[data-message-input]');await composer.fill('Обычный');await composer.press('Space');await composer.pressSequentially('текст');
-      assert.equal(await composer.inputValue(),'Обычный текст','Normal compose keeps its Space key');await composer.fill('');
+      assert.equal(await composer.evaluate(node=>node.value),'Обычный текст','Normal compose keeps its Space key');await composer.fill('');
       if(width>=821) {
         await page.locator('.view-card[data-chat-id="2"]').focus();await page.keyboard.press('Space');
         await page.waitForFunction(()=>document.querySelector('.view-card.is-active')?.dataset.chatId==='2');
@@ -79,11 +79,11 @@ try {
     await row.locator('.message-body').click({button:'right'});
     await page.locator('[data-action="menu-edit"]').click();
     const draft=`Несохранённая правка ${name}, которая должна пережить смену чата.`;
-    const editor=page.locator('[data-inline-message-editor] textarea');
+    const editor=page.locator('[data-inline-message-editor] .inline-message-edit-input');
     if(!baseline) {
       await editor.fill('ПервоеВторое');await editor.evaluate(input=>input.setSelectionRange(6,6));await editor.press('Space');
-      assert.equal(await editor.inputValue(),'Первое Второе','A real Space key inserts a space inside an existing message');
-      await editor.press('Shift+Enter');assert.equal(await editor.inputValue(),'Первое \nВторое','Shift+Enter inserts a newline without reopening the chat');
+      assert.equal(await editor.evaluate(node=>node.value),'Первое Второе','A real Space key inserts a space inside an existing message');
+      await editor.press('Shift+Enter');assert.equal(await editor.evaluate(node=>node.value),'Первое \nВторое','Shift+Enter inserts a newline without reopening the chat');
       assert.equal(await editor.evaluate(input=>document.activeElement===input),true,'Editing retains keyboard focus');
     }
     await editor.fill(draft);
@@ -91,32 +91,32 @@ try {
     const buttonBox=await page.locator('.inline-message-edit-save').boundingBox();
     for(const id of [2,3,4,5]) await open(id);
     await open(1);
-    const afterEviction=await editor.count()?await editor.inputValue():null;
+    const afterEviction=await editor.count()?await editor.evaluate(node=>node.value):null;
     const result={name,afterEviction,buttonBox};report.scenarios.push(result);
     if(!baseline) {
       assert.equal(afterEviction,draft,'Unsubmitted edit must survive conversation DOM eviction');
       if(width<821) assert.ok(buttonBox.width>=44 && buttonBox.height>=44,'Mobile edit controls must have 44 px touch targets');
       await page.reload();
       await open(1);
-      await editor.waitFor();assert.equal(await editor.inputValue(),draft,'Edit draft survives app reload');
+      await editor.waitFor();assert.equal(await editor.evaluate(node=>node.value),draft,'Edit draft survives app reload');
       assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[5,14],'Selection survives reload');
       assert.equal(await editor.evaluate(input=>document.activeElement===input),false,'Passive restore must not open the keyboard');
       await page.screenshot({path:resolve(output,name+'-restored.png')});
       await context.request.patch(base+`/api/messages/${message.id}`,{headers,data:{body:'Версия с другого устройства'}});
       await page.waitForFunction(()=>document.querySelector('[data-inline-message-conflict]')?.hidden===false);
-      assert.equal(await editor.inputValue(),draft,'Realtime edits must preserve the draft');
+      assert.equal(await editor.evaluate(node=>node.value),draft,'Realtime edits must preserve the draft');
       assert.match(await page.locator('[data-inline-message-conflict]').innerText(),/другом устройстве/);
       assert.equal(await page.locator('[data-inline-message-editor] button[type="submit"]').isDisabled(),true);
       await page.screenshot({path:resolve(output,name+'-conflict.png')});
       await page.locator('[data-inline-accept-latest]').click();
-      assert.equal(await editor.inputValue(),draft);
+      assert.equal(await editor.evaluate(node=>node.value),draft);
       assert.equal(await page.locator('[data-inline-message-editor] button[type="submit"]').isEnabled(),true);
       if(width>=821) await editor.press('Escape');else await page.locator('[data-action="inline-edit-cancel"]').click();
       assert.equal(await editor.count(),0,'Explicit cancel closes the editor immediately');
       assert.equal(await page.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('takt.message-edit.')&&key.endsWith(`:1:${id}`)),message.id),false,'Cancel cannot recreate the journal during textarea removal');
       for(const method of ['pointer','focused-activation']) {
         await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
-        assert.equal(await editor.inputValue(),'Версия с другого устройства','Reopening starts from the message, not the cancelled draft');
+        assert.equal(await editor.evaluate(node=>node.value),'Версия с другого устройства','Reopening starts from the message, not the cancelled draft');
         await editor.fill(`Отменённая правка ${method}`);
         const cancel=page.locator('[data-action="inline-edit-cancel"]');
         if(method==='pointer') await cancel.click();else await cancel.dispatchEvent('click');
@@ -137,11 +137,11 @@ try {
       await editor.fill('Сохранить даже после удаления оригинала');
       await context.request.delete(base+`/api/messages/${message.id}`,{headers});
       await page.locator('.inline-edit-recovery').waitFor();
-      assert.equal(await editor.inputValue(),'Сохранить даже после удаления оригинала');
+      assert.equal(await editor.evaluate(node=>node.value),'Сохранить даже после удаления оригинала');
       assert.equal(await page.locator('.inline-message-edit-save').isDisabled(),true);
       assert.equal(await row.count(),0,'A saved edit must not recreate a deleted message');
       await page.reload();await open(1);
-      await page.locator('.inline-edit-recovery').waitFor();assert.equal(await editor.inputValue(),'Сохранить даже после удаления оригинала');
+      await page.locator('.inline-edit-recovery').waitFor();assert.equal(await editor.evaluate(node=>node.value),'Сохранить даже после удаления оригинала');
       await page.screenshot({path:resolve(output,name+'-deleted-source.png')});
       // A different account in the same WebView cannot see the prior account's draft.
       const other=await context.request.post(base+'/api/auth/login',{data:{username:'anton',password:'demo12345'}});

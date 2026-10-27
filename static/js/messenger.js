@@ -245,7 +245,8 @@
   const pinnedMessageCount = app.querySelector('[data-pinned-message-count]');
   const pinnedListDialog = app.querySelector('[data-pinned-list-dialog]');
   const pinnedListItems = app.querySelector('[data-pinned-list-items]');
-  const messageInput = app.querySelector('[data-message-input]');
+  const messageInputSource = app.querySelector('[data-message-input]');
+  const messageInput = window.TaktRichEditor?.upgrade(messageInputSource) || messageInputSource;
   const composerSpelling = window.TaktSpelling?.attach(messageInput);
   const composerRow = app.querySelector('.composer-row');
   const composerCharacterCount = app.querySelector('[data-composer-character-count]');
@@ -1719,6 +1720,9 @@
   };
   const videoThumbnailCache = new Map();
   const attachmentPreviewUrl = (attachment, variant = 'display') => {
+    // Prepared outbox previews keep a large original available to the viewer
+    // without decoding it again in every pending bubble. They are local-only.
+    if (String(attachment?.local_preview_url || '').startsWith('blob:')) return attachment.local_preview_url;
     const value = String(attachment?.url || '');
     if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
     const url = new URL(value, location.href);
@@ -1747,6 +1751,9 @@
     return cached.image;
   };
   const rememberMediaPreview = (url, image, epoch) => {
+    // Outbox Blob URLs are revoked on acknowledgement. Keeping a second Image
+    // here cannot warm a later visit and needlessly retains its decoded frame.
+    if (String(url).startsWith('blob:')) return;
     const bytes = image.naturalWidth * image.naturalHeight * 4;
     if (epoch !== readyMediaPreviewEpoch || !bytes || bytes > 16 * 1024 * 1024) return;
     const previous = readyMediaPreviews.get(url);
@@ -1778,7 +1785,7 @@
       if (!current() || originalVisible()) return;
       // Local/provider URLs already are originals; they have no server preview
       // to prepare and must keep the existing immediate unavailable/fallback.
-      if (url === attachment.url) { exhausted?.(); return; }
+      if (url === attachment.url || String(url).startsWith('blob:')) { exhausted?.(); return; }
       let response;
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const probeDeadline = window.setTimeout(() => controller?.abort(), 2500);
@@ -3334,10 +3341,12 @@
     return [...merged.values()];
   };
 
-  const outboxPreviewUrl = (item, attachment = item) => {
-    if (!attachment.file) return '';
-    const key = `${item.clientId}:${attachment.clientId || ''}`;
-    if (!outboxObjectUrls.has(key)) outboxObjectUrls.set(key, URL.createObjectURL(attachment.file));
+  const outboxPreviewUrl = (item, attachment = item, prepared = false) => {
+    const usePrepared = prepared && attachment.preview instanceof Blob && attachment.fileType !== 'image/gif';
+    const file = usePrepared ? attachment.preview : attachment.file;
+    if (!file) return '';
+    const key = `${item.clientId}:${attachment.clientId || ''}${usePrepared ? ':display' : ''}`;
+    if (!outboxObjectUrls.has(key)) outboxObjectUrls.set(key, URL.createObjectURL(file));
     return outboxObjectUrls.get(key);
   };
 
@@ -3418,6 +3427,7 @@
       message.attachment = {
         kind: item.kind,
         url: outboxPreviewUrl(item),
+        local_preview_url: outboxPreviewUrl(item, item, true),
         name: item.fileName,
         content_type: item.fileType,
         size: item.fileSize,
@@ -3432,6 +3442,7 @@
       message.attachments = item.attachments.map((attachment) => ({
         kind: attachment.kind,
         url: outboxPreviewUrl(item, attachment),
+        local_preview_url: outboxPreviewUrl(item, attachment, true),
         name: attachment.fileName,
         content_type: attachment.fileType,
         size: attachment.fileSize,
@@ -4862,7 +4873,7 @@
     rememberEmoji(emoji);
     renderEmojiCategories();
     if (!mobileLayoutPreference.matches) messageInput.focus();
-    messageInput.dispatchEvent(new Event('input'));
+    if (!messageInput.isRich) messageInput.dispatchEvent(new Event('input'));
   };
 
   const giphyRendition = (item, preview = false, kind = mediaTab) => {
@@ -7849,6 +7860,7 @@
   const syncHotsComposerPreview = () => {
     const composer = composerRow.closest('.composer');
     let preview = composer.querySelector('[data-hots-composer-preview]');
+    if (messageInput.isRich) { preview?.remove(); return; }
     const body = messageInput.value;
     const active = [...body.matchAll(/:hots_[a-z]+_[a-z]+:/g)].some(([token]) => hotsEmojis.has(token));
     if (!active) { preview?.remove(); return; }
@@ -7946,7 +7958,11 @@
       const old = previous[index], figure = button.parentElement;
       if (old.dataset.mediaKind !== button.dataset.mediaKind
         || old.parentElement.classList.contains('is-spoiler') !== figure.classList.contains('is-spoiler')
-        || (old.dataset.mediaUrl !== button.dataset.mediaUrl && (!sameClient || old.dataset.mediaTitle !== button.dataset.mediaTitle))) return;
+        // Upload names are limited to 240 characters by the server. The same
+        // confirmed client/album position must keep its local frame even when
+        // that harmless normalization changes the displayed title.
+        || (old.dataset.mediaUrl !== button.dataset.mediaUrl && (!sameClient
+          || String(old.dataset.mediaTitle || '').slice(0, 240) !== String(button.dataset.mediaTitle || '').slice(0, 240)))) return;
       const frame = old.querySelector('.attachment-preview-retained')
         || old.querySelector('img.attachment-preview-upgrade') || old.querySelector('img');
       const image = button.querySelector('img');
@@ -8673,7 +8689,8 @@
         focusNode: selection.focusNode, focusOffset: selection.focusOffset } : null;
     const activeEditor = sameConversation && document.activeElement?.closest?.('.inline-message-editor')
       ? document.activeElement : null;
-    const editorSelection = activeEditor ? [activeEditor.selectionStart, activeEditor.selectionEnd, activeEditor.selectionDirection] : null;
+    const editorSelection = typeof activeEditor?.setSelectionRange === 'function'
+      ? [activeEditor.selectionStart, activeEditor.selectionEnd, activeEditor.selectionDirection] : null;
     const indexOfRow = (row) => row ? combinedMessages.findIndex((message) => String(message.id) === row.dataset.messageId) : -1;
     if (sameConversation) {
       const focused = indexOfRow(document.activeElement?.closest?.('.message-row'));
@@ -8774,7 +8791,7 @@
     }
     if (activeEditor?.isConnected && document.activeElement !== activeEditor) {
       activeEditor.focus({ preventScroll: true });
-      activeEditor.setSelectionRange(...editorSelection);
+      if (editorSelection) activeEditor.setSelectionRange(...editorSelection);
     }
 
     if (!combinedMessages.length) {
@@ -12770,7 +12787,7 @@
   const captureInlineMessageDraft = (form) => {
     if (!form?.isConnected || form.dataset.editClosed === 'true' || form.dataset.saving === 'true'
       || Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return null;
-    const input = form.querySelector('textarea');
+    const input = form.querySelector('.inline-message-edit-input');
     if (!input) return null;
     const previous = readInlineMessageDraft(Number(form.dataset.chatId), Number(form.dataset.messageId));
     const draft = { ...previous, userId: Number(form.dataset.editOwner), chatId: Number(form.dataset.chatId),
@@ -12855,7 +12872,7 @@
     if (Number(form.dataset.editOwner) !== Number(serverState?.current_user?.id)) return;
     syncInlineMessageEditConflict(form);
     if (form.dataset.conflict === 'true') return;
-    const input = form.querySelector('textarea');
+    const input = form.querySelector('.inline-message-edit-input');
     const errorBox = form.querySelector('[data-inline-message-error]');
     const body = input.value.trim();
     if (!body || messageTextLength(body) > messageTextLimit) {
@@ -12912,7 +12929,7 @@
     form.dataset.chatId = String(message.chat_id || activeChatId);
     form.dataset.editOwner = String(serverState?.current_user?.id || '');
     form.setAttribute('aria-label', tr('Изменить текст', 'Edit text'));
-    const input = make('textarea', 'inline-message-edit-input');
+    let input = make('textarea', 'inline-message-edit-input');
     input.value = draft?.body ?? message.body ?? '';
     input.rows = 2;
     input.setAttribute('aria-label', tr('Текст', 'Text'));
@@ -12931,7 +12948,7 @@
       captureInlineMessageDraft(form); syncInlineMessageEditConflict(form);
     });
     const copy = make('button', '', tr('Скопировать правку', 'Copy my edit')); copy.type = 'button';
-    copy.addEventListener('click', () => void Promise.resolve().then(() => navigator.clipboard.writeText(input.value))
+    copy.addEventListener('click', () => void Promise.resolve().then(() => navigator.clipboard.writeText(input.isRich ? input.plainValue : input.value))
       .then(() => showToast(tr('Правка скопирована', 'Edit copied'))).catch(() => { input.focus(); input.select(); }));
     conflict.append(make('span'), latest, accept, copy);
     const footer = make('div', 'inline-message-edit-footer');
@@ -12949,6 +12966,7 @@
     save.title = tr('Сохранить', 'Save');
     actions.append(cancel, save); footer.append(actions);
     form.append(input, error, conflict, footer);
+    input = window.TaktRichEditor?.upgrade(input) || input;
     globalThis.TaktTextFormatting?.bind(input, {notify: showToast, owner: () => `${Number(serverState?.current_user?.id)}:${Number(activeChatId)}:edit:${messageId}`});
     form.addEventListener('submit', (event) => { event.preventDefault(); saveInlineMessageEdit(form); });
     let inlineIsComposing = false;
@@ -12965,13 +12983,14 @@
     input.addEventListener('select', () => captureInlineMessageDraft(form));
     input.addEventListener('blur', () => captureInlineMessageDraft(form));
     input.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelInlineMessageEdit({ restoreFocus: true }); return; }
+      if (event.defaultPrevented) return;
       const compositionJustEnded = Date.now() - inlineCompositionEndedAt < 80;
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing
-        && !mobileLayoutPreference.matches && !inlineIsComposing && event.keyCode !== 229 && !compositionJustEnded) {
-        event.preventDefault(); event.stopPropagation(); form.requestSubmit();
+      if (inlineIsComposing || event.isComposing || event.keyCode === 229 || compositionJustEnded) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancelInlineMessageEdit({ restoreFocus: true }); return; }
+      if (event.key === 'Enter' && !event.shiftKey && !mobileLayoutPreference.matches) {
+        event.preventDefault(); event.stopImmediatePropagation(); form.requestSubmit();
       }
-    });
+    }, true);
     bodyElement.replaceWith(form);
     row.classList.add('is-editing');
     editingMessageId = messageId;
@@ -13662,11 +13681,31 @@
     message_color: normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto'),
   });
 
+  const pendingAppearanceKey = (userId) => `takt.appearance-pending.v1:${userId}`;
+  const readPendingAppearance = (userId) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(pendingAppearanceKey(userId)) || 'null');
+      return themeSequence.includes(value?.theme) && messageColorSequence.includes(value?.message_color)
+        ? { theme: value.theme, message_color: value.message_color } : null;
+    } catch { return null; }
+  };
+  const persistPendingAppearance = (userId, desired = currentAppearance()) => {
+    if (!userId) return;
+    try { localStorage.setItem(pendingAppearanceKey(userId), JSON.stringify(desired)); } catch {}
+  };
+  const acknowledgePendingAppearance = (userId, desired) => {
+    const pending = readPendingAppearance(userId);
+    // An older request must not erase a newer choice made while it was saving.
+    if (pending?.theme !== desired.theme || pending?.message_color !== desired.message_color) return;
+    try { localStorage.removeItem(pendingAppearanceKey(userId)); } catch {}
+  };
+
   const flushAppearanceSave = async () => {
     appearanceSaveTimer = 0;
     const userId = Number(serverState?.current_user?.id || 0);
     if (!userId || !appearanceDirty || appearanceSaveRunning) return;
     const desired = currentAppearance();
+    persistPendingAppearance(userId, desired);
     appearanceDirty = false;
     appearanceSaveRunning = true;
     let failed = false;
@@ -13676,6 +13715,7 @@
       });
       if (Number(serverState?.current_user?.id || 0) !== userId) return;
       serverState.appearance = result.appearance;
+      acknowledgePendingAppearance(userId, desired);
       appearanceRetryMs = 1000;
     } catch {
       if (Number(serverState?.current_user?.id || 0) === userId) {
@@ -13693,7 +13733,13 @@
   };
 
   const scheduleAppearanceSave = ({ markDirty = true, delay = 180 } = {}) => {
-    if (markDirty) appearanceDirty = true;
+    if (markDirty) {
+      appearanceDirty = true;
+      // The signed Windows updater replaces the process. Keep an unsent theme
+      // per account until PATCH succeeds, so its old server snapshot cannot
+      // replace the saved background on the first launch of the new version.
+      persistPendingAppearance(Number(serverState?.current_user?.id || 0));
+    }
     window.clearTimeout(appearanceSaveTimer);
     appearanceSaveTimer = 0;
     if (!serverState?.current_user?.id || appearanceSaveRunning) return;
@@ -13709,6 +13755,12 @@
       appearanceRetryMs = 1000;
       window.clearTimeout(appearanceSaveTimer);
       appearanceSaveTimer = 0;
+      const pending = readPendingAppearance(userId);
+      if (pending) {
+        setTheme(pending.theme, { animate: false, persist: true, sync: false });
+        setMessageColor(pending.message_color, { persist: true, sync: false });
+        appearanceDirty = true;
+      }
     }
     if (appearanceDirty || appearanceSaveRunning) {
       if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
@@ -14825,10 +14877,11 @@
     syncHotsComposerPreview();
     window.cancelAnimationFrame(textareaFrame);
     textareaFrame = window.requestAnimationFrame(() => {
-      const probe = messageInput.cloneNode();
+      const probe = messageInput.cloneNode(Boolean(messageInput.isRich));
       probe.removeAttribute('data-message-input'); probe.removeAttribute('id');
       probe.setAttribute('aria-hidden', 'true'); probe.tabIndex = -1;
-      probe.value = messageInput.value;
+      if (messageInput.isRich) probe.setAttribute('contenteditable', 'false');
+      else probe.value = messageInput.value;
       Object.assign(probe.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', height: '0', minHeight: '0', maxHeight: 'none', width: `${messageInput.getBoundingClientRect().width}px` });
       messageInput.parentElement.append(probe);
       const height = probe.scrollHeight;
@@ -14847,18 +14900,19 @@
   messageInput.addEventListener('compositionstart', () => { composerIsComposing = true; });
   messageInput.addEventListener('compositionend', () => { composerIsComposing = false; composerCompositionEndedAt = Date.now(); });
   messageInput.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented) return;
     const compositionJustEnded = typeof composerCompositionEndedAt !== 'undefined' && Date.now() - composerCompositionEndedAt < 80;
     if ((typeof composerIsComposing !== 'undefined' && composerIsComposing) || event.isComposing || event.keyCode === 229 || compositionJustEnded) return;
     if (event.key === 'ArrowUp' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !messageInput.value && !replyTarget && !composerDraftAttachments().length
       && window.matchMedia('(pointer: fine)').matches) {
       const latest = latestEditableOwnMessage();
-      if (latest) { event.preventDefault(); startInlineMessageEdit(latest); }
+      if (latest) { event.preventDefault(); event.stopImmediatePropagation(); startInlineMessageEdit(latest); }
       return;
     }
     if (event.key === 'Enter' && !event.shiftKey
-      && !(typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches)) { event.preventDefault(); void sendMessage(); }
-  });
+      && !(typeof mobileLayoutPreference !== 'undefined' && mobileLayoutPreference.matches)) { event.preventDefault(); event.stopImmediatePropagation(); void sendMessage(); }
+  }, true);
   fileInput.addEventListener('change', () => {
     const files = [...(fileInput.files || [])];
     if (files.length) stageComposerFiles(files, { asFile: fileInput.dataset.asFile === 'true' });
@@ -15093,7 +15147,7 @@
     if (!text) return;
     event.preventDefault(); messageInput.focus({ preventScroll: true });
     messageInput.setRangeText(text, messageInput.selectionStart, messageInput.selectionEnd, 'end');
-    messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!messageInput.isRich) messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   document.addEventListener('pointerdown', unlockSounds, { once: true, capture: true });
   document.addEventListener('keydown', unlockSounds, { once: true, capture: true });
@@ -15517,7 +15571,7 @@
     const start = messageInput.selectionStart ?? messageInput.value.length;
     const end = messageInput.selectionEnd ?? start;
     messageInput.setRangeText(event.key, start, end, 'end');
-    messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!messageInput.isRich) messageInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   let foregroundSyncTask = null;
   const suspendForegroundSync = () => {

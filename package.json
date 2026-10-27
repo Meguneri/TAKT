@@ -1,7 +1,7 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.145",
+  "version": "0.8.146",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_*client.mjs",
@@ -42,5 +42,13 @@
     "esbuild": "0.28.2",
     "nspell": "2.1.5",
     "playwright-core": "1.55.0"
+  },
+  "dependencies": {
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.1",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.12",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.42.8"
   }
 }

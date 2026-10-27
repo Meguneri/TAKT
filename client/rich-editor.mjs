@@ -1,0 +1,303 @@
+import {Schema, DOMParser as PMDOMParser, Fragment} from 'prosemirror-model';
+import {EditorState, TextSelection} from 'prosemirror-state';
+import {EditorView} from 'prosemirror-view';
+import {baseKeymap, chainCommands, newlineInCode, splitBlock, toggleMark, wrapIn, lift, setBlockType} from 'prosemirror-commands';
+import {history, undo, redo, closeHistory} from 'prosemirror-history';
+import {keymap} from 'prosemirror-keymap';
+
+// Keep the existing message/draft protocol. Only the editing surface is rich;
+// the server still receives the same safe, portable formatting syntax.
+const safeLink = value => window.TaktTextFormatting.safeLink(value);
+const emojiCatalog = new Map((window.TaktHotsCatalog?.heroes || []).flatMap(hero =>
+  window.TaktHotsCatalog.emotions.map(([emotion], index) => [
+    `:hots_${hero.id}_${emotion}:`,
+    `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`,
+  ])));
+const emojiURL = token => {
+  const path = emojiCatalog.get(token);
+  return path && (window.taktNativeApiResourceUrl?.(path) || path);
+};
+const schema = new Schema({
+  nodes: {
+    doc: {content: 'block+'},
+    paragraph: {content: 'inline*', group: 'block', parseDOM: [{tag: 'p'}, {tag: 'div'}], toDOM: () => ['p', 0]},
+    blockquote: {content: 'block+', group: 'block', defining: true, parseDOM: [{tag: 'blockquote'}], toDOM: () => ['blockquote', 0]},
+    code_block: {content: 'text*', group: 'block', marks: '', code: true, defining: true, parseDOM: [{tag: 'pre', preserveWhitespace: 'full'}], toDOM: () => ['pre', ['code', 0]]},
+    text: {group: 'inline'},
+    hard_break: {inline: true, group: 'inline', selectable: false, parseDOM: [{tag: 'br'}], toDOM: () => ['br']},
+    emoji: {inline: true, group: 'inline', atom: true, draggable: false, attrs: {token: {}},
+      parseDOM: [{tag: 'img[data-takt-emoji]', getAttrs: dom => emojiCatalog.has(dom.dataset.taktEmoji) ? {token: dom.dataset.taktEmoji} : false}],
+      toDOM: node => ['img', {'data-takt-emoji': node.attrs.token, src: emojiURL(node.attrs.token), alt: node.attrs.token, class: 'hots-emoji', draggable: 'false'}]},
+  },
+  marks: {
+    bold: {parseDOM: [{tag: 'strong'}, {tag: 'b'}, {style: 'font-weight', getAttrs: value => /^(bold(er)?|[6-9]00)$/.test(value) && null}], toDOM: () => ['strong', 0]},
+    italic: {parseDOM: [{tag: 'em'}, {tag: 'i'}, {style: 'font-style=italic'}], toDOM: () => ['em', 0]},
+    underline: {parseDOM: [{tag: 'u'}, {style: 'text-decoration=underline'}], toDOM: () => ['u', 0]},
+    strike: {parseDOM: [{tag: 's'}, {tag: 'del'}, {style: 'text-decoration=line-through'}], toDOM: () => ['s', 0]},
+    spoiler: {parseDOM: [{tag: 'span[data-spoiler]'}], toDOM: () => ['span', {'data-spoiler': '', class: 'takt-rich-spoiler'}, 0]},
+    link: {attrs: {href: {}}, inclusive: false, parseDOM: [{tag: 'a[href]', getAttrs: dom => {const href = safeLink(dom.getAttribute('href')); return href ? {href} : false;}}], toDOM: mark => ['a', {href: mark.attrs.href, rel: 'noopener noreferrer', tabindex: '-1'}, 0]},
+    code: {excludes: '_', code: true, parseDOM: [{tag: 'code'}], toDOM: () => ['code', 0]},
+  },
+});
+const plainInline = (text, marks = []) => {
+  const nodes = []; let cursor = 0;
+  for (const match of text.matchAll(/:hots_[a-z]+_[a-z]+:/g)) {
+    if (!emojiCatalog.has(match[0]) || marks.some(mark => mark.type.name === 'code')) continue;
+    if (match.index > cursor) nodes.push(schema.text(text.slice(cursor, match.index), marks));
+    nodes.push(schema.nodes.emoji.create({token: match[0]}, null, marks)); cursor = match.index + match[0].length;
+  }
+  if (cursor < text.length) nodes.push(schema.text(text.slice(cursor), marks));
+  return nodes;
+};
+function fromWire(value) {
+  const blocks = []; let inline = [], afterBlock = false;
+  const flush = (force = false) => {if (inline.length || force) {blocks.push(schema.nodes.paragraph.create(null, inline)); inline = [];}};
+  const append = (items, marks = []) => {
+    for (const item of items) {
+      if (item.type === 'quote' || item.type === 'pre') {
+        // The parser leaves the separating line break in the neighbouring
+        // text. Blocks provide that separator themselves.
+        if (inline.at(-1)?.type === schema.nodes.hard_break) inline.pop();
+        flush();
+        if (item.type === 'pre') blocks.push(schema.nodes.code_block.create(null, item.text ? schema.text(item.text) : null));
+        else blocks.push(schema.nodes.blockquote.create(null, fromWireNodes(item.children)));
+        afterBlock = true;
+      } else if (item.children) {
+        const mark = schema.marks[item.type];
+        append(item.children, mark ? [...marks, mark.create(item.type === 'link' ? {href: item.url} : null)] : marks);
+      } else {
+        let text = String(item.text || '');
+        if (afterBlock && text.startsWith('\n')) text = text.slice(1);
+        afterBlock = false;
+        const lines = text.split('\n');
+        for (let index = 0; index < lines.length; index++) {
+          if (index) inline.push(schema.nodes.hard_break.create());
+          const itemMarks = item.type === 'code' ? [schema.marks.code.create()] : marks;
+          inline.push(...plainInline(lines[index], itemMarks));
+        }
+      }
+    }
+  };
+  function fromWireNodes(items) {
+    // Quote children are parsed through the same block builder, preserving
+    // multiline quotes without inserting an editable wrapper into the text.
+    const saved = blocks.splice(0), savedInline = inline, savedAfterBlock = afterBlock; inline = []; afterBlock = false;
+    append(items); flush(true); const nested = blocks.splice(0);
+    blocks.push(...saved); inline = savedInline; afterBlock = savedAfterBlock; return nested;
+  }
+  append(window.TaktTextFormatting.parse(String(value || ''))); flush(!blocks.length || inline.length > 0);
+  return schema.nodes.doc.create(null, blocks);
+}
+const fenceFor = (text, minimum) => {
+  let count = minimum;
+  for (const run of text.matchAll(/`+/g)) count = Math.max(count, run[0].length + 1);
+  if (minimum === 1 && count === 3) count = 4;
+  return '`'.repeat(count);
+};
+function serialize(doc) {
+  let wire = '', plain = '';
+  const positions = new Map();
+  const at = pos => {
+    const previous = positions.get(pos);
+    positions.set(pos, {pos, raw: wire.length, rawMin: previous ? Math.min(previous.rawMin, wire.length) : wire.length, plain: plain.length});
+  };
+  const tokens = {bold: '**', italic: '*', underline: '__', strike: '~~', spoiler: '||'};
+  const opening = (mark, text = '') => mark.type.name === 'link' ? '[' : mark.type.name === 'code' ? fenceFor(text, 1) + (/^`|`$|^ .* $/.test(text) && text.trim() ? ' ' : '') : tokens[mark.type.name] || '';
+  const closing = (mark, text = '') => mark.type.name === 'link' ? `](${mark.attrs.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})` : mark.type.name === 'code' ? (/^`|`$|^ .* $/.test(text) && text.trim() ? ' ' : '') + fenceFor(text, 1) : tokens[mark.type.name] || '';
+  const writeText = (text, pos, literal = false, linePrefix = '') => {
+    // URLs and custom emoji are tokens in the existing parser. Escaping their
+    // underscores would change the URL or break a saved emoji on another device.
+    const atomic = new Set();
+    if (!literal) for (const match of text.matchAll(/(?:https?:\/\/|mailto:)[^\s<>]+|:hots_[a-z]+_[a-z]+:/gi)) {
+      for (let index = match.index; index < match.index + match[0].length; index++) atomic.add(index);
+    }
+    for (let index = 0; index < text.length; index++) {
+      at(pos + index);
+      const char = text[index];
+      wire += !literal && !atomic.has(index) && /[\\[\]*_~|`>]/.test(char) ? `\\${char}` : char;
+      if (char === '\n') wire += linePrefix;
+      plain += char;
+    }
+    at(pos + text.length);
+  };
+  const block = (node, pos, prefix = '') => {
+    if (node.type.name === 'blockquote') {
+      let first = true;
+      node.forEach((child, offset) => {if (!first) {wire += '\n'; plain += '\n';} first = false; block(child, pos + 1 + offset, `${prefix}> `);}); return;
+    }
+    wire += prefix;
+    if (node.type.name === 'code_block') {
+      const fence = fenceFor(node.textContent, 3); wire += `${fence}\n${prefix}`;
+      writeText(node.textContent, pos + 1, true, prefix); wire += `\n${prefix}${fence}`; return;
+    }
+    let active = [], offset = 0;
+    at(pos + 1);
+    node.forEach(child => {
+      const desired = child.marks;
+      let common = 0;
+      while (common < active.length && common < desired.length && active[common].mark.eq(desired[common])) common++;
+      for (let index = active.length - 1; index >= common; index--) wire += closing(active[index].mark, active[index].text);
+      active = active.slice(0, common);
+      for (let index = common; index < desired.length; index++) {
+        // Code excludes every other mark and PM coalesces adjacent text nodes.
+        const entry = {mark: desired[index], text: child.text || ''};
+        active.push(entry); wire += opening(entry.mark, entry.text);
+      }
+      const childPos = pos + 1 + offset;
+      if (child.isText) writeText(child.text, childPos, desired.some(mark => mark.type.name === 'code'));
+      else if (child.type.name === 'emoji') {at(childPos); wire += child.attrs.token; plain += child.attrs.token; at(childPos + 1);}
+      else if (child.type.name === 'hard_break') {at(childPos); wire += `\n${prefix}`; plain += '\n'; at(childPos + 1);}
+      offset += child.nodeSize;
+    });
+    for (let index = active.length - 1; index >= 0; index--) wire += closing(active[index].mark, active[index].text);
+  };
+  doc.forEach((node, offset, index) => {if (index) {wire += '\n'; plain += '\n';} block(node, offset);});
+  const entries = [...positions.values()].sort((a, b) => a.pos - b.pos);
+  return {wire, plain, entries, positions};
+}
+const upgraded = new WeakMap();
+function upgrade(textarea) {
+  if (!textarea || textarea.isRich) return textarea;
+  if (upgraded.has(textarea)) return upgraded.get(textarea);
+  const initialValue = textarea.value, host = document.createElement('div');
+  for (const attribute of textarea.attributes) if (!['rows', 'cols', 'maxlength', 'readonly', 'disabled', 'value'].includes(attribute.name)) host.setAttribute(attribute.name, attribute.value);
+  host.classList.add('takt-rich-editor'); host.dataset.richEditor = '';
+  host.setAttribute('role', 'textbox'); host.setAttribute('aria-multiline', 'true');
+  host.removeAttribute('name'); host.spellcheck = textarea.spellcheck;
+  textarea.replaceWith(host);
+  let disabled = textarea.disabled, readOnly = textarea.readOnly, snapshot, destroyed = false;
+  const mobile = () => window.matchMedia('(pointer: coarse), (hover: none)').matches;
+  const bindings = {...baseKeymap,
+    'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo,
+    'Shift-Enter': (state, dispatch) => {if (dispatch) dispatch(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView()); return true;},
+    Enter: (state, dispatch, view) => mobile() && chainCommands(newlineInCode, splitBlock)(state, dispatch, view),
+  };
+  const plugins = [history(), keymap(bindings)];
+  let view;
+  const notify = () => {host.dispatchEvent(new Event('input', {bubbles: true}));};
+  view = new EditorView({mount: host}, {
+    state: EditorState.create({schema, doc: fromWire(initialValue), plugins}),
+    editable: () => !disabled && !readOnly,
+    attributes: {'data-rich-editor': '', class: host.className, role: 'textbox', 'aria-multiline': 'true', spellcheck: String(textarea.spellcheck)},
+    dispatchTransaction(tr) {
+      const before = view.state; view.updateState(before.apply(tr));
+      if (tr.docChanged) {snapshot = undefined; syncEmpty(); notify();}
+      else if (tr.selectionSet) host.dispatchEvent(new Event('select', {bubbles: true}));
+    },
+    handleDOMEvents: {
+      dragstart: (_view, event) => {event.preventDefault(); return true;},
+      click: (_view, event) => {if (event.target.closest('a')) event.preventDefault(); return false;},
+    },
+    // Images/files stay in the attachment pipeline; browser HTML is parsed by
+    // the restricted schema, so scripts, handlers and arbitrary styles vanish.
+    handlePaste: (_view, event) => Boolean(event.clipboardData?.files?.length),
+    handleDrop: (_view, event) => Boolean(event.dataTransfer?.files?.length),
+  });
+  const data = () => snapshot || (snapshot = serialize(view.state.doc));
+  const point = (value, key = 'raw', bias = 1) => {
+    const entries = data().entries; value = Math.max(0, Number(value) || 0);
+    let best = entries[0], distance = Infinity;
+    for (const entry of entries) {
+      const next = key === 'raw' && value >= entry.rawMin && value <= entry.raw ? 0 : Math.min(Math.abs(entry[key] - value), key === 'raw' ? Math.abs(entry.rawMin - value) : Infinity);
+      if (next < distance || (next === distance && (bias > 0 ? entry.pos > best.pos : entry.pos < best.pos))) {best = entry; distance = next;}
+    }
+    return best?.pos ?? 1;
+  };
+  const offset = (pos, key = 'raw', end = false) => data().positions.get(pos)?.[key === 'raw' && end ? 'rawMin' : key] ?? data().entries.reduce((last, entry) => entry.pos <= pos ? entry[key] : last, 0);
+  const setSelection = (start, end = start, direction = 'none') => {
+    const from = point(start, 'raw', 1), to = point(end, 'raw', -1);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, direction === 'backward' ? to : from, direction === 'backward' ? from : to)).setMeta('addToHistory', false));
+  };
+  const syncEmpty = () => {host.dataset.empty = String(!view.state.doc.textContent && !view.state.doc.firstChild?.firstChild);};
+  const replacePlain = (text, start = host.selectionStart, end = host.selectionEnd, mode = 'end') => {
+    if (disabled || readOnly) return false;
+    const from = point(start, 'raw', 1), to = point(end, 'raw', -1);
+    const old = view.state, marks = old.storedMarks || old.doc.resolve(Math.min(from, to)).marks();
+    const lines = String(text).replace(/\r\n?/g, '\n').split('\n'), nodes = [];
+    for (let index = 0; index < lines.length; index++) {
+      if (index) nodes.push(schema.nodes.hard_break.create());
+      nodes.push(...plainInline(lines[index], marks));
+    }
+    let tr = old.tr.replaceWith(Math.min(from, to), Math.max(from, to), Fragment.fromArray(nodes));
+    const finish = tr.mapping.map(Math.max(from, to));
+    if (mode === 'select') tr.setSelection(TextSelection.create(tr.doc, Math.min(from, to), finish));
+    else if (mode === 'start') tr.setSelection(TextSelection.create(tr.doc, Math.min(from, to)));
+    else tr.setSelection(TextSelection.create(tr.doc, finish));
+    view.dispatch(tr.scrollIntoView()); return true;
+  };
+  const rangeDOM = (from, to) => {
+    const left = view.domAtPos(from, 1), right = view.domAtPos(to, -1), range = document.createRange();
+    try {range.setStart(left.node, left.offset); range.setEnd(right.node, right.offset); return range;} catch {return null;}
+  };
+  const selectedText = () => view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, '\n', node => node.attrs.token || '\n');
+  const applyFormat = (kind, href = '') => {
+    if (disabled || readOnly || view.composing) return false;
+    const state = view.state;
+    if (state.selection.empty && kind !== 'clear') return false;
+    const dispatch = tr => view.dispatch(closeHistory(tr));
+    let result = false;
+    if (kind === 'link') {
+      const url = safeLink(href); if (!url) return false;
+      dispatch(state.tr.addMark(state.selection.from, state.selection.to, schema.marks.link.create({href: url}))); result = true;
+    } else if (kind === 'clear') {
+      let tr = state.tr.removeMark(state.selection.from, state.selection.to);
+      dispatch(tr); result = true;
+      if (view.state.selection.$from.parent.type === schema.nodes.code_block) setBlockType(schema.nodes.paragraph)(view.state, dispatch);
+      if (view.state.selection.$from.depth > 1 && view.state.selection.$from.node(1).type === schema.nodes.blockquote) lift(view.state, dispatch);
+    } else if (kind === 'quote') {
+      result = view.state.selection.$from.depth > 1 && view.state.selection.$from.node(1).type === schema.nodes.blockquote
+        ? lift(state, dispatch) : wrapIn(schema.nodes.blockquote)(state, dispatch);
+    } else if (kind === 'pre') result = setBlockType(state.selection.$from.parent.type === schema.nodes.code_block ? schema.nodes.paragraph : schema.nodes.code_block)(state, dispatch);
+    else if (schema.marks[kind]) result = toggleMark(schema.marks[kind])(state, dispatch);
+    if (result) view.focus(); return result;
+  };
+  Object.defineProperties(host, {
+    isRich: {value: true},
+    value: {configurable: true, get: () => data().wire, set: value => {
+      value = String(value ?? '');
+      if (value === data().wire) return;
+      const doc = fromWire(value);
+      // A sent message or another chat must never be resurrected by Undo.
+      view.updateState(EditorState.create({schema, doc, plugins, selection: TextSelection.atEnd(doc)})); snapshot = undefined; syncEmpty();
+    }},
+    plainValue: {get: () => data().plain},
+    selectionStart: {get: () => offset(view.state.selection.from)},
+    selectionEnd: {get: () => offset(view.state.selection.to, 'raw', !view.state.selection.empty)},
+    selectionDirection: {get: () => view.state.selection.anchor > view.state.selection.head ? 'backward' : 'forward'},
+    plainSelectionStart: {get: () => offset(view.state.selection.from, 'plain')},
+    plainSelectionEnd: {get: () => offset(view.state.selection.to, 'plain')},
+    disabled: {get: () => disabled, set: value => {disabled = Boolean(value); host.setAttribute('aria-disabled', String(disabled)); view.setProps({editable: () => !disabled && !readOnly});}},
+    readOnly: {get: () => readOnly, set: value => {readOnly = Boolean(value); view.setProps({editable: () => !disabled && !readOnly});}},
+    placeholder: {get: () => host.getAttribute('data-placeholder') || '', set: value => host.setAttribute('data-placeholder', String(value || ''))},
+    form: {get: () => host.closest('form')},
+  });
+  host.setSelectionRange = setSelection;
+  host.setRangeText = replacePlain;
+  host.select = () => setSelection(0, data().wire.length);
+  host.domRanges = (start, end) => {
+    const from = point(start, 'plain', 1), to = point(end, 'plain', -1), ranges = [];
+    view.state.doc.nodesBetween(from, Math.max(from, to), (node, pos) => {
+      if (!node.isText || node.marks.some(mark => mark.type === schema.marks.code) || view.state.doc.resolve(pos).parent.type === schema.nodes.code_block) return;
+      const range = rangeDOM(Math.max(pos, from), Math.min(pos + node.nodeSize, to)); if (range) ranges.push(range);
+    }); return ranges;
+  };
+  host.richEditor = {
+    applyFormat, undo: () => undo(view.state, view.dispatch), redo: () => redo(view.state, view.dispatch),
+    insertText: text => replacePlain(text), deleteSelection: () => replacePlain(''), selectedText,
+    selectionRect: () => {
+      const range = rangeDOM(view.state.selection.from, view.state.selection.to), rect = range?.getBoundingClientRect();
+      return rect?.height ? rect : view.coordsAtPos(view.state.selection.from);
+    },
+    pasteHTML: html => {
+      if (disabled || readOnly) return false;
+      const container = document.createElement('template'); container.innerHTML = String(html);
+      const slice = PMDOMParser.fromSchema(schema).parseSlice(container.content);
+      view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView()); return true;
+    },
+    destroy: () => {if (!destroyed) {destroyed = true; view.destroy();}},
+  };
+  host.placeholder = textarea.placeholder; syncEmpty(); upgraded.set(textarea, host);
+  return host;
+}
+window.TaktRichEditor = Object.freeze({upgrade});
+for (const input of document.querySelectorAll('textarea[data-message-input]')) upgrade(input);

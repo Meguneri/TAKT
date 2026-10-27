@@ -29,6 +29,32 @@
     }
     preload.fetchPriority = 'high';
     document.head.append(preload);
+    // After an installed update, native transport/session startup can outlast
+    // the image preload. Attach its pixels as soon as the parser creates the
+    // panorama instead of waiting for the much later messenger entry point.
+    const showPanorama = () => {
+      const image = document.querySelector?.('[data-cosmos-panorama]');
+      if (!image) return false;
+      image.fetchPriority = 'high';
+      if (image.dataset.cosmosSrcset) {
+        image.sizes = image.dataset.cosmosSizes;
+        image.srcset = image.dataset.cosmosSrcset;
+      }
+      if (!image.getAttribute('src')) image.src = image.dataset.cosmosSrc;
+      return true;
+    };
+    if (!showPanorama()) {
+      let observer;
+      if (typeof MutationObserver === 'function') {
+        observer = new MutationObserver(() => {
+          if (showPanorama()) observer.disconnect();
+        });
+        observer.observe(root, { childList: true, subtree: true });
+      }
+      document.addEventListener('DOMContentLoaded', () => {
+        showPanorama(); observer?.disconnect();
+      }, { once: true });
+    }
   }
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('.boot-retry')) {

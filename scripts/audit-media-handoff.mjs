@@ -1,0 +1,84 @@
+// Real uploads with delayed server previews, including album and caption updates.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {resolve} from 'node:path';
+import {chromium} from 'playwright-core';
+import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+const root=process.cwd(),output=resolve(root,'output/ui-audit',`media-handoff-${Date.now()}`);mkdirSync(output,{recursive:true});
+const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>done(port));});});
+const base=`http://127.0.0.1:${port}`;
+const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_FEEDS_ENABLED:'0',TAKT_FCM_SERVICE_ACCOUNT_B64:'',TAKT_FCM_SERVICE_ACCOUNT_JSON:'',TAKT_FCM_SERVICE_ACCOUNT_FILE:'',TAKT_VAPID_PRIVATE_KEY:'',TAKT_ALERT_WEBHOOK_URL:''};
+const log=openSync(resolve(output,'server.log'),'w'),server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
+const report={scenarios:[],errors:[]};let browser,page;
+try{
+  let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
+  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  for(const[name,width,height]of [['desktop',1440,1000],['phone',390,844]]){
+    const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,reducedMotion:'no-preference',serviceWorkers:'block'});
+    const auth=await(await context.request.post(base+'/api/auth/demo')).json(),headers={'X-CSRF-Token':auth.csrf_token};
+    await context.request.patch(base+'/api/preferences/appearance',{headers,data:{theme:'cosmos',message_color:'rose'}});
+    page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
+    let holdPreviews=true;const previewWaiters=[];
+    await page.route('**/api/attachments/*?preview=*',async route=>{if(holdPreviews)await new Promise(done=>previewWaiters.push(done));await route.continue().catch(()=>{});});
+    await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.composer').waitFor();
+    for(const[count,longName]of [[1,true],[3,false]]){
+      holdPreviews=true;
+      const caption=`${name}: ${count} photos with caption`,stem=longName?'photo-'+('x'.repeat(242)):`album-${name}`;
+      await page.evaluate(async({count,stem})=>{
+        const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1280;
+        const context=canvas.getContext('2d'),transfer=new DataTransfer();
+        for(let index=0;index<count;index++){
+          context.fillStyle=['#31c5ca','#964cde','#dc755b'][index];context.fillRect(0,0,1920,1280);
+          context.fillStyle='#ffffff';context.font='bold 200px sans-serif';context.fillText(String(index+1),380,380);
+          const blob=await new Promise(done=>canvas.toBlob(done,'image/jpeg',.95));
+          transfer.items.add(new File([blob],`${stem}-${index}.jpg`,{type:'image/jpeg'}));
+        }
+        const input=document.querySelector('[data-file-input]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+      },{count,stem});
+      await page.locator('.composer-attachment').nth(count-1).waitFor();
+      await page.locator('[data-message-input]').fill(caption);
+      await page.evaluate(caption=>{
+        window.__handoffFrames=[];window.__handoffRunning=true;let seen=false;
+        const sample=()=>{
+          const row=[...document.querySelectorAll('.message-area .message-row')].find(node=>node.dataset.messageBody?.startsWith(caption));
+          const buttons=[...row?.querySelectorAll('.message-media-open')||[]];
+          const frames=buttons.map(button=>[...button.querySelectorAll('img')].some(image=>{
+            if(!image.isConnected||!image.complete||!image.naturalWidth||image.hidden)return false;
+            const r=image.getBoundingClientRect();if(r.width<1||r.height<1)return false;
+            for(let node=image;node&&node!==document.body;node=node.parentElement){const style=getComputedStyle(node);if(style.display==='none'||style.visibility==='hidden'||Number(style.opacity)<.02)return false;}
+            const figure=image.closest('figure');const cover=figure&&getComputedStyle(figure,'::after');return !cover||Number(cover.opacity)<.98;
+          }));
+          if(frames.some(Boolean))seen=true;
+          if(seen)window.__handoffFrames.push({id:row?.dataset.messageId,frames,widths:buttons.map(button=>button.querySelector('img')?.naturalWidth||0)});
+          if(window.__handoffRunning)requestAnimationFrame(sample);
+        };requestAnimationFrame(sample);
+      },caption);
+      const confirmed=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/attachments')&&response.request().method()==='POST'&&response.request().postData()?.includes(`name="position"\r\n\r\n${count-1}`));
+      await page.locator('.send-button').click();
+      const response=await confirmed;assert.equal(response.status(),201);const message=(await response.json()).message;
+      await page.locator(`.message-row[data-message-id="${message.id}"]`).waitFor();
+      await page.waitForTimeout(450);
+      const edited=await context.request.patch(base+`/api/messages/${message.id}`,{headers,data:{body:caption+' edited while previews load'}});
+      assert.equal(edited.status(),200);
+      await page.locator(`.message-row[data-message-id="${message.id}"] .message-body`).filter({hasText:'edited while previews load'}).waitFor();
+      await page.waitForTimeout(450);
+      await page.screenshot({path:resolve(output,`${name}-${count}-delayed.png`)});
+      holdPreviews=false;while(previewWaiters.length)previewWaiters.shift()();
+      // Follow-up display requests now run normally after their tiny thumbnails.
+      await page.waitForTimeout(1000);
+      const samples=await page.evaluate(()=>{window.__handoffRunning=false;return window.__handoffFrames;});
+      const gaps=samples.filter(frame=>frame.frames.length!==count||!frame.frames.every(Boolean));
+      const pending=samples.filter(frame=>frame.id?.startsWith('pending-'));
+      report.scenarios.push({name,count,longName,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
+      assert.ok(samples.length>20,'Sample the real optimistic and confirmed rows');
+      assert.equal(gaps.length,0,JSON.stringify(report.scenarios.at(-1)));
+      assert.ok(pending.length&&pending.every(frame=>frame.widths.every(width=>width>0&&width<=1280)),'Pending bubbles decode bounded prepared previews, preserving full originals for the viewer');
+      assert.equal(await page.locator(`.message-row[data-message-id="${message.id}"] img.attachment-preview-retained`).count(),0);
+    }
+    await context.close();console.log('Passed',name);
+  }
+  assert.deepEqual(report.errors,[]);
+}catch(error){report.error=error.stack;process.exitCode=1;if(page&&!page.isClosed())await page.screenshot({path:resolve(output,'failure.png')}).catch(()=>{});console.error(error.stack);}
+finally{writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));await browser?.close();server.stdin.end();await new Promise(done=>{if(server.exitCode!==null)return done();const timer=setTimeout(()=>{server.kill();done();},5000);server.once('exit',()=>{clearTimeout(timer);done();});});console.log(resolve(output,'report.json'));}

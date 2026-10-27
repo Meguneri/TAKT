@@ -303,14 +303,14 @@ try {
       assert.equal(await page.locator('.chat-panel').evaluate(el=>el.inert || el.classList.contains('is-collapsing')),false);
       await page.waitForTimeout(450);
       assert.equal(await page.locator('.messenger-app').evaluate(el=>el.classList.contains('chat-open')),true,'Stale close hid a reopened chat');
-      if (id==='1') assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик после возврата');
+      if (id==='1') assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после возврата');
     }
     await context.unroute('**/api/chats/*/messages?*');
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.locator('[data-action="mobile-back"]').evaluate(el=>el.click());
     assert.equal(await page.locator('.chat-panel.is-collapsing').count(),0);
     await page.locator('.view-card[data-chat-id="1"]').tap();
-    assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик после возврата');
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после возврата');
     await page.evaluate(() => {
       const app=document.querySelector('.messenger-app');
       window.__sendPanelTransitions=[];

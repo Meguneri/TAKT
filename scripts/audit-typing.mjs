@@ -192,7 +192,7 @@ try {
     assert.equal(groupTyping.status,'Аня печатает');
     await page.evaluate(()=>window.__typingAudit.receive());
     assert.equal(await page.locator('.chat-panel').evaluate(panel=>panel.classList.contains('is-peer-composing')),false);
-    assert.equal(await page.locator('[data-message-input]').inputValue(),'Черновик остаётся');
+    assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик остаётся');
     assert.equal(await page.locator('.message-area').evaluate(area=>area.scrollTop),oldTop);
     await context.close();
   }

@@ -312,7 +312,7 @@ try {
     await editor.evaluate(input=>{window.auditEditor=input;input.setSelectionRange(4,8);});
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=60);await delay(200);}
     assert.equal(await page.evaluate(()=>window.auditEditor.isConnected&&document.activeElement===window.auditEditor),true,'Windowing lost the active editor');
-    assert.equal(await editor.inputValue(),'Несохранённое изменение для проверки прокрутки');
+    assert.equal(await editor.evaluate(node=>node.value),'Несохранённое изменение для проверки прокрутки');
     assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[4,8]);
     await page.keyboard.press('Escape');
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
@@ -659,7 +659,7 @@ try {
     const anotherFailed=recoveryPage.locator('.message-area .attachment-image.is-unavailable').first();
     const failedId=await anotherFailed.evaluate(node=>node.closest('[data-message-id]').dataset.messageId);
     await recoveryPage.locator('[data-message-input]').fill('Черновик после восстановления картинки');
-    assert.equal(await recoveryPage.locator('[data-message-input]').inputValue(),'Черновик после восстановления картинки');
+    assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     // Focusing the composer may scroll to the tail; recover an image which is
     // actually visible at the time the network returns.
     await anotherFailed.scrollIntoViewIfNeeded();
@@ -671,7 +671,7 @@ try {
       return image?.complete&&image.naturalWidth>0&&!figure.classList.contains('is-unavailable')&&!figure.classList.contains('is-loading');
     },failedId,{timeout:5000});
     await recoveryPage.locator('.chat-header .avatar[data-avatar-state="visible"]').waitFor({timeout:5000});
-    assert.equal(await recoveryPage.locator('[data-message-input]').inputValue(),'Черновик после восстановления картинки');
+    assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     report.scenarios.push({name:`${name}-image-reconnect`,recoveryMs:Date.now()-reconnectedAt,avatarRecovered:true,draftPreserved:true});
     if(name==='mobile')await recoveryPage.locator('[data-action="mobile-back"]').click();
     await recoveryPage.locator(`.view-card[data-chat-id="${name==='mobile'?4:3}"]`).click();
