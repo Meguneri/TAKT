@@ -84,15 +84,21 @@ try{
     report.scenarios.push({name,richFormatting:true,selectedRangeOnly:true,nativeSelectionGuard:true,quoteOnly:true});
     const sticker=(await(await context.request.post(base+'/api/chats/1/media',{headers,data:{provider:'takt',kind:'sticker',provider_id:'hots-murky'}})).json()).message;
     await page.locator(`.message-row[data-message-id="${sticker.id}"]`).waitFor();
-    const dragBlocked=await page.locator(`.message-row[data-message-id="${sticker.id}"] .provider-media img`).evaluate(node=>{const event=new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()});node.dispatchEvent(event);return event.defaultPrevented;});assert.equal(dragBlocked,true);
+    const dragBlocked=await page.evaluate(id=>{const node=document.querySelector(`.message-row[data-message-id="${id}"] .provider-media img`);const event=new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()});node.dispatchEvent(event);return event.defaultPrevented;},sticker.id);assert.equal(dragBlocked,true);
     const emoji=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:':hots_murky_angry:'}})).json()).message;
     const emojiReply=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:'',reply_to_id:emoji.id}})).json()).message;
     await page.locator(`.message-row[data-message-id="${emojiReply.id}"] .message-quote-text .hots-emoji`).waitFor();
     if(name==='phone'){
       const spoiler=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:'||Скрытый текст||'}})).json()).message;
       const button=page.locator(`.message-row[data-message-id="${spoiler.id}"] .text-format-spoiler`);await button.waitFor();
-      await button.evaluate(node=>{const r=node.getBoundingClientRect(),x=r.x+r.width*.75,y=r.y+r.height/2;for(const[type,dx]of [['pointerdown',0],['pointermove',-80],['pointerup',-80]])node.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,button:0,pointerId:17,pointerType:'touch',clientX:x+dx,clientY:y}));node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));});
-      assert.equal(await button.getAttribute('aria-expanded'),'false','A reply swipe does not reveal a text spoiler');assert.equal(await page.locator('[data-replying]').isVisible(),true);await page.locator('[data-action="cancel-reply"]').click();
+      await page.evaluate(id=>document.querySelector(`.message-row[data-message-id="${id}"] .text-format-spoiler`).scrollIntoView({block:'nearest',behavior:'instant'}),spoiler.id);
+      // Realtime may replace a message between locator resolution and an
+      // evaluate call. Resolve and dispatch in one browser task so a detached
+      // fixture node cannot bypass the application's delegated handlers.
+      const swipe = await page.evaluate(id=>{const node=document.querySelector(`.message-row[data-message-id="${id}"] .text-format-spoiler`),r=node.getBoundingClientRect(),x=r.x+r.width*.75,y=r.y+r.height/2,events=[];for(const[type,dx]of [['pointerdown',0],['pointermove',-80],['pointerup',-80]]){node.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,button:0,pointerId:17,pointerType:'touch',clientX:x+dx,clientY:y}));events.push({type,connected:node.isConnected,replyHidden:document.querySelector('[data-replying]').hidden,chatOpen:document.querySelector('.messenger-app').classList.contains('chat-open')});}node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));return{x,y,events};},spoiler.id);
+      assert.equal(await button.getAttribute('aria-expanded'),'false','A reply swipe does not reveal a text spoiler');
+      await page.locator('[data-replying]').waitFor({state:'visible',timeout:5000}).catch(error=>{throw new Error(JSON.stringify(swipe),{cause:error});});
+      await page.locator('[data-action="cancel-reply"]').click();
     }
     for(const compressed of [true,false]){
       const filename=`drop-${name}-${compressed}.jpg`;
