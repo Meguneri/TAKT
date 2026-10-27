@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdatePolicyTest {
+  @Test fun returningFromPermissionResumesOnlyTheRecentUninstalledVersion() {
+    assertTrue(AppUpdatePolicy.pendingPermission(8151, 8150, 1000, 2000))
+    assertFalse(AppUpdatePolicy.pendingPermission(8150, 8150, 1000, 2000))
+    assertFalse(AppUpdatePolicy.pendingPermission(8149, 8150, 1000, 2000))
+    assertFalse(AppUpdatePolicy.pendingPermission(8151, 8150, 0, 2000))
+    assertFalse(AppUpdatePolicy.pendingPermission(8151, 8150, 2000, 1000))
+    assertFalse(AppUpdatePolicy.pendingPermission(8151, 8150, 1000, 601001))
+  }
+
+  @Test fun processRecoveryDoesNotCancelLivePreparationOrAnOpenSystemPrompt() {
+    assertFalse(AppUpdatePolicy.interruptedSession("preparing", true, true, false, false))
+    assertFalse(AppUpdatePolicy.interruptedSession("installing", true, false, false, false))
+    assertFalse(AppUpdatePolicy.interruptedSession("confirmation", true, false, true, false))
+    assertFalse(AppUpdatePolicy.interruptedSession("confirming", true, false, false, true))
+    assertTrue(AppUpdatePolicy.interruptedSession("preparing", true, false, false, false))
+    assertTrue(AppUpdatePolicy.interruptedSession("confirmation", true, false, false, false))
+    assertTrue(AppUpdatePolicy.interruptedSession("installing", false, false, false, false))
+  }
+
+  @Test fun installCallbacksRejectOldSessionsMissingTokensAndForgeries() {
+    val token = "a".repeat(32)
+    assertTrue(AppUpdatePolicy.validSessionCallback(12, token, 12, token))
+    assertFalse(AppUpdatePolicy.validSessionCallback(-1, token, -1, token))
+    assertFalse(AppUpdatePolicy.validSessionCallback(12, token, 11, token))
+    assertFalse(AppUpdatePolicy.validSessionCallback(12, token, 12, "b".repeat(32)))
+    assertFalse(AppUpdatePolicy.validSessionCallback(12, "", 12, ""))
+    assertFalse(AppUpdatePolicy.validSessionCallback(12, "../callback", 12, "../callback"))
+  }
+
   @Test fun allowsOnlyTrustedUpdatePagesIncludingTheBundledClient() {
     for (url in listOf("http://tauri.localhost/", "https://tauri.localhost/index.html", "https://151.243.181.177/", "https://151.243.181.177/messenger?source=native")) {
       assertTrue(url, AppUpdatePolicy.isUpdatePage(url))

@@ -1,5 +1,6 @@
 package chat.meguneri.takt
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -11,6 +12,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.FileProvider
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import org.json.JSONObject
 import org.json.JSONArray
@@ -32,8 +34,36 @@ class AppUpdateBridge(private val activity: MainActivity) {
   private var progress = 0
   private var candidate: Candidate? = null
   @Volatile private var lastCheck = 0L
-  private var awaitingPermission = false
-  private var installerOpened = false
+  private val installFlow = AppUpdateInstallFlow()
+  private val installer by lazy { AppUpdateInstaller(activity.applicationContext) }
+  private var legacyInstallerOpened = false
+  private var pendingLegacyInstaller = false
+  private var installAfterCheck = false
+  private var permissionContinuationCode = 0L
+  @Volatile private var apkReady = false
+  private val permissionLauncher = activity.activityResultRegistry.register(
+    "takt.app-update.permission", activity, ActivityResultContracts.StartActivityForResult()) {
+    val granted = installationPermitted()
+    installFlow.permissionResult(granted)
+    if (!granted) installer.forgetPermission()
+    onPage {
+      installer.forgetPermission()
+      if (granted) installUpdate() else publish("permission")
+    }
+  }
+  private val installLauncher = activity.activityResultRegistry.register(
+    "takt.app-update.install", activity, ActivityResultContracts.StartActivityForResult()) {
+    installer.setPromptOpen(false)
+    if (!legacyInstallerOpened) installer.promptReturned()
+    onPage {
+      if (legacyInstallerOpened) {
+        legacyInstallerOpened = false
+        finishInstallation()
+      } else {
+        handleInstallerState()
+      }
+    }
+  }
   @Volatile private var bundledPage = false
   private val directory get() = File(activity.cacheDir, "app-updates")
   private val apk get() = File(directory, "update.apk")
@@ -42,13 +72,17 @@ class AppUpdateBridge(private val activity: MainActivity) {
   @Suppress("DEPRECATION") private fun versionCode(info: PackageInfo): Long =
     if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
-  fun attach(view: WebView) { webView = view }
+  fun attach(view: WebView) {
+    webView = view
+    installer.observe { onPage { handleInstallerState() } }
+  }
 
   @Synchronized @JavascriptInterface
   fun getState(): String = JSONObject().apply {
     put("status", status); put("error", error); put("progress", progress)
     put("installed_version", BuildConfig.VERSION_NAME)
-    put("version", candidate?.version ?: ""); put("size", candidate?.size ?: 0)
+    put("version", candidate?.version ?: installer.version); put("size", candidate?.size ?: 0)
+    put("apk_ready", apkReady)
   }.toString()
 
   @Synchronized private fun busy() = status in setOf("checking", "downloading", "verifying", "installing")
@@ -126,6 +160,9 @@ class AppUpdateBridge(private val activity: MainActivity) {
     executor.execute {
       try { action() }
       catch (failure: Exception) {
+        installFlow.finish()
+        installAfterCheck = false
+        permissionContinuationCode = 0L
         if (failure is UpdateFailure && failure.reason == "auth") lastCheck = 0L
         if (!closed) publish("error", when (failure) {
           is UpdateFailure -> failure.reason
@@ -136,8 +173,11 @@ class AppUpdateBridge(private val activity: MainActivity) {
     }
   }
 
-  @JavascriptInterface fun checkForUpdate(force: Boolean) = onPage {
+  @JavascriptInterface fun checkForUpdate(force: Boolean): Unit = onPage {
+    installer.recover(versionCode(installed()))
+    if (installer.active || (status == "installing" && installer.status.isNotEmpty())) { handleInstallerState(); return@onPage }
     if (busy()) return@onPage
+    if (installFlow.requested) return@onPage
     val now = SystemClock.elapsedRealtime()
     if (!force && lastCheck != 0L && now - lastCheck < 300_000) return@onPage
     lastCheck = now
@@ -147,18 +187,29 @@ class AppUpdateBridge(private val activity: MainActivity) {
       val bytes = request.inputStream.use { it.readBytesBounded(16_384) }
       val record = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("update")
       if (record == null) {
-        synchronized(this) { candidate = null }; publish("current"); return@work
+        installAfterCheck = false; permissionContinuationCode = 0L
+        synchronized(this) { candidate = null }; apkReady = false; installer.clear(); publish("current"); return@work
       }
       val next = Candidate(record.getString("version"), record.getLong("version_code"), record.getLong("size"),
         record.getString("sha256").lowercase(), record.getString("url"))
       if (!AppUpdatePolicy.validMetadata(next.version, next.code, next.size, next.hash, next.path)) throw UpdateFailure("invalid")
       if (next.code <= versionCode(installed())) {
-        synchronized(this) { candidate = null }; apk.delete(); publish("current"); return@work
+        installAfterCheck = false; permissionContinuationCode = 0L
+        synchronized(this) { candidate = null }; apkReady = false; installer.clear(); apk.delete(); publish("current"); return@work
       }
       synchronized(this) { candidate = next }
       // An older package may remain after a failed download of this candidate.
       val ready = try { verify(apk, next); true } catch (_: Exception) { false }
+      apkReady = ready
       publish(if (ready) "ready" else "available")
+      onPage {
+        if (installAfterCheck) {
+          installAfterCheck = false
+          val sameRequest = permissionContinuationCode == 0L || permissionContinuationCode == next.code
+          permissionContinuationCode = 0L
+          if (sameRequest) { if (ready) installUpdate() else downloadUpdate() }
+        }
+      }
     }
   }
 
@@ -174,9 +225,13 @@ class AppUpdateBridge(private val activity: MainActivity) {
     return output.toByteArray()
   }
 
-  @JavascriptInterface fun downloadUpdate() = onPage {
+  @JavascriptInterface fun downloadUpdate(): Unit = onPage {
     if (busy()) return@onPage
-    val update = synchronized(this) { candidate } ?: return@onPage
+    val update = synchronized(this) { candidate }
+    if (update == null) { installAfterCheck = true; checkForUpdate(true); return@onPage }
+    if (!installFlow.request()) return@onPage
+    installer.clear()
+    apkReady = false
     publish("downloading")
     work {
       if (!directory.isDirectory && !directory.mkdirs()) throw UpdateFailure("storage")
@@ -194,8 +249,9 @@ class AppUpdateBridge(private val activity: MainActivity) {
         verify(partial, update)
         if (apk.exists() && !apk.delete()) throw UpdateFailure("storage")
         if (!partial.renameTo(apk)) throw UpdateFailure("storage")
+        apkReady = true
         publish("ready")
-        onPage { if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) showInstaller() }
+        onPage { showInstaller() }
       } finally { partial.delete() }
     }
   }
@@ -214,44 +270,115 @@ class AppUpdateBridge(private val activity: MainActivity) {
         update.code, signers(current), signers(proposed))) throw UpdateFailure("invalid")
   }
 
-  @JavascriptInterface fun installUpdate() = onPage {
+  @JavascriptInterface fun installUpdate(): Unit = onPage {
     if (busy()) return@onPage
-    val update = synchronized(this) { candidate } ?: return@onPage
+    val update = synchronized(this) { candidate }
+    if (update == null) {
+      installAfterCheck = true
+      checkForUpdate(true)
+      return@onPage
+    }
+    if (!installFlow.request()) return@onPage
+    installer.clear()
     publish("verifying")
-    work { verify(apk, update); publish("ready"); onPage { showInstaller() } }
+    work { verify(apk, update); apkReady = true; publish("ready"); onPage { showInstaller() } }
+  }
+
+  private fun installationPermitted() = Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls()
+
+  private fun showInstaller() {
+    val update = synchronized(this) { candidate } ?: return
+    try {
+      when (installFlow.next(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED), installationPermitted())) {
+        AppUpdateInstallFlow.Action.NONE -> return
+        AppUpdateInstallFlow.Action.PERMISSION -> {
+          installer.rememberPermission(update.code)
+          publish("permission")
+          try { permissionLauncher.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))) }
+          catch (_: ActivityNotFoundException) { permissionLauncher.launch(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+        }
+        AppUpdateInstallFlow.Action.INSTALL -> {
+          publish("installing")
+          work {
+            // Recheck after the app-specific permission screen as well.
+            verify(apk, update)
+            try { installer.start(apk, update.version, update.code) }
+            catch (failure: AppUpdateInstaller.StartFailure) {
+              if (!failure.fallbackAllowed) throw UpdateFailure("installer")
+              installer.clear()
+              onPage {
+                pendingLegacyInstaller = true
+                if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) openLegacyInstaller()
+              }
+            }
+          }
+        }
+      }
+    } catch (_: Exception) { installFlow.finish(); publish("error", "installer") }
   }
 
   @Suppress("DEPRECATION")
-  private fun showInstaller() {
-    if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+  private fun openLegacyInstaller() {
+    pendingLegacyInstaller = false
     try {
-      if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
-        awaitingPermission = true
-        publish("permission")
-        activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
-        return
-      }
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
-      // Request installation, rather than letting an OEM's generic APK file
-      // viewer/browser become an intermediate step. Keep the verified local
-      // provider URI and Android's permission/confirmation flow unchanged.
       val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      installerOpened = true
+      legacyInstallerOpened = true
       publish("installing")
-      activity.startActivity(intent)
-    } catch (_: Exception) { installerOpened = false; publish("error", "installer") }
+      installLauncher.launch(intent)
+    } catch (_: Exception) { legacyInstallerOpened = false; installFlow.finish(); publish("error", "installer") }
   }
 
-  fun onResume() {
-    if (awaitingPermission) {
-      awaitingPermission = false
-      if (Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls()) installUpdate()
-    } else if (installerOpened) {
-      installerOpened = false
-      publish("ready") // A cancelled system prompt can be opened again.
+  private fun finishInstallation() {
+    installFlow.finish()
+    publish("verifying")
+    work {
+      val expected = candidate?.code ?: installer.code
+      if (expected > 0 && versionCode(installed()) >= expected) {
+        synchronized(this) { candidate = null }; apkReady = false; installer.clear(); publish("current")
+      } else publish("ready")
     }
   }
 
-  fun close() { closed = true; connection?.disconnect(); executor.shutdownNow(); webView = null }
+  private fun handleInstallerState() {
+    when (installer.status) {
+      "preparing", "installing", "confirming" -> publish("installing")
+      "confirmation" -> {
+        publish("installing")
+        if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val prompt = installer.takeConfirmation() ?: return
+        try { installer.setPromptOpen(true); installLauncher.launch(prompt) }
+        catch (_: Exception) { installer.setPromptOpen(false); installer.promptFailed(); installFlow.finish(); publish("error", "installer") }
+      }
+      "success" -> if (status != "verifying") finishInstallation()
+      "ready" -> { installFlow.finish(); publish("ready") }
+      "error" -> { installFlow.finish(); publish("error", installer.error) }
+    }
+  }
+
+  fun onResume(): Unit = onPage {
+    if (legacyInstallerOpened) return@onPage
+    if (pendingLegacyInstaller) { openLegacyInstaller(); return@onPage }
+    installer.recover(versionCode(installed()))
+    if (installFlow.requested && status == "permission" && !installFlow.waitingPermission && installationPermitted()) {
+      installer.forgetPermission()
+      installUpdate()
+      return@onPage
+    }
+    val continuation = installer.pendingPermission(versionCode(installed()))
+    if (!installer.active && !installFlow.requested && continuation > 0) {
+      installer.forgetPermission()
+      if (installationPermitted()) {
+        permissionContinuationCode = continuation
+        installAfterCheck = true
+        checkForUpdate(true)
+        return@onPage
+      }
+    }
+    if (installer.status.isNotEmpty()) handleInstallerState()
+    else if (installFlow.requested && status == "ready") installUpdate()
+  }
+
+  fun close() { closed = true; installer.close(); connection?.disconnect(); executor.shutdownNow(); webView = null }
 }

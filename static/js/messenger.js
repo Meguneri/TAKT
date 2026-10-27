@@ -707,11 +707,14 @@
         storage: tr('Недостаточно свободного места. Освободите место и повторите попытку.', 'Not enough free space. Free up storage and try again.'),
         invalid: tr('Не удалось проверить обновление. Попробуйте скачать его ещё раз.', 'The update could not be verified. Try downloading it again.'),
         installer: tr('Не удалось открыть установку. Попробуйте ещё раз.', 'Could not open the installer. Try again.'),
+        blocked: tr('Android не разрешил установку обновления. Проверьте разрешение на установку для «Такта».', 'Android blocked the update. Check Takt’s installation permission.'),
+        incompatible: tr('Android сообщил, что обновление несовместимо с этим устройством.', 'Android reported that the update is incompatible with this device.'),
       };
       message = messages[state.error] || tr('Не удалось загрузить обновление. Проверьте соединение и повторите попытку.', 'Could not load the update. Check your connection and try again.');
       label = tr('Повторить', 'Retry');
-      if (state.error === 'installer' && version) action = 'install';
-      else if (version && ['storage', 'invalid'].includes(state.error)) action = 'download';
+      if (version && (['installer', 'blocked'].includes(state.error)
+        || (state.apk_ready === true && ['storage', 'network'].includes(state.error)))) action = 'install';
+      else if (version && ['storage', 'invalid', 'network'].includes(state.error)) action = 'download';
     }
     return { message, label, action, busy, offered: Boolean(version) && !['idle', 'current'].includes(state.status) };
   };
@@ -10490,12 +10493,16 @@
     }
   };
 
+  const replyFocusTimers = new WeakMap();
   const focusConversationMessage = (row, smooth = true) => {
     if (!row) return false;
     releaseConversationEnd();
     row.scrollIntoView({ block: 'center', behavior: smooth && !motionPreference.matches ? 'smooth' : 'auto' });
     row.classList.remove('is-reply-focus'); void row.offsetWidth; row.classList.add('is-reply-focus');
-    window.setTimeout(() => row.classList.remove('is-reply-focus'), 1100);
+    window.clearTimeout(replyFocusTimers.get(row));
+    replyFocusTimers.set(row, window.setTimeout(() => {
+      row.classList.remove('is-reply-focus'); replyFocusTimers.delete(row);
+    }, 1100));
     return true;
   };
 

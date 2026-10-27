@@ -6,6 +6,7 @@ internal class AppUpdateInstallFlow {
   var requested = false
     private set
   private var permissionOpen = false
+  val waitingPermission get() = permissionOpen
   private var installerOpen = false
 
   fun request(): Boolean {
