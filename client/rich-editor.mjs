@@ -82,7 +82,7 @@ function fromWire(value) {
     // Quote children are parsed through the same block builder, preserving
     // multiline quotes without inserting an editable wrapper into the text.
     const saved = blocks.splice(0), savedInline = inline, savedAfterBlock = afterBlock; inline = []; afterBlock = false;
-    append(items); flush(true); const nested = blocks.splice(0);
+    append(items); flush(!blocks.length || inline.length > 0); const nested = blocks.splice(0);
     blocks.push(...saved); inline = savedInline; afterBlock = savedAfterBlock; return nested;
   }
   append(window.TaktTextFormatting.parse(String(value || ''))); flush(!blocks.length || inline.length > 0);

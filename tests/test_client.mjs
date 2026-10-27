@@ -2520,7 +2520,10 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
   assert.doesNotMatch(html, /data-edit-message-dialog|data-edit-message-form/);
   assert.match(script, /const startInlineMessageEdit =/);
   assert.match(script, /bodyElement\.replaceWith\(form\)/);
-  assert.match(script, /event\.key === 'Enter' && !event\.shiftKey && !event\.isComposing/);
+  const inlineEditor = section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage =');
+  assert.match(inlineEditor, /if \(inlineIsComposing \|\| event\.isComposing \|\| event\.keyCode === 229 \|\| compositionJustEnded\) return;/);
+  assert.match(inlineEditor, /event\.key === 'Enter' && !event\.shiftKey && !mobileLayoutPreference\.matches/);
+  assert.match(inlineEditor, /if \(event\.defaultPrevented\) return;[\s\S]*?\}, true\);\s*bodyElement\.replaceWith\(form\)/);
   assert.match(script, /event\.key === 'Escape'/);
   assert.match(script, /event\.key === 'ArrowUp'[\s\S]*latestEditableOwnMessage\(\)/);
   assert.match(script, /window\.matchMedia\('\(pointer: fine\)'\)\.matches/);
@@ -3013,7 +3016,7 @@ test('phone chats use a compact header and right-aligned own messages', () => {
   assert.match(css, /\.message-row\.outgoing \.message-content \{ grid-column: 1; width: 100%; justify-items: end; \}/);
   assert.match(css, /\.message-row\.outgoing \.message-bubble-line \{ justify-content: flex-end; \}/);
   assert.match(css, /\.message-row\.outgoing \.message-bubble-line > \.message-bubble-stack \{ max-width: 82%; \}/);
-  assert.match(css, /\.composer textarea \{ min-height: 42px;[^}]*font-size: 16px;/);
+  assert.match(css, /\.composer :is\(textarea, \[data-rich-editor\]\) \{ min-height: 42px;[^}]*font-size: 16px;/);
 });
 
 test('phone navigation opens the dedicated settings dialog with an inline theme picker', () => {

@@ -31,6 +31,7 @@ test('actual rich bundle roundtrips safe wire syntax, nested marks, quotes, code
       ['[**ссылка**](https://example.com/a_%28b%29)','ссылка'],
       ['> одна\n> **две**\nпосле','одна\nдве\nпосле'],
       ['```\nconst x = `a`;\nreturn 1;\n```','const x = `a`;\nreturn 1;'],
+      ['> ```\n> one `x`\n> two\n> ```','one `x`\ntwo'],
       ['``x ` y``','x ` y'],
       ['\nпервая\n\nпоследняя\n','\nпервая\n\nпоследняя\n'],
     ];
