@@ -466,14 +466,16 @@ try {
     const mediaBounds = await page.locator('[data-shared-dialog] .dialog-shell').evaluate(shell => ({
       width: shell.getBoundingClientRect().width, overflow: shell.scrollWidth > shell.clientWidth + 1,
       previews: [...shell.querySelectorAll('.shared-preview')].map(item => item.getBoundingClientRect().width),
-      types: [...shell.querySelectorAll('.shared-media-type')].map(item => item.textContent),
+      types: [...shell.querySelectorAll('.shared-media-kind')].map(item => item.title),
     }));
     assert.equal(mediaBounds.overflow, false);
     assert.ok(mediaBounds.types.includes('Фото') && mediaBounds.types.includes('Видео'), JSON.stringify(mediaBounds));
     assert.ok(mediaBounds.previews.every(width => width < 210), JSON.stringify(mediaBounds));
     await page.screenshot({path: resolve(output, `${name}-shared-media.png`)});
     await page.locator('[data-shared-kind="videos"]').click();
-    await page.waitForFunction(() => document.querySelectorAll('.shared-card').length === 2 && [...document.querySelectorAll('.shared-media-type')].every(type=>type.textContent==='Видео'));
+    await page.waitForFunction(() => document.querySelectorAll('.shared-card').length === 2
+      && document.querySelectorAll('.shared-media-kind').length === 2
+      && [...document.querySelectorAll('.shared-media-kind')].every(type=>type.title==='Видео'));
     await page.locator('[data-shared-dialog] button[type="submit"]').click();
     await page.locator('[data-action="chat-menu"]').click();
     await page.locator('[data-action="summary"]').click();

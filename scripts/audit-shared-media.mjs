@@ -102,7 +102,7 @@ try {
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     const requests = [], profilePreviewRequests = [];
-    let delayPhotos = false, delayAppend = false, failLinks = false;
+    let delayPhotos = false, appendBarrier = null, failLinks = false;
     await page.route('**/api/chats/1/shared?*', async route => {
       const url = new URL(route.request().url());
       const request = {kind: url.searchParams.get('kind'), before: url.searchParams.get('before'), limit: url.searchParams.get('limit')};
@@ -115,7 +115,8 @@ try {
         await route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({error: 'Audit retry'})});
         return;
       }
-      if ((delayPhotos && url.searchParams.get('kind') === 'photos') || (delayAppend && url.searchParams.has('before'))) {
+      if (appendBarrier && url.searchParams.has('before')) await appendBarrier;
+      if (delayPhotos && url.searchParams.get('kind') === 'photos') {
         await new Promise(done => setTimeout(done, 600));
       }
       await route.continue().catch(() => {});
@@ -125,7 +126,12 @@ try {
     const openedAt = performance.now();
     await openFromProfile(); await tiles().first().waitFor(); await waitIdle();
     const firstPaintMs = Math.round(performance.now() - openedAt);
-    assert.equal(await tiles().count(), 38);
+    // The compact grid can prefetch another page to fill the viewport before
+    // first paint. Keep complete albums and bounded, unique results instead
+    // of depending on the previous taller card layout's exact first count.
+    const firstCount = await tiles().count();
+    assert.ok(firstCount >= 38 && firstCount <= fixture.media);
+    assert.equal(await tiles().evaluateAll(nodes => new Set(nodes.map(node => node.dataset.mediaUrl)).size), firstCount);
     assert.equal(await page.locator('[data-shared-results] [data-media-download^="album-nine-"]').count(), 9);
     assert.equal(await page.locator('.shared-preview-more').count(), 0);
     await page.waitForFunction(() => [...document.querySelectorAll('[data-shared-results] img')].slice(0, 3).every(image => image.complete && image.naturalWidth > 0));
@@ -173,14 +179,16 @@ try {
     await page.locator('[data-shared-more]').click();
     await page.waitForFunction(() => document.querySelector('[data-shared-results] a[href="https://example.com/shared-audit"]'));
 
-    await page.locator('[data-shared-kind="media"]').click(); await waitIdle();
-    assert.equal(await tiles().count(), 38);
-    delayAppend = true;
+    let releaseAppend;
+    appendBarrier = new Promise(done => { releaseAppend = done; });
     const pendingAppend = page.waitForRequest(request => request.url().includes('/shared?kind=media&before='));
-    await nearEnd(); await pendingAppend; await closeShared();
+    await page.locator('[data-shared-kind="media"]').click(); await tiles().first().waitFor();
+    await nearEnd(); await pendingAppend;
+    const retainedCount = await tiles().count();
+    assert.equal(retainedCount, 38);
+    await closeShared(); releaseAppend(); appendBarrier = null;
     await page.waitForTimeout(650);
-    assert.equal(await tiles().count(), 38, 'a cancelled append must not paint while closed');
-    delayAppend = false;
+    assert.equal(await tiles().count(), retainedCount, 'a cancelled append must not paint while closed');
     const firstPageRequests = requests.filter(request => request.kind === 'media' && !request.before).length;
     await openFromProfile();
     assert.ok(await tiles().count() >= 38, 'closing a prefetch must not empty the retained list');
