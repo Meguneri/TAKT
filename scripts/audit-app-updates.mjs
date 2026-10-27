@@ -27,7 +27,7 @@ try {
       const emit=patch=>{Object.assign(window.__updateAudit.state,patch);window.dispatchEvent(new Event('takt-native-update'));};
       window.__updateAudit.emit=emit;
       window.TaktAppUpdates={getState:()=>JSON.stringify(window.__updateAudit.state),
-        checkForUpdate:()=>{window.__updateAudit.calls.push('check');emit({status:'available'});},
+        checkForUpdate:()=>{if(['checking','downloading','verifying','installing','permission','ready'].includes(window.__updateAudit.state.status))return;window.__updateAudit.calls.push('check');emit({status:'available'});},
         downloadUpdate:()=>{window.__updateAudit.calls.push('download');emit({status:'downloading',progress:42});},
         installUpdate:()=>{window.__updateAudit.calls.push('install');emit({status:'installing'});}};
     });
@@ -38,18 +38,21 @@ try {
     await page.locator('[data-action="native-update"]:visible').first().click();
     const dialog=page.locator('[data-native-update-dialog]'),apply=dialog.locator('[data-native-update-apply]');
     await dialog.waitFor({state:'visible'});
+    // Focus/foreground may independently check metadata. Count only transfer
+    // and install commands: neither may be duplicated by one user action.
+    const actions=()=>page.evaluate(()=>window.__updateAudit.calls.filter(action=>action!=='check'));
     await page.evaluate(()=>{window.__updateAudit.calls=[];});
     await apply.click();
-    assert.deepEqual(await page.evaluate(()=>window.__updateAudit.calls),['download']);
+    assert.deepEqual(await actions(),['download']);
     assert.equal(await apply.isDisabled(),true);
     assert.equal(await dialog.locator('progress').getAttribute('value'),'42');
     await page.evaluate(()=>window.__updateAudit.emit({status:'verifying'}));assert.equal(await apply.isDisabled(),true);
     await page.evaluate(()=>window.__updateAudit.emit({status:'installing',apk_ready:true}));assert.equal(await apply.isDisabled(),true);
     // Cancelling OS confirmation keeps the same verified APK available.
     await page.evaluate(()=>window.__updateAudit.emit({status:'ready',apk_ready:true}));
-    await apply.click();assert.deepEqual(await page.evaluate(()=>window.__updateAudit.calls),['download','install']);
+    await apply.click();assert.deepEqual(await actions(),['download','install']);
     await page.evaluate(()=>window.__updateAudit.emit({status:'error',error:'storage',apk_ready:true}));
-    await apply.click();assert.deepEqual(await page.evaluate(()=>window.__updateAudit.calls),['download','install','install']);
+    await apply.click();assert.deepEqual(await actions(),['download','install','install']);
     await page.evaluate(()=>window.__updateAudit.emit({status:'error',error:'network',apk_ready:false}));
     await apply.click();assert.equal(await page.evaluate(()=>window.__updateAudit.calls.at(-1)),'download');
     await page.evaluate(()=>window.__updateAudit.emit({status:'permission',apk_ready:true,error:''}));
