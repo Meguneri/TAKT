@@ -471,6 +471,14 @@ try {
     result.videoSentAndPlayed=true;
     await page.keyboard.press('Escape').catch(()=>{});
     await cdp.send('HeapProfiler.enable');
+    // Compare retained trees once navigation and finite transitions settle.
+    // A throttled mobile frame can still own outgoing nodes immediately after
+    // the 30 ms navigation burst; those are not a persistent DOM leak.
+    const settleNavigation = async () => {
+      await page.waitForFunction(()=>document.querySelector('.message-area')?.getAttribute('aria-busy')!=='true',null,{timeout:5000});
+      await delay(600);
+    };
+    await settleNavigation();
     await cdp.send('HeapProfiler.collectGarbage');
     const soak={before:{...(await cdp.send('Memory.getDOMCounters')),...(await cdp.send('Runtime.getHeapUsage'))}};
     for(let index=0;index<20;index++) {
@@ -482,6 +490,7 @@ try {
       },index%2?1:3);
       await delay(30);
     }
+    await settleNavigation();
     await cdp.send('HeapProfiler.collectGarbage');
     soak.after={...(await cdp.send('Memory.getDOMCounters')),...(await cdp.send('Runtime.getHeapUsage'))};
     assert.ok(soak.after.documents<=soak.before.documents+1,`${name}: repeated navigation leaked documents ${JSON.stringify(soak)}`);
