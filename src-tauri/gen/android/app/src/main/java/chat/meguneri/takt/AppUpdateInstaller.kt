@@ -11,7 +11,7 @@ import android.os.SystemClock
 import java.io.File
 import java.util.UUID
 
-/** System-managed self-update with the normal Android user-confirmation flow. */
+/** User-started self-update; Android decides whether another confirmation is needed. */
 internal class AppUpdateInstaller(context: Context) {
   class StartFailure(val fallbackAllowed: Boolean, cause: Exception) : Exception(cause)
   private val context = context.applicationContext
@@ -34,7 +34,9 @@ internal class AppUpdateInstaller(context: Context) {
       val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
         setAppPackageName(context.packageName)
         setSize(file.length())
-        if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        // Explicitly approved for our signed self-updates. Android can still
+        // require confirmation; STATUS_PENDING_USER_ACTION remains supported.
+        if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
       }
       val id = packages.createSession(params)
       preparingId = id

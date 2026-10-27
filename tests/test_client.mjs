@@ -3629,9 +3629,10 @@ test('native updater uses a narrow provider and verifies APKs before installatio
   const manifest = readFileSync(new URL(root + 'AndroidManifest.xml', import.meta.url), 'utf8');
   assert.match(install, /verify\(apk, update\)[\s\S]*installer\.start\(apk, update\.version, update\.code\)/);
   assert.match(installer, /setAppPackageName\(context\.packageName\)/);
-  assert.match(installer, /USER_ACTION_REQUIRED/);
-  assert.doesNotMatch(installer, /USER_ACTION_NOT_REQUIRED/);
-  assert.doesNotMatch(manifest, /UPDATE_PACKAGES_WITHOUT_USER_ACTION/);
+  assert.match(installer, /if \(Build\.VERSION\.SDK_INT >= 31\) setRequireUserAction\(PackageInstaller\.SessionParams\.USER_ACTION_NOT_REQUIRED\)/);
+  assert.match(manifest, /<uses-permission android:name="android\.permission\.UPDATE_PACKAGES_WITHOUT_USER_ACTION"\s*\/>/);
+  assert.doesNotMatch(manifest, /android:name="android\.permission\.INSTALL_PACKAGES"/);
+  assert.match(installer, /PackageInstaller\.STATUS_PENDING_USER_ACTION/);
   assert.match(manifest, /receiver android:name="\.AppUpdateInstallReceiver" android:exported="false"/);
   assert.match(installer, /Intent\(context, AppUpdateInstallReceiver::class\.java\)/);
   assert.match(installer, /AppUpdatePolicy\.validSessionCallback/);
