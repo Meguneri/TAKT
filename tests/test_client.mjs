@@ -3613,6 +3613,12 @@ test('native updater uses a narrow provider and verifies APKs before installatio
   assert.match(bridge, /AppUpdatePolicy\.canInstall/);
   assert.match(bridge, /Intent\.FLAG_GRANT_READ_URI_PERMISSION/);
   assert.match(bridge, /ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
+  const install = bridge.slice(bridge.indexOf('  private fun showInstaller()'), bridge.indexOf('  fun onResume()'));
+  // A generic file viewer can resolve to a browser/APK manager on an OEM
+  // device. Self-updates must request installation of the verified local URI.
+  assert.match(install, /Intent\(Intent\.ACTION_INSTALL_PACKAGE\)\.setDataAndType\(uri, "application\/vnd\.android\.package-archive"\)/);
+  assert.doesNotMatch(install, /Intent\.ACTION_VIEW|https?:\/\//);
+  assert.match(install, /FileProvider\.getUriForFile/);
   assert.match(script, /window\.addEventListener\('takt-native-update', syncNativeUpdateUI\)/);
 });
 

@@ -181,7 +181,13 @@
     }).then(async (response) => {
       const text = await response.text();
       let value = text;
-      if (this.responseType === 'json') { try { value = JSON.parse(text); } catch { value = null; } }
+      if (this.responseType === 'json') {
+        try { value = JSON.parse(text); } catch { value = null; }
+        // Upload acknowledgements must use the same authenticated resource
+        // URLs as fetch/Response.json history. Otherwise the next refresh
+        // replaces a visible local photo with a new, empty preview request.
+        value = window.taktNativeNormalizeApiUrls?.(value) ?? value;
+      }
       state.responseHeaders = response.headers;
       assign({status:response.status, statusText:response.statusText, response:value, responseText:text, readyState:4});
       state.done = true;

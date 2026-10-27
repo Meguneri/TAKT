@@ -221,6 +221,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
     work { verify(apk, update); publish("ready"); onPage { showInstaller() } }
   }
 
+  @Suppress("DEPRECATION")
   private fun showInstaller() {
     if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
     try {
@@ -231,7 +232,10 @@ class AppUpdateBridge(private val activity: MainActivity) {
         return
       }
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
-      val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+      // Request installation, rather than letting an OEM's generic APK file
+      // viewer/browser become an intermediate step. Keep the verified local
+      // provider URI and Android's permission/confirmation flow unchanged.
+      val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       installerOpened = true
       publish("installing")
