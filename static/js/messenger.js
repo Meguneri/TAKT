@@ -1870,10 +1870,15 @@
             display.dataset.previewQuality = 'display'; display.style.opacity = '0';
             display.style.objectFit = window.getComputedStyle(image).objectFit;
             display.setAttribute('aria-hidden', 'true'); parent.append(display);
+            // Reconciliation can hand this decoded frame to a newer row while
+            // either callback waits. Its old animation no longer owns it.
+            const ownsDisplay = () => display.parentElement === parent && display.classList.contains('attachment-preview-upgrade');
             window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+              if (!ownsDisplay()) return;
               if (!current()) { display.remove(); return; }
               display.style.opacity = '1';
               window.setTimeout(() => {
+                if (!ownsDisplay()) return;
                 if (!current() || originalVisible()) { display.remove(); return; }
                 // Promote the decoded, already painted frame itself. Copying
                 // its URL back to the thumbnail starts another image load and
@@ -3393,8 +3398,11 @@
       || Number(serverState?.current_user?.id) !== Number(item.userId)) return;
     const epoch = readyMediaPreviewEpoch;
     const attachments = item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : [];
-    // Only small prepared stills; GIF playback and original files stay intact.
-    await Promise.all(attachments.filter(attachment => attachment.preview instanceof Blob && attachment.fileType !== 'image/gif').map(async attachment => {
+    // Decode the source the bubble will actually use. Detailed photos can
+    // exceed the prepared-preview size cap; those still use their original.
+    // GIF playback and videos without a poster keep their existing path.
+    await Promise.all(attachments.filter(attachment => attachment.fileType !== 'image/gif'
+      && (attachment.preview instanceof Blob || previewableAttachmentKind(attachment.fileType) === 'image')).map(async attachment => {
       const url = outboxPreviewUrl(item, attachment, true);
       if (outboxPreparedFrames.has(url)) return;
       const image = new Image(); image.decoding = 'async'; image.src = url;
@@ -3906,7 +3914,9 @@
   };
 
   const enqueueOutboxItem = async (item) => {
-    await putOutboxItem(item); await prepareOutboxPreviewFrames(item);
+    // An already running flush can consume a durable item immediately.
+    // Publish it only after its first visible frame is ready.
+    await prepareOutboxPreviewFrames(item); await putOutboxItem(item);
     if (Number(serverState?.current_user?.id) !== Number(item.userId)) return;
     renderOutboxItem(item, true); scheduleOutboxFlush();
     if (Number(activeChatId) === Number(item.chatId) && conversationCache.get(Number(item.chatId))?.focus_message_id) {
@@ -11391,6 +11401,9 @@
     // an InvalidBlob-prone original can survive into the native upload path.
     const additions = androidBlobStorage
       ? await Promise.all(pendingAdditions.map(durableOutboxCopy)) : pendingAdditions;
+    // A previous send may finish while this transfer is in progress. Its
+    // flush must not discover a new photo before that photo can be painted.
+    await Promise.all(additions.map(prepareOutboxPreviewFrames));
     let queuedAdditions = additions;
     if (!snapshot.volatileTransfer) {
       try {
@@ -11419,15 +11432,17 @@
     if (!cleared.body && !cleared.reply && !cleared.attachments.length) cleared.revision = snapshot.clearRevision;
     if (Number(serverState?.current_user?.id) === snapshot.userId && current?.clearRevision === snapshot.clearRevision && current?.pendingItems) localComposerDrafts.set(snapshot.key, cleared);
     writeComposerJournal(cleared);
-    // The send intent survives a failed cleanup; recovery reuses every client_id.
-    await writeComposerRecord(cleared).catch(showComposerSaveError);
-    await Promise.all(queuedAdditions.map(prepareOutboxPreviewFrames));
+    // Once the durable outbox is visible, render without another async gap:
+    // otherwise cleanup can replay a stale queued row over an active upload.
     beforeRender?.();
     if (Number(serverState?.current_user?.id) === snapshot.userId) {
       queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
       outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
       scheduleOutboxFlush();
     }
+    // The outbox and transfer journal already protect this send. Cleanup may
+    // finish later; recovery reuses every client_id instead of sending twice.
+    await writeComposerRecord(cleared).catch(showComposerSaveError);
   };
   const composerTextAfterSend = (current, sent) => {
     // The old body stays in the editable field while attachments are prepared.

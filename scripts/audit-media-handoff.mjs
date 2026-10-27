@@ -6,6 +6,7 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+import {assertVisiblePhoto} from './audit-photo-fixture.mjs';
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`media-handoff-${Date.now()}`);mkdirSync(output,{recursive:true});
 const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>done(port));});});
 const base=`http://127.0.0.1:${port}`;
@@ -35,7 +36,10 @@ try{
         const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1280;
         const context=canvas.getContext('2d'),transfer=new DataTransfer();
         for(let index=0;index<count;index++){
-          context.fillStyle=['#31c5ca','#964cde','#dc755b'][index];context.fillRect(0,0,1920,1280);
+          const gradient=context.createLinearGradient(0,0,1920,1280);
+          gradient.addColorStop(0,['#31c5ca','#964cde','#dc755b'][index]);
+          gradient.addColorStop(1,['#167dbb','#e9539c','#eab047'][index]);
+          context.fillStyle=gradient;context.fillRect(0,0,1920,1280);
           context.fillStyle='#ffffff';context.font='bold 200px sans-serif';context.fillText(String(index+1),380,380);
           const blob=await new Promise(done=>canvas.toBlob(done,'image/jpeg',.95));
           transfer.items.add(new File([blob],`${stem}-${index}.jpg`,{type:'image/jpeg'}));
@@ -71,14 +75,19 @@ try{
       assert.equal(edited.status(),200);
       await page.locator(`.message-row[data-message-id="${message.id}"] .message-body`).filter({hasText:'edited while previews load'}).waitFor();
       await page.waitForTimeout(450);
-      await page.screenshot({path:resolve(output,`${name}-${count}-delayed.png`)});
+      const screenshotStem=`${name}-${count}-${withCaption?'caption':'no-caption'}`;
+      const paintedFrames=[];
+      for(let index=0;index<count;index++)paintedFrames.push(await assertVisiblePhoto(root,
+        page.locator(`.message-row[data-message-id="${message.id}"] .attachment-preview-retained`).nth(index),
+        resolve(output,`${screenshotStem}-${index}-painted.png`)));
+      await page.screenshot({path:resolve(output,`${screenshotStem}-delayed.png`)});
       holdPreviews=false;while(previewWaiters.length)previewWaiters.shift()();
       // Follow-up display requests now run normally after their tiny thumbnails.
       await page.waitForTimeout(1000);
       const samples=await page.evaluate(()=>{window.__handoffRunning=false;return window.__handoffFrames;});
       const gaps=samples.filter(frame=>frame.frames.length!==count||!frame.frames.every(Boolean));
       const pending=samples.filter(frame=>frame.id?.startsWith('pending-'));
-      report.scenarios.push({name,count,longName,withCaption,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
+      report.scenarios.push({name,count,longName,withCaption,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],paintedFrames,pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
       assert.ok(samples.length>20,'Sample the real optimistic and confirmed rows');
       assert.equal(gaps.length,0,JSON.stringify(report.scenarios.at(-1)));
       assert.ok(pending.length&&pending.every(frame=>frame.widths.every(width=>width>0&&width<=1280)),'Pending bubbles decode bounded prepared previews, preserving full originals for the viewer');
