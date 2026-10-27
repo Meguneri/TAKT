@@ -156,6 +156,19 @@ function serialize(doc) {
   return {wire, plain, entries, positions};
 }
 const upgraded = new WeakMap();
+const liveEditors = new Set();
+const releaseTree = root => {
+  for (const host of liveEditors) if (host === root || root?.contains?.(host)) host.richEditor.destroy();
+};
+// Cached conversations deliberately live in DocumentFragments. A detached
+// form that was cancelled or replaced has no such owner and must release the
+// document listeners installed by ProseMirror after the DOM batch completes.
+const editorLifecycle = new MutationObserver(() => {
+  for (const host of liveEditors) {
+    if (!host.isConnected && host.getRootNode().nodeType !== Node.DOCUMENT_FRAGMENT_NODE) host.richEditor.destroy();
+  }
+});
+editorLifecycle.observe(document, {childList: true, subtree: true});
 function upgrade(textarea) {
   if (!textarea || textarea.isRich) return textarea;
   if (upgraded.has(textarea)) return upgraded.get(textarea);
@@ -165,7 +178,7 @@ function upgrade(textarea) {
   host.setAttribute('role', 'textbox'); host.setAttribute('aria-multiline', 'true');
   host.removeAttribute('name'); host.spellcheck = textarea.spellcheck;
   textarea.replaceWith(host);
-  let disabled = textarea.disabled, readOnly = textarea.readOnly, snapshot, destroyed = false;
+  let disabled = textarea.disabled, readOnly = textarea.readOnly, snapshot, destroyed = false, ownerKey = null;
   const mobile = () => window.matchMedia('(pointer: coarse), (hover: none)').matches;
   const bindings = {...baseKeymap,
     'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo,
@@ -258,7 +271,7 @@ function upgrade(textarea) {
     isRich: {value: true},
     value: {configurable: true, get: () => data().wire, set: value => {
       value = String(value ?? '');
-      if (value === data().wire) return;
+      if (value && value === data().wire) return;
       const doc = fromWire(value);
       // A sent message or another chat must never be resurrected by Undo.
       view.updateState(EditorState.create({schema, doc, plugins, selection: TextSelection.atEnd(doc)})); snapshot = undefined; syncEmpty();
@@ -285,6 +298,17 @@ function upgrade(textarea) {
     }); return ranges;
   };
   host.richEditor = {
+    setOwner: key => {
+      if (destroyed) return false;
+      key = String(key ?? '');
+      if (ownerKey === key) return false;
+      ownerKey = key;
+      // Identical draft text can belong to another chat or account. Start a
+      // fresh history even when the value setter correctly keeps the same DOM.
+      const state = view.state;
+      view.updateState(EditorState.create({schema, doc: state.doc, plugins, selection: state.selection, storedMarks: state.storedMarks}));
+      return true;
+    },
     applyFormat, undo: () => undo(view.state, view.dispatch), redo: () => redo(view.state, view.dispatch),
     insertText: text => replacePlain(text), deleteSelection: () => replacePlain(''), selectedText,
     selectionRect: () => {
@@ -297,10 +321,12 @@ function upgrade(textarea) {
       const slice = PMDOMParser.fromSchema(schema).parseSlice(container.content);
       view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView()); return true;
     },
-    destroy: () => {if (!destroyed) {destroyed = true; view.destroy();}},
+    get destroyed() {return destroyed;},
+    destroy: () => {if (!destroyed) {destroyed = true; liveEditors.delete(host); view.destroy();}},
   };
+  liveEditors.add(host);
   host.placeholder = textarea.placeholder; syncEmpty(); upgraded.set(textarea, host);
   return host;
 }
-window.TaktRichEditor = Object.freeze({upgrade});
+window.TaktRichEditor = Object.freeze({upgrade, releaseTree});
 for (const input of document.querySelectorAll('textarea[data-message-input]')) upgrade(input);

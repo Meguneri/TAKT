@@ -112,6 +112,66 @@ test('Undo and Redo edit the current draft but setter and send clearing cannot r
   } finally {await context.close();}
 });
 
+test('same-owner Undo stays available while identical drafts in another chat or account cannot reveal private history',async()=>{
+  const {context,page}=await fixture({value:'private draft'});
+  try {
+    await page.evaluate(()=>{editor.richEditor.setOwner('1:7');editor.select();editor.richEditor.insertText('shared');});
+    assert.equal(await page.evaluate(()=>editor.richEditor.setOwner('1:7')),false);
+    assert.equal(await page.evaluate(()=>editor.richEditor.undo()),true,'An unchanged owner must retain the current draft history');
+    assert.equal((await state(page)).plain,'private draft');
+    assert.equal(await page.evaluate(()=>editor.richEditor.redo()),true);
+    assert.equal((await state(page)).plain,'shared');
+    for(const owner of ['1:8','2:8']) {
+      const result=await page.evaluate(owner=>{
+        editor.value='private draft';editor.select();editor.richEditor.insertText('shared');editor.setSelectionRange(1,4,'backward');
+        const before={wire:editor.value,start:editor.selectionStart,end:editor.selectionEnd,direction:editor.selectionDirection,selected:editor.richEditor.selectedText()},node=editor.firstChild;
+        const changed=editor.richEditor.setOwner(owner);editor.value='shared';
+        return {before,after:{wire:editor.value,start:editor.selectionStart,end:editor.selectionEnd,direction:editor.selectionDirection,selected:editor.richEditor.selectedText()},changed,sameNode:node===editor.firstChild,undo:editor.richEditor.undo(),redo:editor.richEditor.redo(),plain:editor.plainValue};
+      },owner);
+      assert.equal(result.changed,true,owner);assert.equal(result.sameNode,true,'Changing owner keeps the current document DOM');
+      assert.deepEqual(result.after,result.before,'Changing owner preserves document and selection');
+      assert.equal(result.undo,false,owner);assert.equal(result.redo,false,owner);assert.equal(result.plain,'shared');
+    }
+  } finally {await context.close();}
+});
+
+test('an explicit empty clear removes history even when the editor is already empty',async()=>{
+  const {context,page}=await fixture({value:'private draft'});
+  try {
+    await page.evaluate(()=>{editor.select();editor.richEditor.deleteSelection();});
+    assert.equal((await state(page)).plain,'');
+    assert.equal(await page.evaluate(()=>editor.richEditor.undo()),true,'Deleting all text initially remains undoable');
+    assert.equal((await state(page)).plain,'private draft');
+    await page.evaluate(()=>{editor.select();editor.richEditor.deleteSelection();editor.value='';});
+    assert.equal(await page.evaluate(()=>editor.richEditor.undo()),false);
+    assert.equal(await page.evaluate(()=>editor.richEditor.redo()),false);
+    assert.equal((await state(page)).plain,'');
+  } finally {await context.close();}
+});
+
+test('removed editor forms release their view while cached fragments retain selection and Undo until discarded',async()=>{
+  const {context,page}=await fixture({value:'draft'});
+  try {
+    await page.evaluate(()=>{editor.setSelectionRange(editor.value.length,editor.value.length);editor.richEditor.insertText(' new');window.cachedEditor=document.createDocumentFragment();cachedEditor.append(editor.closest('form'));});
+    await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
+    assert.equal(await page.evaluate(()=>editor.richEditor.destroyed),false,'A cached conversation owns its disconnected editor');
+    assert.equal(await page.evaluate(()=>editor.richEditor.undo()),true);
+    assert.equal((await state(page)).plain,'draft');
+    await page.evaluate(()=>document.body.append(cachedEditor));
+    assert.equal(await page.evaluate(()=>editor.richEditor.destroyed),false);
+    assert.equal(await page.evaluate(()=>editor.richEditor.redo()),true);
+    assert.equal((await state(page)).plain,'draft new');
+    await page.evaluate(()=>cachedEditor.append(editor.closest('form')));
+    await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
+    assert.equal(await page.evaluate(()=>editor.richEditor.destroyed),false);
+    await page.evaluate(()=>TaktRichEditor.releaseTree(cachedEditor));
+    assert.equal(await page.evaluate(()=>editor.richEditor.destroyed),true,'Evicting the cached conversation releases its document listeners');
+    await page.evaluate(()=>{const form=document.createElement('form'),input=document.createElement('textarea');form.append(input);document.body.append(form);window.removedEditor=TaktRichEditor.upgrade(input);form.remove();});
+    await page.waitForFunction(()=>removedEditor.richEditor.destroyed);
+    assert.equal(await page.evaluate(()=>removedEditor.richEditor.destroyed),true);
+  } finally {await context.close();}
+});
+
 test('HTML paste keeps allowed styles while active content, arbitrary attributes and unsafe URLs never execute',async()=>{
   const {context,page}=await fixture();
   try {

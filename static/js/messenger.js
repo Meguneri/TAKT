@@ -9943,6 +9943,7 @@
     const draft = local && (local.dirty || local.pendingItems || local.attachments?.length) ? local.editingDraft || local : remote;
     applyingComposerDraft = true;
     try {
+      messageInput.richEditor?.setOwner(`${Number(serverState?.current_user?.id)}:${Number(chatId)}`);
       messageInput.value = draft?.body || '';
       if (draft?.reply) {
         const source = (conversationCache.get(Number(chatId))?.messages || []).find(message => Number(message.id) === Number(draft.reply.id));
@@ -9957,6 +9958,7 @@
   const discardConversationView = (chatId) => {
     const view = conversationViewCache.get(Number(chatId));
     if (!view) return;
+    window.TaktRichEditor?.releaseTree(view.fragment);
     releaseObservedMedia(view.fragment);
     view.fragment.querySelectorAll('video, audio').forEach((media) => {
       media.pause(); media.removeAttribute('src'); media.load();
