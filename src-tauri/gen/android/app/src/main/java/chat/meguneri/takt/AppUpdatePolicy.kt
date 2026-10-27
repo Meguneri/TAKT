@@ -4,6 +4,16 @@ internal object AppUpdatePolicy {
   const val ORIGIN = "https://151.243.181.177"
   const val MAX_BYTES = 150L * 1024 * 1024
 
+  fun validSessionCallback(expectedId: Int, expectedToken: String, receivedId: Int, receivedToken: String): Boolean =
+    expectedId >= 0 && expectedId == receivedId && expectedToken.matches(Regex("[0-9a-f]{32}")) && expectedToken == receivedToken
+
+  fun interruptedSession(status: String, exists: Boolean, preparing: Boolean, hasPrompt: Boolean, promptOpen: Boolean): Boolean =
+    !exists || (status == "preparing" && !preparing)
+      || (status in setOf("confirmation", "confirming") && !hasPrompt && !promptOpen)
+
+  fun pendingPermission(code: Long, installedCode: Long, requestedAt: Long, now: Long): Boolean =
+    code > installedCode && requestedAt > 0 && now >= requestedAt && now - requestedAt <= 10 * 60_000
+
   fun isBundledPage(value: String): Boolean = try {
     val uri = java.net.URI(value)
     uri.userInfo == null && uri.host == "tauri.localhost"

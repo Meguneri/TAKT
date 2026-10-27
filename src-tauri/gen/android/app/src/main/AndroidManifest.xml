@@ -23,6 +23,7 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.takt"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <receiver android:name=".AppUpdateInstallReceiver" android:exported="false" />
         <provider
             android:name=".AppUpdateFileProvider"
             android:authorities="${applicationId}.updates"

@@ -3570,6 +3570,12 @@ test('native update actions follow download, verification, permission and instal
   assert.equal(context.present({ ...state, status: 'current' }).offered, false);
   assert.equal(context.present({ ...state, status: 'error', error: 'invalid' }).action, 'download');
   assert.equal(context.present({ ...state, status: 'error', error: 'auth' }).action, 'check');
+  for (const error of ['storage', 'network']) {
+    assert.equal(context.present({ ...state, status: 'error', error, apk_ready: true }).action, 'install');
+    assert.equal(context.present({ ...state, status: 'error', error, apk_ready: false }).action, 'download');
+  }
+  assert.equal(context.present({ ...state, status: 'error', error: 'blocked', apk_ready: true }).action, 'install');
+  assert.equal(context.present({ ...state, status: 'error', error: 'incompatible', apk_ready: true }).action, 'check');
   assert.match(context.present({ ...state, status: 'downloading', progress: 1000 }).message, /100%/);
 });
 
@@ -3619,6 +3625,22 @@ test('native updater uses a narrow provider and verifies APKs before installatio
   assert.match(install, /Intent\(Intent\.ACTION_INSTALL_PACKAGE\)\.setDataAndType\(uri, "application\/vnd\.android\.package-archive"\)/);
   assert.doesNotMatch(install, /Intent\.ACTION_VIEW|https?:\/\//);
   assert.match(install, /FileProvider\.getUriForFile/);
+  const installer = readFileSync(new URL(root + 'java/chat/meguneri/takt/AppUpdateInstaller.kt', import.meta.url), 'utf8');
+  const manifest = readFileSync(new URL(root + 'AndroidManifest.xml', import.meta.url), 'utf8');
+  assert.match(install, /verify\(apk, update\)[\s\S]*installer\.start\(apk, update\.version, update\.code\)/);
+  assert.match(installer, /setAppPackageName\(context\.packageName\)/);
+  assert.match(installer, /USER_ACTION_REQUIRED/);
+  assert.doesNotMatch(installer, /USER_ACTION_NOT_REQUIRED/);
+  assert.doesNotMatch(manifest, /UPDATE_PACKAGES_WITHOUT_USER_ACTION/);
+  assert.match(manifest, /receiver android:name="\.AppUpdateInstallReceiver" android:exported="false"/);
+  assert.match(installer, /Intent\(context, AppUpdateInstallReceiver::class\.java\)/);
+  assert.match(installer, /AppUpdatePolicy\.validSessionCallback/);
+  assert.match(installer, /session\.fsync\(output\)/);
+  assert.match(bridge, /"takt\.app-update\.permission", activity/);
+  assert.match(bridge, /"takt\.app-update\.install", activity/);
+  assert.doesNotMatch(bridge, /activity\.registerForActivityResult/);
+  const returned = installer.slice(installer.indexOf('  fun promptReturned()'), installer.indexOf('  fun promptFailed()'));
+  assert.doesNotMatch(returned, /abandonRecorded\(|setStatus\("ready"/);
   assert.match(script, /window\.addEventListener\('takt-native-update', syncNativeUpdateUI\)/);
 });
 
