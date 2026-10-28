@@ -91,6 +91,10 @@ try {
       { name: 'draft-two.png', mimeType: 'image/png', buffer: photo },
     ]);
     await page.waitForFunction(() => document.querySelectorAll('.composer-attachment').length === 2);
+    await page.locator('[data-composer-attachments]').evaluate(async node => {
+      await Promise.all([...node.querySelectorAll('img')].map(image => image.decode().catch(() => {})));
+      await Promise.all(node.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
+    });
     const beforeSave = await page.locator('[data-composer-attachments]').boundingBox();
     await page.waitForTimeout(600);
     assert.equal(await page.locator('[data-composer-save-status]').isVisible(), false);
