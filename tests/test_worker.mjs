@@ -1292,7 +1292,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-reactions \{[^}]+padding: 0/);
   assert.match(css, /\.message-reactions \{[^}]+border: 0;[^}]+background: transparent;[^}]+box-shadow: none/);
   assert.match(css, /\.message-reaction \{[^}]+min-height: 28px/);
-  assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--muted\) 18%, transparent\)/);
+  assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--text\) 28%, transparent\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
   assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions/);
