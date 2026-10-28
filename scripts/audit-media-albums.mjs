@@ -73,8 +73,29 @@ try {
     const page = await context.newPage();
     currentPage = page;
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    await page.route('**/static/js/messenger.js*', async route => {
+      const response = await route.fetch();
+      const source = (await response.text()).replace('      await writeComposerRecord(snapshot);', '      if (window.__holdDraft) await window.__holdDraft; await writeComposerRecord(snapshot);');
+      await route.fulfill({ response, body: source });
+    });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.evaluate(() => { window.__holdDraft = new Promise(done => { window.__releaseDraft = done; }); });
+    await page.locator('[data-file-input]').setInputFiles([
+      { name: 'draft-one.png', mimeType: 'image/png', buffer: photo },
+      { name: 'draft-two.png', mimeType: 'image/png', buffer: photo },
+    ]);
+    await page.waitForFunction(() => document.querySelectorAll('.composer-attachment').length === 2);
+    const beforeSave = await page.locator('[data-composer-attachments]').boundingBox();
+    await page.waitForTimeout(600);
+    assert.equal(await page.locator('[data-composer-save-status]').isVisible(), false);
+    await page.evaluate(() => { window.__releaseDraft(); window.__holdDraft = null; });
+    await page.waitForTimeout(700);
+    const afterSave = await page.locator('[data-composer-attachments]').boundingBox();
+    assert.ok(Math.abs(beforeSave.y - afterSave.y) < 1 && Math.abs(beforeSave.height - afterSave.height) < 1, 'Saving attachments must not move preview');
+    await page.locator('[data-remove-composer-attachment]').first().click();
+    await page.locator('[data-remove-composer-attachment]').first().click();
+    report.scenarios.push({ name, delayedDraftGeometryStable: true });
     for (const { id, label, emojis } of reactionPhotos) {
       report.current = { name, id, label };
       const row = page.locator(`.message-row[data-message-id="${id}"]`);
@@ -87,6 +108,7 @@ try {
         const image = document.querySelector(`.message-row[data-message-id="${id}"] .message-media-open img`);
         return image?.complete && image.naturalWidth > 0 && getComputedStyle(image).opacity === '1';
       }, id);
+      await row.evaluate(async row => { await Promise.all(row.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))); });
       const geometry = await row.evaluate(row => {
         const box = node => node.getBoundingClientRect().toJSON();
         return { stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
@@ -103,10 +125,19 @@ try {
         assert.equal(overlap, false, `${name}/${label}: reaction overlaps time/status`);
         if (mobile) assert.ok(reaction.width >= 44 && reaction.height >= 44, 'Preserve reaction touch targets');
       }
-      if (label === 'wide') assert.ok(geometry.meta.top < geometry.reactions[0].bottom, 'Wide photo keeps the compact single-line footer');
+      assert.ok(geometry.meta.bottom <= geometry.reactions[0].top + 1, 'Reactions sit below the message time/status');
       if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');
       await row.screenshot({ path: resolve(output, `${name}-${label}.png`) });
       const reaction = row.locator('.message-reaction').first();
+      assert.ok(await reaction.locator('.reaction-face').count() > 0, 'Real participant avatar');
+      if (mobile) {
+        await reaction.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 10, clientY: 10 });
+        await page.waitForTimeout(550);
+        await reaction.dispatchEvent('pointerup', { pointerType: 'touch' });
+      } else await reaction.click({ button: 'right' });
+      await page.locator('.reaction-people-dialog[open] .reaction-person').first().waitFor();
+      await page.locator('.reaction-people-header button').click();
+      await page.waitForTimeout(950);
       const changed = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/api/messages/${id}/reactions`));
       await reaction.click();
       assert.equal((await changed).status(), 200, 'Reaction remains clickable');

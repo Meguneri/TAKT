@@ -526,7 +526,7 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
 .message-row.is-deleted .message-bubble > p { color: var(--faint); font-style: italic; }
 .message-edited { font-size: 10px; }
 .message-area > .message-row.has-reactions { margin-bottom: 6px; }
-.message-row.has-reactions .message-bubble { border-radius: 14px 14px 0 0; }
+.message-row.has-reactions .message-bubble { border-radius: 14px; }
 .message-footer { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 34px; padding: 3px 7px 5px; }
 .message-footer > .message-reactions { flex: 1 1 auto; }
 .message-reactions { display: inline-flex; flex-wrap: wrap; justify-content: flex-start; gap: 5px; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
@@ -1489,24 +1489,6 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .outgoing .message-bubble {
   background: linear-gradient(145deg, rgba(101, 57, 170, .76), rgba(66, 45, 134, .76));
   box-shadow: 0 10px 28px rgba(11, 2, 33, .2);
 }
-.message-row.has-reactions .message-bubble-stack {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(255,255,255,.78);
-  box-shadow: 0 3px 10px rgba(49,66,100,.03);
-}
-.message-row.outgoing.has-reactions .message-bubble-stack { border-color: #d7e1fa; background: rgba(233,240,255,.78); }
-.message-row.is-failed.has-reactions .message-bubble-stack { border-color: #e3a3ad; background: rgba(255,242,244,.88); }
-html[data-theme="dark"] .message-row.has-reactions .message-bubble-stack { border-color: var(--line); background: rgba(24,35,56,.78); }
-html[data-theme="dark"] .message-row.outgoing.has-reactions .message-bubble-stack { border-color: #34518b; background: rgba(38,59,104,.78); }
-html[data-theme="dark"][data-theme-variant="cosmos"] .message-row.has-reactions .message-bubble-stack { border-color: rgba(151,132,194,.25); background: rgba(31,25,51,.72); }
-html[data-theme="dark"][data-theme-variant="cosmos"] .message-row.outgoing.has-reactions .message-bubble-stack {
-  border-color: rgba(197,155,255,.26);
-  background: linear-gradient(145deg, rgba(101,57,170,.76), rgba(66,45,134,.76));
-  box-shadow: 0 10px 28px rgba(11,2,33,.2);
-}
-html[data-theme="dark"] .message-row.is-failed.has-reactions .message-bubble-stack { border-color: #70404b; background: rgba(56,35,45,.88); }
-.message-row.has-reactions .message-bubble-line > .message-bubble-stack > .message-bubble { border: 0; background: transparent; box-shadow: none; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .message-author-avatar { color: #e5d1ff; border-color: rgba(174, 136, 233, .35); background: #39235b; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .message-author-avatar.is-mine { color: #fff; border-color: rgba(202, 170, 255, .4); background: #543586; }
 html[data-theme="dark"][data-theme-variant="cosmos"] .message-quote {
@@ -1609,8 +1591,6 @@ html[data-theme="dark"][data-theme-variant="graphite"] .message-bubble { backgro
 html[data-theme="dark"][data-theme-variant="graphite"] .inbox-card.is-active,
 html[data-theme="dark"][data-theme-variant="graphite"] .view-card.is-active { border-color: #4e6483; }
 html[data-theme="dark"][data-theme-variant="graphite"] .outgoing .message-bubble { color: #f8fbff; border-color: #41689b; background: linear-gradient(145deg, rgba(40,81,127,.78), rgba(32,63,101,.78)); box-shadow: 0 8px 24px rgba(0,0,0,.2); }
-html[data-theme="dark"][data-theme-variant="graphite"] .message-row.has-reactions .message-bubble-stack { border-color: #353b43; background: rgba(26,29,34,.78); }
-html[data-theme="dark"][data-theme-variant="graphite"] .message-row.outgoing.has-reactions .message-bubble-stack { border-color: #41689b; background: linear-gradient(145deg, rgba(40,81,127,.78), rgba(32,63,101,.78)); }
 html[data-theme="dark"][data-theme-variant="graphite"] .message-author-avatar { color: #dce8fa; border-color: #3c4550; background: #252a31; }
 html[data-theme="dark"][data-theme-variant="graphite"] .message-author-avatar.is-mine { color: #f2f7ff; border-color: #4a6f9d; background: #294866; }
 html[data-theme="dark"][data-theme-variant="graphite"] .message-quote { background: linear-gradient(100deg, rgba(116,163,255,.09), rgba(116,163,255,.025)); }
@@ -1640,8 +1620,7 @@ html[data-theme="dark"][data-theme-variant="graphite"] .trash-item-actions butto
 html[data-theme="dark"][data-theme-variant="graphite"] .filter-chip.is-active { color: #c7d9ff; border-color: #4c6485; background: #1b2c42; }
 html[data-theme="dark"][data-theme-variant="graphite"] .quick-actions .primary-mini { color: #c7d9ff; background: #27384e; }
 html[data-theme="dark"][data-theme-variant="graphite"] .caught-up div { color: #8ee2d3; background: #17322e; }
-html[data-theme="dark"][data-theme-variant="graphite"] .message-row.is-failed .message-bubble,
-html[data-theme="dark"][data-theme-variant="graphite"] .message-row.is-failed.has-reactions .message-bubble-stack { border-color: #834754; background: rgba(59,36,43,.88); }
+html[data-theme="dark"][data-theme-variant="graphite"] .message-row.is-failed .message-bubble { border-color: #834754; background: rgba(59,36,43,.88); }
 html[data-theme="dark"][data-theme-variant="graphite"] .message-retry { color: #ffc0c9; background: #5a303a; }
 html[data-theme="dark"][data-theme-variant="graphite"] .avatar-blue { color: #c4d9ff; background: #293d5c; }
 html[data-theme="dark"][data-theme-variant="graphite"] .avatar-lilac { color: #ddd3ff; background: #403854; }
@@ -1710,13 +1689,7 @@ html[data-theme="dark"][data-theme-variant="graphite"][data-message-color] {
   --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 62%, #aeb8c7);
   --chosen-message-shadow: 0 8px 24px rgba(0,0,0,.3);
 }
-html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed):not(.has-reactions) .message-bubble,
-html[data-theme][data-message-color] .message-row.outgoing.has-reactions:not(.is-failed) .message-bubble-stack {
-  color: var(--chosen-message-foreground);
-  border-color: var(--chosen-message-border);
-  background: var(--chosen-message-background);
-  box-shadow: var(--chosen-message-shadow);
-}
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-bubble { color: var(--chosen-message-foreground); border-color: var(--chosen-message-border); background: var(--chosen-message-background); box-shadow: var(--chosen-message-shadow); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-meta { color: var(--chosen-message-meta); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link { color: var(--chosen-message-link); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link:hover,
@@ -3736,7 +3709,6 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 .shared-spoiler-frame.is-spoiler .shared-preview { filter:blur(24px); transform:scale(1.16); pointer-events:none; user-select:none; }
 html .message-row.is-single-emoji:not(.is-editing):not(.is-failed) .message-bubble { background:transparent; border-color:transparent; box-shadow:none; padding:6px 10px; }
 html .message-row.is-single-emoji:not(.is-editing) .message-body { font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif; font-size:56px; line-height:1.2; text-align:center; padding:2px 0 6px; }
-html .message-row.is-single-emoji.has-reactions:not(.is-editing):not(.is-failed) .message-bubble-stack { background:transparent; border-color:transparent; box-shadow:none; }
 
 .settings-download-link { text-decoration: none; }
 
@@ -4100,3 +4072,23 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
   @media (prefers-reduced-motion: reduce) { .peer-profile-dialog[open] > .peer-profile-shell, html[data-theme] .peer-profile-dialog[open] > .peer-profile-shell { animation: none; } }
 }
 @keyframes peer-profile-enter { from { transform: translateX(calc(100% + 24px)); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* Reactions sit on the chat background, separate from the message surface. */
+.message-footer { padding-inline: 0; padding-bottom: 0; }
+.message-reaction { background: var(--surface-solid); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 14px; }
+.message-reaction:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.message-reaction { display: inline-flex; align-items: center; justify-content: center; gap: 4px; transition: background-color 160ms ease, box-shadow 160ms ease; }
+.reaction-faces { display: inline-flex; padding-inline-start: 3px; }
+.reaction-face { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-inline-start: -3px; overflow: hidden; border: 1px solid var(--surface-solid); border-radius: 50%; background: var(--soft-blue); font-size: 9px; }
+.reaction-face img, .reaction-person-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.reaction-people-dialog { width: min(360px, calc(100vw - 32px)); max-height: min(560px, 75dvh); padding: 16px; border: 1px solid var(--line); border-radius: 20px; color: var(--text); background: var(--surface-solid); }
+.reaction-people-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.reaction-people-header button, .reaction-people-more { min-height: 44px; min-width: 44px; border: 0; border-radius: 12px; color: var(--text); background: var(--soft); cursor: pointer; }
+.reaction-person { display: flex; align-items: center; gap: 12px; padding: 8px 0; overflow-wrap: anywhere; }
+.reaction-person-avatar { flex: 0 0 32px; width: 32px; height: 32px; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--soft-blue); }
+@media (prefers-reduced-motion: reduce) { .message-reaction { transition: none; } }
+
+.message-reaction { animation: reaction-arrive 160ms ease-out; }
+@keyframes reaction-arrive { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .message-reaction { animation: none; } }

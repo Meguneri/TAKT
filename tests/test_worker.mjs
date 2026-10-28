@@ -1293,12 +1293,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-reactions \{[^}]+border: 0;[^}]+background: transparent;[^}]+box-shadow: none/);
   assert.match(css, /\.message-reaction \{[^}]+min-height: 28px/);
   assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--muted\) 18%, transparent\)/);
-  assert.match(css, /\.message-row\.has-reactions \.message-bubble-stack \{[^}]+border: 1px solid var\(--line\)[^}]+background: rgba\(255,255,255,\.78\)/);
-  assert.match(css, /data-theme-variant="cosmos"[^}]+\.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]+border-color: rgba\(197,155,255,\.26\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
   assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions/);
-  assert.match(script, /footer\.append\(reactions, meta\);\s+bubbleStack\.append\(footer\)/);
+  assert.match(script, /footer\.append\(reactions\);\s+bubbleStack\.append\(footer\)/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]+\.message-quick-actions \{ display: none; \}/);
   assert.match(script, /event\.target\.closest\('\.message-row\[data-message-id\]'/);
   assert.match(css, /\.chat-panel::after \{ content: none; \}/);

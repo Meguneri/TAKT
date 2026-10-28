@@ -2882,7 +2882,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "image.loading = 'lazy'" in script
     assert "row.classList.toggle('has-reactions'" in script
     assert "footer.prepend(nextReactions)" in script
-    assert "footer.append(reactions, meta)" in script
+    assert "footer.append(reactions)" in script
     assert "conversationRenderStart" in script
     assert "conversationViewportStorageKey" in script
     assert "restoreStoredConversationViewport" in script
@@ -3226,9 +3226,10 @@ def test_message_actions_drafts_and_idempotent_delivery(tmp_path):
     assert edited.get_json()["message"]["edited_at"]
 
     reacted = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": True})
-    assert reacted.get_json()["message"]["reactions"] == [{"emoji": "👍", "count": 1, "mine": True}]
+    assert [{k: v for k, v in r.items() if k != "users"} for r in reacted.get_json()["message"]["reactions"]] == [{"emoji": "👍", "count": 1, "mine": True}]
+    assert reacted.get_json()["message"]["reactions"][0]["users"][0]["display_name"]
     repeated_reaction = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": True})
-    assert repeated_reaction.get_json()["message"]["reactions"] == [{"emoji": "👍", "count": 1, "mine": True}]
+    assert repeated_reaction.get_json()["message"]["reactions"] == reacted.get_json()["message"]["reactions"]
     removed_reaction = client.put(f"/api/messages/{message_id}/reactions", headers=headers, json={"emoji": "👍", "active": False})
     assert removed_reaction.get_json()["message"]["reactions"] == []
 

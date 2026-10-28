@@ -1959,7 +1959,8 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
     raw_reactions = json.loads(row["reactions_json"] or "[]")
     reaction_map: dict[str, dict[str, Any]] = {}
     for reaction in raw_reactions:
-        current = reaction_map.setdefault(reaction["emoji"], {"emoji": reaction["emoji"], "count": 0, "mine": False})
+        current = reaction_map.setdefault(reaction["emoji"], {"emoji": reaction["emoji"], "count": 0, "mine": False, "users": []})
+        current["users"].append({"id": int(reaction["user_id"]), "display_name": reaction.get("display_name") or "", "avatar": reaction.get("avatar") or ""})
         current["count"] += 1
         current["mine"] = current["mine"] or int(reaction["user_id"]) == user_id
     attachments: list[dict[str, Any]] = []
@@ -2274,8 +2275,8 @@ def message_select(where: str) -> str:
                        ORDER BY grouped_link.position, grouped_attachment.id
                    ) AS grouped
                ), '[]') AS reply_attachments_json,
-               COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
-                         FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
+               COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id, 'display_name', reactor.display_name, 'avatar', reactor.avatar))
+                         FROM message_reactions r JOIN users reactor ON reactor.id = r.user_id WHERE r.message_id = m.id), '[]') AS reactions_json
         FROM messages m JOIN users u ON u.id = m.sender_id
         LEFT JOIN attachments a ON a.id = m.attachment_id
         LEFT JOIN messages quoted ON quoted.id = m.reply_to_id

@@ -3139,8 +3139,7 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.match(script, /setMessageColor\(remoteColor, \{ persist: true, sync: false \}\)/);
   assert.match(script, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
   assert.match(script, /if \(action === 'set-message-color'\) setMessageColor\(target\.dataset\.messageColorChoice\)/);
-  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\):not\(\.has-reactions\) \.message-bubble/);
-  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing\.has-reactions:not\(\.is-failed\) \.message-bubble-stack/);
+  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\) \.message-bubble/);
   for (const value of values.slice(1)) {
     assert.match(css, new RegExp(`html\\[data-message-color="${value}"\\] \\{[^}]*--chosen-message-accent:`));
   }
@@ -3400,8 +3399,6 @@ test('message backgrounds stay translucent in every theme and selected color', (
   assert.match(css, /html\[data-theme="dark"\] \.message-bubble \{ background: rgba\(24,35,56,\.78\); \}/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.message-bubble \{ background: rgba\(31,25,51,\.72\); \}/);
   assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="graphite"\] \.message-bubble \{ background: rgba\(26,29,34,\.78\); \}/);
-  assert.match(css, /\.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]*background: rgba\(233,240,255,\.78\)/);
-  assert.match(css, /html\[data-theme="dark"\]\[data-theme-variant="cosmos"\] \.message-row\.outgoing\.has-reactions \.message-bubble-stack \{[^}]*rgba\(101,57,170,\.76\)/);
   for (const theme of ['light', 'dark']) {
     assert.match(css, new RegExp(`html\\[data-theme="${theme}"\\]\\[data-message-color\\] \\{[^}]*--chosen-message-background:[^}]*transparent`));
   }
@@ -3494,9 +3491,9 @@ test('all uploads share a practical 100 MB per-file limit', () => {
   assert.match(html, /До 100 МБ на файл/);
 });
 
-test('message reactions and metadata retain their shared compact footer', () => {
+test('message reactions stay below the bubble while metadata stays inside', () => {
   const rowSource = section('  const syncMessageRowState =', '  const syncEarlierMessagesControl =');
-  assert.match(rowSource, /footer\.append\(reactions, meta\)/);
+  assert.match(rowSource, /footer\.append\(reactions\)/);
   assert.match(rowSource, /footer\.prepend\(nextReactions\)/);
   assert.match(rowSource, /bubble\.insertBefore\(meta, bubble\.querySelector\('\.message-quick-actions'\)\)/);
   // Narrow-photo wrapping and wide-photo alignment are exercised with actual
@@ -3897,4 +3894,11 @@ test('every member can pin messages and the shared compact banner follows realti
   assert.match(script, /url: `\/api\/messages\/\$\{messageId\}\/pin`/);
   assert.match(script, /\['message-pinned', 'message-unpinned'\]\.includes\(event\.payload\?\.action\)/);
   assert.match(css, /\.pinned-message-bar \{[^}]*min-height:/);
+});
+
+test('attachment staging silently persists drafts and preserves save failure reporting', () => {
+  const staging = section('  const stageComposerFiles =', '  const pasteClipboardFiles =');
+  assert.match(staging, /persistDraft\(chatId\)/);
+  assert.doesNotMatch(staging, /status\.hidden = false|Saving attachments on this device/);
+  assert.match(script, /const showComposerSaveError =/);
 });

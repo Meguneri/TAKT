@@ -8107,11 +8107,92 @@
     const reactions = make('div', 'message-reactions');
     message.reactions.forEach((reaction) => {
       const button = make('button', `message-reaction${reaction.mine ? ' is-mine' : ''}`, `${reaction.emoji} ${reaction.count}`);
+      button.dataset.reactionSignature = JSON.stringify(reaction);
+      button.setAttribute('aria-pressed', String(Boolean(reaction.mine)));
+      button.setAttribute('aria-label', `${reaction.emoji} · ${reaction.count}`);
       button.type = 'button'; button.dataset.messageReaction = reaction.emoji; button.dataset.messageId = message.id;
+      const users = reaction.users || [];
+      if (users.length) {
+        button.textContent = reaction.emoji;
+        const faces = make('span', 'reaction-faces');
+        users.slice(0, 3).forEach(user => {
+          const face = setAvatar(make('span', 'reaction-face'), user.avatar || user.display_name, user.display_name, user.id);
+          face.setAttribute('aria-hidden', 'true'); faces.append(face);
+        });
+        button.append(faces);
+        if (reaction.count > 3) button.append(make('span', 'reaction-count', String(reaction.count)));
+        button.title = users.slice(0, 8).map(user => user.display_name).join(', ');
+      }
       reactions.append(button);
     });
     return reactions;
   };
+
+  const animateReactionRemoval = button => {
+    if (motionPreference.matches || !button?.isConnected) return;
+    const rect = button.getBoundingClientRect();
+    if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) return;
+    const ghost = button.cloneNode(true);
+    ghost.removeAttribute('data-message-reaction'); ghost.removeAttribute('data-message-id');
+    ghost.setAttribute('aria-hidden', 'true'); ghost.tabIndex = -1;
+    Object.assign(ghost.style, { position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: '0', pointerEvents: 'none', zIndex: '20', animation: 'none' });
+    app.append(ghost);
+    const animation = ghost.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.88)' }], { duration: 140, easing: 'ease-out' });
+    animation.finished.catch(() => {}).finally(() => ghost.remove());
+  };
+  let reactionPress = null;
+  let suppressReactionClickUntil = 0;
+  const showReactionPeople = (button) => {
+    const message = messagesById.get(String(button.dataset.messageId));
+    const reaction = message?.reactions?.find(item => item.emoji === button.dataset.messageReaction);
+    if (!reaction) return;
+    const dialog = make('dialog', 'reaction-people-dialog');
+    dialog.setAttribute('aria-label', tr('Реакции', 'Reactions'));
+    const header = make('div', 'reaction-people-header');
+    header.append(make('strong', '', `${reaction.emoji} · ${reaction.count}`));
+    const close = make('button', '', '×'); close.type = 'button';
+    close.setAttribute('aria-label', tr('Закрыть', 'Close'));
+    close.addEventListener('click', () => dialog.close()); header.append(close); dialog.append(header);
+    const list = make('div', 'reaction-people-list'); dialog.append(list);
+    const users = reaction.users || []; let shown = 0;
+    const more = make('button', 'reaction-people-more', tr('Показать ещё', 'Show more')); more.type = 'button';
+    const appendPeople = () => {
+      users.slice(shown, shown + 50).forEach(user => {
+        const row = make('div', 'reaction-person');
+        row.append(setAvatar(make('span', 'reaction-person-avatar'), user.avatar || user.display_name, user.display_name, user.id), make('span', '', user.display_name));
+        list.append(row);
+      });
+      shown += 50; more.hidden = shown >= users.length;
+    };
+    more.addEventListener('click', appendPeople); dialog.append(more); appendPeople();
+    if (!users.length) list.append(make('p', '', tr('Список участников пока недоступен', 'Participants are not available yet')));
+    dialog.addEventListener('close', () => { releaseObservedMedia(dialog); dialog.remove(); }, { once: true });
+    app.append(dialog); dialog.showModal();
+  };
+  messageArea.addEventListener('pointerdown', event => {
+    const button = event.target.closest('.message-reaction');
+    if (!button || event.pointerType === 'mouse') return;
+    const press = { x: event.clientX, y: event.clientY, timer: 0 };
+    reactionPress = press;
+    press.timer = window.setTimeout(() => {
+      reactionPress = null; suppressReactionClickUntil = Date.now() + 900;
+      showReactionPeople(button);
+    }, 500);
+  });
+  const cancelReactionPress = () => { if (reactionPress) window.clearTimeout(reactionPress.timer); reactionPress = null; };
+  messageArea.addEventListener('pointermove', event => {
+    if (reactionPress && Math.hypot(event.clientX - reactionPress.x, event.clientY - reactionPress.y) > 10) cancelReactionPress();
+  });
+  for (const name of ['pointerup', 'pointercancel', 'scroll']) messageArea.addEventListener(name, cancelReactionPress);
+  messageArea.addEventListener('click', event => {
+    if (Date.now() < suppressReactionClickUntil && event.target.closest('.message-reaction')) { event.preventDefault(); event.stopPropagation(); }
+  }, true);
+  messageArea.addEventListener('contextmenu', event => {
+    const button = event.target.closest('.message-reaction');
+    if (!button) return;
+    event.preventDefault(); event.stopPropagation(); cancelReactionPress();
+    if (Date.now() >= suppressReactionClickUntil) showReactionPeople(button);
+  });
 
   const syncMessageQuickActions = (bubble, message) => {
     if (!bubble) return;
@@ -8182,11 +8263,20 @@
     syncAttachmentUploadStates(row, message);
     if (nextReactions) {
       const footer = oldFooter || make('div', 'message-footer');
-      oldReactions?.remove();
-      footer.prepend(nextReactions);
-      if (meta) footer.append(meta);
+      if (oldReactions) {
+        const previous = new Map([...oldReactions.children].map(button => [button.dataset.messageReaction, button]));
+        for (const button of [...nextReactions.children]) {
+          const old = previous.get(button.dataset.messageReaction);
+          if (old && old.dataset.reactionSignature === button.dataset.reactionSignature) button.replaceWith(old);
+        }
+        const remaining = new Set([...nextReactions.children].map(button => button.dataset.messageReaction));
+        for (const old of previous.values()) if (!remaining.has(old.dataset.messageReaction)) animateReactionRemoval(old);
+        oldReactions.replaceChildren(...nextReactions.childNodes);
+      } else footer.prepend(nextReactions);
+      if (meta && bubble) bubble.insertBefore(meta, bubble.querySelector('.message-quick-actions'));
       if (!oldFooter) bubbleStack?.append(footer);
     } else {
+      oldReactions?.querySelectorAll('.message-reaction').forEach(animateReactionRemoval);
       oldReactions?.remove();
       if (meta && bubble && meta.parentElement !== bubble) {
         bubble.insertBefore(meta, bubble.querySelector('.message-quick-actions'));
@@ -8397,13 +8487,13 @@
       receipt.title = receiptLabel;
       meta.append(receipt);
     }
-    if (!reactions) bubble.append(meta);
+    bubble.append(meta);
     const bubbleLine = make('div', 'message-bubble-line');
     syncMessageQuickActions(bubble, message);
     bubbleStack.append(bubble);
     if (reactions) {
       const footer = make('div', 'message-footer');
-      footer.append(reactions, meta);
+      footer.append(reactions);
       bubbleStack.append(footer);
     }
     bubbleLine.append(bubbleStack);
@@ -11828,8 +11918,6 @@
     });
     composerAttachmentDrafts.set(chatId, [...current, ...additions]);
     renderComposerAttachments(chatId);
-    const status = app.querySelector('[data-composer-save-status]');
-    if (status) { status.hidden = false; status.textContent = tr('Сохраняем вложения на устройстве…', 'Saving attachments on this device…'); }
     void persistDraft(chatId).catch(() => {});
     if (mobileLayoutPreference.matches) dismissMobileKeyboard();
     else focusComposer({ force: true, immediate: true });

@@ -1284,8 +1284,8 @@ const messageSql = (where) => `
              ORDER BY grouped_link.position, grouped_attachment.id
            ) AS grouped
          ), '[]') AS reply_attachments_json,
-         COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id))
-                   FROM message_reactions r WHERE r.message_id = m.id), '[]') AS reactions_json
+         COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id, 'display_name', reactor.display_name, 'avatar', reactor.avatar))
+                   FROM message_reactions r JOIN users reactor ON reactor.id = r.user_id WHERE r.message_id = m.id), '[]') AS reactions_json
   FROM messages m JOIN users u ON u.id = m.sender_id
   LEFT JOIN attachments a ON a.id = m.attachment_id
   LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
@@ -1304,7 +1304,8 @@ const messageJson = (row, userId) => {
   try { rawReplyAttachments = JSON.parse(row.reply_attachments_json || '[]'); } catch { rawReplyAttachments = []; }
   const reactionMap = new Map();
   rawReactions.forEach((reaction) => {
-    const current = reactionMap.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false };
+    const current = reactionMap.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false, users: [] };
+    current.users.push({ id: Number(reaction.user_id), display_name: reaction.display_name || '', avatar: reaction.avatar || '' });
     current.count += 1;
     current.mine ||= reaction.user_id === userId;
     reactionMap.set(reaction.emoji, current);
