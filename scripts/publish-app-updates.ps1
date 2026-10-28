@@ -70,7 +70,7 @@ $records = foreach ($path in $files) {
 
 try {
     foreach ($record in $records) {
-        & $scp -O -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes -q $record.Path "$Target`:$($record.Remote)"
+        & $scp -C -O -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes -q $record.Path "$Target`:$($record.Remote)"
         if ($LASTEXITCODE -ne 0) { throw "Could not upload $($record.Name)." }
     }
     $manifest = ($records | ForEach-Object { "$($_.Hash) $($_.Name) $($_.Remote)" }) -join "`n"

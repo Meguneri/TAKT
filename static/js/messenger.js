@@ -4123,6 +4123,24 @@
     const existing = cache.get(key);
     if (existing && existing.expires > Date.now()) return existing.promise;
     const promise = (async () => {
+      // Reuse a decoded portrait already shown in the app. Native protected
+      // images can use blob URLs, so another network request is unnecessary.
+      if (packagedDesktop && !packagedMac) {
+        const nodes = document.querySelectorAll?.('[data-avatar-value]') || [];
+        const node = [...nodes].find(node => node.dataset.avatarValue === avatarUrl && node.dataset.avatarState === 'visible');
+        const image = node?.querySelector('img');
+        if (image?.complete && image.naturalWidth > 0) {
+          try {
+            const canvas = document.createElement('canvas'); canvas.width = canvas.height = 192;
+            const context = canvas.getContext('2d');
+            const size = Math.min(image.naturalWidth, image.naturalHeight);
+            if (context) {
+              context.drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2, size, size, 0, 0, 192, 192);
+              return canvas.toDataURL('image/png');
+            }
+          } catch { /* Cross-origin portraits retain the authenticated fetch path. */ }
+        }
+      }
       const response = await fetch(avatarUrl, { cache: 'force-cache' });
       if (!response.ok) return '';
       const blob = await response.blob();
@@ -4180,7 +4198,7 @@
     cache.delete(key); cache.set(key, entry);
     while (cache.size > 24) cache.delete(cache.keys().next().value);
     const discard = () => { if (cache.get(key) === entry) cache.delete(key); };
-    promise.then(value => { if (!value) discard(); }, discard);
+    promise.then(value => { if (!value) discard(); else entry.expires = Date.now() + 10 * 60000; }, discard);
     return promise;
   };
   const desktopNativeSoundSupported = () => packagedDesktop
@@ -8116,11 +8134,19 @@
     return !Number.isFinite(createdAt) || !Number.isFinite(previousCreatedAt) || createdAt - previousCreatedAt > 5 * 60 * 1000;
   };
 
-  const messageReactions = (message) => {
+  const messageReactions = (message, existing = null) => {
     if (!message.reactions?.length) return null;
-    const reactions = make('div', 'message-reactions');
+    const reactions = existing || make('div', 'message-reactions');
+    const previous = new Map([...reactions.children].map(button => [button.dataset.messageReaction, button]));
+    const desired = [];
     message.reactions.forEach((reaction) => {
-      const button = make('button', `message-reaction${reaction.mine ? ' is-mine' : ''}`, `${reaction.emoji} ${reaction.count}`);
+      const old = previous.get(reaction.emoji);
+      if (old?.dataset.reactionSignature === JSON.stringify(reaction)) { desired.push(old); return; }
+      const button = old || make('button', 'message-reaction');
+      const retainedFaces = new Map([...button.querySelectorAll('.reaction-face')].map(face => [face.dataset.avatarExpectedUserId, face]));
+      button.classList.toggle('is-mine', Boolean(reaction.mine));
+      button.textContent = `${reaction.emoji} ${reaction.count}`;
+      button.title = '';
       button.dataset.reactionSignature = JSON.stringify(reaction);
       button.setAttribute('aria-pressed', String(Boolean(reaction.mine)));
       button.setAttribute('aria-label', `${reaction.emoji} · ${reaction.count}`);
@@ -8130,14 +8156,18 @@
         button.textContent = reaction.emoji;
         const faces = make('span', 'reaction-faces');
         users.slice(0, 3).forEach(user => {
-          const face = setAvatar(make('span', 'reaction-face'), user.avatar || user.display_name, user.display_name, user.id);
+          const face = setAvatar(retainedFaces.get(String(user.id)) || make('span', 'reaction-face'), user.avatar || user.display_name, user.display_name, user.id);
           face.setAttribute('aria-hidden', 'true'); faces.append(face);
         });
         button.append(faces);
         if (reaction.count > 3) button.append(make('span', 'reaction-count', String(reaction.count)));
         button.title = users.slice(0, 8).map(user => user.display_name).join(', ');
       }
-      reactions.append(button);
+      desired.push(button);
+    });
+    for (const button of previous.values()) if (!desired.includes(button)) { animateReactionRemoval(button); button.remove(); }
+    desired.forEach((button, index) => {
+      if (reactions.children[index] !== button) reactions.insertBefore(button, reactions.children[index] || null);
     });
     return reactions;
   };
@@ -8272,21 +8302,12 @@
     const meta = row.querySelector('.message-meta');
     const oldFooter = row.querySelector('.message-footer');
     const oldReactions = row.querySelector('.message-reactions');
-    const nextReactions = messageReactions(message);
+    const nextReactions = messageReactions(message, oldReactions);
     syncMessageQuickActions(bubble, message);
     syncAttachmentUploadStates(row, message);
     if (nextReactions) {
       const footer = oldFooter || make('div', 'message-footer');
-      if (oldReactions) {
-        const previous = new Map([...oldReactions.children].map(button => [button.dataset.messageReaction, button]));
-        for (const button of [...nextReactions.children]) {
-          const old = previous.get(button.dataset.messageReaction);
-          if (old && old.dataset.reactionSignature === button.dataset.reactionSignature) button.replaceWith(old);
-        }
-        const remaining = new Set([...nextReactions.children].map(button => button.dataset.messageReaction));
-        for (const old of previous.values()) if (!remaining.has(old.dataset.messageReaction)) animateReactionRemoval(old);
-        oldReactions.replaceChildren(...nextReactions.childNodes);
-      } else footer.prepend(nextReactions);
+      if (!oldReactions) footer.prepend(nextReactions);
       if (meta && bubble) bubble.insertBefore(meta, bubble.querySelector('.message-quick-actions'));
       if (!oldFooter) bubbleStack?.append(footer);
     } else {

@@ -66,6 +66,17 @@ try {
     assert.equal(await composerValue(), ':hots_murky_happy:');
     assert.equal(await composer.locator('img[data-takt-emoji=":hots_murky_happy:"]').count(),1,'The emoji is rendered directly inside the draft');
     await composer.locator('img[data-takt-emoji]').evaluate(image=>image.decode());
+    const inlineSizes = await composer.locator('img[data-takt-emoji]').evaluate(image => {
+      const row=document.createElement('div');row.className='message-row';
+      const bubble=document.createElement('div');bubble.className='message-bubble';
+      const paragraph=document.createElement('p');paragraph.append('Текст ', image.cloneNode());
+      const quote=document.createElement('div');quote.className='message-quote-text';quote.append('Текст ',image.cloneNode());
+      bubble.append(paragraph,quote);row.append(bubble);document.querySelector('.message-area').append(row);
+      const sizes={text:paragraph.querySelector('img').getBoundingClientRect().height,reply:quote.querySelector('img').getBoundingClientRect().height,draft:image.getBoundingClientRect().height};
+      row.remove();return sizes;
+    });
+    assert.ok(inlineSizes.text >= 24 && inlineSizes.draft >= 24, `Readable inline emoji: ${JSON.stringify(inlineSizes)}`);
+    assert.ok(Math.abs(inlineSizes.text-inlineSizes.reply)<=1, 'Inline emoji matches reply size');
     assert.equal((await composer.innerText()).includes(':hots_'),false,'Wire tokens never replace the visible emoji');
     assert.equal(await page.locator('[data-hots-composer-preview]').count(),0,'Rich drafts do not duplicate inline emoji in a separate preview');
     await page.screenshot({path:resolve(output,`${name}-inline-draft.png`)});

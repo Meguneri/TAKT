@@ -1,3 +1,4 @@
+import {runReleaseAudits} from './release-audit-queue.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -9,7 +10,10 @@ if (process.env.TAKT_RELEASE_SKIP_BROWSER_GATE) {
   throw new Error('TAKT_RELEASE_SKIP_BROWSER_GATE is not supported: the P0 browser gate cannot be skipped for a stable package.');
 }
 
+let queueBrowser = false;
+const browserJobs = [];
 const run = (label, script, { attempts = 1 } = {}) => {
+  if (queueBrowser) { browserJobs.push([label, script, {attempts}]); return; }
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     console.log(`\n== ${label}${attempt > 1 ? ` (retry ${attempt}/${attempts})` : ''} ==`);
     const result = spawnSync(process.execPath, [resolve(root, 'scripts', script)], {
@@ -56,6 +60,7 @@ if (native.error || native.status !== 0) {
   const detail = native.error ? `: ${native.error.message}` : '';
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
 }
+queueBrowser = true;
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
 run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
@@ -80,6 +85,8 @@ run('Formatting, excerpt replies, explicit drop quality and continuous outgoing 
 run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
 run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
 run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
+
+await runReleaseAudits(root, browserJobs);
 
 if (process.env.TAKT_RELEASE_RECEIPT) {
   const receiptRoot = resolve(root, '.build-temp');

@@ -29,11 +29,36 @@ fn notification_avatar_file(app: &tauri::AppHandle, value: &str) -> Option<std::
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let path = directory.join(format!("{digest}.{extension}"));
     if !path.is_file() { fs::write(&path, bytes).ok()?; }
-    let mut files = fs::read_dir(&directory).ok()?.filter_map(Result::ok).collect::<Vec<_>>();
+    prune_notification_avatars(&directory, &path)?;
+    Some(path)
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn prune_notification_avatars(directory: &std::path::Path, keep: &std::path::Path) -> Option<()> {
+    use std::fs;
+    let mut files = fs::read_dir(directory).ok()?.filter_map(Result::ok).collect::<Vec<_>>();
     files.sort_by_key(|entry| entry.metadata().and_then(|data| data.modified()).ok());
     let excess = files.len().saturating_sub(32);
-    for entry in files.into_iter().take(excess) { let _ = fs::remove_file(entry.path()); }
-    Some(path)
+    // Keep the file Windows is about to open even when it is the oldest.
+    for entry in files.into_iter().filter(|entry| entry.path() != keep).take(excess) {
+        let _ = fs::remove_file(entry.path());
+    }
+    Some(())
+}
+
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
+mod notification_avatar_tests {
+    #[test]
+    fn cleanup_keeps_the_portrait_selected_for_the_current_toast() {
+        let directory = tempfile::tempdir().unwrap();
+        let keep = directory.path().join("current.png");
+        std::fs::write(&keep, b"portrait").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for index in 0..40 { std::fs::write(directory.path().join(format!("{index}.png")), b"other").unwrap(); }
+        super::prune_notification_avatars(directory.path(), &keep).unwrap();
+        assert_eq!(std::fs::read(&keep).unwrap(), b"portrait");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 32);
+    }
 }
 
 #[cfg(target_os = "windows")]

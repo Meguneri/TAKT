@@ -188,3 +188,15 @@ test('Windows converts WebP portraits to PNG while retaining supported images an
   context.packagedDesktop = false; mime = 'image/webp';
   assert.equal(await context.avatar('/android.webp'), 'data:image/webp;base64,cG9ydHJhaXQ=');
 });
+
+test('Windows reuses an already decoded avatar without waiting for the network', async () => {
+ let fetches=0;
+ const image={complete:true,naturalWidth:200,naturalHeight:200};
+ const context=vm.createContext({packagedMac:false,packagedDesktop:true,
+  fetch:async()=>{fetches++;throw new Error('Network must not be needed');},
+  document:{querySelectorAll:()=>[{dataset:{avatarValue:'/avatar/7?v=2',avatarState:'visible'},querySelector:()=>image}],
+   createElement:()=>({getContext:()=>({drawImage(){}}),toDataURL:()=> 'data:image/png;base64,cG5n'})}});
+ vm.runInContext(section('  const nativeNotificationAvatar =', '  const desktopNativeSoundSupported =')+'\nglobalThis.avatar=nativeNotificationAvatar;',context);
+ assert.equal(await context.avatar('/avatar/7?v=2'),'data:image/png;base64,cG5n');
+ assert.equal(fetches,0);
+});
