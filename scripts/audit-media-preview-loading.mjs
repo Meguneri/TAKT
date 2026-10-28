@@ -14,6 +14,27 @@ const loader = `${section('  const isNativeApiImageSource =', '  const previewab
 const previewableAttachmentKind = type => type.startsWith('video/') ? 'video' : 'image';
 const recordUiMetric = () => {};
 ${section('  const attachmentPreviewUrl =', '  const prepareVideoThumbnail =')}
+const make = (tag, className, text) => { const node=document.createElement(tag);node.className=className;node.textContent=text||'';return node; };
+const tr = ru => ru;
+const releaseObservedMedia = () => { throw new Error('Partial recovery discarded the visible figure'); };
+${section('  const appendMediaRetry =', '  const messageAttachment =')}
+const app=document;
+const canReachServer=()=>true;
+${section('  let lastImageRecoveryAt =', '  const makeAvatar =')}
+window.createPartial = () => {
+  document.querySelector('main').style.display='block';
+  const row=make('div','message-row has-media');
+  const figure=make('figure','message-media attachment-image is-loading');figure.id='partial';
+  figure.style.cssText='width:320px;height:240px;max-width:none';
+  const button=make('button','message-media-open');
+  button.style.cssText='width:320px;height:240px';
+  const image=attachmentPreviewImage({url:'/api/attachments/12',content_type:'image/png'},'display',()=>figure.classList.remove('is-loading'),partial=>{
+    figure.classList.add(partial===true?'is-preview-retry':'is-unavailable');
+  });
+  window.partialImage=image;
+  button.append(image);figure.append(button);row.append(appendMediaRetry(figure,{}));document.querySelector('main').append(row);
+};
+window.recoverVisible=retryVisibleImages;
 window.createAlbum = () => {
   const host = document.querySelector('main');
   window.decodedUpgrades = [];
@@ -57,6 +78,7 @@ const server = createServer((request, response) => {
     response.end('<!doctype html><html><head><style>body{margin:8px}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;width:min(100%,390px)}figure{margin:0}button{position:relative;display:block;width:100%;height:96px;border:0;padding:0}.is-loading img{opacity:0}img{width:100%;height:96px;object-fit:cover;background:#403060}.attachment-preview-upgrade{position:absolute;inset:0;pointer-events:none;transition:opacity 220ms ease-out}</style></head><body><main></main></body></html>');
     return;
   }
+  if(url.pathname === '/messenger.css') {response.setHeader('content-type','text/css');response.end(readFileSync(resolve('static/css/messenger.css')));return;}
   if(!/^\/api\/attachments\/\d+$/.test(url.pathname)) { response.writeHead(404); response.end(); return; }
   const id = Number(url.pathname.split('/').at(-1)), variant = url.searchParams.get('preview');
   const key = `${id}:${variant}`;
@@ -66,7 +88,7 @@ const server = createServer((request, response) => {
   const cold = state.attempts[key] <= 2 && (variant === 'thumb' && id >= 8 && id <= 9 || variant === 'display' && [1,4,7].includes(id));
   setTimeout(() => {
     if(id === 10 && variant) { response.writeHead(404, {'cache-control': 'no-store'}); response.end(); }
-    else if(cold || id === 11 && variant) { state.preparing++; response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '2'}); response.end('{"code":"PREVIEW_UNAVAILABLE"}'); }
+    else if(cold || id === 11 && variant || id === 12 && variant === 'display' && !state.partialReady) { state.preparing++; response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '2'}); response.end('{"code":"PREVIEW_UNAVAILABLE"}'); }
     else { response.writeHead(200, {'content-type': 'image/png', 'cache-control': 'private, max-age=86400'}); response.end(png); }
   }, 70);
 });
@@ -118,6 +140,28 @@ try {
     const blockedMs=Date.now()-beforeBlocked;
     assert.equal(state.originals,1,'Persistent preparation must offer Retry without downloading an original');
     report.scenarios.push({viewport,persistent503RetryMs:blockedMs,persistent503OriginalDownloads:0});
+    await page.evaluate(()=>document.querySelector('main').replaceChildren());
+    await page.addStyleTag({url:base+'/messenger.css'});
+    await page.addStyleTag({content:'#partial > .media-load-retry{width:auto;height:auto}'});
+    await page.evaluate(()=>window.createPartial());
+    await page.locator('#partial.is-preview-retry').waitFor({timeout:20000});
+    const partial=page.locator('#partial');
+    assert.equal(await partial.locator('img').evaluate(img=>getComputedStyle(img).opacity),'1');
+    assert.equal(await partial.locator('img').evaluate(img=>img===window.partialImage),true);
+    const before=await partial.boundingBox();
+    await assertVisiblePhoto(process.cwd(),partial.locator('img'),resolve(output,`${viewport.width}-partial-visible.png`));
+    state.partialReady=true;
+    await page.evaluate(()=>window.recoverVisible());
+    assert.equal(await partial.locator('img').first().evaluate(img=>img===window.partialImage),true,'Foreground retry retains the image');
+    await page.waitForFunction(()=>{
+      const figure=document.querySelector('#partial'),img=figure.querySelector('img');
+      return !figure.classList.contains('is-preview-retry') && !figure.querySelector('.attachment-preview-upgrade') && img.dataset.previewQuality==='display';
+    },null,{timeout:5000});
+    assert.deepEqual(await partial.boundingBox(),before,'Recovery must not shift the photo');
+    assert.equal(await partial.locator('img').evaluate(img=>getComputedStyle(img).filter),'none');
+    await assertVisiblePhoto(process.cwd(),partial.locator('img'),resolve(output,`${viewport.width}-partial-recovered.png`));
+    assert.equal(state.originals,1,'Partial recovery must never download the original');
+    report.scenarios.push({viewport,blurredThumbnailRecovery:true,retainedVisibleFrame:true,stableGeometry:true,originalDownloads:0});
     await context.close();
   }
   assert.deepEqual(report.errors, []);

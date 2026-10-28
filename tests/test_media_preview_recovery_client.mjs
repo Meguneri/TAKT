@@ -164,3 +164,25 @@ test('removing active album images immediately releases slots for the next visib
   assert.equal(h.loads.filter(load => new URL(load.url).searchParams.get('preview') === 'display').length, 5);
   assert.equal([...h.timers.values()].filter(timer => timer.delay === 20000).length, 1);
 });
+
+test('a loaded thumbnail does not silently suppress exhausted clear-preview recovery', async () => {
+  let unavailable = 0;
+  const h = harness(); const image = h.create(1, {onUnavailable: () => unavailable++});
+  h.loads[0].image.dispatch('load'); await settle();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    h.loads.at(-1).options.onError(); await settle();
+    if (attempt < 3) h.retry();
+  }
+  assert.equal(unavailable, 1, 'A blurred thumbnail must become recoverable after clear-preview retries expire');
+  assert.equal(image.dataset.previewQuality, 'thumb');
+  assert.ok(h.loads.every(load => new URL(load.url).searchParams.has('preview')));
+  const thumbnailUrl = image.src;
+  image.retryClearPreview();
+  assert.equal(image.src, thumbnailUrl, 'Retry keeps the visible thumbnail');
+  h.loads.at(-1).image.dispatch('load'); await settle();
+  assert.equal(image.dataset.previewQuality, 'display');
+  assert.equal(new URL(image.src).searchParams.get('preview'), 'display');
+  const count = h.loads.length;
+  image.retryClearPreview();
+  assert.equal(h.loads.length, count, 'A clear image is not loaded again');
+});

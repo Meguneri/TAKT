@@ -1849,7 +1849,7 @@
         display.removeAttribute('src');
         // The already loaded thumbnail remains on screen throughout recovery.
         void retryPreview(upgradeDisplay, attempt, (temporary) => {
-          if (thumbnailReady) return;
+          if (thumbnailReady) { onUnavailable?.(true); return; }
           // A cold queue stays retryable without downloading a full original.
           // Existing figure controls provide the explicit next attempt.
           if (temporary) onUnavailable?.();
@@ -1862,6 +1862,7 @@
         try { await display.decode?.(); } catch {}
         if (!finish() || !current()) return;
         rememberMediaPreview(previewUrl, display, cacheEpoch);
+        image.closest?.('.message-media')?.classList.remove('is-preview-retry');
         // A visible animated GIF may already have upgraded to its original.
         if (!originalVisible()) {
           const parent = image.parentElement;
@@ -1903,6 +1904,11 @@
       }, { once: true });
       loadImageSource(display, previewUrl, { retries: 0, onError: failed });
     });
+    // Retry only the clear frame. Rebuilding the figure would discard the
+    // thumbnail already on screen and bring back the empty-frame flash.
+    image.retryClearPreview = () => {
+      if (current() && thumbnailReady && image.dataset.previewQuality === 'thumb') upgradeDisplay();
+    };
     image.addEventListener('load', async () => {
       thumbnailReady = true;
       if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') upgradeDisplay();
@@ -2217,7 +2223,7 @@
     app.querySelectorAll('[data-avatar-retry-value]').forEach((node) => {
       if (visible(node)) setAvatar(node, node.dataset.avatarRetryValue, node.textContent, node.dataset.avatarExpectedUserId);
     });
-    app.querySelectorAll('.message-media.is-unavailable .media-load-retry').forEach((button) => {
+    app.querySelectorAll('.message-media.is-unavailable .media-load-retry, .message-media.is-preview-retry .media-load-retry').forEach((button) => {
       if (visible(button) && !button.closest('.is-spoiler')) button.click();
     });
     app.querySelectorAll('.youtube-preview-media.is-unavailable').forEach((media) => {
@@ -6066,6 +6072,14 @@
     retry.type = 'button';
     retry.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (figure.classList.contains('is-preview-retry')) {
+        const image = figure.querySelector('img[data-preview-quality="thumb"]');
+        if (image?.retryClearPreview) {
+          figure.classList.remove('is-preview-retry');
+          image.retryClearPreview();
+          return;
+        }
+      }
       releaseObservedMedia(figure);
       figure.querySelectorAll('video').forEach((video) => { video.pause(); video.removeAttribute('src'); video.load(); });
       const replacement = messageAttachment(message);
@@ -6106,9 +6120,9 @@
       const image = attachmentPreviewImage(message.attachment, 'display', (image) => {
         figure.classList.remove('is-loading', 'is-unavailable');
         discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, { preview: true });
-      }, () => {
+      }, (partial) => {
         figure.classList.remove('is-loading');
-        figure.classList.add('is-unavailable');
+        figure.classList.add(partial === true ? 'is-preview-retry' : 'is-unavailable');
       });
       if (message.attachment.content_type === 'image/gif') {
         image.dataset.fullMediaUrl = message.attachment.url;
@@ -6132,9 +6146,9 @@
       open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
       const image = attachmentPreviewImage(message.attachment, 'display', () => {
         figure.classList.remove('is-loading', 'is-unavailable');
-      }, () => {
+      }, (partial) => {
         figure.classList.remove('is-loading');
-        figure.classList.add('is-unavailable');
+        figure.classList.add(partial === true ? 'is-preview-retry' : 'is-unavailable');
       }, (video) => video.addEventListener('loadedmetadata', () =>
         discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight), { once: true }));
       prepareAdaptiveMedia(figure, message);
