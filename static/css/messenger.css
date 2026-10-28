@@ -2481,6 +2481,9 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   .message-row.is-text-selected .message-quick-actions { display: block; opacity: 1; pointer-events: auto; }
 }
 
+/* Let mobile styles keep the enlarged hit area transparent. */
+.message-reaction { background: var(--surface-solid); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 14px; }
+
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
   .message-bubble-line > .message-bubble-stack { max-width: calc(100% - 50px); }
   .message-row.has-media .message-bubble-line > .message-bubble-stack { max-width: calc(100% - 8px); }
@@ -4075,7 +4078,6 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
 
 /* Reactions sit on the chat background, separate from the message surface. */
 .message-footer { padding-inline: 0; padding-bottom: 0; }
-.message-reaction { background: var(--surface-solid); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 14px; }
 .message-reaction:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .message-reaction { display: inline-flex; align-items: center; justify-content: center; gap: 4px; transition: background-color 160ms ease, box-shadow 160ms ease; }

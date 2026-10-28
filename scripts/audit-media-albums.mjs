@@ -112,7 +112,7 @@ try {
       const geometry = await row.evaluate(row => {
         const box = node => node.getBoundingClientRect().toJSON();
         return { stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
-          reactions: [...row.querySelectorAll('.message-reaction')].map(node => ({ ...box(node), overflow: node.scrollWidth > node.clientWidth + 1 })),
+          reactions: [...row.querySelectorAll('.message-reaction')].map(node => ({ ...box(node), background: getComputedStyle(node).backgroundColor, shadow: getComputedStyle(node).boxShadow, overflow: node.scrollWidth > node.clientWidth + 1 })),
           image: box(row.querySelector('.message-media-open')), pageOverflow: document.documentElement.scrollWidth > innerWidth + 1 };
       });
       assert.equal(geometry.reactions.length, emojis.length);
@@ -123,7 +123,11 @@ try {
         const overlap = Math.min(reaction.right, geometry.meta.right) - Math.max(reaction.left, geometry.meta.left) > 1
           && Math.min(reaction.bottom, geometry.meta.bottom) - Math.max(reaction.top, geometry.meta.top) > 1;
         assert.equal(overlap, false, `${name}/${label}: reaction overlaps time/status`);
-        if (mobile) assert.ok(reaction.width >= 44 && reaction.height >= 44, 'Preserve reaction touch targets');
+        if (mobile) {
+          assert.ok(reaction.width >= 44 && reaction.height >= 44, 'Preserve reaction touch targets');
+          assert.equal(reaction.background, 'rgba(0, 0, 0, 0)', 'Touch target must not paint a second background');
+          assert.equal(reaction.shadow, 'none', 'Touch target must not paint an outer shadow');
+        }
       }
       assert.ok(geometry.meta.bottom <= geometry.reactions[0].top + 1, 'Reactions sit below the message time/status');
       if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');
