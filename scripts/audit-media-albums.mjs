@@ -39,6 +39,11 @@ try {
   const auth = await (await setup.request.post(`${base}/api/auth/demo`)).json();
   const albums = [];
   const reactionPhotos = [];
+  const textResponse = await setup.request.post(`${base}/api/chats/1/messages`, { headers: { 'X-CSRF-Token': auth.csrf_token }, data: { body: 'Текст с реакцией', client_id: 'reaction-text-spacing' } });
+  assert.equal(textResponse.status(), 201);
+  const textMessage = (await textResponse.json()).message;
+  assert.equal((await setup.request.put(`${base}/api/messages/${textMessage.id}/reactions`, { headers: { 'X-CSRF-Token': auth.csrf_token }, data: { emoji: '❤️', active: true } })).status(), 200);
+  reactionPhotos.push({ id: textMessage.id, label: 'text', emojis: ['❤️'] });
   for (const [label, photoWidth, emojis] of [['narrow-single', 90, ['❤️']], ['narrow-many', 90, ['❤️', '👍', '😂']], ['wide', 360, ['❤️']]]) {
     const file = resolve(output, `${label}.png`);
     const generatedPhoto = spawnSync(python, ['-c', 'from PIL import Image; import sys; Image.new("RGB", (int(sys.argv[2]), 360), "#697da0").save(sys.argv[1], "PNG")', file, String(photoWidth)], { encoding: 'utf8', windowsHide: true });
@@ -104,18 +109,23 @@ try {
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       await row.scrollIntoViewIfNeeded();
       await row.locator('.message-reaction').first().waitFor();
-      await page.waitForFunction(id => {
+      if (label !== 'text') await page.waitForFunction(id => {
         const image = document.querySelector(`.message-row[data-message-id="${id}"] .message-media-open img`);
         return image?.complete && image.naturalWidth > 0 && getComputedStyle(image).opacity === '1';
       }, id);
       await row.evaluate(async row => { await Promise.all(row.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))); });
       const geometry = await row.evaluate(row => {
         const box = node => node.getBoundingClientRect().toJSON();
-        return { stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
+        const reaction = row.querySelector('.message-reaction');
+        const pseudo = getComputedStyle(reaction, '::before');
+        const visibleTop = reaction.getBoundingClientRect().top + (pseudo.content !== 'none' ? parseFloat(pseudo.top) || 0 : 0);
+        return { visualReactionGap: visibleTop - row.querySelector('.message-bubble').getBoundingClientRect().bottom,
+          stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
           reactions: [...row.querySelectorAll('.message-reaction')].map(node => ({ ...box(node), background: getComputedStyle(node).backgroundColor, shadow: getComputedStyle(node).boxShadow, overflow: node.scrollWidth > node.clientWidth + 1 })),
-          image: box(row.querySelector('.message-media-open')), pageOverflow: document.documentElement.scrollWidth > innerWidth + 1 };
+          image: row.querySelector('.message-media-open') ? box(row.querySelector('.message-media-open')) : null, pageOverflow: document.documentElement.scrollWidth > innerWidth + 1 };
       });
       assert.equal(geometry.reactions.length, emojis.length);
+      assert.ok(geometry.visualReactionGap >= 0 && geometry.visualReactionGap <= 5, `Compact visible reaction gap: ${geometry.visualReactionGap}`);
       assert.equal(geometry.pageOverflow, false);
       for (const reaction of geometry.reactions) {
         assert.equal(reaction.overflow, false, `${name}/${label}: clipped reaction ${JSON.stringify(geometry)}`);
@@ -132,6 +142,37 @@ try {
       assert.ok(geometry.meta.bottom <= geometry.reactions[0].top + 1, 'Reactions sit below the message time/status');
       if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');
       await row.screenshot({ path: resolve(output, `${name}-${label}.png`) });
+      if (label === 'text') {
+        const originalTheme = await page.evaluate(() => ({ ...document.documentElement.dataset }));
+        for (const theme of ['light', 'dark', 'cosmos', 'graphite']) {
+          await page.evaluate(theme => {
+            document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+            document.documentElement.dataset.themeVariant = ['cosmos', 'graphite'].includes(theme) ? theme : '';
+          }, theme);
+          for (const selected of [false, true]) {
+            const colors = await row.locator('.message-reaction').first().evaluate(async (button, selected) => {
+              button.classList.toggle('is-mine', selected);
+              await Promise.all(button.getAnimations().map(animation => animation.finished.catch(() => {})));
+              const style = getComputedStyle(button);
+              const pseudo = getComputedStyle(button, '::before');
+              const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+              const rgba = color => { ctx.clearRect(0,0,1,1); ctx.fillStyle=color; ctx.fillRect(0,0,1,1); return [...ctx.getImageData(0,0,1,1).data]; };
+              const fill = rgba(pseudo.content !== 'none' ? pseudo.backgroundColor : style.backgroundColor);
+              const text = rgba(style.color);
+              const luminance = rgb => rgb.slice(0,3).map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((s,c,i)=>s+c*[.2126,.7152,.0722][i],0);
+              const a=luminance(fill),b=luminance(text);
+              return { alpha: fill[3]/255, contrast: (Math.max(a,b)+.05)/(Math.min(a,b)+.05) };
+            }, selected);
+            assert.ok(colors.alpha >= .94, `${name}/${theme}: reaction fill is too transparent ${JSON.stringify(colors)}`);
+            assert.ok(colors.contrast >= 4.5, `${name}/${theme}: reaction text contrast ${JSON.stringify(colors)}`);
+          }
+          await row.screenshot({ path: resolve(output, `${name}-text-${theme}.png`) });
+        }
+        await page.evaluate(original => {
+          document.documentElement.dataset.theme = original.theme;
+          document.documentElement.dataset.themeVariant = original.themeVariant || '';
+        }, originalTheme);
+      }
       const reaction = row.locator('.message-reaction').first();
       assert.ok(await reaction.locator('.reaction-face').count() > 0, 'Real participant avatar');
       if (mobile) {
@@ -150,10 +191,12 @@ try {
       const restored = await context.request.put(`${base}/api/messages/${id}/reactions`, { headers: { 'X-CSRF-Token': session.csrf_token }, data: { emoji: emojis[0], active: true } });
       assert.equal(restored.status(), 200);
       await page.waitForFunction(({ id, count }) => document.querySelectorAll(`.message-row[data-message-id="${id}"] .message-reaction`).length === count, { id, count: emojis.length });
-      await row.locator('[data-open-media]').first().click();
-      await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
-      await page.keyboard.press('Escape');
-      await page.locator('[data-media-viewer]').waitFor({ state: 'hidden' });
+      if (label !== 'text') {
+        await row.locator('[data-open-media]').first().click();
+        await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
+        await page.keyboard.press('Escape');
+        await page.locator('[data-media-viewer]').waitFor({ state: 'hidden' });
+      }
       report.scenarios.push({ name, label, geometry, reactionToggle: true });
     }
     for (const { id, count } of albums) {
