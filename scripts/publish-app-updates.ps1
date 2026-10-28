@@ -93,6 +93,9 @@ printf '%s\n' "$manifest" | while read -r expected name temporary; do
   test "$(docker exec "$container" sha256sum "/data/downloads/$name" | awk '{print $1}')" = "$expected"
 done
 '@.Replace('__MANIFEST__', $payload).Replace('__DEPLOYMENT_ID__', $deploymentId)
+    # Git/PowerShell may preserve CRLF in a here-string on Windows. Bash must
+    # receive LF regardless of this script's checkout line endings.
+    $remote = $remote.Replace("`r`n", "`n")
     $remotePayload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remote))
     & $ssh -T -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes $Target "printf '%s' '$remotePayload' | base64 -d | bash"
     if ($LASTEXITCODE -ne 0) { throw 'Atomic package publication failed.' }

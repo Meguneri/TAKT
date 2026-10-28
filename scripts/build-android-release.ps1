@@ -252,7 +252,7 @@ try {
 
     $releaseFiles = @($signedApk, $signedAab)
     $releaseFiles += Get-ChildItem -LiteralPath $appsDirectory -File |
-        Where-Object { $_.Name -match '^Takt-\d+\.\d+\.\d+-(?:windows-x64-setup\.exe(?:\.sig)?|macos-(?:x64|arm64)\.(?:dmg|app\.tar\.gz(?:\.sig)?))$' } |
+        Where-Object { $_.Name.StartsWith("Takt-$version-") -and $_.Name -match '^Takt-\d+\.\d+\.\d+-(?:windows-x64-setup\.exe(?:\.sig)?|macos-(?:x64|arm64)\.(?:dmg|app\.tar\.gz(?:\.sig)?))$' } |
         Select-Object -ExpandProperty FullName
     $checksumLines = $releaseFiles | Sort-Object -Unique | ForEach-Object {
         "$(Get-Sha256 $_)  $([IO.Path]::GetFileName($_))"
