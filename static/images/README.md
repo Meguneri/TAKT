@@ -17,16 +17,20 @@ The responsive image and preload select the same candidate from 2560, 3200 and
 6000 pixel widths, accounting for the cover crop and display pixel ratio. They
 do not load a small preview before replacing it.
 
-## Mobile Milky Way
+## Mobile edge nebula (0.8.157)
 
-`cosmos-mobile-milky-way.jpg` is the unmodified 1280×2742 screen JPEG of
-[Our gleaming Milky Way](https://www.eso.org/public/images/mw_vertical_ut4_pano-cc/).
-Credit: Juan Carlos Muñoz-Mateos/ESO. License: CC BY 4.0 under
-https://www.eso.org/public/outreach/copyright/.
-Downloaded from https://cdn.eso.org/images/screen/mw_vertical_ut4_pano-cc.jpg.
-CSS crops out the observatory and applies a dark violet overlay; no generated
-detail or pixel edits. The credit is visible above the mobile conversation list.
-The photograph is bundled locally, including native and static/Worker builds.
+`cosmos-mobile-nebula.png` is the selected second concept, generated with the
+built-in image_gen tool on 29 October 2026. Size: 841×1870, 1,667,731 bytes.
+It is bundled locally in native, browser and Worker builds. CSS adds a slight
+edge dimming; it does not filter the interface. The desktop ESO panorama is unchanged.
+The former `cosmos-mobile-milky-way.jpg` is retained as an unused source reference;
+its source is https://www.eso.org/public/images/mw_vertical_ut4_pano-cc/,
+credit Juan Carlos Muñoz-Mateos/ESO, CC BY 4.0.
+
+Generation reference: the user-selected middle panel of the comparison board.
+Final prompt (built-in image_gen, not CLI):
+
+> Create the final standalone portrait wallpaper from ONLY the middle panel (number 2) of the reference. The reference is a concept comparison; faithfully reproduce the middle design as a single edge-to-edge portrait image, preferably 1080x2400 or similar tall phone ratio. Remove all board borders, gutters, numbers and labels. Keep its near-black indigo empty center and extremely faint muted violet nebula wisps along the outer edges, with sparse tiny dim stars. No bright central cloud, no Milky Way band, no yellow or warm colors, no bright stars or flares. This is a subtle background behind white messenger text; preserve the dark quiet center, and make the edge haze understated as in the reference. No UI, phone frame or text. Output one wallpaper only.
 
 `cosmos-real-sky-6000.webp` is a 6000×3000 WebP encoding of the same ESO photograph,
 downloaded from https://cdn.eso.org/images/large/eso0932a.jpg on 26 October 2026.

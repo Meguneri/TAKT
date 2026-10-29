@@ -97,13 +97,13 @@ try {
       await page.waitForFunction(()=>!document.querySelector('#messenger-app').classList.contains('is-booting'));
       assert.deepEqual(requested,[],`${name}: no unused raster panorama download`);
       if(name==='mobile') {
-        assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-milky-way\.jpg/);
+        assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
         const portrait=await page.evaluate(async()=>{
-          const image=new Image();image.src='/static/images/cosmos-mobile-milky-way.jpg';await image.decode();
+          const image=new Image();image.src='/static/images/cosmos-mobile-nebula.png';await image.decode();
           return {width:image.naturalWidth,height:image.naturalHeight};
         });
-        assert.deepEqual(portrait,{width:1280,height:2742});
-        await page.locator('.cosmos-mobile-credit').waitFor({state:'visible'});
+        assert.ok(portrait.width>=800 && portrait.height/portrait.width>2);
+        assert.equal(await page.locator('.cosmos-mobile-credit').count(),0);
         await page.screenshot({path:resolve(output,'mobile-list.png')});
         await page.locator('.view-card[data-chat-id="1"]').click();
         await page.waitForTimeout(450);

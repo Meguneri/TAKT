@@ -69,7 +69,7 @@ run('In-app update actions, cached retries and no browser handoff', 'audit-app-u
 run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
-run('Desktop Cosmos resolution, HiDPI preload and mobile SVG isolation', 'audit-cosmos-resolution.mjs');
+run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
 run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });

@@ -2440,9 +2440,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 .forward-chat > span { min-width: 0; display: grid; gap: 2px; }
 .forward-chat strong, .forward-chat small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .forward-chat small { color: var(--muted); }
-.cosmos-mobile-credit { display: none; }
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
-  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-mobile-credit { display: block; flex: none; padding: 3px 14px 5px; color: #c8c2dc; font-size: 10px; line-height: 14px; text-decoration: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .messenger-app { padding-bottom: var(--takt-mobile-safe-bottom, 0px); }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-panorama { display: none; }
@@ -2451,14 +2449,13 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax::after { background: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-starfield { opacity: .32; }
-  /* Keep the photograph in each moving surface. Crop the observatory with
-     background sizing; the packaged original is unmodified. */
+  /* Keep the quiet edge nebula in each moving surface, with a dark reading centre. */
   html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
   html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel {
     background-color: #080814;
-    background-image: linear-gradient(180deg, rgba(9, 7, 25, .78), rgba(16, 8, 35, .68) 48%, rgba(9, 7, 25, .88)), url('../images/cosmos-mobile-milky-way.jpg');
-    background-size: cover, max(100%, 61vh) auto;
-    background-position: center, 58% top;
+    background-image: linear-gradient(180deg, rgba(8, 6, 20, .12), rgba(8, 6, 20, .08) 48%, rgba(8, 6, 20, .24)), url('../images/cosmos-mobile-nebula.png');
+    background-size: cover, cover;
+    background-position: center, center;
     background-repeat: no-repeat;
   }
   html[data-theme="dark"][data-theme-variant="cosmos"] .message-area { background: transparent; }
