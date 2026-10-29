@@ -96,7 +96,19 @@ try {
     }else{
       await page.waitForFunction(()=>!document.querySelector('#messenger-app').classList.contains('is-booting'));
       assert.deepEqual(requested,[],`${name}: no unused raster panorama download`);
-      if(name==='mobile')assert.match(await page.locator('[data-cosmos-parallax]').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile\.svg/);
+      if(name==='mobile') {
+        assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-milky-way\.jpg/);
+        const portrait=await page.evaluate(async()=>{
+          const image=new Image();image.src='/static/images/cosmos-mobile-milky-way.jpg';await image.decode();
+          return {width:image.naturalWidth,height:image.naturalHeight};
+        });
+        assert.deepEqual(portrait,{width:1280,height:2742});
+        await page.locator('.cosmos-mobile-credit').waitFor({state:'visible'});
+        await page.screenshot({path:resolve(output,'mobile-list.png')});
+        await page.locator('.view-card[data-chat-id="1"]').click();
+        await page.waitForTimeout(450);
+        await page.screenshot({path:resolve(output,'mobile-chat.png')});
+      }
       report.scenarios.push({name,width,height,deviceScaleFactor,requested,passed:true});
     }
     console.log('Passed',name);await context.close();

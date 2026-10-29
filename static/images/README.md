@@ -15,7 +15,18 @@ The required credit is displayed whenever the Cosmos theme is active.
 The panorama keeps its existing composition, CSS tint, overscan and parallax.
 The responsive image and preload select the same candidate from 2560, 3200 and
 6000 pixel widths, accounting for the cover crop and display pixel ratio. They
-do not load a small preview before replacing it. Mobile retains `cosmos-mobile.svg`.
+do not load a small preview before replacing it.
+
+## Mobile Milky Way
+
+`cosmos-mobile-milky-way.jpg` is the unmodified 1280×2742 screen JPEG of
+[Our gleaming Milky Way](https://www.eso.org/public/images/mw_vertical_ut4_pano-cc/).
+Credit: Juan Carlos Muñoz-Mateos/ESO. License: CC BY 4.0 under
+https://www.eso.org/public/outreach/copyright/.
+Downloaded from https://cdn.eso.org/images/screen/mw_vertical_ut4_pano-cc.jpg.
+CSS crops out the observatory and applies a dark violet overlay; no generated
+detail or pixel edits. The credit is visible above the mobile conversation list.
+The photograph is bundled locally, including native and static/Worker builds.
 
 `cosmos-real-sky-6000.webp` is a 6000×3000 WebP encoding of the same ESO photograph,
 downloaded from https://cdn.eso.org/images/large/eso0932a.jpg on 26 October 2026.

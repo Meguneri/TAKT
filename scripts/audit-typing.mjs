@@ -37,12 +37,12 @@ const injected = source.replace('  const startRealtime =', `
     },
     stop() { remoteTypingByChat.delete(Number(activeChatId)); refreshHeaderStatus(); syncChatCardStatus(activeChatId); },
     rerender() { renderChats(); },
-    receive() {
+    receive(reaction = false) {
       const current = conversationCache.get(Number(activeChatId));
       const id = Math.max(...current.messages.map(message => Number(message.id))) + 1;
       const message = { ...current.messages.find(message => !message.mine), id, sender_id:2, sender:'Аня',
         mine:false, provisional:false, body:'Ответ вместо индикатора', kind:'text', attachments:[], attachment:null,
-        media:null, reply:null, created_at:new Date().toISOString() };
+        media:null, reply:null, reactions:reaction ? [{emoji:'❤️',count:1,mine:true,users:[{id:2,name:'Аня',avatar:''}]}] : [], created_at:new Date().toISOString() };
       renderMessages({...current,messages:[...current.messages,message]},true);
     },
     release() { releaseConversationEnd(); }
@@ -117,7 +117,7 @@ try {
       assert.equal(geometry.dots.length,3,JSON.stringify({platform,geometry}));
       assert.ok(geometry.dots.every(dot=>dot.animation==='takt-header-typing-dot' &&
         Math.abs(dot.center-dot.offset-geometry.labelCenter)<.1 && dot.offset>=-2 && dot.offset<=0),JSON.stringify({platform,geometry}));
-      assert.ok(geometry.paddingBottom<=17.5 && geometry.indicatorTop-geometry.lastBottom<24 && !geometry.overflow,JSON.stringify(geometry));
+      assert.ok(geometry.paddingBottom<=(width<521?19.5:17.5) && geometry.indicatorTop-geometry.lastBottom<24 && !geometry.overflow,JSON.stringify(geometry));
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
       report.scenarios.push({platform,theme,variant,geometry});
       // Observe intermediate frames inside the renderer, without a round trip
@@ -194,6 +194,32 @@ try {
     assert.equal(await page.locator('.chat-panel').evaluate(panel=>panel.classList.contains('is-peer-composing')),false);
     assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик остаётся');
     assert.equal(await page.locator('.message-area').evaluate(area=>area.scrollTop),oldTop);
+    if (width < 821) {
+      for (const viewportHeight of [height, Math.round(height * .58)]) {
+        await page.setViewportSize({width,height:viewportHeight});
+        for (const reaction of [false,true]) {
+          const spacing=await page.evaluate(reactionEnabled=>{
+            window.__typingAudit.receive(reactionEnabled);
+            const area=document.querySelector('.message-area'); area.scrollTop=area.scrollHeight;
+            window.__typingAudit.type();
+            const last=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
+            for(const animation of last.getAnimations({subtree:true})) if(Number.isFinite(animation.effect.getComputedTiming().endTime)) animation.finish();
+            area.scrollTop=area.scrollHeight;
+            const reaction=last.querySelector('.message-reaction');
+            const control=reaction?.getBoundingClientRect();
+            const bottom=control ? control.bottom-parseFloat(getComputedStyle(reaction,'::before').bottom) : last.querySelector('.message-bubble').getBoundingClientRect().bottom;
+            const composer=document.querySelector('.composer').getBoundingClientRect();
+            const typing=document.querySelector('.chat-composing-status').getBoundingClientRect();
+            return {gap:composer.top-bottom,typingGap:typing.top-bottom,touchHeight:control?.height,touchBottom:control?.bottom,composerTop:composer.top};
+          },reaction);
+          assert.ok(spacing.gap>=17&&spacing.gap<=24,`Compact mobile bottom gap: ${JSON.stringify(spacing)}`);
+          assert.ok(spacing.typingGap>=0,`Typing overlaps content: ${JSON.stringify(spacing)}`);
+          if(reaction) assert.ok(spacing.touchHeight>=43.5&&spacing.touchBottom<=spacing.composerTop,`Reaction keeps a full target outside the composer: ${JSON.stringify(spacing)}`);
+          await page.screenshot({path:resolve(output,`${platform}-compact-${viewportHeight}-${reaction}.png`)});
+          report.scenarios.push({platform,viewportHeight,reaction,spacing});
+        }
+      }
+    }
     await context.close();
   }
   assert.deepEqual(report.errors,[]);

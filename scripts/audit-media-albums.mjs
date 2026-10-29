@@ -85,6 +85,12 @@ try {
     });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
+    // The opening panel transforms its descendants too. Measure draft saving
+    // only once that unrelated navigation transition and fonts have settled.
+    await page.evaluate(async()=>{
+      await document.fonts.ready;
+      await Promise.all(document.querySelector('.chat-panel').getAnimations().map(animation=>animation.finished.catch(()=>{})));
+    });
     await page.evaluate(() => { window.__holdDraft = new Promise(done => { window.__releaseDraft = done; }); });
     await page.locator('[data-file-input]').setInputFiles([
       { name: 'draft-one.png', mimeType: 'image/png', buffer: photo },

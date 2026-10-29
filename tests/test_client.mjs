@@ -3450,9 +3450,10 @@ test('sent quotes are fully visible and composer expansion retains the jump acti
 
 });
 
-test('phone Cosmos uses a sharp vector sky and an opaque chat surface', () => {
+test('phone Cosmos uses a local portrait photograph and an opaque chat surface', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
-  assert.match(css, /background: #080814 url\('\.\.\/images\/cosmos-mobile\.svg'\) center \/ cover no-repeat/);
+  assert.match(css, /url\('\.\.\/images\/cosmos-mobile-milky-way\.jpg'\)/);
+  assert.match(css, /background-size: cover, max\(100%, 61vh\) auto/);
   assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.32; \}/);
   assert.match(script, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
 });

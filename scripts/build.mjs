@@ -111,7 +111,7 @@ await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
 await cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
 await cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
 await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
-for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp']) {
+for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp', 'cosmos-mobile-milky-way.jpg']) {
   await cp(resolve(root, 'static/images', name), resolve(dist, 'assets/images', name));
 }
 await cp(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), resolve(dist, 'assets', 'images', 'cosmos-mobile.svg'));
@@ -167,7 +167,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
   .replace('__COSMOS_DETAILS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
-    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'],
+    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'],
   ].map(async ([name, type]) => [name, {type, data: (await readFile(resolve(root, 'static/images', name))).toString('base64')}])))))
   .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
   .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))

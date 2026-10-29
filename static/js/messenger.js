@@ -15244,6 +15244,7 @@
     gesture.row?.style.removeProperty('--message-reply-progress');
     gesture.row?.style.removeProperty('--message-reply-swipe-x');
     app.classList.remove('is-chat-back-swiping');
+    app.style.removeProperty('--chat-back-progress');
     chatPanel.style.removeProperty('--chat-back-swipe-x');
     conversationSwipeGesture = null;
   };
@@ -15300,13 +15301,15 @@
         return;
       }
       gesture.active = true;
+      gesture.direction = gesture.dx > 0 ? 'back' : 'reply';
     }
     event.preventDefault();
     if (messagePointerGesture?.row === gesture.row) messagePointerGesture.moved = true;
-    if (gesture.dx < 0 && gesture.mode === 'message') {
+    if (gesture.direction === 'reply') {
       app.classList.remove('is-chat-back-swiping');
       chatPanel.style.removeProperty('--chat-back-swipe-x');
-      const offset = -Math.min(72, horizontal * .72);
+      const replyDistance = Math.max(0, -gesture.dx);
+      const offset = -Math.min(72, replyDistance * .72);
       if (!gesture.row.querySelector('.message-reply-indicator')) {
         const indicator = make('span', 'message-reply-indicator');
         indicator.setAttribute('aria-hidden', 'true');
@@ -15314,8 +15317,8 @@
         gesture.row.querySelector('.message-bubble-stack')?.append(indicator);
       }
       gesture.row.classList.add('is-reply-swiping');
-      gesture.row.classList.toggle('is-reply-ready', horizontal >= 54);
-      gesture.row.style.setProperty('--message-reply-progress', String(Math.min(1, horizontal / 54)));
+      gesture.row.classList.toggle('is-reply-ready', replyDistance >= 54);
+      gesture.row.style.setProperty('--message-reply-progress', String(Math.min(1, replyDistance / 54)));
       gesture.row.style.setProperty('--message-reply-swipe-x', `${offset}px`);
     } else {
       gesture.row?.classList.remove('is-reply-swiping');
@@ -15324,13 +15327,15 @@
       gesture.row?.style.removeProperty('--message-reply-swipe-x');
       const offset = Math.min(Math.max(0, gesture.dx), window.innerWidth * .72);
       app.classList.add('is-chat-back-swiping');
+      app.style.setProperty('--chat-back-progress', String(offset / window.innerWidth));
       chatPanel.style.setProperty('--chat-back-swipe-x', `${offset}px`);
     }
   }, { passive: false });
   messageArea.addEventListener('pointerup', (event) => {
     const gesture = conversationSwipeGesture;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
-    const action = gesture.active ? classifyConversationSwipe(gesture) : null;
+    const candidate = gesture.active ? classifyConversationSwipe(gesture) : null;
+    const action = candidate === gesture.direction ? candidate : null;
     const row = gesture.row;
     resetConversationSwipe();
     if (!action) return;

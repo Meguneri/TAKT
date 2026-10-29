@@ -260,6 +260,18 @@ try {
     assert.equal(await page.locator('[data-replying]').evaluate(el=>el.hidden),true);
     assert.equal(await page.locator('.is-reply-swiping, .is-reply-ready').count(),0);
     await page.waitForTimeout(180);
+    // A partial back drag reveals the list progressively; reversing through
+    // the start point cancels this gesture rather than turning it into reply.
+    await touch('touchStart'); await touch('touchMove', 34, 2);
+    const partialOpacity = await page.locator('.list-panel').evaluate(node=>Number(getComputedStyle(node).opacity));
+    await touch('touchMove', 62, 2);
+    const furtherOpacity = await page.locator('.list-panel').evaluate(node=>Number(getComputedStyle(node).opacity));
+    assert.ok(furtherOpacity > partialOpacity, 'The list must follow drag progress, without a fixed-opacity jump');
+    await touch('touchMove', -60, 2); await touch('touchEnd');
+    assert.equal(await page.locator('[data-replying]').evaluate(el=>el.hidden),true,'A reversed back gesture must not turn into reply');
+    assert.equal(await page.locator('.messenger-app.chat-open').count(),1,'A cancelled drag closed the chat');
+    await page.waitForTimeout(400);
+    assert.ok(Math.abs(await page.locator('.chat-panel').evaluate(node=>new DOMMatrix(getComputedStyle(node).transform).m41))<1,'Cancelled drag did not return to its origin');
     await touch('touchStart'); await touch('touchMove', 92, 4); await touch('touchEnd');
     await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
     // Prove that navigation is completed by the distinct tap's pointerup. A
