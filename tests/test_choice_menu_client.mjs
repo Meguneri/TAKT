@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const code=source.slice(source.indexOf('// Keep form controls as the source of truth'));
+const code=source.slice(source.indexOf('// Keep form controls as the source of truth'),source.indexOf('// End themed choices'));
 test('themed choices preserve forms, disabled options, dynamic values and keyboard cancellation on desktop and mobile',async()=>{
  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
  try {for(const width of [1280,390]){

@@ -16052,8 +16052,6 @@
   }).catch(handleStartupFailure);
   void checkForUpdate();
   schedulePoll();
-})();
-
 // Keep form controls as the source of truth, but present their choices in the
 // app's top layer instead of Android's unthemed native select window.
 (() => {
@@ -16143,4 +16141,6 @@
   document.addEventListener('keydown', event => {
     if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key) && event.target.tagName === 'SELECT') intercept(event);
   }, true);
+})();
+// End themed choices
 })();
