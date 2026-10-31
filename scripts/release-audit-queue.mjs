@@ -4,7 +4,14 @@ import {resolve} from 'node:path';
 
 // Each audit owns its database, server and browser profile. Bound concurrency
 // to two so a release does not launch dozens of browsers competing for RAM.
-export async function runAuditQueue(jobs, execute, concurrency=2) {
+export async function runAuditQueue(jobs, execute, concurrency=2, exclusive=()=>false) {
+  // Timing budgets must measure the app, not a second CPU-throttled browser.
+  // Keep all assertions unchanged and retain parallelism for functional audits.
+  if(jobs.some(exclusive)) {
+    await runAuditQueue(jobs.filter(exclusive),execute,1);
+    await runAuditQueue(jobs.filter(job=>!exclusive(job)),execute,concurrency);
+    return;
+  }
   let next=0, failure;
   await Promise.all(Array.from({length:Math.min(concurrency,jobs.length)},async()=>{
     while(!failure && next<jobs.length) {
@@ -31,6 +38,6 @@ export async function runReleaseAudits(root,jobs) {
    if(attempt===attempts) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
    console.warn(`Retrying ${label} from a fresh fixture.`);
   }
- });
+ },2,job=>job[1]==='audit-performance.mjs');
  console.log(`Browser audit logs: ${output}`);
 }
