@@ -42,6 +42,7 @@ internal class AppUpdateInstaller(context: Context) {
       preparingId = id
       val token = UUID.randomUUID().toString().replace("-", "")
       val persisted = store.edit().clear().putInt("id", id).putString("token", token)
+        .putLong("reopen_at", System.currentTimeMillis())
         .putString("version", version).putLong("code", code).putString("status", "preparing").commit()
       if (!persisted) { packages.abandonSession(id); throw IllegalStateException("Install state unavailable") }
       packages.openSession(id).use { session ->
@@ -146,7 +147,10 @@ internal class AppUpdateInstaller(context: Context) {
           if (prompt == null) installer.promptFailed()
           else { confirmation = prompt; installer.setStatus("confirmation") }
         }
-        PackageInstaller.STATUS_SUCCESS -> { installer.abandonRecorded(); installer.setStatus("success") }
+        PackageInstaller.STATUS_SUCCESS -> {
+          AppUpdateReopen.complete(context)
+          installer.abandonRecorded(); installer.setStatus("success")
+        }
         PackageInstaller.STATUS_FAILURE_ABORTED -> { installer.abandonRecorded(); installer.setStatus("ready") }
         else -> {
           val reason = when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {

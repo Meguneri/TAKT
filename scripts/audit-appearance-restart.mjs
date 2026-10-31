@@ -44,7 +44,7 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeVariant),'cosmos');
     assert.equal((await(await context.request.get(base+'/api/state')).json()).appearance.theme,'dark');
     if(width<821) {
-      assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
+      assert.match(await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
       assert.equal(await page.locator('[data-cosmos-panorama]').getAttribute('src'),null);
     } else await page.waitForFunction(()=>document.querySelector('[data-cosmos-panorama]').naturalWidth>0);
     await page.screenshot({path:resolve(output,`${width}-restored.png`)});

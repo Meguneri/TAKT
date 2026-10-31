@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdatePolicyTest {
+  @Test fun reopensOnlyTheRequestedCompletedUpdateOnce() {
+    assertTrue(AppUpdatePolicy.shouldReopen("installing", 8159, 8159, 0, 1000, 2000))
+    assertTrue(AppUpdatePolicy.shouldReopen("success", 8159, 8159, 0, 1000, 2000))
+    assertTrue(AppUpdatePolicy.shouldReopen("installing", 8159, 8159, 0, 0, 2000))
+    assertFalse(AppUpdatePolicy.shouldReopen("success", 8159, 8159, 0, 0, 2000))
+    for (status in listOf("", "ready", "error", "preparing"))
+      assertFalse(AppUpdatePolicy.shouldReopen(status, 8159, 8159, 0, 1000, 2000))
+    assertFalse(AppUpdatePolicy.shouldReopen("installing", 8159, 8158, 0, 1000, 2000))
+    assertFalse(AppUpdatePolicy.shouldReopen("installing", 8159, 8160, 0, 1000, 2000))
+    assertFalse(AppUpdatePolicy.shouldReopen("installing", 8159, 8159, 8159, 1000, 2000))
+    assertFalse(AppUpdatePolicy.shouldReopen("installing", 8159, 8159, 0, 1000, 999))
+    assertFalse(AppUpdatePolicy.shouldReopen("installing", 8159, 8159, 0, 1000, 1_802_000))
+  }
   @Test fun returningFromPermissionResumesOnlyTheRecentUninstalledVersion() {
     assertTrue(AppUpdatePolicy.pendingPermission(8151, 8150, 1000, 2000))
     assertFalse(AppUpdatePolicy.pendingPermission(8150, 8150, 1000, 2000))

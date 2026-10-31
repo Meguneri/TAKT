@@ -4,6 +4,13 @@ internal object AppUpdatePolicy {
   const val ORIGIN = "https://151.243.181.177"
   const val MAX_BYTES = 150L * 1024 * 1024
 
+  fun shouldReopen(status: String, expectedCode: Long, installedCode: Long, consumedCode: Long,
+                   requestedAt: Long, now: Long): Boolean =
+    expectedCode > 0 && expectedCode == installedCode && consumedCode != expectedCode
+      && status in setOf("installing", "confirmation", "confirming", "success")
+      && (if (requestedAt == 0L) status != "success" // Upgrade from the previous installer.
+          else now >= requestedAt && now - requestedAt <= 30 * 60_000)
+
   fun validSessionCallback(expectedId: Int, expectedToken: String, receivedId: Int, receivedToken: String): Boolean =
     expectedId >= 0 && expectedId == receivedId && expectedToken.matches(Regex("[0-9a-f]{32}")) && expectedToken == receivedToken
 

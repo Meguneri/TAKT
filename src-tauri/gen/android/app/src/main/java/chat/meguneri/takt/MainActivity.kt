@@ -73,6 +73,7 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     TaktFirebaseMessagingService.appForeground = true
+    AppUpdateReopen.resumed(this)
     appStateBridge.update(true)
     dispatchAppState(true)
     appUpdateBridge.onResume()

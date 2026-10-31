@@ -97,7 +97,13 @@ try {
       await page.waitForFunction(()=>!document.querySelector('#messenger-app').classList.contains('is-booting'));
       assert.deepEqual(requested,[],`${name}: no unused raster panorama download`);
       if(name==='mobile') {
-        assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
+        await page.evaluate(()=>{
+          const root=document.documentElement;
+          root.dataset.appShell='native';root.dataset.nativePlatform='android';
+          root.style.setProperty('--takt-native-safe-top','32px');
+          root.style.setProperty('--takt-native-safe-bottom','24px');
+        });
+        assert.match(await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
         const portrait=await page.evaluate(async()=>{
           const image=new Image();image.src='/static/images/cosmos-mobile-nebula.png';await image.decode();
           return {width:image.naturalWidth,height:image.naturalHeight};
@@ -112,9 +118,29 @@ try {
           await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
           assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);
           assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(),false);
-          const background=await page.locator('.chat-panel').evaluate(node=>getComputedStyle(node).backgroundImage);
+          const background=await page.locator('.chat-panel').evaluate(node=>getComputedStyle(node,'::before').backgroundImage);
           assert.ok(background.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
           await page.screenshot({path:resolve(output,`mobile-wallpaper-${wallpaper}.png`)});
+          await page.locator('[data-action="mobile-back"]').click();
+          await page.waitForTimeout(350);
+          const chrome=await page.evaluate(()=>{
+            const style=selector=>getComputedStyle(document.querySelector(selector));
+            const app=document.querySelector('.messenger-app').getBoundingClientRect();
+            return {canvas:style('.messenger-app').backgroundImage,top:app.top,
+              listBackground:style('.list-panel').backgroundImage,
+              railBackground:style('.nav-rail').backgroundColor,railBorder:style('.nav-rail').borderTopWidth,
+              fade:getComputedStyle(document.querySelector('.nav-rail'),'::before').backgroundImage,
+              icon:style('.rail-button:not(.is-active)').color,
+              headerIcon:style('.list-header .icon-button').color,
+              safeTop:document.querySelector('.app-shell').getBoundingClientRect().top};
+          });
+          assert.ok(chrome.canvas.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
+          assert.equal(chrome.top,0);assert.equal(chrome.safeTop,32);
+          assert.equal(chrome.listBackground,'none');assert.equal(chrome.railBackground,'rgba(0, 0, 0, 0)');
+          assert.equal(chrome.railBorder,'0px');assert.match(chrome.fade,/linear-gradient/);
+          assert.equal(chrome.icon,chrome.headerIcon,'Header and navigation use the same wallpaper palette');
+          await page.screenshot({path:resolve(output,`mobile-chrome-${wallpaper}.png`)});
+          await page.locator('.view-card[data-chat-id="1"]').click();await page.waitForTimeout(350);
         }
 
       }

@@ -58,6 +58,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
     onPage {
       if (legacyInstallerOpened) {
         legacyInstallerOpened = false
+        AppUpdateReopen.clearLegacy(activity)
         finishInstallation()
       } else {
         handleInstallerState()
@@ -321,13 +322,15 @@ class AppUpdateBridge(private val activity: MainActivity) {
   private fun openLegacyInstaller() {
     pendingLegacyInstaller = false
     try {
+      val update = synchronized(this) { candidate } ?: return
+      AppUpdateReopen.rememberLegacy(activity, update.code)
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
       val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       legacyInstallerOpened = true
       publish("installing")
       installLauncher.launch(intent)
-    } catch (_: Exception) { legacyInstallerOpened = false; installFlow.finish(); publish("error", "installer") }
+    } catch (_: Exception) { AppUpdateReopen.clearLegacy(activity); legacyInstallerOpened = false; installFlow.finish(); publish("error", "installer") }
   }
 
   private fun finishInstallation() {
