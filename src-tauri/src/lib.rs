@@ -328,9 +328,9 @@ async fn request_native_notification_permission(app: tauri::AppHandle) -> Result
 }
 
 #[tauri::command]
-async fn play_native_notification_sound() -> Result<(), String> {
+async fn play_native_notification_sound(tone: Option<String>) -> Result<(), String> {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    tauri::async_runtime::spawn_blocking(move || notification_sound::play())
+    tauri::async_runtime::spawn_blocking(move || notification_sound::play(tone.as_deref()))
         .await
         .map_err(|error| error.to_string())??;
     Ok(())
@@ -343,6 +343,7 @@ async fn show_native_notification(
     body: String,
     avatar: Option<String>,
     sound: Option<bool>,
+    tone: Option<String>,
     chat_id: Option<i64>,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -392,7 +393,7 @@ async fn show_native_notification(
             }
             return notification_delivery::deliver(
                 || notification.show().map_err(|error| error.to_string()),
-                || if sound.unwrap_or(true) { notification_sound::play() } else { Ok(()) },
+                || if sound.unwrap_or(true) { notification_sound::play(tone.as_deref()) } else { Ok(()) },
                 || !notification_sound::needs_foreground_banner(),
             );
         }
@@ -410,7 +411,7 @@ async fn show_native_notification(
                     if body.is_empty() { "Новое сообщение" } else { body.as_str() },
                     &path,
                 )?;
-                if sound.unwrap_or(true) { notification_sound::play()?; }
+                if sound.unwrap_or(true) { notification_sound::play(tone.as_deref())?; }
                 return Ok(serde_json::Value::Bool(true));
             }
         }
@@ -430,7 +431,7 @@ async fn show_native_notification(
             });
         notification.show().map_err(|error| error.to_string())?;
         #[cfg(target_os = "macos")]
-        if sound.unwrap_or(true) { notification_sound::play()?; }
+        if sound.unwrap_or(true) { notification_sound::play(tone.as_deref())?; }
         #[cfg(not(target_os = "macos"))]
         let _ = sound;
         Ok(serde_json::Value::Bool(true))

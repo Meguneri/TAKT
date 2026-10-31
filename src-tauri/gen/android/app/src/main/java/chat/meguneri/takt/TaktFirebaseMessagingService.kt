@@ -67,13 +67,15 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
   }
 
   private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
-                               refresh: Boolean = false, postedAt: Long = System.currentTimeMillis()) {
+                               refresh: Boolean = false, postedAt: Long = System.currentTimeMillis(),
+                               channelId: String = NotificationTone.channelId(this)) {
     // Rechecked for asynchronous portrait updates after logout/account switch.
     if (!acceptsAccount(data)) return
     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
       return
     }
     createNotificationChannel(this)
+    if (!canPostNotifications(this)) return
     val chatId = data["chat_id"].orEmpty().takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }
     val messageId = data["message_id"].orEmpty().toLongOrNull()
     val userId = ReadNotificationPolicy.id(data["user_id"]) ?: 0L
@@ -148,7 +150,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
         // The user may still be locked while an FCM message is delivered.
       }
     }
-    val builder = NotificationCompat.Builder(this, CHANNEL_MESSAGES)
+    val builder = NotificationCompat.Builder(this, channelId)
       .addExtras(metadata)
       .setSmallIcon(R.drawable.ic_takt_notification)
       .setColor(ContextCompat.getColor(this, R.color.takt_notification))
@@ -163,6 +165,9 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       .setWhen(postedAt)
       .setContentIntent(pendingIntent)
       .setNumber(badgeCount)
+    if (Build.VERSION.SDK_INT < 26 && NotificationTone.selected(this) != "system") {
+      builder.setSound(NotificationTone.soundUri(this, NotificationTone.selected(this)))
+    }
     if (shortcut != null) builder.setShortcutInfo(shortcut)
     // Keep the portrait as the standard large-icon fallback for OEM layouts
     // while the small monochrome Takt icon remains the application badge.
@@ -185,7 +190,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
                 extras.getLong(NotificationReadState.USER, 0), extras.getLong(NotificationReadState.CHAT, 0),
                 extras.getLong(NotificationReadState.MESSAGE, 0), current.notification.`when`)) return@synchronized
             // showNotification rechecks the read watermark before a silent update.
-            showNotification(data, avatar, true, postedAt)
+            showNotification(data, avatar, true, postedAt, channelId)
           }
         } catch (_: Exception) {
           // The original message remains delivered if optional portrait work fails.
@@ -262,9 +267,10 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       val notifications = NotificationManagerCompat.from(context)
       if (!notifications.areNotificationsEnabled()) return false
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val channel = context.getSystemService(NotificationManager::class.java)
-          .getNotificationChannel(CHANNEL_MESSAGES)
-        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (id in setOf(CHANNEL_MESSAGES, NotificationTone.channelId(context))) {
+          if (manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
       }
       return true
     }
@@ -282,6 +288,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
         setShowBadge(true)
       }
       manager.createNotificationChannel(channel)
+      NotificationTone.create(context)
     }
   }
 }

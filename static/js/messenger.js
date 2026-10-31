@@ -2801,10 +2801,15 @@
     return compressor;
   };
 
-  const playSound = (kind) => {
+  const playSound = (kind, classicFallback = false) => {
     // Native playback is primary; its fallback must also work behind a game.
     const backgroundIncoming = packagedDesktop && kind === 'incoming';
     if (!soundsEnabled || !audioUnlocked || (document.hidden && kind !== 'call' && !backgroundIncoming)) return;
+    const tones = globalThis.TaktNotificationSounds;
+    if (kind === 'incoming' && !classicFallback && tones && !['classic', 'system'].includes(tones.selected())) {
+      void tones.play().catch(error => { if (error?.name !== 'AbortError' && soundsEnabled) playSound(kind, true); });
+      return;
+    }
     unlockSounds();
     if (!audioContext) return;
     const now = audioContext.currentTime;
@@ -4259,7 +4264,7 @@
     && nativeNotificationsSupported() && !nativeFcmSupported();
   const playNativeNotificationSound = async () => {
     if (!soundsEnabled || !desktopNativeSoundSupported()) return false;
-    await waitForNotification(nativeNotificationInvoke()('play_native_notification_sound'));
+    await waitForNotification(nativeNotificationInvoke()('play_native_notification_sound', {tone: globalThis.TaktNotificationSounds?.selected() || 'classic'}));
     return true;
   };
   const boundedNativeNotificationAvatar = async (avatarUrl, timeoutMs = 1200) => {
@@ -4309,6 +4314,7 @@
             body: notificationBody,
             avatar,
             sound: soundsEnabled && withSound,
+            tone: globalThis.TaktNotificationSounds?.selected() || 'classic',
             chatId: Number(chatId) || null,
           }));
           break;
@@ -14227,6 +14233,7 @@
     if (action === 'notifications') { closeFloatingMenus(); void openNotificationSettings(); }
     if (action === 'retry-notification-device') void refreshOpenNotificationStatus();
     if (action === 'retry-notification-settings') void loadNotificationPreferences();
+    if (action === 'notification-sounds') globalThis.TaktNotificationSounds?.open({app, openDialog: openAppDialog, tr, icon: iconMarkup, notify: showToast});
     if (action === 'sounds') {
       soundsEnabled = !soundsEnabled;
       try { localStorage.setItem('takt.sounds', soundsEnabled ? 'on' : 'off'); } catch {}

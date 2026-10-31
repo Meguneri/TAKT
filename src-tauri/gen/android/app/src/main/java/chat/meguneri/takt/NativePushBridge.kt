@@ -15,6 +15,30 @@ class NativePushBridge(private val context: Context) {
     this.webView = webView
   }
 
+  private var tonePreview: android.media.Ringtone? = null
+
+  @JavascriptInterface
+  fun getNotificationTone(): String = NotificationTone.selected(context)
+
+  @JavascriptInterface
+  fun setNotificationTone(id: String): Boolean = runCatching { NotificationTone.select(context, id) }.getOrDefault(false)
+
+  @JavascriptInterface
+  fun previewSystemNotificationTone(): Boolean = try {
+    tonePreview?.stop()
+    val uri = NotificationTone.soundUri(context, "system")
+    tonePreview = uri?.let { android.media.RingtoneManager.getRingtone(context, it) }
+    tonePreview?.play()
+    val playing = tonePreview
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+      if (tonePreview === playing) stopNotificationTonePreview()
+    }, 2000)
+    tonePreview != null
+  } catch (_: Exception) { false }
+
+  @JavascriptInterface
+  fun stopNotificationTonePreview() { tonePreview?.stop(); tonePreview = null }
+
   @JavascriptInterface
   fun supportsReadSync(): Boolean = true
 

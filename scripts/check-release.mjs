@@ -65,6 +65,7 @@ run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
 run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
 run('Android notification enable, FCM registration and per-chat mute audit', 'audit-native-notifications.mjs', { attempts: 2 });
+run('Notification tone preview, selection and restart on desktop and mobile', 'audit-notification-tones.mjs');
 run('In-app update actions, cached retries and no browser handoff', 'audit-app-updates.mjs', { attempts: 2 });
 run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });

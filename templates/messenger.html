@@ -787,6 +787,7 @@
       <p class="settings-section-label">Общение</p>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
+      <button type="button" data-action="notification-sounds"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Звук уведомлений</button>
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
       <p class="settings-section-label">Медиа</p>
@@ -899,6 +900,7 @@
   <script defer src="{{ url_for('static', filename='js/startup-cache.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/text-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/rich-editor.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/notification-sounds.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 use std::sync::OnceLock;
 #[cfg(target_os = "macos")]
 use std::{
@@ -64,7 +64,7 @@ fn fullscreen_games_do_not_silence_enabled_message_audio() {
 
 // The same C5/E5 pair and envelopes as the in-app tone, with native gain.
 // Memory remains alive for asynchronous WinMM playback; no temporary sound files.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 static INCOMING: OnceLock<Vec<u8>> = OnceLock::new();
 
 fn incoming_wave(master_gain: f64) -> Vec<u8> {
@@ -98,11 +98,23 @@ fn incoming_wave(master_gain: f64) -> Vec<u8> {
     wave
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn selected_wave(tone: &str) -> &'static [u8] {
+    match tone {
+        "drop" => include_bytes!("../../static/sounds/drop-v1.wav"),
+        "crystal" => include_bytes!("../../static/sounds/crystal-v1.wav"),
+        "velvet" => include_bytes!("../../static/sounds/velvet-v1.wav"),
+        "orbit" => include_bytes!("../../static/sounds/orbit-v1.wav"),
+        "pulse" => include_bytes!("../../static/sounds/pulse-v1.wav"),
+        _ => INCOMING.get_or_init(|| incoming_wave(4.0)),
+    }
+}
+
 #[cfg(target_os = "windows")]
-pub fn play() -> Result<(), String> {
+pub fn play(tone: Option<&str>) -> Result<(), String> {
     let (state, _) = notification_state();
     if !sound_allowed(state) { return Ok(()); }
-    let wave = INCOMING.get_or_init(|| incoming_wave(4.0));
+    let wave = selected_wave(tone.unwrap_or("classic"));
     // Keep the tone in Takt's own audio session. SND_SYSTEM routes it through
     // Windows' separately-muted "System Sounds" mixer and can make a visible
     // toast completely silent even while application audio is enabled.
@@ -113,7 +125,7 @@ pub fn play() -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn play() -> Result<(), String> {
+pub fn play(tone: Option<&str>) -> Result<(), String> {
     // WKWebView can keep WebAudio suspended after launch or wake. afplay uses
     // the normal macOS audio output without requiring a web user gesture.
     // A secure temporary file exists only for the half-second playback.
@@ -125,7 +137,7 @@ pub fn play() -> Result<(), String> {
     // The previous PCM peak was roughly a quarter of the available range and
     // remained hard to hear beside normal desktop notifications. Amplify the
     // samples themselves: afplay's volume is already at its documented maximum.
-    audio.write_all(&incoming_wave(4.0)).map_err(|error| error.to_string())?;
+    audio.write_all(selected_wave(tone.unwrap_or("classic"))).map_err(|error| error.to_string())?;
     audio.flush().map_err(|error| error.to_string())?;
     let status = Command::new("/usr/bin/afplay")
         .args(["-v", "1.0"])
@@ -141,6 +153,26 @@ pub fn play() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn notification_selection_is_bounded_and_all_tones_are_complete_short_pcm() {
+        let mut unique = std::collections::HashSet::new();
+        for tone in ["classic", "drop", "crystal", "velvet", "orbit", "pulse"] {
+            let wave = super::selected_wave(tone);
+            assert_eq!(&wave[..4], b"RIFF");
+            assert_eq!(&wave[8..12], b"WAVE");
+            assert_eq!(u32::from_le_bytes(wave[40..44].try_into().unwrap()) as usize, wave.len() - 44);
+            assert!((25000..70000).contains(&wave.len()));
+            assert!(unique.insert(wave.to_vec()));
+            let samples: Vec<_> = wave[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            assert!(samples.iter().map(|v| v.unsigned_abs()).max().unwrap() < 31_000);
+            assert_eq!(samples[0], 0);
+            assert!(samples.last().unwrap().abs() < 2);
+        }
+        for invalid in ["", "../file.wav", "https://remote/sound", "DROP"] {
+            assert_eq!(super::selected_wave(invalid), super::selected_wave("classic"));
+        }
+    }
+
     #[test]
     fn incoming_tone_is_an_audible_complete_pcm_wave() {
         let wave = super::incoming_wave(1.0);

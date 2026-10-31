@@ -14,7 +14,7 @@ test('Android posts before portrait I/O and only silently refreshes the original
   const work=render.indexOf('avatarUpdates.execute');
   const fetch=render.indexOf('val avatar = notificationAvatar(');
   assert.ok(post>=0 && work>post && fetch>work);
-  assert.match(render.slice(fetch),/synchronized\(NotificationReadState\)[\s\S]*activeNotifications[\s\S]*NotificationAvatarPolicy\.canRefresh[\s\S]*showNotification\(data, avatar, true, postedAt\)/);
+  assert.match(render.slice(fetch),/synchronized\(NotificationReadState\)[\s\S]*activeNotifications[\s\S]*NotificationAvatarPolicy\.canRefresh[\s\S]*showNotification\(data, avatar, true, postedAt, channelId\)/);
   assert.match(render,/NotificationReadState\.alreadyRead/);
   assert.match(render,/\.setOnlyAlertOnce\(refresh\)/);
   assert.match(render,/\.setWhen\(postedAt\)/);

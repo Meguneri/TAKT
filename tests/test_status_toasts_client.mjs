@@ -38,8 +38,8 @@ test('native notifications receive the current sound preference without changing
  await context.show('Sender','Message','/avatar');assert.equal(calls[0][1].sound,false);assert.equal(calls[0][1].avatar,'avatar');
  context.soundsEnabled=true;await context.show('Sender','Message');assert.equal(calls[1][1].sound,true);
  const native=readFileSync(new URL('../src-tauri/src/lib.rs',import.meta.url),'utf8');
- assert.match(native,/Toast::new[^;]+\.sound\(None\)/s);assert.match(native,/if sound.unwrap_or\(true\) \{ notification_sound::play\(\)/);
- assert.match(native,/if sound\.unwrap_or\(true\) \{ notification_sound::play\(\)\?; \}/);
+ assert.match(native,/Toast::new[^;]+\.sound\(None\)/s);assert.match(native,/if sound.unwrap_or\(true\) \{ notification_sound::play\(tone\.as_deref\(\)\)/);
+ assert.match(native,/if sound\.unwrap_or\(true\) \{ notification_sound::play\(tone\.as_deref\(\)\)\?; \}/);
  assert.match(native,/macos_notification::enable_foreground_presentation\(\)\?;/);
  const macos=readFileSync(new URL('../src-tauri/src/macos_notification.rs',import.meta.url),'utf8');
  assert.match(macos,/userNotificationCenter:shouldPresentNotification:/);

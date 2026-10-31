@@ -7,7 +7,6 @@ object NotificationReadState {
   const val USER = "takt_user_id"
   const val CHAT = "takt_chat_id"
   const val MESSAGE = "takt_message_id"
-  private const val CHANNEL = "takt_messages"
   private fun preferences(context: Context) = context.getSharedPreferences("takt_notification_reads", Context.MODE_PRIVATE)
   private fun key(user: Long, chat: Long) = "$user:$chat"
 
@@ -34,7 +33,7 @@ object NotificationReadState {
     val manager = context.getSystemService(NotificationManager::class.java)
     for (item in manager.activeNotifications) {
       val notification = item.notification
-      if (android.os.Build.VERSION.SDK_INT >= 26 && notification.channelId != CHANNEL) continue
+      if (android.os.Build.VERSION.SDK_INT >= 26 && !NotificationTone.isMessageChannel(notification.channelId)) continue
       val extras = notification.extras
       val matches = ReadNotificationPolicy.shouldDismiss(user, chat, watermark, extras.getLong(USER, 0),
         extras.getLong(CHAT, 0), extras.getLong(MESSAGE, 0))

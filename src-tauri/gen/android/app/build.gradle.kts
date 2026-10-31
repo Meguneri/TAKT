@@ -99,3 +99,11 @@ dependencies {
 }
 
 apply(from = "tauri.build.gradle.kts")
+
+// Share exactly the same small PCM files with the web/desktop player.
+val notificationSoundResources = tasks.register<Sync>("notificationSoundResources") {
+    from("../../../../static/sounds") { include("*-v1.wav"); rename { "takt_" + it.replace("-", "_") } }
+    into(layout.buildDirectory.dir("generated/notificationSounds/raw"))
+}
+android.sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/notificationSounds"))
+tasks.named("preBuild").configure { dependsOn(notificationSoundResources) }
