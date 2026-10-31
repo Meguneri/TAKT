@@ -35,7 +35,7 @@ try {
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
     const appearance=await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
     assert.equal(appearance.status(),200,'Fixture account and local theme agree before loading the page');
-    page=await context.newPage();
+    await context.addInitScript(()=>{localStorage.setItem('takt.wallpaper.rotate','false');localStorage.setItem('takt.wallpaper.selected','nebula');});page=await context.newPage();
     if(old)await page.route(base+'/',async route=>{const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replace(/ data-cosmos-(?:srcset|sizes)="[^"]*"/g,'')});});
     const requested=[];page.on('request',request=>{if(/cosmos-real-sky/.test(request.url()))requested.push(new URL(request.url()).pathname.split('/').at(-1));});
     page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
@@ -108,6 +108,15 @@ try {
         await page.locator('.view-card[data-chat-id="1"]').click();
         await page.waitForTimeout(450);
         await page.screenshot({path:resolve(output,'mobile-chat.png')});
+        for (const wallpaper of ['evelynn','kaisa','ahri','akali','nebula','milky-way','stars']) {
+          await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
+          assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);
+          assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(),false);
+          const background=await page.locator('.chat-panel').evaluate(node=>getComputedStyle(node).backgroundImage);
+          assert.ok(background.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
+          await page.screenshot({path:resolve(output,`mobile-wallpaper-${wallpaper}.png`)});
+        }
+
       }
       report.scenarios.push({name,width,height,deviceScaleFactor,requested,passed:true});
     }

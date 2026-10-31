@@ -60,3 +60,12 @@ Text accuracy: use exact Cyrillic characters, including ё in "Всё" and "ос
 Mood: quiet, warm, composed, quietly premium; readable at thumbnail scale.
 Constraints: no invented logo or standalone brand mark; no other brands; no fake UI, screenshots, app windows, devices, buttons, or message text; no people; no privacy, security, encryption, or E2EE claims; no watermark; no extra text.
 ```
+
+## Character wallpapers (0.8.158)
+
+wallpaper-evelynn.png, wallpaper-kaisa.png, wallpaper-ahri.png and wallpaper-akali.png
+are byte-for-byte copies of the four user-provided illustrations. Searches for
+original-resolution versions did not confirm matching higher-resolution sources.
+No upscaling or re-encoding was applied. The artwork and signatures are preserved.
+Device-local rotation starts with Evelynn; static choices include the earlier
+nebula, Milky Way and vector stars. Settings do not alter the desktop backdrop.

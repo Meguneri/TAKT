@@ -23,7 +23,7 @@ try {
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
     const setRemote=theme=>context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
     assert.equal((await setRemote('dark')).status(),200);
-    page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${width}: ${error.message}`));
+    await context.addInitScript(()=>{localStorage.setItem('takt.wallpaper.rotate','false');localStorage.setItem('takt.wallpaper.selected','nebula');});page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${width}: ${error.message}`));
     let blocked=0;
     await page.route('**/api/preferences/appearance',route=>{if(route.request().method()==='PATCH'){blocked++;return route.abort();}return route.continue();});
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();

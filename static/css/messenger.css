@@ -4106,3 +4106,20 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
 .message-reaction { animation: reaction-arrive 160ms ease-out; }
 @keyframes reaction-arrive { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .message-reaction { animation: none; } }
+
+.wallpaper-settings { display:grid; gap:12px; margin:12px 0; padding:14px; border:1px solid var(--line); border-radius:14px; }
+.wallpaper-settings label { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.wallpaper-settings select { min-height:44px; max-width:100%; background:var(--surface-solid); color:var(--text); }
+@media (max-width:820px), (pointer:coarse) and (max-height:520px) {
+html[data-mobile-wallpaper="evelynn"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/wallpaper-evelynn.png') center / cover no-repeat #080814; }
+html[data-mobile-wallpaper="kaisa"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/wallpaper-kaisa.png') center / cover no-repeat #080814; }
+html[data-mobile-wallpaper="ahri"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/wallpaper-ahri.png') center / cover no-repeat #080814; }
+html[data-mobile-wallpaper="akali"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/wallpaper-akali.png') center / cover no-repeat #080814; }
+html[data-mobile-wallpaper="nebula"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/cosmos-mobile-nebula.png') center / cover no-repeat #080814; }
+html[data-mobile-wallpaper="milky-way"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/cosmos-mobile-milky-way.jpg') center / cover no-repeat #080814; }
+html[data-mobile-wallpaper="stars"][data-theme="dark"] .messenger-app :is(.list-panel,.chat-panel) { background:linear-gradient(#08081499,#080814bb),url('../images/cosmos-mobile.svg') center / cover no-repeat #080814; }
+}
+@media (max-width:520px), (pointer:coarse) and (max-height:520px) {
+.message-area > .message-row.has-reactions { margin-bottom:0; }
+.message-area > .message-row.has-reactions + .message-row.has-identity { margin-top:2px; }
+}
