@@ -4123,3 +4123,4 @@ html[data-mobile-wallpaper="stars"][data-theme="dark"] .messenger-app :is(.list-
 .message-area > .message-row.has-reactions { margin-bottom:0; }
 .message-area > .message-row.has-reactions + .message-row.has-identity { margin-top:2px; }
 }
+.wallpaper-settings { min-width: 0; } .wallpaper-settings input[type="checkbox"] { width: 44px; height: 44px; min-width: 44px; flex: 0 0 44px; margin: 0; accent-color: var(--primary); }
