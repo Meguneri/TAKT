@@ -2186,6 +2186,19 @@
       commitFallback();
       return node;
     }
+    // Reuse a decoded avatar already displayed in this session. A reaction
+    // must not wait for a second authenticated blob fetch of the same picture.
+    if (node.classList.contains('reaction-face')) {
+      const warm = [...app.querySelectorAll('[data-avatar-state="visible"]')].find(candidate =>
+        candidate !== node && candidate.dataset.avatarValue === avatarValue
+        && (!ownerUserId || Number(candidate.dataset.avatarExpectedUserId || candidate.dataset.avatarUserId) === ownerUserId)
+        && candidate.querySelector('img')?.complete && candidate.querySelector('img')?.naturalWidth > 0);
+      if (warm) {
+        node.replaceChildren(warm.querySelector('img').cloneNode(true));
+        node.classList.add('has-avatar-image'); node.dataset.avatarState = 'visible';
+        return node;
+      }
+    }
     node.dataset.avatarState = 'loading';
     const image = document.createElement('img');
     image.alt = '';
@@ -3439,6 +3452,20 @@
     if (operations.length) outboxOperationsByChat.set(item.chatId, operations); else outboxOperationsByChat.delete(item.chatId);
   };
 
+  const withReactionState = (message, emoji, active, user) => {
+    const reactions = (message.reactions || []).map(reaction => ({ ...reaction, users: [...(reaction.users || [])] }));
+    let reaction = reactions.find(item => item.emoji === emoji);
+    if (!reaction && !active) return message;
+    if (!reaction) { reaction = { emoji, count: 0, mine: false, users: [] }; reactions.push(reaction); }
+    if (Boolean(reaction.mine) !== Boolean(active)) reaction.count = Math.max(0, reaction.count + (active ? 1 : -1));
+    reaction.mine = Boolean(active);
+    if (user?.id) {
+      reaction.users = reaction.users.filter(person => Number(person.id) !== Number(user.id));
+      if (active) reaction.users.unshift({ id: user.id, display_name: user.display_name || user.username || '', avatar: user.avatar || '' });
+    }
+    return { ...message, reactions: reactions.filter(item => item.count > 0) };
+  };
+
   const applyOutboxOperations = (message, chatId) => {
     let result = message;
     for (const item of outboxOperationsByChat.get(chatId) || []) {
@@ -3447,15 +3474,7 @@
       if (item.operation === 'edit') result = { ...result, body: item.payload.body, edited_at: item.createdAt };
       if (item.operation === 'delete') return null;
       if (item.operation === 'reaction') {
-        const reactions = (result.reactions || []).map((reaction) => ({ ...reaction }));
-        const index = reactions.findIndex((reaction) => reaction.emoji === item.payload.emoji);
-        if (item.payload.active && index < 0) reactions.push({ emoji: item.payload.emoji, count: 1, mine: true });
-        else if (item.payload.active && !reactions[index].mine) { reactions[index].count += 1; reactions[index].mine = true; }
-        else if (!item.payload.active && index >= 0 && reactions[index].mine) {
-          reactions[index].count -= 1; reactions[index].mine = false;
-          if (reactions[index].count <= 0) reactions.splice(index, 1);
-        }
-        result = { ...result, reactions };
+        result = withReactionState(result, item.payload.emoji, item.payload.active, serverState?.current_user);
       }
     }
     return result;
@@ -3933,18 +3952,34 @@
     }
   };
 
+  const reactionOperationWrites = new Map();
   const enqueueOutboxOperation = async ({ key, chatId, method, url, payload, operation, reply = null, draftRevision = null }) => {
     const userId = Number(serverState.current_user.id);
-    if (key) {
-      const superseded = (await listOutboxItems(userId)).filter((item) => item.coalesceKey === key && item.status !== 'sending');
-      await Promise.all(superseded.map(async (item) => { await deleteOutboxItem(item, false); removeOutboxOperation(item); }));
-    }
-    await putOutboxItem({
+    const item = {
       clientId: crypto.randomUUID(), coalesceKey: key || '', userId, chatId: Number(chatId || 0),
       type: 'operation', operation, method, url, payload, reply, draftRevision, createdAt: new Date().toISOString(),
       status: 'queued', attempts: 0, nextAttemptAt: 0,
-    }).then(registerOutboxOperation);
-    scheduleOutboxFlush();
+    };
+    // Protect the painted reaction from history/SSE while IndexedDB is still writing.
+    if (operation === 'reaction') registerOutboxOperation(item);
+    const writeKey = `${userId}:${key}`;
+    const previous = operation === 'reaction' ? reactionOperationWrites.get(writeKey) : null;
+    const persist = async () => {
+      if (previous) await previous.catch(() => {});
+      if (key) {
+        const superseded = (await listOutboxItems(userId)).filter(candidate => candidate.coalesceKey === key && candidate.status !== 'sending');
+        await Promise.all(superseded.map(async candidate => { await deleteOutboxItem(candidate, false); removeOutboxOperation(candidate); }));
+      }
+      await putOutboxItem(item);
+      if (Number(serverState?.current_user?.id) !== userId) return;
+      if (operation !== 'reaction') registerOutboxOperation(item);
+      scheduleOutboxFlush();
+    };
+    const writing = persist();
+    if (operation === 'reaction') reactionOperationWrites.set(writeKey, writing);
+    try { await writing; }
+    catch (error) { removeOutboxOperation(item); throw error; }
+    finally { if (reactionOperationWrites.get(writeKey) === writing) reactionOperationWrites.delete(writeKey); }
   };
 
   const retryOutboxItem = async (clientId) => {
@@ -12891,16 +12926,8 @@
   const toggleReaction = async (messageId, emoji) => {
     const current = messagesById.get(String(messageId));
     if (!current) return;
-    const reactions = (current.reactions || []).map((reaction) => ({ ...reaction }));
-    const index = reactions.findIndex((reaction) => reaction.emoji === emoji);
-    const active = index < 0 || !reactions[index].mine;
-    if (index < 0 && active) reactions.push({ emoji, count: 1, mine: true });
-    else if (active) { reactions[index].count += 1; reactions[index].mine = true; }
-    else {
-      reactions[index].count -= 1; reactions[index].mine = false;
-      if (reactions[index].count <= 0) reactions.splice(index, 1);
-    }
-    const optimistic = { ...current, reactions };
+    const active = !current.reactions?.some(reaction => reaction.emoji === emoji && reaction.mine);
+    const optimistic = withReactionState(current, emoji, active, serverState?.current_user);
     messagesById.set(String(messageId), optimistic);
     const chatKind = serverState?.chats.find((chat) => chat.id === activeChatId)?.kind || 'direct';
     const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
@@ -12911,6 +12938,15 @@
     await enqueueOutboxOperation({
       key: `reaction-${messageId}-${emoji}`, chatId: activeChatId, method: 'PUT',
       url: `/api/messages/${messageId}/reactions`, payload: { emoji, active }, operation: 'reaction',
+    }).catch(error => {
+      // A failed local write must not leave an unsendable optimistic reaction.
+      // A newer tap owns its own state and must never be reverted by this one.
+      if (messagesById.get(String(messageId)) === optimistic) {
+        const restored = applyOutboxOperations(current, Number(current.chat_id || activeChatId));
+        messagesById.set(String(messageId), restored);
+        syncMessageRowState(row, restored, chatKind);
+      }
+      showToast(error.message);
     });
   };
 
@@ -15415,6 +15451,8 @@
     });
   });
   const handleNativeBack = () => {
+    const choice = globalThis.document?.querySelector('.app-choice-dialog[open]');
+    if (choice) { choice.close(); return true; }
     if (globalThis.TaktTextFormatting?.closeMenu?.()) return true;
     if (exitInlineVideoFullscreen) { exitInlineVideoFullscreen(); return true; }
     const openDialog = topAppDialog();
@@ -16014,4 +16052,95 @@
   }).catch(handleStartupFailure);
   void checkForUpdate();
   schedulePoll();
+})();
+
+// Keep form controls as the source of truth, but present their choices in the
+// app's top layer instead of Android's unthemed native select window.
+(() => {
+  let picker = null;
+  let observer = null;
+  const close = () => { if (picker?.open) picker.close(); };
+  const open = (select) => {
+    if (picker || select.disabled || select.multiple || select.size > 1) return;
+    const dialog = document.createElement('dialog');
+    picker = dialog; dialog.className = 'app-choice-dialog';
+    dialog.setAttribute('aria-labelledby', 'app-choice-title');
+    const header = document.createElement('header');
+    const title = document.createElement('h2'); title.id = 'app-choice-title';
+    const label = select.labels?.[0]?.cloneNode(true);
+    label?.querySelectorAll('select').forEach(node => node.remove());
+    title.textContent = select.getAttribute('aria-label') || label?.textContent?.trim() || 'Выберите вариант';
+    const dismiss = document.createElement('button'); dismiss.type = 'button'; dismiss.textContent = '×';
+    dismiss.setAttribute('aria-label', 'Закрыть'); dismiss.addEventListener('click', close);
+    header.append(title, dismiss);
+    const list = document.createElement('div'); list.className = 'app-choice-list';
+    list.setAttribute('role', 'listbox'); list.setAttribute('aria-labelledby', title.id);
+    dialog.append(header, list);
+    const render = () => {
+      const focused = document.activeElement?.dataset.choiceIndex;
+      list.replaceChildren();
+      [...select.options].forEach((option, index) => {
+        if (option.hidden || option.parentElement?.hidden) return;
+        const button = document.createElement('button'); button.type = 'button';
+        button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(option.selected));
+        button.dataset.choiceIndex = String(index); button.textContent = option.textContent;
+        button.disabled = option.disabled || (option.parentElement?.tagName === 'OPTGROUP' && option.parentElement.disabled);
+        button.tabIndex = option.selected ? 0 : -1;
+        button.addEventListener('click', () => {
+          if (select.disabled || !select.isConnected || select.options[index] !== option || button.disabled) return;
+          const changed = select.selectedIndex !== index;
+          select.selectedIndex = index;
+          if (changed) {
+            select.dispatchEvent(new Event('input', { bubbles: true }));
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          close();
+        });
+        list.append(button);
+      });
+      if (focused !== undefined) list.querySelector(`[data-choice-index="${focused}"]`)?.focus();
+    };
+    render();
+    observer = new MutationObserver(render);
+    observer.observe(select, { childList: true, subtree: true, attributes: true });
+    dialog.addEventListener('click', event => {
+      event.stopPropagation();
+      if (event.target === dialog) {
+        const rect = dialog.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
+      }
+    });
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.stopPropagation(); return; }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();event.stopPropagation();
+      const items = [...list.querySelectorAll('button:not(:disabled)')];
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+        : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+      items[next].focus();
+    });
+    dialog.addEventListener('close', () => {
+      observer?.disconnect(); observer = null; picker = null; dialog.remove();
+      if (select.isConnected && !select.disabled) select.focus({ preventScroll: true });
+    }, { once: true });
+    (document.fullscreenElement || document.body).append(dialog);
+    dialog.showModal();
+    (list.querySelector('[aria-selected="true"]:not(:disabled)') || list.querySelector('button:not(:disabled)') || dismiss).focus();
+  };
+  const intercept = event => {
+    const select = event.target.closest?.('select');
+    if (!select || select.disabled || select.multiple || select.size > 1) return;
+    event.preventDefault(); event.stopImmediatePropagation(); open(select);
+  };
+  document.addEventListener('pointerdown', event => {
+    const select = event.target.closest?.('select');
+    if (event.button !== 0 || !select || select.disabled || select.multiple || select.size > 1) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+  }, true);
+  document.addEventListener('click', intercept, true);
+  document.addEventListener('keydown', event => {
+    if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key) && event.target.tagName === 'SELECT') intercept(event);
+  }, true);
 })();

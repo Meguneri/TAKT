@@ -136,12 +136,35 @@ try {
           });
           assert.ok(chrome.canvas.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
           assert.equal(chrome.top,0);assert.equal(chrome.safeTop,32);
-          assert.equal(chrome.listBackground,'none');assert.equal(chrome.railBackground,'rgba(0, 0, 0, 0)');
-          assert.equal(chrome.railBorder,'0px');assert.match(chrome.fade,/linear-gradient/);
+          assert.equal(chrome.listBackground,'none');assert.notEqual(chrome.railBackground,'rgba(0, 0, 0, 0)');
+          assert.equal(chrome.railBorder,'1px');assert.equal(chrome.fade,'none');
           assert.equal(chrome.icon,chrome.headerIcon,'Header and navigation use the same wallpaper palette');
           await page.screenshot({path:resolve(output,`mobile-chrome-${wallpaper}.png`)});
+          if (['evelynn','kaisa','ahri','akali'].includes(wallpaper)) {
+            const card=await page.locator('.view-card[data-chat-id="1"]').evaluate(node=>({background:getComputedStyle(node).backgroundColor,border:getComputedStyle(node).borderTopWidth}));
+            assert.notEqual(card.background,'rgba(0, 0, 0, 0)');assert.equal(card.border,'1px');
+          }
           await page.locator('.view-card[data-chat-id="1"]').click();await page.waitForTimeout(350);
         }
+        await page.locator('[data-action="mobile-back"]').click();await page.waitForTimeout(350);
+        await page.locator('.mobile-settings-button').click();
+        const chooser=page.locator('[data-wallpaper-settings] select');
+        await chooser.click();
+        await page.locator('.app-choice-dialog[open]').waitFor();
+        await page.screenshot({path:resolve(output,'mobile-themed-choice.png')});
+        await page.locator('.app-choice-dialog').getByRole('option',{name:'Эвелинн',exact:true}).click();
+        assert.equal(await chooser.inputValue(),'evelynn');
+        assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(),false);
+        await chooser.focus();await page.keyboard.press('Enter');
+        await page.keyboard.press('End');await page.keyboard.press('Enter');
+        assert.equal(await chooser.inputValue(),'stars');
+        await chooser.click();await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.app-choice-dialog').count(),0);
+        assert.equal(await chooser.isVisible(),true,'Closing the chooser preserves its parent settings');
+        await chooser.click();
+        assert.equal(await page.evaluate(()=>!window.dispatchEvent(new CustomEvent('takt-native-back',{cancelable:true}))),true);
+        await page.waitForFunction(()=>!document.querySelector('.app-choice-dialog'));
+        assert.equal(await chooser.isVisible(),true);
 
       }
       report.scenarios.push({name,width,height,deviceScaleFactor,requested,passed:true});

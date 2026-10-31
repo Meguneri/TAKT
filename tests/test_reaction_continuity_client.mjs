@@ -31,5 +31,25 @@ test('reaction refresh preserves connected buttons and loaded participant avatar
  return result;
  };`});
  assert.deepEqual(await page.evaluate(()=>window.run()),{unchanged:true,sameButton:true,sameImage:true,loads:2,faces:2,pressed:'true'});
+ const avatarStart=source.indexOf('  const setAvatar =');
+ const avatarCode=source.slice(avatarStart,source.indexOf('  let lastImageRecoveryAt =',avatarStart));
+ await page.addScriptTag({content:`(()=>{
+ const app=document.querySelector('main');let fetched=0,token=0;const crypto={randomUUID:()=>String(++token)};
+ const avatarInitials=()=>'?';const isAvatarImage=value=>String(value).startsWith('/api/');
+ const avatarUserId=value=>Number(String(value).match(/users\\/(\\d+)/)?.[1]||0);
+ const loadImageSource=()=>{fetched++};
+ ${avatarCode}
+ window.warm=async()=>{
+ const cached=document.createElement('span');cached.dataset.avatarValue='/api/users/7/avatar?v=1';
+ cached.dataset.avatarState='visible';cached.dataset.avatarExpectedUserId='7';
+ const image=new Image();image.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>');await image.decode();
+ cached.append(image);app.append(cached);
+ const face=document.createElement('span');face.className='reaction-face';
+ setAvatar(face,'/api/users/7/avatar?v=1','Me',7);
+ const wrong=document.createElement('span');wrong.className='reaction-face';setAvatar(wrong,'/api/users/7/avatar?v=1','Other',8);
+ return {fetched,state:face.dataset.avatarState,hasImage:!!face.querySelector('img'),source:cached.firstChild===image,wrong:wrong.dataset.avatarState};
+ };
+ })();`});
+ assert.deepEqual(await page.evaluate(()=>window.warm()),{fetched:0,state:'visible',hasImage:true,source:true,wrong:'mismatch'});
  } finally {await browser.close();}
 });
