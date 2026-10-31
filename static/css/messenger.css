@@ -4143,7 +4143,7 @@ html .app-choice-dialog {
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
   html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
     margin: 6px 2px; padding: 12px; border: 1px solid color-mix(in srgb, var(--wallpaper-ink) 16%, transparent);
-    border-radius: 18px; background: color-mix(in srgb, #100e19 82%, transparent); box-shadow: none;
+    border-radius: 18px; background: color-mix(in srgb, #100e19 70%, transparent); box-shadow: none;
   }
   html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card):is(:hover, :focus-visible, .is-active) {
     background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent);

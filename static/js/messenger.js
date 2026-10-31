@@ -2152,6 +2152,7 @@
     if (!/\s/.test(name) && name.length <= 2) return name.toUpperCase();
     return name.split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase() || '?';
   };
+  const decodedAvatarCopies = new WeakMap();
   const setAvatar = (node, value, fallback = '?', expectedUserId = 0) => {
     if (!node) return node;
     const safeFallback = avatarInitials(fallback);
@@ -2186,17 +2187,26 @@
       commitFallback();
       return node;
     }
-    // Reuse a decoded avatar already displayed in this session. A reaction
-    // must not wait for a second authenticated blob fetch of the same picture.
+    // A displayed image may outlive its revoked blob URL. Copy its decoded
+    // pixels, never its src; cache by image identity so revisions stay isolated.
+    let reusableAvatar = '';
     if (node.classList.contains('reaction-face')) {
       const warm = [...app.querySelectorAll('[data-avatar-state="visible"]')].find(candidate =>
         candidate !== node && candidate.dataset.avatarValue === avatarValue
         && (!ownerUserId || Number(candidate.dataset.avatarExpectedUserId || candidate.dataset.avatarUserId) === ownerUserId)
         && candidate.querySelector('img')?.complete && candidate.querySelector('img')?.naturalWidth > 0);
-      if (warm) {
-        node.replaceChildren(warm.querySelector('img').cloneNode(true));
-        node.classList.add('has-avatar-image'); node.dataset.avatarState = 'visible';
-        return node;
+      const decoded = warm?.querySelector('img');
+      if (decoded) {
+        try {
+          reusableAvatar = decodedAvatarCopies.get(decoded) || '';
+          if (!reusableAvatar) {
+            const canvas = document.createElement('canvas');
+            canvas.width = decoded.naturalWidth; canvas.height = decoded.naturalHeight;
+            canvas.getContext('2d').drawImage(decoded, 0, 0);
+            reusableAvatar = canvas.toDataURL('image/png');
+            decodedAvatarCopies.set(decoded, reusableAvatar);
+          }
+        } catch { /* Tainted or unavailable pixels use the authenticated loader. */ }
       }
     }
     node.dataset.avatarState = 'loading';
@@ -2206,12 +2216,13 @@
     image.addEventListener('load', () => {
       if (node.dataset.avatarLoadToken !== token) return;
       const dot = currentDot();
+      if (reusableAvatar && image.src === reusableAvatar) decodedAvatarCopies.set(image, reusableAvatar);
       node.classList.add('has-avatar-image');
       node.dataset.avatarState = 'visible';
       node.replaceChildren(image);
       if (dot) node.append(dot);
     }, { once: true });
-    loadImageSource(image, avatarValue, { protectedBlob: true, onError: () => {
+    const loadOriginalAvatar = () => loadImageSource(image, avatarValue, { protectedBlob: true, onError: () => {
       if (node.dataset.avatarLoadToken !== token) return;
       delete node.dataset.avatarValue;
       node.dataset.avatarRetryValue = avatarValue;
@@ -2219,6 +2230,12 @@
       node.dataset.avatarState = 'error';
       commitFallback();
     } });
+    if (reusableAvatar) {
+      image.addEventListener('error', () => {
+        if (node.dataset.avatarLoadToken === token) loadOriginalAvatar();
+      }, { once: true });
+      image.src = reusableAvatar;
+    } else loadOriginalAvatar();
     if (!node.childNodes.length) commitFallback();
     return node;
   };
