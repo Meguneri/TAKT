@@ -2802,7 +2802,9 @@
   };
 
   const playSound = (kind) => {
-    if (!soundsEnabled || !audioUnlocked || (document.hidden && kind !== 'call')) return;
+    // Native playback is primary; its fallback must also work behind a game.
+    const backgroundIncoming = packagedDesktop && kind === 'incoming';
+    if (!soundsEnabled || !audioUnlocked || (document.hidden && kind !== 'call' && !backgroundIncoming)) return;
     unlockSounds();
     if (!audioContext) return;
     const now = audioContext.currentTime;

@@ -8,7 +8,9 @@ use std::{
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 #[cfg(target_os = "windows")]
-use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY};
+use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_APP};
+#[cfg(all(test, target_os = "windows"))]
+use windows_sys::Win32::UI::Shell::{QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -35,14 +37,32 @@ pub fn needs_foreground_banner() -> bool {
 
 #[cfg(all(test, target_os = "windows"))]
 #[test]
-fn only_our_busy_foreground_window_requests_a_banner_and_sound() {
+fn only_our_busy_foreground_window_requests_a_banner() {
     for state in 0..=7 {
         assert_eq!(foreground_busy(state, true), state == QUNS_BUSY);
         assert!(!foreground_busy(state, false));
     }
 }
 
-// The same C5/E5 pair and envelopes as the louder Windows in-app tone.
+#[cfg(target_os = "windows")]
+fn sound_allowed(state: i32) -> bool {
+    // Fullscreen is a popup policy, not a request to mute enabled app audio.
+    // A failed state query (0) must not silently disable notifications either.
+    matches!(state, 0 | QUNS_ACCEPTS_NOTIFICATIONS | QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_APP)
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn fullscreen_games_do_not_silence_enabled_message_audio() {
+    for state in [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_APP, QUNS_ACCEPTS_NOTIFICATIONS, 0] {
+        assert!(sound_allowed(state), "state={state}");
+    }
+    for state in [QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, -1, 99] {
+        assert!(!sound_allowed(state), "state={state}");
+    }
+}
+
+// The same C5/E5 pair and envelopes as the in-app tone, with native gain.
 // Memory remains alive for asynchronous WinMM playback; no temporary sound files.
 #[cfg(target_os = "windows")]
 static INCOMING: OnceLock<Vec<u8>> = OnceLock::new();
@@ -80,12 +100,9 @@ fn incoming_wave(master_gain: f64) -> Vec<u8> {
 
 #[cfg(target_os = "windows")]
 pub fn play() -> Result<(), String> {
-    let (state, own_foreground) = notification_state();
-    // BUSY can describe Takt's own active window. Its in-app banner should keep
-    // the application tone. Other apps, quiet/presentation and locked states
-    // retain the existing suppression policy.
-    if state != QUNS_ACCEPTS_NOTIFICATIONS && !foreground_busy(state, own_foreground) { return Ok(()); }
-    let wave = INCOMING.get_or_init(|| incoming_wave(1.0));
+    let (state, _) = notification_state();
+    if !sound_allowed(state) { return Ok(()); }
+    let wave = INCOMING.get_or_init(|| incoming_wave(4.0));
     // Keep the tone in Takt's own audio session. SND_SYSTEM routes it through
     // Windows' separately-muted "System Sounds" mixer and can make a visible
     // toast completely silent even while application audio is enabled.
@@ -138,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn macos_notification_tone_uses_most_of_the_pcm_range_without_clipping() {
+    fn desktop_notification_tone_uses_most_of_the_pcm_range_without_clipping() {
         let quiet = super::incoming_wave(1.0);
         let loud = super::incoming_wave(4.0);
         let peak = |wave: &[u8]| wave[44..]

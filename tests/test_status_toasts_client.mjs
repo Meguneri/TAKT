@@ -115,3 +115,19 @@ test('Windows and macOS can play the application notification sound without show
  context.packagedMac=true;assert.equal(await context.play(),true);assert.deepEqual(calls,['play_native_notification_sound','play_native_notification_sound']);
  context.soundsEnabled=false;assert.equal(await context.play(),false);assert.equal(calls.length,2);
 });
+
+
+test('desktop audio fallback remains available behind a game without enabling hidden browser or sent sounds',()=>{
+ const started=[];
+ const param={setValueAtTime(){},exponentialRampToValueAtTime(){}};
+ const context=vm.createContext({soundsEnabled:true,audioUnlocked:true,packagedDesktop:true,packagedMac:false,
+  document:{hidden:true},unlockSounds(){},soundOutput:()=>({}),
+  audioContext:{currentTime:0,createOscillator:()=>({frequency:{},connect:()=>({connect(){}}),start:()=>started.push(true),stop(){}}),
+   createGain:()=>({gain:param})}});
+ vm.runInContext(part('  const playSound =','  const clearReply =')+'globalThis.play=playSound;',context);
+ context.play('incoming');assert.equal(started.length,2);
+ context.play('sent');assert.equal(started.length,2);
+ context.packagedDesktop=false;context.play('incoming');assert.equal(started.length,2);
+ context.packagedDesktop=true;context.soundsEnabled=false;context.play('incoming');assert.equal(started.length,2);
+ context.soundsEnabled=true;context.audioUnlocked=false;context.play('incoming');assert.equal(started.length,2);
+});
