@@ -132,10 +132,12 @@ try {
     localStorage.setItem('takt.native-notifications', 'on');
     localStorage.setItem('takt.native-notification-prompted-v2', 'yes');
     window.auditNativeNotifications = [];
+    window.auditNativeSounds = [];
     window.auditNativeFailure = false;
     window.auditNativeRetries = 0;
     window.__TAURI__ = { core: { invoke: async (command, args) => {
       if (command === 'native_notification_permission') return 'granted';
+      if (command === 'play_native_notification_sound') { window.auditNativeSounds.push(args); return true; }
       if (command === 'show_native_notification') {
         window.auditNativeNotifications.push(args);
         if (window.auditNativeRetries > 0) {
@@ -158,12 +160,12 @@ try {
   const login = await sender.request.post(base + 'api/auth/login', { data: { username: 'anton', password: 'demo12345' } });
   assert.equal(login.status(), 200);
   const session = await login.json();
-  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3'], ['stale-webview-focus', '1'], ['native-error', '3'], ['native-retry', '1'], ['background-retry', '3']]) {
+  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3'], ['stale-webview-focus', '1'], ['native-error', '3'], ['native-retry', '3'], ['background-retry', '3']]) {
     await page.evaluate(label => {
       window.auditNativeFailure = label === 'native-error';
       window.auditNativeRetries = label.endsWith('retry') ? 1 : 0;
       Object.defineProperty(document, 'hidden', { value: label === 'background-retry', configurable: true });
-      if (label === 'stale-webview-focus') Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+      Object.defineProperty(document, 'hasFocus', { value: () => label !== 'stale-webview-focus', configurable: true });
     }, label);
     await page.locator(`.view-card[data-chat-id="${chat}"]`).click();
     await page.locator('[data-message-input]').fill('Сохранённый черновик');
@@ -172,6 +174,17 @@ try {
       headers: { 'X-CSRF-Token': session.csrf_token }, data: { body, client_id: body },
     });
     assert.equal(response.status(), 201);
+    if (label === 'open-chat') {
+      // Wait for the real incoming row, so silence cannot pass merely because
+      // the realtime event has not arrived yet. Keep native sound checks too.
+      await page.locator('.message-row').filter({hasText:body}).waitFor();
+      assert.equal(await page.evaluate(()=>window.auditNativeNotifications.length),0);
+      assert.equal(await page.evaluate(()=>window.auditNativeSounds.length),0);
+      assert.equal(await page.locator('[data-toast].is-visible').count(),0);
+      assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Сохранённый черновик');
+      await page.screenshot({path:resolve(output,'windows-open-chat-quiet.png')});
+      continue;
+    }
     const attempts = label.endsWith('retry') ? 2 : 1;
     await page.waitForFunction(({ text, attempts }) => window.auditNativeNotifications.filter(n => n.body === text).length === attempts, { text: body, attempts });
     if (label !== 'background-retry') {
@@ -203,7 +216,7 @@ try {
     return { output: result.split(';')[0], width: portrait.naturalWidth, height: portrait.naturalHeight };
   }, avatarCode);
   assert.deepEqual(avatarResult, { output: 'data:image/png', width: 192, height: 192 });
-  report.scenarios.push({ name: 'windows-foreground', openChatBanner: true, otherChatBanner: true, staleWebViewFocus: true,
+  report.scenarios.push({ name: 'windows-foreground', openChatQuiet: true, otherChatBanner: true, staleWebViewFocus: true,
     nativeErrorFallback: true, foregroundRetry: true, backgroundRetry: true, systemNotificationPreserved: true, draftPreserved: true, avatarResult });
   await sender.close();
   await nativeContext.close();
