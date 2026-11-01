@@ -28,6 +28,7 @@ COPY takt_feeds.py ./
 COPY takt_hero_packs.py ./
 COPY scripts/takt-data.py ./scripts/takt-data.py
 COPY scripts/export-operational-metrics.py ./scripts/export-operational-metrics.py
+COPY scripts/repair-image-attachments.py ./scripts/repair-image-attachments.py
 COPY static ./static
 COPY templates ./templates
 

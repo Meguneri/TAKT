@@ -5,12 +5,26 @@
   const labels = ['Эвелинн', 'Кай’Са', 'Ари', 'Акали', 'Фиолетовая дымка', 'Млечный Путь', 'Звёзды'];
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const save = (key,value) => { try { localStorage.setItem(key,value); } catch {} };
-  let rotating = read('takt.wallpaper.rotate') !== 'false';
-  let selected = read('takt.wallpaper.selected');
-  if (!names.includes(selected)) selected = 'evelynn';
-  const last = names.indexOf(read('takt.wallpaper.last'));
-  let current = rotating ? names[last >= 0 && last < 4 ? (last + 1) % 4 : 0] : selected;
-  const paint = () => { document.documentElement.dataset.mobileWallpaper = current; save('takt.wallpaper.last', current); };
+  const desktopNames = ['evelynn', 'evelynn-allout', 'akali', 'akali-metro', 'ahri-baddest', 'ahri', 'kda-allout', 'kda-rooftop', 'kaisa', 'nebula', 'milky-way', 'stars'];
+  const desktopLabels = ['Эвелинн · POP/STARS', 'Эвелинн · ALL OUT', 'Акали · ALL OUT', 'Акали · Метро', 'Ари · THE BADDEST', 'Ари · Неоновый портрет', 'K/DA · ALL OUT', 'K/DA · На крыше', 'Акали и Кай’Са · Мотоцикл', ...labels.slice(4)];
+  const createState = (choices, titles, prefix, rotationCount) => {
+    const load = key => read(prefix + key) ?? read('takt.wallpaper.' + key);
+    const rotating = load('rotate') !== 'false';
+    const selected = choices.includes(load('selected')) ? load('selected') : 'evelynn';
+    const last = choices.indexOf(load('last'));
+    return {choices, titles, prefix, rotating, selected, current: rotating ? choices[last >= 0 && last < rotationCount ? (last + 1) % rotationCount : 0] : selected};
+  };
+  // Desktop picks never overwrite the existing mobile portrait preference.
+  // Existing saved identities migrate lazily into the corresponding landscape.
+  const mobile = createState(names, labels, 'takt.wallpaper.', 4);
+  const desktop = createState(desktopNames, desktopLabels, 'takt.wallpaper.desktop.', 9);
+  const media = globalThis.matchMedia?.('(min-width: 821px)');
+  const active = () => media?.matches ? desktop : mobile;
+  const paint = () => {
+    document.documentElement.dataset.mobileWallpaper = mobile.current;
+    document.documentElement.dataset.desktopWallpaper = desktop.current;
+    save(mobile.prefix + 'last', mobile.current); save(desktop.prefix + 'last', desktop.current);
+  };
   paint();
   let bound = false;
   const bind = () => {
@@ -18,17 +32,23 @@
     const host = document.querySelector('[data-wallpaper-settings]');
     if (!host) return;
     bound = true;
-    const toggle = host.querySelector('input'); toggle.checked = rotating;
+    const toggle = host.querySelector('input');
     const select = host.querySelector('select');
-    names.forEach((name,i) => { const option = document.createElement('option'); option.value=name; option.textContent=labels[i]; select.append(option); });
-    select.value = current;
+    const showChoices = () => {
+      const state = active(); select.replaceChildren(); toggle.checked = state.rotating;
+      state.choices.forEach((name,i) => { const option = document.createElement('option'); option.value=name; option.textContent=state.titles[i]; select.append(option); });
+      select.value = state.current;
+    };
+    showChoices(); media?.addEventListener('change', showChoices);
     toggle.addEventListener('change', () => {
-      rotating=toggle.checked; save('takt.wallpaper.rotate',String(rotating));
-      selected=current;save('takt.wallpaper.selected',selected);
+      const state = active(); state.rotating=toggle.checked; save(state.prefix + 'rotate',String(state.rotating));
+      state.selected=state.current;save(state.prefix + 'selected',state.selected);
     });
     select.addEventListener('change', () => {
-      selected=select.value;current=selected;rotating=false;toggle.checked=false;
-      save('takt.wallpaper.selected',selected);save('takt.wallpaper.rotate','false');paint();
+      const state = active();
+      if (!state.choices.includes(select.value)) return;
+      state.selected=select.value;state.current=state.selected;state.rotating=false;toggle.checked=false;
+      save(state.prefix + 'selected',state.selected);save(state.prefix + 'rotate','false');paint();
     });
   };
   const ensure = () => { paint(); if (document.readyState !== 'loading') bind(); };

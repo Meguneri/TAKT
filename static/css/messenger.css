@@ -4293,12 +4293,21 @@ html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card).is-active {
 .appearance-scope small { color: var(--muted); font-size: 11px; line-height: 1.45; }
 @media (min-width: 821px) {
   html[data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="evelynn"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="kaisa"] { --wallpaper-image: url('../images/kda-desktop-kaisa.webp'); }
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="ahri"] { --wallpaper-image: url('../images/kda-desktop-ahri.webp'); }
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="akali"] { --wallpaper-image: url('../images/kda-desktop-akali.webp'); }
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="nebula"] { --wallpaper-image: radial-gradient(ellipse at 80% 20%, #46346d, #181026 55%, #090713); }
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="milky-way"] { --wallpaper-image: url('../images/cosmos-real-sky-6000.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-desktop-wallpaper])[data-mobile-wallpaper="kaisa"] { --wallpaper-image: url('../images/kda-desktop-kaisa.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-desktop-wallpaper])[data-mobile-wallpaper="ahri"] { --wallpaper-image: url('../images/kda-desktop-ahri.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-desktop-wallpaper])[data-mobile-wallpaper="akali"] { --wallpaper-image: url('../images/kda-desktop-akali.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="evelynn"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="evelynn-allout"] { --wallpaper-image: url('../images/kda-desktop-evelynn-allout.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kaisa"] { --wallpaper-image: url('../images/kda-desktop-kaisa.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="ahri"] { --wallpaper-image: url('../images/kda-desktop-ahri.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="ahri-baddest"] { --wallpaper-image: url('../images/kda-desktop-ahri-baddest.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="akali"] { --wallpaper-image: url('../images/kda-desktop-akali.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="akali-metro"] { --wallpaper-image: url('../images/kda-desktop-akali-metro.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kda-allout"] { --wallpaper-image: url('../images/kda-desktop-kda-allout.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kda-rooftop"] { --wallpaper-image: url('../images/kda-desktop-kda-rooftop.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="nebula"] { --wallpaper-image: radial-gradient(ellipse at 80% 20%, #46346d, #181026 55%, #090713); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="milky-way"] { --wallpaper-image: url('../images/cosmos-real-sky-6000.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="stars"] { --wallpaper-image: url('../images/cosmos-mobile.svg'); }
   html[data-theme-variant="kda-firestar"] .chat-panel { background: transparent; }
   html[data-theme-variant="kda-firestar"] .chat-header { background: color-mix(in srgb, var(--wallpaper-surface) 70%, transparent); }
   html[data-theme-variant="kda-firestar"] .list-panel { background: color-mix(in srgb, var(--wallpaper-surface) 76%, transparent); }
