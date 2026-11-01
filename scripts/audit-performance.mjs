@@ -595,6 +595,12 @@ try {
   // A new document has no decoded-image map: prove the authenticated browser
   // cache supplies already-seen previews without downloading the bytes again.
   await page.reload({waitUntil:'load'});
+  // Measure the warm chat open, as on the cold-open probe above. A document
+  // load event can precede async session/state boot; waiting for its card
+  // inside the timed locator would incorrectly count app startup as preview
+  // rendering, especially under the deliberate mobile CPU/network throttle.
+  await page.locator('.view-card[data-chat-id="2"]').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
   const warmStarted=Date.now();
   await page.locator('.view-card[data-chat-id="2"]').evaluate(card=>card.click());
   await page.waitForFunction(()=>{
