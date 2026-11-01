@@ -29,11 +29,13 @@ const report = { scenarios: [], errors: [] };
 let browser;
 let currentPage;
 try {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  let ready = false;
+  for (let attempt = 0; attempt < 300; attempt++) {
     assert.equal(server.exitCode, null, 'Fixture exited');
-    try { if ((await fetch(`${base}/api/version`)).ok) break; } catch {}
+    try { if ((await fetch(`${base}/api/version`)).ok) { ready = true; break; } } catch {}
     await new Promise(done => setTimeout(done, 100));
   }
+  assert.ok(ready, 'Isolated album server must be ready before testing media');
   browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
   const setup = await browser.newContext();
   const auth = await (await setup.request.post(`${base}/api/auth/demo`)).json();
