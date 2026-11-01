@@ -1,0 +1,38 @@
+{
+  "page": "https://gamesaiyan.com/league-of-legends/lol-kda-firestarter-skins",
+  "description": "Original unmodified HD landscape frames from the K/DA FIRESTARTER music video. Artwork: Riot Games / Fortiche. No upscaling or re-encoding.",
+  "images": [
+    {
+      "file": "kda-desktop-evelynn.webp",
+      "width": 1200,
+      "height": 675,
+      "bytes": 79094,
+      "sha256": "e9443bbdf251d4c224ceab7786ab7910c82296ecfcc77e30ecbdbb56c9410f85",
+      "source": "https://cms.gamesaiyan.com/wp-content/uploads/2026/10/LoL-KDA-Firestarter-evelynn-skin-1.webp"
+    },
+    {
+      "file": "kda-desktop-kaisa.webp",
+      "width": 1200,
+      "height": 675,
+      "bytes": 74648,
+      "sha256": "810d7bb7d93bb85056d074c643cf431bce4013146095e186ba3fc89ebc0f3f1d",
+      "source": "https://cms.gamesaiyan.com/wp-content/uploads/2026/10/LoL-KDA-Firestarter-kaisa-skin-1.webp"
+    },
+    {
+      "file": "kda-desktop-ahri.webp",
+      "width": 1200,
+      "height": 675,
+      "bytes": 78824,
+      "sha256": "d27ba7c7d575d6be9179a5fe5d9b1b50a54c1dd3bf99c9262818a0f8e22f60cd",
+      "source": "https://cms.gamesaiyan.com/wp-content/uploads/2026/10/LoL-KDA-Firestarter-ahri-wallpaper-skin-1.webp"
+    },
+    {
+      "file": "kda-desktop-akali.webp",
+      "width": 1200,
+      "height": 675,
+      "bytes": 79268,
+      "sha256": "e5ccf1a4f3a690c949dcb5014996caa4ed02c54ff6347c0e22d8285b6603f274",
+      "source": "https://cms.gamesaiyan.com/wp-content/uploads/2026/10/LoL-KDA-Firestarter-akali-outfit-1-dancing.webp"
+    }
+  ]
+}

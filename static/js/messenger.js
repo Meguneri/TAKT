@@ -27,6 +27,14 @@
   const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
   const applyThemeAttributes = (theme) => {
+    if (theme === 'kda-firestar') globalThis.TaktWallpaperPreferences?.ensure?.();
+    if (theme === 'kda-firestar' && !['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(document.documentElement.dataset.mobileWallpaper)) {
+      // Native startup/recovery must not depend on the early boot script
+      // having painted device preferences before the account theme arrives.
+      let selected = 'evelynn';
+      try { selected = localStorage.getItem('takt.wallpaper.selected') || selected; } catch {}
+      document.documentElement.dataset.mobileWallpaper = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(selected) ? selected : 'evelynn';
+    }
     document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar'].includes(theme) ? 'dark' : theme;
     if (['cosmos', 'graphite', 'kda-firestar'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
     else delete document.documentElement.dataset.themeVariant;
@@ -151,6 +159,9 @@
     ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
     ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
     ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
+    ['Применять тему и цвет сообщений', 'Apply theme and message color'],
+    ['На всех устройствах', 'On all devices'], ['Только на этом устройстве', 'Only on this device'],
+    ['В локальном режиме оформление других устройств не меняется. При выборе всех устройств текущее оформление синхронизируется.', 'Local mode keeps other devices unchanged. Selecting all devices synchronizes the current appearance.'],
     ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Графит', 'Graphite'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
     ['Цвет моих сообщений', 'My message color'], ['Применяется ко всем вашим сообщениям.', 'Applies to all your messages.'],
     ['По теме', 'Theme default'], ['Синий', 'Blue'], ['Фиолетовый', 'Violet'], ['Бирюзовый', 'Teal'], ['Зелёный', 'Green'], ['Коралловый', 'Coral'], ['Графитовый', 'Graphite'],
@@ -9559,7 +9570,7 @@
     let shouldPlayIncomingSound = Boolean(incomingMessage && previousNotification?._playSound);
     const incomingConversationVisible = (chatId) => Number(chatId) > 0
       && Number(chatId) === Number(activeChatId)
-      && app.classList.contains('chat-open') && presenceSurfaceActive() && !pinterestActive;
+      && (packagedDesktop || app.classList.contains('chat-open')) && presenceSurfaceActive() && !pinterestActive;
     for (const event of events) {
       if (event.kind === 'message' || (event.kind === 'chat' && ['message-edited', 'message-deleted'].includes(event.payload?.action))) {
         invalidatePeerProfilePages(event.chat_id);
@@ -9695,18 +9706,19 @@
     // eligible candidate instead of letting a muted last chat erase another
     // chat's alert. Keep one notification/sound per batch, including catch-up.
     const eligibleNotifications = notificationCandidates.filter(messageAlertAllowed);
-    incomingNotification = eligibleNotifications.at(-1) || null;
+    const alertNotifications = eligibleNotifications.filter((candidate) => !incomingConversationVisible(candidate.chat_id));
+    incomingNotification = alertNotifications.at(-1) || null;
     incomingMessage = Boolean(incomingNotification);
-    shouldPlayIncomingSound = eligibleNotifications.some((candidate) => candidate._playSound);
+    shouldPlayIncomingSound = alertNotifications.some((candidate) => candidate._playSound);
     if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
     const windowsNativeNotification = packagedDesktop && !packagedMac;
     const useNativeSystemNotification = Boolean(
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
-      // Windows users expect an OS notification even while Takt is focused and
-      // the incoming conversation is already open, as in Discord and Telegram.
+      // Windows keeps foreground alerts for other conversations. The currently
+      // visible conversation was excluded above, including catch-up batches.
       && (windowsNativeNotification || !presenceSurfaceActive() || pinterestActive)
     );
-    if (incomingMessage && !deferNotification) {
+    if (eligibleNotifications.length && !deferNotification) {
       // A visible open conversation needs no alert sound. Other chats and a
       // minimized app keep their existing audio path and one sound per batch.
       if (shouldPlayIncomingSound && !useNativeSystemNotification) playIncomingRealtimeSound();
@@ -9715,7 +9727,8 @@
     if (useNativeSystemNotification && !deferNotification) {
       const notificationUserId = Number(serverState.current_user?.id);
       const deliveryAllowed = () => Number(serverState?.current_user?.id) === notificationUserId
-        && messageAlertAllowed(incomingNotification);
+        && messageAlertAllowed(incomingNotification)
+        && !incomingConversationVisible(incomingNotification.chat_id);
       void showNativeNotification(incomingNotification.sender, messageSummaryText(incomingNotification), incomingNotification.avatar_url,
         incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed)
         .then((shown) => {
@@ -13985,6 +13998,35 @@
   });
 
   const pendingAppearanceKey = (userId) => `takt.appearance-pending.v1:${userId}`;
+  const deviceAppearanceKey = (userId) => `takt.appearance-device.v1:${userId}`;
+  const readDeviceAppearance = (userId) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(deviceAppearanceKey(userId)) || 'null');
+      return themeSequence.includes(value?.theme) && messageColorSequence.includes(value?.message_color)
+        ? { theme: value.theme, message_color: value.message_color } : null;
+    } catch { return null; }
+  };
+  const syncAppearanceScopeControl = (userId) => {
+    const control = document.querySelector?.('[data-appearance-scope]');
+    if (control) control.value = readDeviceAppearance(userId) ? 'device' : 'account';
+  };
+  const setAppearanceScope = (scope) => {
+    const userId = Number(serverState?.current_user?.id || 0);
+    if (!userId || !['device', 'account'].includes(scope)) return false;
+    try {
+      if (scope === 'device') {
+        localStorage.setItem(deviceAppearanceKey(userId), JSON.stringify(currentAppearance()));
+        localStorage.removeItem(pendingAppearanceKey(userId));
+        appearanceDirty = false;
+        window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
+      } else {
+        localStorage.removeItem(deviceAppearanceKey(userId));
+        scheduleAppearanceSave();
+      }
+    } catch { syncAppearanceScopeControl(userId); return false; }
+    syncAppearanceScopeControl(userId);
+    return true;
+  };
   // A state request started before PATCH can finish after it. Keep the last
   // acknowledged revision per account, including across a process restart.
   const appearanceRevisionKey = (userId) => `takt.appearance-revision.v1:${userId}`;
@@ -14027,6 +14069,7 @@
   const flushAppearanceSave = async () => {
     appearanceSaveTimer = 0;
     const userId = Number(serverState?.current_user?.id || 0);
+    if (readDeviceAppearance(userId)) { appearanceDirty = false; return; }
     if (!userId || !appearanceDirty || appearanceSaveRunning) return;
     const desired = currentAppearance();
     persistPendingAppearance(userId, desired);
@@ -14043,7 +14086,7 @@
       acknowledgePendingAppearance(userId, desired);
       appearanceRetryMs = 1000;
     } catch {
-      if (Number(serverState?.current_user?.id || 0) === userId) {
+      if (Number(serverState?.current_user?.id || 0) === userId && !readDeviceAppearance(userId)) {
         appearanceDirty = true;
         failed = true;
       }
@@ -14058,6 +14101,15 @@
   };
 
   const scheduleAppearanceSave = ({ markDirty = true, delay = 180, desired = currentAppearance() } = {}) => {
+    const userId = Number(serverState?.current_user?.id || 0);
+    if (readDeviceAppearance(userId)) {
+      // Local mode neither queues account PATCHes nor lets a remote snapshot
+      // replace this device's selection. Persist before animated DOM changes.
+      try { localStorage.setItem(deviceAppearanceKey(userId), JSON.stringify(desired)); } catch {}
+      appearanceDirty = false;
+      window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
+      return;
+    }
     if (markDirty) {
       appearanceDirty = true;
       // The signed Windows updater replaces the process. Keep an unsent theme
@@ -14080,18 +14132,26 @@
       appearanceRetryMs = 1000;
       window.clearTimeout(appearanceSaveTimer);
       appearanceSaveTimer = 0;
-      const acknowledged = readAcknowledgedAppearance(userId);
-      if (acknowledged) {
-        setTheme(acknowledged.theme, { animate: false, persist: true, sync: false });
-        setMessageColor(acknowledged.message_color, { persist: true, sync: false });
-      }
-      const pending = readPendingAppearance(userId);
-      if (pending) {
-        setTheme(pending.theme, { animate: false, persist: true, sync: false });
-        setMessageColor(pending.message_color, { persist: true, sync: false });
-        appearanceDirty = true;
+      if (readDeviceAppearance(userId)) {
+        const local = readDeviceAppearance(userId);
+        setTheme(local.theme, { animate: false, persist: true, sync: false });
+        setMessageColor(local.message_color, { persist: true, sync: false });
+      } else {
+        const acknowledged = readAcknowledgedAppearance(userId);
+        if (acknowledged) {
+          setTheme(acknowledged.theme, { animate: false, persist: true, sync: false });
+          setMessageColor(acknowledged.message_color, { persist: true, sync: false });
+        }
+        const pending = readPendingAppearance(userId);
+        if (pending) {
+          setTheme(pending.theme, { animate: false, persist: true, sync: false });
+          setMessageColor(pending.message_color, { persist: true, sync: false });
+          appearanceDirty = true;
+        }
       }
     }
+    syncAppearanceScopeControl(userId);
+    if (readDeviceAppearance(userId)) return;
     if (appearanceDirty || appearanceSaveRunning) {
       if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
       return;
@@ -14108,6 +14168,12 @@
     setMessageColor(remoteColor, { persist: true, sync: false });
     rememberAppearanceRevision(userId, appearance);
   };
+
+  document.querySelector?.('[data-appearance-scope]')?.addEventListener('change', (event) => {
+    if (!setAppearanceScope(event.target.value)) {
+      showToast(tr('Не удалось сохранить настройку оформления.', 'Could not save the appearance setting.'));
+    }
+  });
 
   const toggleLocale = () => {
     currentLocale = currentLocale === 'ru' ? 'en' : 'ru';

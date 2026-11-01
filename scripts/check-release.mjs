@@ -73,6 +73,7 @@ run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mj
 run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
 run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
 run('KDA FIRESTAR palette, saved colors and compact settings', 'audit-kda-firestar.mjs');
+run('Device-local appearance and native desktop KDA recovery', 'audit-device-appearance.mjs');
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });
 run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });

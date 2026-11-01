@@ -122,6 +122,10 @@
     await loadScript('downloads.js');
     await loadScript('private-messaging.js');
     await loadScript('app-updates.js');
+    if (!globalThis.TaktWallpaperPreferences) {
+      // Wallpaper recovery is optional: unavailable artwork must not block chat startup.
+      await loadScript('static/js/wallpaper-preferences.js').catch(() => {});
+    }
     await loadScript(`static/js/messenger.js?v=${encodeURIComponent(document.querySelector('#messenger-app')?.dataset.release || 'native')}`);
   };
 

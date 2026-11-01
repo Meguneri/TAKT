@@ -230,15 +230,15 @@ test('muting the last chat in an event page does not discard an earlier eligible
   assert.deepEqual(h.sounds, ['toast']);
 });
 
-test('muting an earlier chat also removes its sound from the coalesced visible-chat alert', async () => {
+test('a muted earlier chat and a visible conversation produce neither popup nor sound', async () => {
   const h = notificationHarness();
   h.api.applyChatNotificationMode(7, 'all');
   h.context.activeChatId = 8; h.context.presenceSurfaceActive = () => true;
   await h.api.handleRealtimeEvents([h.message(7, 'Muted other chat'), h.message(8, 'Visible chat'),
     { kind: 'chat', chat_id: 7, payload: { action: 'notification-settings-changed', mode: 'muted' } }]);
-  assert.equal(h.notifications.length, 1); assert.equal(h.notifications[0][1], 'Visible chat');
-  assert.equal(h.notifications[0][4], false);
+  assert.equal(h.notifications.length, 0);
   assert.deepEqual(h.sounds, []);
+  assert.deepEqual(h.previews, [7, 8], 'Both conversations still receive their messages');
 });
 
 test('saving feed notification settings applies muted mode to the active chat and cache immediately', async () => {

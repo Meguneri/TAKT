@@ -4232,6 +4232,9 @@ dialog.notification-sound-dialog > .dialog-shell.notification-sound-shell { widt
 
 /* KDA FIRESTAR is an explicit, complete palette; other themes stay independent. */
 html[data-theme="dark"][data-theme-variant="kda-firestar"] {
+  /* A complete palette also exists before/without boot's device attribute. */
+  --wallpaper-image: url('../images/wallpaper-evelynn.png');
+  --wallpaper-ink: #ffc1d8; --wallpaper-surface: #21101e; --wallpaper-accent: #c75c8c;
   --bg: var(--wallpaper-surface); --surface-solid: var(--wallpaper-surface);
   --surface: color-mix(in srgb, var(--wallpaper-surface) 88%, transparent);
   --text: #fff4f8; --muted: color-mix(in srgb, var(--wallpaper-ink) 62%, #aaa0aa); --faint: #a18e9a;
@@ -4285,3 +4288,18 @@ html .wallpaper-settings select { width: 100%; min-width: 0; min-height: 44px; p
 html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card).is-active { box-shadow: inset 3px 0 var(--wallpaper-accent); }
 
 .mobile-theme-options > div [data-mobile-theme-choice="kda-firestar"] { grid-column: 1 / -1; }
+.appearance-scope { display: grid; gap: 8px; padding: 12px 0; font-size: 13px; }
+.appearance-scope select { width: 100%; min-height: 44px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--soft); color: var(--text); font: inherit; }
+.appearance-scope small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+@media (min-width: 821px) {
+  html[data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="evelynn"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="kaisa"] { --wallpaper-image: url('../images/kda-desktop-kaisa.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="ahri"] { --wallpaper-image: url('../images/kda-desktop-ahri.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="akali"] { --wallpaper-image: url('../images/kda-desktop-akali.webp'); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="nebula"] { --wallpaper-image: radial-gradient(ellipse at 80% 20%, #46346d, #181026 55%, #090713); }
+  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="milky-way"] { --wallpaper-image: url('../images/cosmos-real-sky-6000.webp'); }
+  html[data-theme-variant="kda-firestar"] .chat-panel { background: transparent; }
+  html[data-theme-variant="kda-firestar"] .chat-header { background: color-mix(in srgb, var(--wallpaper-surface) 70%, transparent); }
+  html[data-theme-variant="kda-firestar"] .list-panel { background: color-mix(in srgb, var(--wallpaper-surface) 76%, transparent); }
+}

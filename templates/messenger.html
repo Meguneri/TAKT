@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0d1525">
   <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)"></script>
+  <script src="{{ url_for('static', filename='js/wallpaper-preferences.js') }}?v=__RELEASE_VERSION__"></script>
   <meta name="application-name" content="Такт">
   <meta name="apple-mobile-web-app-title" content="Такт">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -794,6 +795,7 @@
       <p class="settings-section-label">Медиа</p>
       <button type="button" data-action="youtube-settings"><span><svg class="ui-icon"><use href="#icon-play"/></svg></span>Видео YouTube</button>
       <p class="settings-section-label">Оформление</p>
+      <label class="appearance-scope"><span>Применять тему и цвет сообщений</span><select data-appearance-scope aria-label="Где применять оформление"><option value="account">На всех устройствах</option><option value="device">Только на этом устройстве</option></select><small>В локальном режиме оформление других устройств не меняется. При выборе всех устройств текущее оформление синхронизируется.</small></label>
       <button type="button" data-action="theme"><span><svg class="ui-icon"><use href="#icon-stars"/></svg></span>Оформление <b data-theme-label>Тёмная</b></button>
       <div class="mobile-theme-options" role="radiogroup" aria-label="Оформление">
         <strong>Оформление</strong>

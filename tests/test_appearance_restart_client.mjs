@@ -16,8 +16,9 @@ const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',request=a
     window:{setTimeout:()=>1,clearTimeout(){}}});
   vm.runInContext(`let appearanceSyncUserId=null,appearanceDirty=false,appearanceSaveRunning=false,appearanceSaveTimer=0,appearanceRetryMs=1000;
     ${section}
-    globalThis.appearance={schedule:scheduleAppearanceSave,flush:flushAppearanceSave,sync:syncAppearanceFromState,dirty:()=>appearanceDirty};`,context);
-  return {...context.appearance,storage,root,theme:()=>theme};
+    globalThis.appearance={schedule:scheduleAppearanceSave,flush:flushAppearanceSave,sync:syncAppearanceFromState,dirty:()=>appearanceDirty,
+      scope:typeof setAppearanceScope==='function'?setAppearanceScope:null};`,context);
+  return {...context.appearance,storage,root,theme:()=>theme,choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
 };
 
 test('a pending background choice survives update restart until its server acknowledgement',async()=>{
@@ -65,4 +66,37 @@ test('the exact requested theme survives restart before its animated DOM update'
   const first=harness({theme:'cosmos'});first.schedule({desired:{theme:'kda-firestar',message_color:'rose'}});
   const restarted=harness({storage:first.storage});restarted.sync({theme:'dark',message_color:'auto'});
   assert.equal(restarted.theme(),'kda-firestar');
+});
+
+test('device-only appearance survives restart without sending changes or accepting another device theme',async()=>{
+  let writes=0;
+  const first=harness({request:async()=>{writes++;return{appearance:{theme:'light',message_color:'blue'}};}});
+  first.sync({theme:'cosmos',message_color:'rose'});
+  assert.equal(typeof first.scope,'function');first.scope('device');
+  first.choose('kda-firestar','blue');first.schedule();await first.flush();
+  first.sync({theme:'light',message_color:'auto'});
+  assert.equal(writes,0);assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'blue');
+  const restarted=harness({storage:first.storage,theme:'dark',color:'auto'});
+  restarted.sync({theme:'light',message_color:'auto'});
+  assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.root.dataset.messageColor,'blue');
+  const other=harness({storage:first.storage,userId:8});other.sync({theme:'light',message_color:'blue'});
+  assert.equal(other.theme(),'light');
+});
+
+test('returning to all devices explicitly publishes the current local appearance',async()=>{
+  const writes=[];const first=harness({request:async(_url,options)=>{const value=JSON.parse(options.body);writes.push(value);return {appearance:value};}});
+  first.sync({theme:'cosmos',message_color:'rose'});
+  assert.equal(typeof first.scope,'function');first.scope('device');first.choose('kda-firestar','blue');first.schedule();
+  first.scope('account');await first.flush();assert.equal(writes.length,1);
+  assert.equal(writes[0].theme,'kda-firestar');assert.equal(writes[0].message_color,'blue');
+  first.sync({theme:'light',message_color:'rose'});assert.equal(first.theme(),'light');
+});
+
+test('switching to device-only during a failed account save does not restart account retries',async()=>{
+  let fail;const first=harness({request:()=>new Promise((_resolve,reject)=>{fail=reject;})});
+  first.sync({theme:'cosmos',message_color:'rose'});first.schedule();const sending=first.flush();
+  assert.equal(typeof first.scope,'function');first.scope('device');first.choose('kda-firestar','blue');first.schedule();
+  fail(Error('Offline'));await sending;assert.equal(first.dirty(),false);
+  const restarted=harness({storage:first.storage});restarted.sync({theme:'dark',message_color:'auto'});
+  assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.dirty(),false);
 });

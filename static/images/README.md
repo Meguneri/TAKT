@@ -69,3 +69,16 @@ original-resolution versions did not confirm matching higher-resolution sources.
 No upscaling or re-encoding was applied. The artwork and signatures are preserved.
 Device-local rotation starts with Evelynn; static choices include the earlier
 nebula, Milky Way and vector stars. Settings do not alter the desktop backdrop.
+
+
+## Desktop KDA FIRESTARTER landscapes (prepared 2026-11-01)
+
+`kda-desktop-{evelynn,kaisa,ahri,akali}.webp` are unmodified 1200×675
+landscape frames from the FIRESTARTER music video, reproduced by
+[GameSaiyan](https://gamesaiyan.com/league-of-legends/lol-kda-firestarter-skins).
+Artwork: Riot Games / Fortiche. These are HD sources, not 4K originals;
+no artificial upscaling or re-encoding was applied. Exact source URLs,
+byte counts and SHA-256 hashes are recorded in `kda-desktop-sources.json`.
+They apply above 820 px in the explicit KDA theme; mobile portrait artwork
+and other themes remain unchanged. The same device-local identity/rotation
+selects the appropriate portrait or landscape for the viewport.

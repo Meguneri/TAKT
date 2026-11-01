@@ -49,6 +49,7 @@ html = html
   .replaceAll('__APP_SHELL_ATTRIBUTE__', '')
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
+  .replaceAll("{{ url_for('static', filename='js/wallpaper-preferences.js') }}", '/assets/js/wallpaper-preferences.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
   .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
@@ -96,6 +97,7 @@ await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/j
 await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
 await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
 await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
+await cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
 await cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
 await cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
 await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
@@ -114,7 +116,7 @@ await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
 await cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
 await cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
 await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
-for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp', 'cosmos-mobile-nebula.png', 'cosmos-mobile-milky-way.jpg', ...['evelynn','kaisa','ahri','akali'].map(name=>`wallpaper-${name}.png`)]) {
+for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp', 'cosmos-mobile-nebula.png', 'cosmos-mobile-milky-way.jpg', ...['evelynn','kaisa','ahri','akali'].flatMap(name=>[`wallpaper-${name}.png`,`kda-desktop-${name}.webp`])]) {
   await cp(resolve(root, 'static/images', name), resolve(dist, 'assets/images', name));
 }
 await cp(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), resolve(dist, 'assets', 'images', 'cosmos-mobile.svg'));
@@ -149,6 +151,7 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/text-formatting.js', 'text/javascript; charset=utf-8'],
     ['js/rich-editor.js', 'text/javascript; charset=utf-8'],
     ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
+    ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
@@ -172,7 +175,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
   .replace('__COSMOS_DETAILS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
-    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-nebula.png', 'image/png'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'], ...['evelynn','kaisa','ahri','akali'].map(name=>[`wallpaper-${name}.png`, 'image/png']),
+    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-nebula.png', 'image/png'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'], ...['evelynn','kaisa','ahri','akali'].flatMap(name=>[[`wallpaper-${name}.png`, 'image/png'], [`kda-desktop-${name}.webp`, 'image/webp']]),
   ].map(async ([name, type]) => [name, {type, data: (await readFile(resolve(root, 'static/images', name))).toString('base64')}])))))
   .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
   .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))

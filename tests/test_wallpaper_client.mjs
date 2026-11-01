@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../static/js/boot.js',import.meta.url),'utf8').split('// Wallpaper preferences')[1];
-const code='// Wallpaper preferences'+source;
+const code=readFileSync(new URL('../static/js/wallpaper-preferences.js',import.meta.url),'utf8');
 const launch=(store,blocked=false)=>{
  const handlers={};const toggle={addEventListener:(name,fn)=>handlers.toggle=fn};const select={append(){},addEventListener:(name,fn)=>handlers.select=fn};
  const root={dataset:{}};let ready;
- vm.runInNewContext(code,{localStorage:{getItem:key=>{if(blocked)throw Error();return store.get(key)??null;},setItem:(key,value)=>{if(blocked)throw Error();store.set(key,value);}},document:{documentElement:root,addEventListener:(name,fn)=>ready=fn,createElement:()=>({}),querySelector:()=>({querySelector:selector=>selector==='input'?toggle:select})}});
+ vm.runInNewContext(code,{localStorage:{getItem:key=>{if(blocked)throw Error();return store.get(key)??null;},setItem:(key,value)=>{if(blocked)throw Error();store.set(key,value);}},document:{readyState:'loading',documentElement:root,addEventListener:(name,fn)=>ready=fn,createElement:()=>({}),querySelector:()=>({querySelector:selector=>selector==='input'?toggle:select})}});
  ready();return {root,toggle,select,handlers};
 };
 test('wallpaper starts with Evelynn and cycles without adjacent repeats across launches',()=>{

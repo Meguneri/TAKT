@@ -2317,7 +2317,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
   await handling;
 });
 
-test('Windows realtime always shows a toast and uses one native sound channel', async () => {
+test('Windows realtime keeps open conversations quiet and alerts other dialogs once', async () => {
   const sounds = [];
   const nativeSounds = [];
   const notifications = [];
@@ -2376,36 +2376,35 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   surfaceActive = true;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(sounds, []);
-  assert.equal(notifications.length, 2, 'The open active conversation must still produce a Windows toast');
-  assert.equal(notifications[1][4], false, 'the visible conversation must be silent');
+  assert.equal(notifications.length, 1, 'The open active conversation must not produce a toast');
   assert.deepEqual(nativeSounds, ['toast']);
+  assert.deepEqual(sounds, []);
 
   context.activeChatId = 9;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.length, 3);
-  assert.equal(notifications[2][4], true, 'another conversation remains audible');
-  assert.deepEqual(nativeSounds, ['toast', 'toast']);
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications.at(-1)[4], true, 'another conversation remains audible');
 
   context.activeChatId = 7;
   chatOpen = false;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.at(-1)[4], true, 'the closed mobile conversation remains audible');
+  assert.equal(notifications.length, 2, 'Desktop visibility does not depend on the mobile chat-open class');
 
   chatOpen = true;
   await context.handle([{ kind: 'message', chat_id: 9, payload: { sender_id: 2, sender: 'Борис', body: 'Другое' } }, ...message]);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.at(-1)[4], true, 'a mixed batch stays audible even if the last message is in the visible chat');
+  assert.equal(notifications.length, 3);
+  assert.equal(notifications.at(-1)[3], 9, 'The visible last message cannot replace an alert for another dialog');
+  assert.equal(notifications.at(-1)[4], true);
 
   notificationResult = false;
   context.activeChatId = 9;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(sounds, []);
-  assert.equal(notifications.length, 6);
-  assert.deepEqual(nativeSounds, ['toast', 'toast', 'toast', 'toast', 'standalone']);
+  assert.equal(notifications.length, 4);
+  assert.equal(nativeSounds.at(-1), 'standalone', 'A genuine posting failure preserves one audible fallback');
 
   notificationResult = true;
   context.packagedMac = true;
@@ -2413,12 +2412,24 @@ test('Windows realtime always shows a toast and uses one native sound channel', 
   context.pinterestActive = true;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.length, 7, 'Focused Pinterest must not suppress notifications for the hidden chat on Mac');
-  assert.equal(notifications.at(-1)[4], true);
+  assert.equal(notifications.length, 5, 'Pinterest still alerts for the hidden conversation');
   context.pinterestActive = false;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.length, 7, 'Returning to the visible chat preserves the existing quiet Mac behavior');
+  assert.equal(notifications.length, 5, 'Returning to the visible chat stays quiet');
+
+  context.packagedMac = false;
+  context.activeChatId = 9;
+  const before = nativeSounds.length;
+  context.showNativeNotification = async (...args) => {
+    context.activeChatId = 7;
+    assert.equal(args[5](), false, 'Opening the chat during portrait/permission I/O cancels delivery');
+    return false;
+  };
+  await context.handle(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(nativeSounds.length, before, 'Cancelled visible-chat delivery cannot start fallback audio');
+
 });
 
 test('native notification avatar loading has a deadline and cannot block the toast', () => {
