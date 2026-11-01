@@ -38,6 +38,6 @@ export async function runReleaseAudits(root,jobs) {
    if(attempt===attempts) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
    console.warn(`Retrying ${label} from a fresh fixture.`);
   }
- },2,job=>job[1]==='audit-performance.mjs');
+ },2,job=>['audit-performance.mjs','audit-cosmos-resolution.mjs'].includes(job[1]));
  console.log(`Browser audit logs: ${output}`);
 }
