@@ -584,6 +584,7 @@
   let conversationViewportFrame = 0;
   let conversationFollowsEnd = true;
   let conversationTouchY = null;
+  let conversationTouchX = null;
   let pollBusy = false;
   let pollTimer = 0;
   let realtimeCursor = 0;
@@ -15414,11 +15415,17 @@
   }, { passive: true });
   messageArea.addEventListener('touchstart', (event) => {
     conversationTouchY = event.touches[0]?.clientY ?? null;
+    conversationTouchX = event.touches[0]?.clientX ?? null;
   }, { passive: true });
   messageArea.addEventListener('touchmove', (event) => {
-    const y = event.touches[0]?.clientY;
-    if (conversationTouchY !== null && y > conversationTouchY) releaseConversationEnd();
-    conversationTouchY = y ?? null;
+    const touch = event.touches[0];
+    if (!touch || conversationTouchY === null) return;
+    const dy = touch.clientY - conversationTouchY;
+    const dx = conversationTouchX === null ? 0 : touch.clientX - conversationTouchX;
+    // Match the swipe direction lock: finger jitter during reply/back must
+    // not detach a conversation that is still at the bottom. Keep the start
+    // coordinates so a real upward-history gesture survives queued scrolls.
+    if (dy >= 9 && Math.abs(dx) <= dy * 1.25) releaseConversationEnd();
   }, { passive: true });
   const blockingConversationSwipeControl = (target) => {
     const control = target.closest?.('button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]');

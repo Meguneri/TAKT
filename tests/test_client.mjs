@@ -234,7 +234,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     const conversationViewportStorageKey = 'viewport';
     let pendingConversationViewport = null;
     let conversationEndFrame = 0, conversationViewportFrame = 0;
-    let conversationFollowsEnd = true, conversationTouchY = null;
+    let conversationFollowsEnd = true, conversationTouchY = null, conversationTouchX = null;
     let loadingEarlierMessages = false, earlierMessagesFrame = 0;
     const dateScrollIndicator = { hidden: true };
     const syncConversationDateIndicator = () => {};
@@ -1252,6 +1252,17 @@ test('manual wheel scroll preserves history instead of chasing late media', () =
   assert.equal(saved.offset, 0);
   assert.equal(h.jumpBottom.hidden, false);
 });
+
+for (const dx of [-70, 92]) {
+  test(`horizontal ${dx < 0 ? 'reply' : 'back'} swipe keeps following incoming messages at the bottom`, () => {
+    const h = viewportHarness(); h.scrollConversationToEnd(); h.flush();
+    h.emit('touchstart', { touches: [{ clientX: 120, clientY: 100 }] });
+    h.emit('touchmove', { touches: [{ clientX: 120 + dx, clientY: 108 }] });
+    h.area.scrollHeight += 200; h.resize(); h.flush();
+    assert.equal(h.followsEnd(), true);
+    assert.equal(h.area.scrollTop, h.area.scrollHeight - h.area.clientHeight);
+  });
+}
 
 for (const gesture of ['wheel', 'touch', 'scrollbar', 'keyboard']) {
   test(`a queued bottom scroll cannot undo ${gesture} intent to read earlier messages`, () => {
