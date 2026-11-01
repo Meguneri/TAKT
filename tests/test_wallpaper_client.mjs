@@ -56,3 +56,11 @@ test('every approved desktop asset matches its manifest and has actual full HD o
   assert.ok(css.includes('data-desktop-wallpaper="'+image.id+'"'));assert.ok(code.includes("'"+image.id+"'"));
  }
 });
+
+test('migrated static desktop preference stays independent when the mobile portrait changes',()=>{
+ const store=new Map([['takt.wallpaper.rotate','false'],['takt.wallpaper.selected','akali']]);
+ const page=launch(store,false,true);assert.equal(page.root.dataset.desktopWallpaper,'akali');
+ page.media.matches=false;page.handlers.resize();page.select.value='ahri';page.handlers.select();
+ assert.equal(launch(store).root.dataset.mobileWallpaper,'ahri');
+ assert.equal(launch(store,false,true).root.dataset.desktopWallpaper,'akali');
+});

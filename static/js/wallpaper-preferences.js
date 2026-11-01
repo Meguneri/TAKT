@@ -18,6 +18,8 @@
   // Existing saved identities migrate lazily into the corresponding landscape.
   const mobile = createState(names, labels, 'takt.wallpaper.', 4);
   const desktop = createState(desktopNames, desktopLabels, 'takt.wallpaper.desktop.', 9);
+  if (read(desktop.prefix + 'selected') === null) save(desktop.prefix + 'selected', desktop.selected);
+  if (read(desktop.prefix + 'rotate') === null) save(desktop.prefix + 'rotate', String(desktop.rotating));
   const media = globalThis.matchMedia?.('(min-width: 821px)');
   const active = () => media?.matches ? desktop : mobile;
   const paint = () => {
