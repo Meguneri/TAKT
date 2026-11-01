@@ -38,6 +38,9 @@
     if (!players.has(key)) {
       const audio = new Audio(new URL(`${normalize(id)}-v1.wav`, assetRoot));
       audio.preload = 'auto';
+      // Keep phone/channel loudness unchanged; desktop previews and messages
+      // use the same comfortable level as native playback (about -10 dB).
+      audio.volume = globalThis.TaktFirebasePush || /Android|iPhone|iPad/i.test(globalThis.navigator?.userAgent || '') ? 1 : .32;
       players.set(key, audio);
     }
     return players.get(key);

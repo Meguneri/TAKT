@@ -4110,15 +4110,13 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
 .wallpaper-settings { display:grid; gap:12px; margin:12px 0; padding:14px; border:1px solid var(--line); border-radius:14px; }
 .wallpaper-settings label { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .wallpaper-settings select { min-height:44px; max-width:100%; background:var(--surface-solid); color:var(--text); }
-@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
-  html[data-mobile-wallpaper="evelynn"][data-theme="dark"] { --wallpaper-image: url('../images/wallpaper-evelynn.png'); --wallpaper-ink: #ffc1d8; --wallpaper-surface: #21101e; --wallpaper-accent: #c75c8c; }
-  html[data-mobile-wallpaper="kaisa"][data-theme="dark"] { --wallpaper-image: url('../images/wallpaper-kaisa.png'); --wallpaper-ink: #f8c8e9; --wallpaper-surface: #241322; --wallpaper-accent: #bc74af; }
-  html[data-mobile-wallpaper="ahri"][data-theme="dark"] { --wallpaper-image: url('../images/wallpaper-ahri.png'); --wallpaper-ink: #ffd1d7; --wallpaper-surface: #26131f; --wallpaper-accent: #ce798b; }
-  html[data-mobile-wallpaper="akali"][data-theme="dark"] { --wallpaper-image: url('../images/wallpaper-akali.png'); --wallpaper-ink: #f5c3da; --wallpaper-surface: #20121b; --wallpaper-accent: #b9698a; }
-  html[data-mobile-wallpaper="nebula"][data-theme="dark"] { --wallpaper-image: url('../images/cosmos-mobile-nebula.png'); --wallpaper-ink: #d5c7ff; --wallpaper-surface: #151227; --wallpaper-accent: #8e7acb; }
-  html[data-mobile-wallpaper="milky-way"][data-theme="dark"] { --wallpaper-image: url('../images/cosmos-mobile-milky-way.jpg'); --wallpaper-ink: #d4d9ff; --wallpaper-surface: #141a2b; --wallpaper-accent: #7c90be; }
-  html[data-mobile-wallpaper="stars"][data-theme="dark"] { --wallpaper-image: url('../images/cosmos-mobile.svg'); --wallpaper-ink: #c4dbff; --wallpaper-surface: #111b2c; --wallpaper-accent: #729dce; }
-}
+  html[data-mobile-wallpaper="evelynn"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-evelynn.png'); --wallpaper-ink: #ffc1d8; --wallpaper-surface: #21101e; --wallpaper-accent: #c75c8c; }
+  html[data-mobile-wallpaper="kaisa"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-kaisa.png'); --wallpaper-ink: #f8c8e9; --wallpaper-surface: #241322; --wallpaper-accent: #bc74af; }
+  html[data-mobile-wallpaper="ahri"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-ahri.png'); --wallpaper-ink: #ffd1d7; --wallpaper-surface: #26131f; --wallpaper-accent: #ce798b; }
+  html[data-mobile-wallpaper="akali"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-akali.png'); --wallpaper-ink: #f5c3da; --wallpaper-surface: #20121b; --wallpaper-accent: #b9698a; }
+  html[data-mobile-wallpaper="nebula"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/cosmos-mobile-nebula.png'); --wallpaper-ink: #d5c7ff; --wallpaper-surface: #151227; --wallpaper-accent: #8e7acb; }
+  html[data-mobile-wallpaper="milky-way"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/cosmos-mobile-milky-way.jpg'); --wallpaper-ink: #d4d9ff; --wallpaper-surface: #141a2b; --wallpaper-accent: #7c90be; }
+  html[data-mobile-wallpaper="stars"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/cosmos-mobile.svg'); --wallpaper-ink: #c4dbff; --wallpaper-surface: #111b2c; --wallpaper-accent: #729dce; }
 @media (max-width:520px), (pointer:coarse) and (max-height:520px) {
 .message-area > .message-row.has-reactions { margin-bottom:0; }
 .message-area > .message-row.has-reactions + .message-row.has-identity { margin-top:2px; }
@@ -4141,75 +4139,75 @@ html .app-choice-dialog {
 .app-choice-list button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .app-choice-list button:disabled { opacity: .45; cursor: default; }
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
-  html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
+  html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
     margin: 6px 2px; padding: 12px; border: 1px solid color-mix(in srgb, var(--wallpaper-ink) 16%, transparent);
     border-radius: 18px; background: color-mix(in srgb, #100e19 70%, transparent); box-shadow: none;
   }
-  html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card):is(:hover, :focus-visible, .is-active) {
+  html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card):is(:hover, :focus-visible, .is-active) {
     background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent);
     border-color: color-mix(in srgb, var(--wallpaper-ink) 32%, transparent);
   }
-  html[data-mobile-wallpaper][data-theme="dark"] :is(.profile-popover, .message-menu, .header-menu, .chat-card-menu, .attachment-popover, .theme-picker, .media-picker, dialog:not(.media-viewer):not(.peer-profile-dialog)) {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] :is(.profile-popover, .message-menu, .header-menu, .chat-card-menu, .attachment-popover, .theme-picker, .media-picker, dialog:not(.media-viewer):not(.peer-profile-dialog)) {
     --surface-solid: var(--wallpaper-surface); --soft: color-mix(in srgb, var(--wallpaper-ink) 9%, var(--wallpaper-surface));
     --soft-blue: color-mix(in srgb, var(--wallpaper-accent) 26%, var(--wallpaper-surface));
     --primary: var(--wallpaper-ink); --line: color-mix(in srgb, var(--wallpaper-ink) 22%, transparent);
     background: var(--wallpaper-surface); color: #f8f4f7; border-color: var(--line);
   }
-  html[data-mobile-wallpaper][data-theme="dark"] dialog:not(.media-viewer):not(.peer-profile-dialog) > .dialog-shell {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] dialog:not(.media-viewer):not(.peer-profile-dialog) > .dialog-shell {
     background: var(--wallpaper-surface); border-color: var(--line);
   }
 }
 
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
   /* The canvas includes system-bar insets; interactive content keeps its safe rectangle. */
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app {
     background: linear-gradient(to top, var(--wallpaper-surface) 0, var(--wallpaper-surface) var(--takt-native-safe-bottom, 0px), transparent var(--takt-native-safe-bottom, 0px)), linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app :is(.app-shell, .list-panel) { background: transparent; box-shadow: none; }
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.app-shell, .list-panel) { background: transparent; box-shadow: none; }
   /* Keep an opaque moving chat so swipe-back never exposes list text through messages. */
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .chat-panel {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel {
     background: transparent; isolation: isolate;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .chat-panel::before {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel::before {
     content: ""; position: absolute; z-index: -1; pointer-events: none;
     inset: calc(-1 * var(--takt-native-safe-top, env(safe-area-inset-top, 0px))) calc(-1 * var(--takt-native-safe-right, env(safe-area-inset-right, 0px))) calc(-1 * var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px))) calc(-1 * var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
     background: linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app :is(.list-header, .chat-header) {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) {
     background: transparent;
     border-color: transparent;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app :is(.list-header, .chat-header) .icon-button {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) .icon-button {
     color: var(--wallpaper-ink); background: color-mix(in srgb, var(--wallpaper-surface) 78%, transparent);
     border-color: color-mix(in srgb, var(--wallpaper-ink) 20%, transparent);
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .view-card.is-saved .avatar {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .view-card.is-saved .avatar {
     color: var(--wallpaper-ink); background: color-mix(in srgb, var(--wallpaper-accent) 35%, var(--wallpaper-surface));
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .composer {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .composer {
     background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent); border-color: transparent;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .send-button {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .send-button {
     background: color-mix(in srgb, var(--wallpaper-accent) 65%, var(--wallpaper-surface));
     box-shadow: none;
   }
 }
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .nav-rail {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .nav-rail {
     left: 8px; right: 8px; bottom: 8px; padding: 5px; min-height: 72px;
     background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent);
     border: 1px solid color-mix(in srgb, var(--wallpaper-ink) 22%, transparent);
     border-radius: 22px; box-shadow: 0 4px 16px #0003; backdrop-filter: none;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .nav-rail::before { content: none; }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .list-panel {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .nav-rail::before { content: none; }
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel {
     padding-bottom: calc(var(--takt-navigation-height, 76px) + 18px);
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app :is(.rail-nav, .rail-bottom) {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.rail-nav, .rail-bottom) {
     background: transparent; border-color: transparent; box-shadow: none;
   }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .rail-button { color: var(--wallpaper-ink); }
-  html[data-mobile-wallpaper][data-theme="dark"] .messenger-app .rail-button.is-active {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .rail-button { color: var(--wallpaper-ink); }
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .rail-button.is-active {
     color: #fff; background: color-mix(in srgb, var(--wallpaper-accent) 32%, var(--wallpaper-surface));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wallpaper-ink) 24%, transparent);
   }
@@ -4231,3 +4229,59 @@ dialog.notification-sound-dialog > .dialog-shell.notification-sound-shell { widt
 .notification-sound-preview:hover { color: var(--wallpaper-accent, var(--primary)); border-color: var(--wallpaper-accent, var(--primary)); }
 .notification-sound-dialog button:focus-visible { outline: 2px solid var(--wallpaper-accent, var(--primary)); outline-offset: 3px; }
 @media (max-width: 520px) { dialog.notification-sound-dialog > .dialog-shell.notification-sound-shell { padding: 16px; } }
+
+/* KDA FIRESTAR is an explicit, complete palette; other themes stay independent. */
+html[data-theme="dark"][data-theme-variant="kda-firestar"] {
+  --bg: var(--wallpaper-surface); --surface-solid: var(--wallpaper-surface);
+  --surface: color-mix(in srgb, var(--wallpaper-surface) 88%, transparent);
+  --text: #fff4f8; --muted: color-mix(in srgb, var(--wallpaper-ink) 62%, #aaa0aa); --faint: #a18e9a;
+  --blue: var(--wallpaper-accent); --primary: var(--wallpaper-ink); --blue-dark: var(--wallpaper-ink);
+  --soft: color-mix(in srgb, var(--wallpaper-ink) 8%, var(--wallpaper-surface));
+  --soft-blue: color-mix(in srgb, var(--wallpaper-accent) 23%, var(--wallpaper-surface));
+  --line: color-mix(in srgb, var(--wallpaper-ink) 20%, transparent); --line-strong: color-mix(in srgb, var(--wallpaper-ink) 34%, transparent);
+  --navy: var(--text); --message-author: var(--wallpaper-ink); --message-author-mine: #ffe0ec;
+  --message-author-shadow: 0 1px 3px #100710c0;
+  --scrollbar-thumb: color-mix(in srgb, var(--wallpaper-accent) 65%, transparent);
+  --scrollbar-thumb-hover: var(--wallpaper-ink); --scrollbar-thumb-active: var(--wallpaper-ink); --scrollbar-track: #170d1720;
+  --native-chrome-bg: var(--wallpaper-surface);
+  --viewer-backdrop: #100810ee; --viewer-shell: var(--surface); --viewer-header: linear-gradient(var(--surface-solid), transparent);
+  --viewer-control: var(--soft); --viewer-control-hover: var(--soft-blue); --viewer-control-border: var(--line);
+  --viewer-control-text: var(--text); --viewer-muted: var(--muted); --viewer-video-controls: var(--surface-solid);
+}
+html[data-theme-variant="kda-firestar"] body {
+  background: linear-gradient(#10081099, #100810bc), var(--wallpaper-image) center / cover no-repeat var(--wallpaper-surface);
+}
+html[data-theme-variant="kda-firestar"] .app-shell { background: transparent; border-color: var(--line); backdrop-filter: none; }
+html[data-theme-variant="kda-firestar"] :is(.nav-rail, .list-panel, .chat-panel, .chat-header, .list-header, .composer) { background: var(--surface); border-color: var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.message-area, .rail-nav, .rail-bottom) { background: transparent; border-color: var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.brand-mark, .user-avatar, .quiet-mode, .composer-row, .message-author-avatar, .context-card, .attention-summary, .search-answer, .filter-chip.is-active, .quick-actions .primary-mini) { background: var(--soft); border-color: var(--line); color: var(--text); }
+html[data-theme-variant="kda-firestar"] :is(.theme-picker, .chat-card-menu, .message-menu, .header-menu, .profile-popover, .attachment-popover, .media-picker, .dialog-shell, .auth-shell, .peer-profile-shell) { background: var(--surface-solid); border-color: var(--line); color: var(--text); }
+html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card):is(.is-active, :hover), html[data-theme-variant="kda-firestar"] .space-card { background: var(--soft-blue); border-color: var(--line-strong); }
+html[data-theme-variant="kda-firestar"] :is(.rail-button, .theme-picker button) { color: var(--muted); }
+html[data-theme-variant="kda-firestar"] .rail-button.is-active { color: var(--text); background: var(--soft-blue); box-shadow: inset 0 0 0 1px var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.pinned-message-bar, .message-quote) { background: color-mix(in srgb, var(--wallpaper-surface) 90%, transparent); border-color: var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.message-quote strong, .pinned-message-icon, .pinned-message-copy small) { color: var(--wallpaper-ink); }
+html[data-theme-variant="kda-firestar"] .message-quote::before { background: var(--wallpaper-accent); }
+html[data-theme-variant="kda-firestar"] .message-row:not(.outgoing):not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: color-mix(in srgb, var(--wallpaper-surface) 82%, transparent); border-color: var(--line); color: var(--text); }
+html[data-theme-variant="kda-firestar"]:not([data-message-color]) .message-row.outgoing:not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: linear-gradient(145deg, color-mix(in srgb, var(--wallpaper-accent) 62%, transparent), color-mix(in srgb, var(--wallpaper-surface) 85%, transparent)); border-color: var(--line-strong); color: var(--text); }
+html[data-theme-variant="kda-firestar"] .message-meta { color: var(--muted); }
+html[data-theme-variant="kda-firestar"] .send-button { background: var(--wallpaper-accent); color: #fff; box-shadow: none; }
+.theme-swatch-kda-firestar { background: linear-gradient(135deg, #d787a5, #5e193a); color: #fff4f8; }
+/* A normal-size switch and stacked chooser replace the oversized native fieldset. */
+html .wallpaper-settings { display: grid; gap: 14px; padding: 14px; margin: 8px 0; min-width: 0; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; line-height: 1.4; }
+.wallpaper-settings legend { padding: 0 5px; font-size: 12px; font-weight: 650; color: var(--muted); }
+html .wallpaper-settings .wallpaper-rotation { position: relative; display: grid; grid-template-columns: minmax(0,1fr) 40px; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+html .wallpaper-rotation input[type="checkbox"] { position: absolute; right: 0; width: 40px; min-width: 40px; height: 24px; opacity: 0; }
+.wallpaper-switch { width: 40px; height: 24px; border-radius: 12px; background: var(--line-strong); transition: background-color 160ms ease; pointer-events: none; }
+.wallpaper-switch::after { content: ''; display: block; width: 18px; height: 18px; margin: 3px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0004; transition: transform 160ms ease; }
+.wallpaper-rotation input:checked + .wallpaper-switch { background: var(--blue); }
+.wallpaper-rotation input:checked + .wallpaper-switch::after { transform: translateX(16px); }
+.wallpaper-rotation input:focus-visible + .wallpaper-switch { outline: 2px solid var(--primary); outline-offset: 3px; }
+html .wallpaper-settings .wallpaper-selection { display: grid; gap: 7px; }
+html .wallpaper-settings select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--soft); color: var(--text); font: inherit; }
+.wallpaper-settings small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) { .wallpaper-switch, .wallpaper-switch::after { transition: none; } }
+
+html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card).is-active { box-shadow: inset 3px 0 var(--wallpaper-accent); }
+
+.mobile-theme-options > div [data-mobile-theme-choice="kda-firestar"] { grid-column: 1 / -1; }

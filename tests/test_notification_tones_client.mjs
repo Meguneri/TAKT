@@ -41,6 +41,13 @@ test('Android keeps its system default and a failed native save rolls back the w
   assert.throws(()=>h.api.select('drop'));assert.equal(h.storage.has('takt.notificationTone'),false);
   h.api.select('velvet');assert.equal(h.api.selected(),'velvet');
 });
+
+test('desktop previews and incoming tones share a quieter level while Android retains its level',async()=>{
+  const desktop=harness();await desktop.api.play('drop',true);await desktop.api.play('pulse');
+  assert.deepEqual(desktop.audios.map(audio=>audio.volume),[.32,.32]);
+  const phone=harness({}, {getNotificationTone:()=> 'drop'});await phone.api.play('drop',true);
+  assert.equal(phone.audios.at(-1).volume,1);
+});
 test('all original PCM assets are distinct, bounded and decode to clean silence at the edges',()=>{
   const h=harness(), assets=new Set();let total=0;
   for(const [id] of h.api.catalog){

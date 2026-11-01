@@ -1455,7 +1455,7 @@ test('desktop app badges follow unread messages and clear after reading', async 
   assert.match(script, /action === 'mark-chat-unread'[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
 });
 
-test('message sounds keep browser and Windows levels while macOS is clearly louder', () => {
+test('desktop incoming sounds are attenuated while sent tones keep their level', () => {
   const oscillators = [];
   const gains = [];
   const filters = [];
@@ -1512,7 +1512,7 @@ test('message sounds keep browser and Windows levels while macOS is clearly loud
   `, context);
   assert.deepEqual(oscillators.map((item) => item.frequency.value), [523.25, 659.25]);
   assert.deepEqual(oscillators.map((item) => item.type), ['sine', 'sine']);
-  assert.deepEqual(gains.map((ramps) => Math.max(...ramps.map((item) => item.value))), [.105, .075]);
+  assert.deepEqual(gains.map((ramps) => Math.max(...ramps.map((item) => item.value))), [.0336, .024]);
   assert.equal(filters[0].filter.type, 'lowpass');
   assert.equal(filters[0].filter.Q.value, .55);
   assert.deepEqual(filters[0].changes.map((item) => item.value), [1850, 1050]);
@@ -1520,11 +1520,11 @@ test('message sounds keep browser and Windows levels while macOS is clearly loud
 
   context.packagedDesktop = true;
   vm.runInContext(`playSound('incoming');`, context);
-  assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.22, .16]);
+  assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.0704, .0512]);
 
   context.packagedMac = true;
   vm.runInContext(`playSound('incoming'); playSound('sent');`, context);
-  assert.deepEqual(gains.slice(-4, -2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.42, .30]);
+  assert.deepEqual(gains.slice(-4, -2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.1344, .096]);
   assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.42, .30]);
   assert.deepEqual(oscillators.slice(-2).map((item) => item.type), ['triangle', 'triangle']);
 });
@@ -3115,9 +3115,9 @@ test('phone video taps alternate control visibility without changing playback', 
 });
 
 test('graphite is a complete persisted theme on desktop and mobile', () => {
-  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'light'\]/);
+  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'\]/);
   assert.match(script, /graphite: tr\('Графит', 'Graphite'\)/);
-  assert.match(script, /\['cosmos', 'graphite'\]\.includes\(theme\)/);
+  assert.match(script, /\['cosmos', 'graphite', 'kda-firestar'\]\.includes\(theme\)/);
   assert.match(html, /data-theme-choice="graphite"/);
   assert.match(html, /data-mobile-theme-choice="graphite"/);
   assert.match(css, /data-theme-variant="graphite"\] \{[\s\S]*?--bg: #090a0c;[\s\S]*?--surface-solid: #171a1f;/);

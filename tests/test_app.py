@@ -2932,7 +2932,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "theme-gradient-transition" in script
     assert "document.startViewTransition" in script
     assert "root.classList.add('theme-transitioning')" in script
-    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'light']" in script
+    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
     assert "action === 'set-message-color'" in script

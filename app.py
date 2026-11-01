@@ -213,7 +213,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 38
+DATABASE_SCHEMA_VERSION = 39
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -249,7 +249,7 @@ NATIVE_YOUTUBE_ORIGIN = PRODUCTION_APP_ORIGIN
 NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 LINK_PREVIEW_METADATA_MAX_BYTES = 64 * 1024
-APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "light"}
+APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "kda-firestar", "light"}
 MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite", "rose", "amber", "cyan", "indigo", "mint", "raspberry", "plum"}
 
 
@@ -436,7 +436,7 @@ CREATE TABLE IF NOT EXISTS chat_notification_settings (
 );
 CREATE TABLE IF NOT EXISTS user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'light')),
+    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'kda-firestar', 'light')),
     message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 );
@@ -1356,12 +1356,12 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     if "reply_quote" not in table_columns(connection, "drafts"):
         connection.execute("ALTER TABLE drafts ADD COLUMN reply_quote TEXT NOT NULL DEFAULT ''")
     appearance_sql = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='user_appearance_settings'").fetchone()[0]
-    if "'rose'" not in appearance_sql:
+    if "'rose'" not in appearance_sql or "'kda-firestar'" not in appearance_sql:
         # Preserve every saved preference while widening SQLite's CHECK.
         connection.execute("ALTER TABLE user_appearance_settings RENAME TO user_appearance_settings_v37")
         connection.execute("""CREATE TABLE user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','light')),
+    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','kda-firestar','light')),
     message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 )""")
@@ -1502,7 +1502,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0038_message_color_presets", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0039_kda_firestar_theme", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -3946,7 +3946,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if theme not in APPEARANCE_THEMES or message_color not in MESSAGE_COLORS:
             return jsonify({"error": "Некорректные настройки оформления"}), 400
         user_id, connection = int(current_user_id()), get_db()
-        updated_at = utc_now()
+        updated_at = datetime.now(UTC).isoformat(timespec="microseconds")
         connection.execute(
             """
             INSERT INTO user_appearance_settings (user_id, theme, message_color, updated_at)

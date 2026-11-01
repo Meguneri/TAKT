@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const section=source.slice(source.indexOf('  const currentAppearance ='),source.indexOf('  const toggleLocale ='));
-const themes=['dark','graphite','cosmos','light'],colors=['auto','blue','rose'];
+const themes=['dark','graphite','cosmos','kda-firestar','light'],colors=['auto','blue','rose'];
 const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',request=async(_url,options)=>({appearance:JSON.parse(options.body)})}={})=>{
   const root={dataset:{messageColor:color}};
   const context=vm.createContext({document:{documentElement:root},themeSequence:themes,messageColorSequence:colors,
@@ -47,4 +47,22 @@ test('a newer preference selected during an in-flight save is not cleared by its
   finish({appearance:{theme:'cosmos',message_color:'rose'}});await saving;
   const restarted=harness({storage:first.storage});restarted.sync({theme:'cosmos',message_color:'rose'});
   assert.equal(restarted.root.dataset.messageColor,'blue');assert.equal(restarted.dirty(),true);
+});
+
+test('delayed state cannot reset an acknowledged message color, including after restart',async()=>{
+  const latest={theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-01T12:00:02.123456+00:00'};
+  const stale={theme:'cosmos',message_color:'auto',updated_at:'2026-11-01T12:00:01+00:00'};
+  const first=harness({request:async()=>({appearance:latest})});
+  first.sync(stale);first.schedule();await first.flush();first.sync(latest);first.sync(stale);
+  assert.equal(first.root.dataset.messageColor,'rose');assert.equal(first.theme(),'kda-firestar');
+  const restarted=harness({storage:first.storage,theme:'kda-firestar',color:'rose'});restarted.sync(stale);
+  assert.equal(restarted.root.dataset.messageColor,'rose');assert.equal(restarted.theme(),'kda-firestar');
+  restarted.sync({...latest,theme:'light',message_color:'blue',updated_at:'2026-11-01T12:00:03+00:00'});
+  assert.equal(restarted.theme(),'light');assert.equal(restarted.root.dataset.messageColor,'blue');
+});
+
+test('the exact requested theme survives restart before its animated DOM update',()=>{
+  const first=harness({theme:'cosmos'});first.schedule({desired:{theme:'kda-firestar',message_color:'rose'}});
+  const restarted=harness({storage:first.storage});restarted.sync({theme:'dark',message_color:'auto'});
+  assert.equal(restarted.theme(),'kda-firestar');
 });

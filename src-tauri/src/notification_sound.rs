@@ -100,6 +100,25 @@ fn incoming_wave(master_gain: f64) -> Vec<u8> {
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 fn selected_wave(tone: &str) -> &'static [u8] {
+    // These bundled mono PCM assets stay immutable for Android channels.
+    // Attenuate desktop copies once, without changing the OS mixer or routing.
+    static QUIET: OnceLock<[Vec<u8>; 6]> = OnceLock::new();
+    let waves = QUIET.get_or_init(|| {
+        ["classic", "drop", "crystal", "velvet", "orbit", "pulse"].map(|id| {
+            let mut wave = original_wave(id).to_vec();
+            for sample in wave[44..].chunks_exact_mut(2) {
+                let value = (i16::from_le_bytes([sample[0], sample[1]]) as f64 * 0.32).round() as i16;
+                sample.copy_from_slice(&value.to_le_bytes());
+            }
+            wave
+        })
+    });
+    let index = match tone { "drop" => 1, "crystal" => 2, "velvet" => 3, "orbit" => 4, "pulse" => 5, _ => 0 };
+    &waves[index]
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn original_wave(tone: &str) -> &'static [u8] {
     match tone {
         "drop" => include_bytes!("../../static/sounds/drop-v1.wav"),
         "crystal" => include_bytes!("../../static/sounds/crystal-v1.wav"),
@@ -134,9 +153,7 @@ pub fn play(tone: Option<&str>) -> Result<(), String> {
         .suffix(".wav")
         .tempfile()
         .map_err(|error| error.to_string())?;
-    // The previous PCM peak was roughly a quarter of the available range and
-    // remained hard to hear beside normal desktop notifications. Amplify the
-    // samples themselves: afplay's volume is already at its documented maximum.
+    // Use the same attenuated PCM as Windows, without changing system volume.
     audio.write_all(selected_wave(tone.unwrap_or("classic"))).map_err(|error| error.to_string())?;
     audio.flush().map_err(|error| error.to_string())?;
     let status = Command::new("/usr/bin/afplay")
@@ -153,6 +170,19 @@ pub fn play(tone: Option<&str>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn all_desktop_tones_are_quieter_without_modifying_mobile_assets() {
+        for id in ["classic", "drop", "crystal", "velvet", "orbit", "pulse"] {
+            let original = super::original_wave(id);
+            let quiet = super::selected_wave(id);
+            assert_eq!(&original[..44], &quiet[..44]);
+            for (input, output) in original[44..].chunks_exact(2).zip(quiet[44..].chunks_exact(2)) {
+                let input = i16::from_le_bytes([input[0], input[1]]) as f64;
+                let output = i16::from_le_bytes([output[0], output[1]]) as f64;
+                assert!((output - input * 0.32).abs() <= 0.5);
+            }
+        }
+    }
     #[test]
     fn notification_selection_is_bounded_and_all_tones_are_complete_short_pcm() {
         let mut unique = std::collections::HashSet::new();

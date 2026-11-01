@@ -103,7 +103,7 @@ try {
           root.style.setProperty('--takt-native-safe-top','32px');
           root.style.setProperty('--takt-native-safe-bottom','24px');
         });
-        assert.match(await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
+        assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
         const portrait=await page.evaluate(async()=>{
           const image=new Image();image.src='/static/images/cosmos-mobile-nebula.png';await image.decode();
           return {width:image.naturalWidth,height:image.naturalHeight};
@@ -114,6 +114,8 @@ try {
         await page.locator('.view-card[data-chat-id="1"]').click();
         await page.waitForTimeout(450);
         await page.screenshot({path:resolve(output,'mobile-chat.png')});
+        await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(node=>node.click());
+        await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='kda-firestar');
         for (const wallpaper of ['evelynn','kaisa','ahri','akali','nebula','milky-way','stars']) {
           await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
           assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);

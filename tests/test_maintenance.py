@@ -187,7 +187,7 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-        ).fetchone()[0] == "0038_message_color_presets"
+        ).fetchone()[0] == "0039_kda_firestar_theme"
     connection.close()
 
 

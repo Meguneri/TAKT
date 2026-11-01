@@ -22,13 +22,13 @@
   // must not compete with our initial positioning at its newest message.
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
 
-  const themeSequence = ['dark', 'graphite', 'cosmos', 'light'];
-  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', light: '#f4f6fb' };
-  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', light: 'sun' };
+  const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'];
+  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', light: '#f4f6fb' };
+  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
   const applyThemeAttributes = (theme) => {
-    document.documentElement.dataset.theme = ['cosmos', 'graphite'].includes(theme) ? 'dark' : theme;
-    if (['cosmos', 'graphite'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
+    document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar'].includes(theme) ? 'dark' : theme;
+    if (['cosmos', 'graphite', 'kda-firestar'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
     else delete document.documentElement.dataset.themeVariant;
   };
   const initialTheme = (() => {
@@ -2815,7 +2815,8 @@
     const now = audioContext.currentTime;
     const output = soundOutput();
     if (!output) return;
-    const incomingVolumes = packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075];
+    const incomingScale = /Android|iPhone|iPad/i.test(globalThis.navigator?.userAgent || '') ? 1 : .32;
+    const incomingVolumes = (packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]).map(volume => volume * incomingScale);
     const sentVolumes = packagedMac ? [.42, .30] : [.026, .018];
     const notes = kind === 'call'
       ? [[440, 0, .17, .28], [587.33, .19, .24, .32]]
@@ -8167,12 +8168,17 @@
   };
 
   const compareMessagesChronologically = (left, right) => {
+    // Server IDs define history order. An unacknowledged local send has no
+    // server clock yet, and must not precede messages already received.
+    const leftId = Number(left?.sort_id || left?.id);
+    const rightId = Number(right?.sort_id || right?.id);
+    const leftConfirmed = Number.isSafeInteger(leftId) && leftId > 0;
+    const rightConfirmed = Number.isSafeInteger(rightId) && rightId > 0;
+    if (leftConfirmed && rightConfirmed && leftId !== rightId) return leftId - rightId;
+    if (leftConfirmed !== rightConfirmed) return leftConfirmed ? -1 : 1;
     const leftTime = Date.parse(left?.created_at || '');
     const rightTime = Date.parse(right?.created_at || '');
     if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) return leftTime - rightTime;
-    const leftId = Number(left?.id);
-    const rightId = Number(right?.id);
-    if (Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId) return leftId - rightId;
     return String(left?.client_id || left?.id || '').localeCompare(String(right?.client_id || right?.id || ''));
   };
 
@@ -8872,9 +8878,15 @@
     });
     const settledClientIds = new Set(visibleConfirmed.filter((message) => message.mine)
       .map((message) => message.client_id).filter(Boolean));
+    const serverIds = new Map(confirmed.filter(message => message.mine && message.client_id)
+      .map(message => [message.client_id, message.id]));
+    const withServerOrder = message => serverIds.has(message.client_id)
+      ? { ...message, sort_id: serverIds.get(message.client_id) } : message;
     const unsettled = (message) => !settledClientIds.has(message.client_id);
+    // Sort by the provisional ID without changing local message identity or
+    // payload: the existing decoded preview and row can be retained as-is.
     return [...visibleConfirmed, ...optimistic.filter(unsettled), ...failed.filter(unsettled)]
-      .sort(compareMessagesChronologically);
+      .sort((left, right) => compareMessagesChronologically(withServerOrder(left), withServerOrder(right)));
   };
 
   const normalizeConversationWindowStart = (start, messageCount) => {
@@ -13850,14 +13862,15 @@
     }, realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
-  const currentTheme = () => ['cosmos', 'graphite'].includes(document.documentElement.dataset.themeVariant)
+  const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar'].includes(document.documentElement.dataset.themeVariant)
     ? document.documentElement.dataset.themeVariant
-    : normalizeTheme(document.documentElement.dataset.theme);
+    : normalizeTheme(document.documentElement.dataset.theme));
 
   const themeLabel = (theme) => ({
     dark: tr('Тёмная', 'Dark'),
     graphite: tr('Графит', 'Graphite'),
     cosmos: tr('Космос', 'Cosmos'),
+    'kda-firestar': 'KDA FIRESTAR',
     light: tr('Светлая', 'Light'),
   })[normalizeTheme(theme)];
 
@@ -13894,6 +13907,9 @@
     const root = document.documentElement;
     const nextTheme = normalizeTheme(requestedTheme);
     const previousTheme = currentTheme();
+    // The visual transition applies on the next frame. A color chosen before
+    // that callback must still save the newly requested theme.
+    currentTheme.requested = nextTheme;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     const transitionToken = ++themeTransitionToken;
     const applyTheme = () => {
@@ -13941,7 +13957,7 @@
     if (persist) {
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
     }
-    if (sync && previousTheme !== nextTheme) scheduleAppearanceSave();
+    if (sync && previousTheme !== nextTheme) scheduleAppearanceSave({ desired: { ...currentAppearance(), theme: nextTheme } });
   };
 
   const syncMessageColorControls = () => {
@@ -13969,6 +13985,27 @@
   });
 
   const pendingAppearanceKey = (userId) => `takt.appearance-pending.v1:${userId}`;
+  // A state request started before PATCH can finish after it. Keep the last
+  // acknowledged revision per account, including across a process restart.
+  const appearanceRevisionKey = (userId) => `takt.appearance-revision.v1:${userId}`;
+  const readAcknowledgedAppearance = (userId) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(appearanceRevisionKey(userId)) || 'null');
+      return themeSequence.includes(value?.theme) && messageColorSequence.includes(value?.message_color)
+        && Date.parse(value?.updated_at) > 0 ? value : null;
+    } catch { return null; }
+  };
+  const appearanceRevision = (userId) => {
+    return Date.parse(readAcknowledgedAppearance(userId)?.updated_at) || 0;
+  };
+  const rememberAppearanceRevision = (userId, appearance) => {
+    const revision = Date.parse(appearance?.updated_at) || 0;
+    if (revision > appearanceRevision(userId)) {
+      try { localStorage.setItem(appearanceRevisionKey(userId), JSON.stringify({
+        theme: appearance.theme, message_color: appearance.message_color, updated_at: appearance.updated_at,
+      })); } catch {}
+    }
+  };
   const readPendingAppearance = (userId) => {
     try {
       const value = JSON.parse(localStorage.getItem(pendingAppearanceKey(userId)) || 'null');
@@ -14002,6 +14039,7 @@
       });
       if (Number(serverState?.current_user?.id || 0) !== userId) return;
       serverState.appearance = result.appearance;
+      rememberAppearanceRevision(userId, result.appearance);
       acknowledgePendingAppearance(userId, desired);
       appearanceRetryMs = 1000;
     } catch {
@@ -14019,13 +14057,13 @@
     }
   };
 
-  const scheduleAppearanceSave = ({ markDirty = true, delay = 180 } = {}) => {
+  const scheduleAppearanceSave = ({ markDirty = true, delay = 180, desired = currentAppearance() } = {}) => {
     if (markDirty) {
       appearanceDirty = true;
       // The signed Windows updater replaces the process. Keep an unsent theme
       // per account until PATCH succeeds, so its old server snapshot cannot
       // replace the saved background on the first launch of the new version.
-      persistPendingAppearance(Number(serverState?.current_user?.id || 0));
+      persistPendingAppearance(Number(serverState?.current_user?.id || 0), desired);
     }
     window.clearTimeout(appearanceSaveTimer);
     appearanceSaveTimer = 0;
@@ -14042,6 +14080,11 @@
       appearanceRetryMs = 1000;
       window.clearTimeout(appearanceSaveTimer);
       appearanceSaveTimer = 0;
+      const acknowledged = readAcknowledgedAppearance(userId);
+      if (acknowledged) {
+        setTheme(acknowledged.theme, { animate: false, persist: true, sync: false });
+        setMessageColor(acknowledged.message_color, { persist: true, sync: false });
+      }
       const pending = readPendingAppearance(userId);
       if (pending) {
         setTheme(pending.theme, { animate: false, persist: true, sync: false });
@@ -14053,6 +14096,8 @@
       if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
       return;
     }
+    const revision = Date.parse(appearance?.updated_at) || 0;
+    if (revision < appearanceRevision(userId)) return;
     const remoteTheme = themeSequence.includes(appearance?.theme) ? appearance.theme : null;
     const remoteColor = messageColorSequence.includes(appearance?.message_color) ? appearance.message_color : null;
     if (!remoteTheme || !remoteColor) {
@@ -14061,6 +14106,7 @@
     }
     setTheme(remoteTheme, { animate: false, persist: true, sync: false });
     setMessageColor(remoteColor, { persist: true, sync: false });
+    rememberAppearanceRevision(userId, appearance);
   };
 
   const toggleLocale = () => {
