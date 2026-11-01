@@ -63,6 +63,7 @@ if (native.error || native.status !== 0) {
 queueBrowser = true;
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
+run('Incoming messages preserve reading position and reply sources stay visible across themes', 'audit-reading-focus.mjs');
 run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
 run('Android notification enable, FCM registration and per-chat mute audit', 'audit-native-notifications.mjs', { attempts: 2 });
 run('Notification tone preview, selection and restart on desktop and mobile', 'audit-notification-tones.mjs');

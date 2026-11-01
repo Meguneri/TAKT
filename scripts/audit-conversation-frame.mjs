@@ -46,10 +46,12 @@ try {
       await page.waitForFunction(id=>{const row=document.querySelector(`.message-row[data-message-id="${id}"]`);if(!row)return false;const r=row.getBoundingClientRect(),area=row.closest('.message-area').getBoundingClientRect();return r.bottom>area.top&&r.top<area.bottom;},source);
       await page.waitForTimeout(450);
       const after=await measure();report.scenarios.push({name,source:loaded?'cached':'remote',action:keyboard?'keyboard':'pointer',baseline,after});
+      // Check at the intended 450ms checkpoint. Screenshot encoding on a busy
+      // HiDPI host can outlast the entire highlight and is not its lifetime.
+      assert.ok(await page.locator(`.message-row[data-message-id="${source}"]`).evaluate(row=>row.classList.contains('is-reply-focus')),'Source highlight must remain');
       await page.screenshot({path:resolve(output,`${name}-${loaded?'cached':'remote'}.png`)});
       for(const selector of ['app','composer','rail'])assert.ok(Math.abs(after[selector].bottom-baseline[selector].bottom)<1,`${name}: ${selector} moved ${after[selector].bottom-baseline[selector].bottom}px`);
       assert.equal(after.root,baseline.root);assert.equal(after.body,baseline.body);
-      assert.ok(await page.locator(`.message-row[data-message-id="${source}"]`).evaluate(row=>row.classList.contains('is-reply-focus')),'Source highlight must remain');
     };
     await jump(recentReply.id,near.id,true);
     await page.evaluate(()=>{document.querySelector('.message-area').scrollTop=999999;});await page.waitForTimeout(100);

@@ -1253,6 +1253,26 @@ test('manual wheel scroll preserves history instead of chasing late media', () =
   assert.equal(h.jumpBottom.hidden, false);
 });
 
+for (const gesture of ['wheel', 'touch', 'scrollbar', 'keyboard']) {
+  test(`a queued bottom scroll cannot undo ${gesture} intent to read earlier messages`, () => {
+    const h = viewportHarness(); h.scrollConversationToEnd(); h.flush();
+    if (gesture === 'wheel') h.emit('wheel', { deltaY: -400 });
+    else if (gesture === 'touch') {
+      h.emit('touchstart', { touches: [{ clientY: 100 }] });
+      h.emit('touchmove', { touches: [{ clientY: 200 }] });
+    } else if (gesture === 'scrollbar') h.emit('pointerdown', { target: h.area });
+    else h.emit('keydown', { target: {}, key: 'PageUp' });
+    // A previous programmatic/layout scroll is still queued while the input
+    // event arrives, before the browser applies its default upward scrolling.
+    h.emit('scroll');
+    h.area.scrollTop = 700; h.emit('scroll');
+    h.area.scrollHeight += 500; h.resize(); h.flush();
+    assert.equal(h.area.scrollTop, 700);
+    assert.equal(h.followsEnd(), false);
+    assert.equal(h.jumpBottom.hidden, false);
+  });
+}
+
 test('jump-to-bottom affordance appears away from the end and hides after returning', () => {
   const h = viewportHarness();
   h.scrollConversationToEnd(); h.flush();

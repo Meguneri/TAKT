@@ -2475,9 +2475,11 @@
     conversationJumpBottom.toggleAttribute('hidden', !visible);
   };
 
+  let conversationHasLeftEnd = false;
   const scrollConversationToEnd = (smooth = false) => {
     const chatId = Number(activeChatId);
     conversationFollowsEnd = true;
+    conversationHasLeftEnd = false;
     conversationJumpBottom?.setAttribute('hidden', '');
     const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
     // Native smooth scrolling over hundreds of messages can take tens of
@@ -2514,6 +2516,9 @@
 
   const releaseConversationEnd = () => {
     conversationFollowsEnd = false;
+    // Input arrives before the browser applies its default scroll. A queued
+    // event from the old bottom position must not cancel that reading intent.
+    conversationHasLeftEnd = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight > 2;
     pendingConversationViewport = null;
     window.cancelAnimationFrame(conversationEndFrame);
   };
@@ -10709,12 +10714,7 @@
       syncActiveConversationCard(chatId, { markRead: markRead && Number(payload.chat.last_message_id || 0) <= readStartedThrough });
       if (focusMessageId && !preserveScroll) {
         const row = messageArea.querySelector(`[data-message-id="${Number(focusMessageId)}"]`);
-        releaseConversationEnd();
-        row?.scrollIntoView({ block: 'center', behavior: 'auto' });
-        playMotion(row?.querySelector('.message-bubble'), [
-          { boxShadow: '0 0 0 4px rgba(115,135,233,.5)' },
-          { boxShadow: '0 0 0 4px rgba(115,135,233,0)' },
-        ], { duration: 1200 });
+        focusConversationMessage(row, false);
         if (payload.next_after && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 180) {
           void loadLaterHistory(chatId);
         }
@@ -10754,7 +10754,7 @@
     window.clearTimeout(replyFocusTimers.get(row));
     replyFocusTimers.set(row, window.setTimeout(() => {
       row.classList.remove('is-reply-focus'); replyFocusTimers.delete(row);
-    }, 1100));
+    }, 1400));
     return true;
   };
 
@@ -14813,13 +14813,7 @@
       void openChat(chatId, false, true, true, messageId).then((payload) => {
         if (!payload || Number(activeChatId) !== chatId) return;
         const row = messageArea.querySelector(`[data-message-id="${messageId}"]`);
-        if (row) releaseConversationEnd();
-        row?.scrollIntoView({ block: 'center', behavior: motionPreference.matches ? 'auto' : 'smooth' });
-        playMotion(row?.querySelector('.message-bubble'), [
-          { transform: 'scale(1)', boxShadow: '0 0 0 rgba(79,115,237,0)' },
-          { transform: 'scale(1.012)', boxShadow: '0 0 0 4px rgba(79,115,237,.13)' },
-          { transform: 'scale(1)', boxShadow: '0 0 0 rgba(79,115,237,0)' },
-        ], { duration: 420 });
+        focusConversationMessage(row);
       });
       return;
     }
@@ -15586,7 +15580,8 @@
     }, 650);
     const remaining = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight;
     const focusedCursor = conversationCache.get(Number(activeChatId))?.next_after;
-    if (!conversationFollowsEnd && !focusedCursor && remaining <= 2) conversationFollowsEnd = true;
+    if (!conversationFollowsEnd && remaining > 2) conversationHasLeftEnd = true;
+    if (!conversationFollowsEnd && conversationHasLeftEnd && !focusedCursor && remaining <= 2) conversationFollowsEnd = true;
     syncConversationJumpBottom();
     scheduleConversationViewportCapture();
     if (focusedCursor && remaining <= 180) void loadLaterHistory(Number(activeChatId));

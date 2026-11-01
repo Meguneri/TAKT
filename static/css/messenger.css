@@ -2306,10 +2306,18 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 }
 
 @keyframes reply-focus {
-  0%, 100% { box-shadow: 0 4px 12px rgba(49,66,100,.035); }
-  35% { box-shadow: 0 0 0 4px rgba(79,115,237,.18), 0 10px 26px rgba(49,66,100,.12); }
+  0%, 65% { opacity: 1; }
+  100% { opacity: 0; }
 }
-.message-row.is-reply-focus .message-bubble { animation: reply-focus 850ms var(--ease-standard); }
+.message-row.is-reply-focus .message-bubble::after {
+  content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  border-radius: inherit; outline: 2px solid var(--primary); outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 5px var(--text);
+  animation: reply-focus 1400ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-row.is-reply-focus .message-bubble::after { animation: none !important; }
+}
 
 /* Stable realtime messaging and compact identity controls. */
 .chat-profile-trigger { min-width: 0; display: flex; align-items: center; padding: 0; border: 0; color: inherit; background: transparent; cursor: pointer; text-align: left; }
