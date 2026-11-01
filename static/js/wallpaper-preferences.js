@@ -21,7 +21,7 @@
   if (read(desktop.prefix + 'selected') === null) save(desktop.prefix + 'selected', desktop.selected);
   if (read(desktop.prefix + 'rotate') === null) save(desktop.prefix + 'rotate', String(desktop.rotating));
   const media = globalThis.matchMedia?.('(min-width: 821px)');
-  const active = () => media?.matches ? desktop : mobile;
+  const active = () => document.documentElement.dataset.nativePlatform !== 'android' && media?.matches ? desktop : mobile;
   const paint = () => {
     document.documentElement.dataset.mobileWallpaper = mobile.current;
     document.documentElement.dataset.desktopWallpaper = desktop.current;

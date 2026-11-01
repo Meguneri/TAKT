@@ -33,6 +33,7 @@ $appsDirectory = Join-Path $repoRoot 'artifacts\apps'
 $buildCacheRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Takt\build-cache'))
 $androidCargoCache = [IO.Path]::GetFullPath((Join-Path $buildCacheRoot 'android-cargo-target'))
 $previousCargoTargetDirectory = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR', 'Process')
+$previousAssetProfile = [Environment]::GetEnvironmentVariable('TAKT_NATIVE_ASSET_PROFILE', 'Process')
 $sdkRoot = Use-UserEnvironmentVariable 'ANDROID_HOME'
 $javaHome = Use-UserEnvironmentVariable 'JAVA_HOME'
 $ndkHome = Use-UserEnvironmentVariable 'NDK_HOME'
@@ -158,6 +159,7 @@ try {
         & node (Join-Path $repoRoot 'scripts\check-release.mjs')
         if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
     }
+    $env:TAKT_NATIVE_ASSET_PROFILE = 'android'
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
     if (-not $validatedReleaseReceipt) {
@@ -208,6 +210,9 @@ try {
     $gradleAab = Join-Path $androidRoot 'app\build\outputs\bundle\universalRelease\app-universal-release.aab'
     foreach ($package in @($gradleApk, $gradleAab)) {
         if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Gradle did not produce $package." }
+    }
+    if ((Get-Item -LiteralPath $gradleApk).Length -gt 150MB) {
+        throw 'APK exceeds the installed Android updater limit (150 MiB). Publication stopped.'
     }
 
     $buildTools = Get-ChildItem -LiteralPath (Join-Path $sdkRoot 'build-tools') -Directory |
@@ -270,6 +275,8 @@ try {
     Write-Host 'Preserved Gradle, JNI and native compilation outputs for the next Android build.'
 }
 finally {
+    if ($null -eq $previousAssetProfile) { Remove-Item Env:TAKT_NATIVE_ASSET_PROFILE -ErrorAction SilentlyContinue }
+    else { $env:TAKT_NATIVE_ASSET_PROFILE = $previousAssetProfile }
     if ($stagedFirebaseConfig -and (Test-Path -LiteralPath $firebaseConfigTarget -PathType Leaf)) {
         Remove-Item -LiteralPath $firebaseConfigTarget -Force
     }

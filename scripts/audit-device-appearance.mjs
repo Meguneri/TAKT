@@ -19,11 +19,11 @@ try {
   browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   const contexts=[];
   const setup=async(name,width,native=false,lateWallpaper=false)=>{
-    const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});contexts.push(context);
+    const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block',...(native==='android'?{userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0 Safari/537.36'}:{})});contexts.push(context);
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
     await context.addInitScript(()=>{localStorage.setItem('takt.wallpaper.rotate','false');localStorage.setItem('takt.wallpaper.selected','akali');});
     const page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
-    if(native)await page.route(base+'/',async route=>{const response=await route.fetch();let html=(await response.text()).replace('<html ', '<html data-app-shell="native" data-native-platform="windows" ');if(lateWallpaper)html=html.replace(/<script[^>]+(?:boot|wallpaper-preferences)\.js[^>]*><\/script>/g,'');await route.fulfill({response,body:html});});
+    if(native)await page.route(base+'/',async route=>{const response=await route.fetch();let html=(await response.text()).replace('<html ', `<html data-app-shell="native" data-native-platform="${native==='android'?'android':'windows'}" `);if(lateWallpaper)html=html.replace(/<script[^>]+(?:boot|wallpaper-preferences)\.js[^>]*><\/script>/g,'');await route.fulfill({response,body:html});});
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
     return {context,page,auth,name};
   };
@@ -79,6 +79,16 @@ try {
   assert.equal(await late.page.locator('[data-wallpaper-settings] select').inputValue(),'kda-rooftop');
   await close(late);
   await settings(desktop);await desktop.page.locator('[data-appearance-scope]').scrollIntoViewIfNeeded();await desktop.page.screenshot({path:resolve(output,'desktop-scope-setting.png')});
+  const android=await setup('android-wide',1200,'android');
+  const androidDesktopRequests=[];android.page.on('request',request=>{if(request.url().includes('/kda-desktop-'))androidDesktopRequests.push(request.url());});
+  await selectTheme(android,'kda-firestar');
+  assert.equal(await android.page.locator('[data-wallpaper-settings] select option').count(),7);
+  assert.match(await android.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-akali\.png/);
+  await android.page.locator('[data-wallpaper-settings] select').selectOption('ahri');await close(android);
+  assert.match(await android.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-ahri\.png/);
+  assert.deepEqual(androidDesktopRequests,[],'Android never downloads desktop KDA images');
+  await android.page.screenshot({path:resolve(output,'android-wide-mobile-wallpapers.png')});
+  report.scenarios.push({androidDesktopWallpapersExcluded:true,androidMobileChoices:7});
   for(const device of [desktop,phone,late])assert.equal(await device.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   report.scenarios.push({deviceOnlyPersists:true,accountWritesSuppressed:true,remoteChangesIgnoredLocally:true,explicitAccountSync:true,phonePortraitPreserved:true,nativeFallbackPalette:true,lateInitialization:true,allDesktopWallpapers:true});
   assert.deepEqual(report.errors,[]);for(const context of contexts)await context.close();

@@ -4,9 +4,9 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../static/js/wallpaper-preferences.js',import.meta.url),'utf8');
-const launch=(store,blocked=false,desktop=false)=>{
+const launch=(store,blocked=false,desktop=false,platform='')=>{
  const handlers={};const toggle={addEventListener:(name,fn)=>handlers.toggle=fn};const select={options:[],append(option){this.options.push(option);},replaceChildren(){this.options=[];},addEventListener:(name,fn)=>handlers.select=fn};
- const root={dataset:{}};let ready;
+ const root={dataset:{nativePlatform:platform}};let ready;
  const media={matches:desktop,addEventListener:(name,fn)=>handlers.resize=fn};
  vm.runInNewContext(code,{matchMedia:()=>media,localStorage:{getItem:key=>{if(blocked)throw Error();return store.get(key)??null;},setItem:(key,value)=>{if(blocked)throw Error();store.set(key,value);}},document:{readyState:'loading',documentElement:root,addEventListener:(name,fn)=>ready=fn,createElement:()=>({}),querySelector:()=>({querySelector:selector=>selector==='input'?toggle:select})}});
  ready();return {root,toggle,select,handlers,media};
@@ -63,4 +63,10 @@ test('migrated static desktop preference stays independent when the mobile portr
  page.media.matches=false;page.handlers.resize();page.select.value='ahri';page.handlers.select();
  assert.equal(launch(store).root.dataset.mobileWallpaper,'ahri');
  assert.equal(launch(store,false,true).root.dataset.desktopWallpaper,'akali');
+});
+
+test('Android retains the seven original mobile wallpapers even on a wide screen',()=>{
+ const page=launch(new Map([['takt.wallpaper.rotate','false'],['takt.wallpaper.selected','akali']]),false,true,'android');
+ assert.equal(page.select.options.length,7);assert.equal(page.select.value,'akali');
+ page.select.value='ahri';page.handlers.select();assert.equal(page.root.dataset.mobileWallpaper,'ahri');
 });

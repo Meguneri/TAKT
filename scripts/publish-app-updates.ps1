@@ -64,6 +64,9 @@ $deploymentId = [Guid]::NewGuid().ToString('N')
 $records = foreach ($path in $files) {
     $item = Get-Item -LiteralPath $path
     if ($item.Length -le 0 -or $item.Length -gt 250MB) { throw "Package size is invalid: $($item.FullName)" }
+    if ($item.Name.EndsWith('.apk') -and $item.Length -gt 150MB) {
+        throw 'APK exceeds the installed Android updater limit (150 MiB). Nothing was uploaded.'
+    }
     $hash = Get-Sha256 $item.FullName
     [PSCustomObject]@{ Path = $item.FullName; Name = $item.Name; Hash = $hash; Remote = "/tmp/takt-$deploymentId-$($item.Name)" }
 }

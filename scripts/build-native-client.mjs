@@ -1,6 +1,7 @@
 import {cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {nativeStaticAssetFilter} from './native-asset-profile.mjs';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
 
@@ -11,11 +12,12 @@ await import('./check-client-regressions.mjs');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(root, 'native-client-dist');
 const config = JSON.parse(readFileSync(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8'));
+const androidAssets = process.env.TAKT_NATIVE_ASSET_PROFILE === 'android';
 let html = readFileSync(resolve(root, 'templates/messenger.html'), 'utf8');
 
 html = html
   .replaceAll('__RELEASE_VERSION__', config.version)
-  .replace('__APP_SHELL_ATTRIBUTE__', ' data-app-shell="native"')
+  .replace('__APP_SHELL_ATTRIBUTE__', androidAssets ? ' data-app-shell="native" data-native-platform="android"' : ' data-app-shell="native"')
   .replace(/\{\{ url_for\('static', filename='([^']+)'\) \}\}/g, 'static/$1')
   .replace(/\{\{ url_for\('messenger'\) \}\}/g, './')
   .replace(
@@ -42,7 +44,7 @@ if (existsSync(output)) {
   renameSync(output, resolve(retained, `native-client-dist-${Date.now()}-${process.pid}`));
 }
 mkdirSync(output, {recursive: true});
-cpSync(resolve(root, 'static'), resolve(output, 'static'), {recursive: true});
+cpSync(resolve(root, 'static'), resolve(output, 'static'), {recursive: true, filter: nativeStaticAssetFilter(process.env.TAKT_NATIVE_ASSET_PROFILE, resolve(root, 'static'))});
 cpSync(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-worker.js'));
 cpSync(resolve(root, 'native-shell/native-transport.js'), resolve(output, 'native-transport.js'));
 cpSync(resolve(root, 'native-shell/private-messaging.js'), resolve(output, 'private-messaging.js'));

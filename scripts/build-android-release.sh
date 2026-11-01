@@ -45,6 +45,7 @@ fi
 mkdir -p "$CARGO_TARGET_DIR"
 export CARGO_TARGET_DIR TAKT_ANDROID_KEYSTORE_PATH TAKT_ANDROID_KEY_ALIAS TAKT_ANDROID_KEY_PASSWORD
 export TAKT_ANDROID_CERT_SHA256 TAKT_FIREBASE_CONFIG_PATH
+export TAKT_NATIVE_ASSET_PROFILE=android
 export RUST_TEST_THREADS=1
 
 cd "$repo_root"
@@ -57,6 +58,7 @@ apk="$android_root/app/build/outputs/apk/universal/release/app-universal-release
 aab="$android_root/app/build/outputs/bundle/universalRelease/app-universal-release.aab"
 [ -f "$apk" ] || { echo "Signed universal APK was not produced: $apk" >&2; exit 1; }
 [ -f "$aab" ] || { echo "Signed universal AAB was not produced: $aab" >&2; exit 1; }
+[ "$(wc -c < "$apk" | tr -d ' ')" -le 157286400 ] || { echo 'APK exceeds the installed Android updater limit (150 MiB).' >&2; exit 1; }
 
 build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
 [ -x "$build_tools/apksigner" ] || { echo 'Android apksigner is unavailable.' >&2; exit 1; }
