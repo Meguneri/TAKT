@@ -1,4 +1,4 @@
-import {Schema, DOMParser as PMDOMParser, Fragment} from 'prosemirror-model';
+import {Schema, DOMParser as PMDOMParser, Fragment, Slice} from 'prosemirror-model';
 import {EditorState, TextSelection} from 'prosemirror-state';
 import {EditorView} from 'prosemirror-view';
 import {baseKeymap, chainCommands, newlineInCode, splitBlock, toggleMark, wrapIn, lift, setBlockType} from 'prosemirror-commands';
@@ -39,6 +39,45 @@ const schema = new Schema({
     code: {excludes: '_', code: true, parseDOM: [{tag: 'code'}], toDOM: () => ['code', 0]},
   },
 });
+
+const normalizedClipboardText = value => String(value).replace(/\r\n?/g, '\n');
+function clipboardContainer(html) {
+  const container = document.createElement('template'); container.innerHTML = String(html);
+  // A source app's layout wrappers are not editable paragraphs. A lone BR in
+  // an otherwise empty block is its empty-line placeholder, not a second line.
+  for (const block of container.content.querySelectorAll('p,div')) {
+    if (block.children.length === 1 && block.firstElementChild.tagName === 'BR' && !block.textContent.trim()) block.firstElementChild.remove();
+  }
+  for (const wrapper of [...container.content.querySelectorAll('div')].reverse()) {
+    if (wrapper.querySelector('p,div,blockquote,pre,ul,ol,li,h1,h2,h3,h4,h5,h6,table,section,article')) wrapper.replaceWith(...wrapper.childNodes);
+  }
+  return container;
+}
+function clipboardSlice(html, plainText, parsedSlice) {
+  const slice = parsedSlice || PMDOMParser.fromSchema(schema).parseSlice(clipboardContainer(html).content);
+  if (typeof plainText !== 'string') return slice;
+  const text = normalizedClipboardText(plainText), units = [];
+  let structured = false;
+  slice.content.descendants(node => {
+    if (node.isBlock && node.type !== schema.nodes.paragraph) {structured = true; return false;}
+    if (node.isText) for (const char of node.text) {if (!/\s/u.test(char)) units.push({char, marks: node.marks});}
+    else if (node.type === schema.nodes.emoji) units.push({char: node.attrs.token, node, marks: node.marks});
+  });
+  // The plain clipboard representation owns spacing, while HTML owns marks.
+  // Reconcile only matching text; never substitute a differing clipboard
+  // representation or flatten a code/quote block's existing structure.
+  if (structured || units.map(unit => unit.char).join('') !== text.replace(/\s/gu, '')) return slice;
+  const nodes = []; let offset = 0, index = 0;
+  while (offset < text.length) {
+    const char = String.fromCodePoint(text.codePointAt(offset));
+    const unit = units[index], marks = unit?.marks || units[index - 1]?.marks || [];
+    if (/\s/u.test(char)) nodes.push(char === '\n' ? schema.nodes.hard_break.create(null, null, marks) : schema.text(char, marks));
+    else if (unit?.node) {nodes.push(unit.node); offset += unit.char.length; index++; continue;}
+    else {nodes.push(schema.text(char, marks)); index++;}
+    offset += char.length;
+  }
+  return new Slice(Fragment.from(schema.nodes.paragraph.create(null, nodes)), 1, 1);
+}
 const plainInline = (text, marks = []) => {
   const nodes = []; let cursor = 0;
   for (const match of text.matchAll(/:hots_[a-z]+_[a-z]+:/g)) {
@@ -206,7 +245,22 @@ function upgrade(textarea) {
     },
     // Images/files stay in the attachment pipeline; browser HTML is parsed by
     // the restricted schema, so scripts, handlers and arbitrary styles vanish.
-    handlePaste: (_view, event) => Boolean(event.clipboardData?.files?.length),
+    transformPastedHTML: html => clipboardContainer(html).innerHTML,
+    handlePaste: (_view, event, parsedSlice) => {
+      if (disabled || readOnly) return true;
+      if (event.clipboardData?.files?.length) return true;
+      const clipboard = event.clipboardData;
+      if (!clipboard) return false;
+      const html = clipboard.getData('text/html'), text = clipboard.getData('text/plain');
+      if (html && !view.state.selection.$from.parent.type.spec.code) {
+        // ProseMirror's supplied slice already respects Ctrl+Shift+V and
+        // inherited marks; do not reintroduce formatting from HTML in plain mode.
+        view.dispatch(view.state.tr.replaceSelection(clipboardSlice(html, text, parsedSlice)).scrollIntoView());
+        return true;
+      }
+      return replacePlain(text);
+    },
+    clipboardTextSerializer: slice => slice.content.textBetween(0, slice.content.size, '\n', node => node.attrs.token || '\n'),
     handleDrop: (_view, event) => Boolean(event.dataTransfer?.files?.length),
   });
   const data = () => snapshot || (snapshot = serialize(view.state.doc));
@@ -229,8 +283,13 @@ function upgrade(textarea) {
     if (disabled || readOnly) return false;
     const from = point(start, 'raw', 1), to = point(end, 'raw', -1);
     const old = view.state, marks = old.storedMarks || old.doc.resolve(Math.min(from, to)).marks();
-    const lines = String(text).replace(/\r\n?/g, '\n').split('\n'), nodes = [];
+    const normalized = normalizedClipboardText(text);
+    const code = old.doc.resolve(Math.min(from, to)).parent.type.spec.code
+      && old.doc.resolve(Math.min(from, to)).sameParent(old.doc.resolve(Math.max(from, to)));
+    const lines = normalized.split('\n'), nodes = [];
+    if (code && normalized) nodes.push(schema.text(normalized));
     for (let index = 0; index < lines.length; index++) {
+      if (code) break;
       if (index) nodes.push(schema.nodes.hard_break.create());
       nodes.push(...plainInline(lines[index], marks));
     }
@@ -315,11 +374,10 @@ function upgrade(textarea) {
       const range = rangeDOM(view.state.selection.from, view.state.selection.to), rect = range?.getBoundingClientRect();
       return rect?.height ? rect : view.coordsAtPos(view.state.selection.from);
     },
-    pasteHTML: html => {
+    pasteHTML: (html, plainText) => {
       if (disabled || readOnly) return false;
-      const container = document.createElement('template'); container.innerHTML = String(html);
-      const slice = PMDOMParser.fromSchema(schema).parseSlice(container.content);
-      view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView()); return true;
+      if (view.state.selection.$from.parent.type.spec.code && typeof plainText === 'string') return replacePlain(plainText);
+      view.dispatch(view.state.tr.replaceSelection(clipboardSlice(html, plainText)).scrollIntoView()); return true;
     },
     get destroyed() {return destroyed;},
     destroy: () => {if (!destroyed) {destroyed = true; liveEditors.delete(host); view.destroy();}},

@@ -235,7 +235,7 @@
           if(!html&&text===undefined)text=await navigator.clipboard.readText();
           if(valid(range)){
             restoreRange(range);
-            if(input.isRich&&input.richEditor){if(!html||!input.richEditor.pasteHTML(html))input.richEditor.insertText(text||'');}
+            if(input.isRich&&input.richEditor){if(!html||!input.richEditor.pasteHTML(html,text))input.richEditor.insertText(text||'');}
             else {const inserted=document.execCommand?.('insertText',false,text);if(!inserted){input.setRangeText(text,range.start,range.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}}
             onChange();
           }

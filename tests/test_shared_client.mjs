@@ -1,3 +1,4 @@
+import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -13,7 +14,7 @@ function sharedHarness() {
     replaceChildren() { this.items = []; }, append(item) { this.items.push(item); },
     get childElementCount() { return this.items.length; },
   };
-  const context = vm.createContext({
+  const context = createMediaContext({
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: { dataset: {} },
     sharedDialog: { open: true, addEventListener() {}, querySelector: () => ({ addEventListener() {} }) }, sharedRequestToken: 0, sharedController: null,
     sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
@@ -92,7 +93,7 @@ test('shared links bound empty scans and let the user continue from the last cur
 });
 
 test('mixed albums classify by MIME type including legacy attachment and audio', () => {
-  const context = vm.createContext({});
+  const context = createMediaContext({});
   vm.runInContext(`${section('  const sharedAttachments =', '  const renderSharedMessage =')} globalThis.select = sharedAttachments;`, context);
   const message = { attachments: [{ id: 1, content_type: 'text/plain' }, { id: 2, content_type: 'image/png' }, { id: 3, content_type: 'video/mp4' }, { id: 4, content_type: 'audio/ogg' }] };
   assert.deepEqual(Array.from(context.select(message, 'media'), (item) => item.id), [2, 3]);
@@ -111,7 +112,7 @@ test('shared files use the guarded downloader instead of direct browser links', 
     tag, className, textContent: text, dataset: {}, children: [],
     append(...children) { this.children.push(...children); }, setAttribute() {},
   });
-  const context = vm.createContext({
+  const context = createMediaContext({
     make, tr: (ru) => ru, currentLocale: 'ru', formatSize: () => '2 МБ', iconMarkup: (name) => name,
     sharedAttachments: (message) => message.attachments,
   });
@@ -126,7 +127,7 @@ test('shared files use the guarded downloader instead of direct browser links', 
 function focusedChatHarness() {
   const requests = [], rendered = [], scrolls = [], laterLoads = [];
   const cache = new Map();
-  const context = vm.createContext({
+  const context = createMediaContext({
     activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, historyNavigationEpoch: 0, pendingConversationViewport: null,
     serverState: { current_user: { id: 1 }, chats: [{ id: 7 }] }, typingReadConfirmed: new Map(),
     conversationCache: cache, conversationCanMarkRead: () => true, manuallyUnreadChats: new Set(),
@@ -158,7 +159,7 @@ test('summary excerpts retain the source chat and ignore navigation, account cha
   const requests = [];
   const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}});
   const results = make('div'); results.replaceChildren = (...items) => {results.children = items;};
-  const context = vm.createContext({activeChatId: 7, serverState: {current_user: {id: 1}}, summaryDialog: {open: true}, summaryResults: results,
+  const context = createMediaContext({activeChatId: 7, serverState: {current_user: {id: 1}}, summaryDialog: {open: true}, summaryResults: results,
     make, tr: ru => ru, currentLocale: 'ru', formatTime: () => '12:00', openAppDialog() {}, closeFloatingMenus() {},
     requestJson: url => new Promise(resolve => requests.push({url, resolve}))});
   vm.runInContext(`${section('  let summaryRequestToken =', '  const renderMembers =')} globalThis.open = openSummary;`, context);
@@ -178,7 +179,7 @@ test('summary excerpts retain the source chat and ignore navigation, account cha
 
 test('compact media distinguish every preview type without exposing provider wire text', () => {
   const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}, setAttribute() {}});
-  const context = vm.createContext({make, tr: ru => ru, currentLocale: 'ru',
+  const context = createMediaContext({make, tr: ru => ru, currentLocale: 'ru',
     attachmentPreviewImage: () => make('img'), loadImageSource(image, url) {image.src = url;},
     attachmentPreviewUrl: item => item.url, attachmentPlaybackUrl: item => item.url + '?playback=1',
     previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
@@ -194,7 +195,7 @@ test('compact media distinguish every preview type without exposing provider wir
 
 test('summary source navigation loads exact historical context instead of searching only the latest page', async () => {
   const calls = []; let closed = false;
-  const context = vm.createContext({event: {target: {closest: () => ({dataset: {chatId: '7', summaryMessageId: '42'}})}},
+  const context = createMediaContext({event: {target: {closest: () => ({dataset: {chatId: '7', summaryMessageId: '42'}})}},
     summaryDialog: {close() {closed = true;}}, activeChatId: 7,
     openChat: async (...args) => {calls.push(args); return null;}});
   vm.runInContext(`globalThis.click = () => { ${section('    const summarySource =', '    const reaction =')} };`, context);

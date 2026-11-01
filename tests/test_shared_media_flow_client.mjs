@@ -1,3 +1,4 @@
+import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -13,7 +14,7 @@ function flowHarness() {
   const results = {items: [], classList: {toggle() {}}, setAttribute() {}, removeAttribute() {},
     replaceChildren() {this.items = [];}, append(...items) {this.items.push(...items);},
     get childElementCount() {return this.items.length;}};
-  const context = vm.createContext({
+  const context = createMediaContext({
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: {dataset: {}},
     sharedDialog: {open: true, addEventListener(name, fn) {dialogListeners[name] = fn;}, querySelector: () => shell},
     sharedRequestToken: 0, sharedController: null, sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
@@ -159,7 +160,7 @@ test('closing shared media while prefetching keeps the visible page and cancels 
 test('shared media lists every attachment of an album and keeps each source and video download', () => {
   const make = (tag, className = '', textContent = '') => ({tag, className, textContent, dataset: {}, children: [],
     append(...children) {this.children.push(...children);}, setAttribute() {}, classList: {add() {}}});
-  const context = vm.createContext({make, tr: ru => ru, currentLocale: 'ru',
+  const context = createMediaContext({make, tr: ru => ru, currentLocale: 'ru',
     attachmentPreviewUrl: item => item.url + '?preview=1', attachmentPlaybackUrl: item => item.url + '?playback=1',
     attachmentPreviewImage: () => make('img'), loadImageSource(image, url) {image.src = url;},
     previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
@@ -177,14 +178,14 @@ test('shared media lists every attachment of an album and keeps each source and 
 });
 
 test('a malformed provider message does not create a blank shared media tile', () => {
-  const context = vm.createContext({sharedAttachments: () => [], renderSharedMessage() {throw new Error('An empty preview must not render');}});
+  const context = createMediaContext({sharedAttachments: () => [], renderSharedMessage() {throw new Error('An empty preview must not render');}});
   vm.runInContext(`${section('  const renderSharedItems =', '  const loadShared =')} globalThis.render = renderSharedItems;`, context);
   assert.equal(context.render({id: 70, body: '__TAKT_GIPHY__:2:{invalid-json'}, 'media', 7).length, 0);
 });
 
 test('the shared profile entry opens the profile source chat even when a different chat is active', () => {
   const opened = [], names = {};
-  const context = vm.createContext({activeChatId: 8, retainedShared: null, sharedKind: 'media', sharedChatId: null,
+  const context = createMediaContext({activeChatId: 8, retainedShared: null, sharedKind: 'media', sharedChatId: null,
     serverState: {current_user: {id: 1}, chats: [{id: 7, title: 'Анна'}, {id: 8, title: 'Борис'}]},
     app: {querySelector: () => names}, sharedDialog: {querySelectorAll: () => [], querySelector: () => ({}), open: true},
     closeFloatingMenus() {}, openAppDialog() {}, loadShared() {opened.push(context.sharedChatId);},
@@ -199,7 +200,7 @@ test('the shared profile entry opens the profile source chat even when a differe
 
 test('a peer profile keeps avatar, blocking and presence while exposing its own media entry', () => {
   const label = {}, entry = {dataset: {}, querySelector: () => label};
-  const context = vm.createContext({activeChatId: 8, serverState: {chats: [], current_user: {id: 1}},
+  const context = createMediaContext({activeChatId: 8, serverState: {chats: [], current_user: {id: 1}},
     peerProfileDialog: {querySelector: () => entry}, peerProfileAvatar: {}, peerProfileName: {},
     peerProfileDisplayName: {}, peerProfileUsername: {}, peerProfilePresence: {}, peerProfileBio: {},
     peerProfileUser: null, peerBlockButton: {classList: {toggle() {}}},

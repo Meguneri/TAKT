@@ -18,4 +18,5 @@ templates
 scripts/takt-data.py
 scripts/export-operational-metrics.py
 scripts/vps-retention.py
+scripts/repair-image-attachments.py
 scripts/vps-source-paths.txt

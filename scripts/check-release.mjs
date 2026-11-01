@@ -82,9 +82,11 @@ run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { at
 run('Video playback, compact shared media and summary source navigation audit', 'audit-video-player.mjs', { attempts: 2 });
 run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.mjs');
 run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
+run('Raster formats, compatible image views and unchanged original downloads', 'audit-image-formats.mjs');
 run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
 run('Contact profile overlay, preserved chat geometry and bounded previews', 'audit-peer-profile.mjs');
 run('Formatting, excerpt replies, explicit drop quality and continuous outgoing previews', 'audit-composer-design.mjs');
+run('Rich clipboard preserves exact blank lines, marks, links and undo', 'audit-paste-spacing.mjs');
 run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
 run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
 run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');

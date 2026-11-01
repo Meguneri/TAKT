@@ -344,6 +344,31 @@ const feedImageType = (bytes) => {
   return prefix.startsWith('RIFF') && prefix.endsWith('WEBP') ? 'image/webp' : null;
 };
 
+function sniffRasterAttachmentType(bytes) {
+  const common = feedImageType(bytes);
+  if (common) return common;
+  const tag = (offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
+  if (bytes.length < 12) return null;
+  if (tag(0, 2) === 'BM') return 'image/bmp';
+  if (['II*\0', 'MM\0*', 'II+\0', 'MM\0+'].includes(tag(0, 4))) return 'image/tiff';
+  if (tag(0, 4) === '\0\0\x01\0' || tag(0, 4) === '\0\0\x02\0') return 'image/vnd.microsoft.icon';
+  if (tag(0, 4) === 'qoif') return 'image/qoi';
+  if (tag(0, 4) === 'DDS ') return 'image/vnd-ms.dds';
+  if (tag(0, 4) === '8BPS') return 'image/vnd.adobe.photoshop';
+  if ((bytes[0] === 0xff && bytes[1] === 0x4f && bytes[2] === 0xff && bytes[3] === 0x51)
+      || tag(0, 12) === '\0\0\0\x0cjP  \r\n\x87\n') return 'image/jp2';
+  if (/^P[1-6]\s/.test(tag(0, 3))) return 'image/x-portable-pixmap';
+  if (tag(4, 4) === 'ftyp' && bytes.length >= 16) {
+    const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
+    if (size < 16 || size % 4) return null;
+    const brands = [tag(8, 4)];
+    for (let offset = 16; offset + 4 <= Math.min(size, bytes.length); offset += 4) brands.push(tag(offset, 4));
+    if (brands.some(brand => ['avif', 'avis'].includes(brand))) return 'image/avif';
+    if (brands.some(brand => ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'].includes(brand))) return 'image/heic';
+  }
+  return null;
+}
+
 async function storeFeedImage(env, chatId, botId, item, itemKey) {
   if (!env.FILES || !safeFeedImageUrl(item.image_url)) throw new Error('meme image unavailable');
   const storageKey = `feeds/memes/${itemKey}`;
@@ -2838,13 +2863,14 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   const file = form.get('file');
   if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
   const candidateContentType = String(file.type || '').toLowerCase().trim();
-  const contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(candidateContentType)
+  let contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(candidateContentType)
     ? candidateContentType
     : 'application/octet-stream';
   const uploadLimit = 100 * 1024 * 1024;
   if (file.size > uploadLimit) {
     return json({ error: 'Файл больше 100 МБ' }, 413);
   }
+  contentType = sniffRasterAttachmentType(new Uint8Array(await file.slice(0, 65536).arrayBuffer())) || contentType;
   const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
   // Attempts own immutable objects; the unique DB client_id selects the winner.
   // A delayed retry can never replace bytes already published by another attempt.
@@ -2943,8 +2969,10 @@ async function getAttachment(request, env, attachmentId, user) {
   }
   const previewVariant = new URL(request.url).searchParams.get('preview');
   if (previewVariant && new URL(request.url).searchParams.get('download') !== '1') {
-    if (!['thumb', 'display'].includes(previewVariant)) return json({ error: 'Некорректный размер превью' }, 400);
-    const preview = await env.FILES.get(`${row.storage_key}.preview-${previewVariant}`);
+    if (!['thumb', 'display', 'full'].includes(previewVariant) || (previewVariant === 'full' && !String(row.content_type).startsWith('image/'))) return json({ error: 'Некорректный размер превью' }, 400);
+    // This lightweight backend has no native image codec. Its compatible view
+    // is the validated rendition supplied by the uploading client.
+    const preview = await env.FILES.get(`${row.storage_key}.preview-${previewVariant === 'full' ? 'display' : previewVariant}`);
     if (!preview) return json({ error: 'Превью пока недоступно', code: 'PREVIEW_UNAVAILABLE' }, 503);
     return new Response(preview.body, { headers: {
       'content-type': preview.httpMetadata?.contentType || 'image/webp',
@@ -2959,7 +2987,7 @@ async function getAttachment(request, env, attachmentId, user) {
   if (!object) return json({ error: 'Файл недоступен' }, 404);
   const inlineTypes = new Set([
     'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm',
-    'image/gif', 'image/jpeg', 'image/png', 'image/webp',
+    'image/gif', 'image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/bmp', 'image/vnd.microsoft.icon',
     'video/mp4', 'video/webm', 'video/quicktime',
   ]);
   const forceDownload = new URL(request.url).searchParams.get('download') === '1';
@@ -3979,4 +4007,4 @@ export default {
   }
 };
 
-export { visibleMessageText, replyQuoteMatches, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };
+export { sniffRasterAttachmentType, visibleMessageText, replyQuoteMatches, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, vapidAuthorization };

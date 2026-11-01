@@ -1722,12 +1722,44 @@
     attempt();
     return image;
   };
+  const rasterImageExtensions = {
+    jpe:'image/jpeg', pjpeg:'image/jpeg', jpg:'image/jpeg', jpeg:'image/jpeg', jfif:'image/jpeg', png:'image/png', apng:'image/png',
+    gif:'image/gif', webp:'image/webp', avif:'image/avif', heic:'image/heic', heif:'image/heic',
+    bmp:'image/bmp', dib:'image/bmp', tif:'image/tiff', tiff:'image/tiff',
+    ico:'image/vnd.microsoft.icon', cur:'image/vnd.microsoft.icon', jp2:'image/jp2', j2k:'image/jp2',
+    jpc:'image/jp2', jpx:'image/jp2', jpf:'image/jp2', pcx:'image/x-pcx', tga:'image/x-tga',
+    ppm:'image/x-portable-pixmap', pgm:'image/x-portable-pixmap', pbm:'image/x-portable-pixmap',
+    pnm:'image/x-portable-pixmap', qoi:'image/qoi', dds:'image/vnd-ms.dds', psd:'image/vnd.adobe.photoshop',
+  };
+  const imageMimeAliases = {
+    'image/jpg':'image/jpeg', 'image/pjpeg':'image/jpeg', 'image/x-png':'image/png', 'image/apng':'image/png',
+    'image/x-heic':'image/heic', 'image/x-heif':'image/heic', 'application/heic':'image/heic', 'application/heif':'image/heic', 'image/heif':'image/heic', 'image/heif-sequence':'image/heic', 'image/heic-sequence':'image/heic',
+    'image/x-windows-bmp':'image/bmp', 'image/x-ms-bmp':'image/bmp', 'image/x-bmp':'image/bmp', 'image/x-tiff':'image/tiff',
+    'image/x-icon':'image/vnd.microsoft.icon', 'image/ico':'image/vnd.microsoft.icon',
+    'image/jpeg2000':'image/jp2', 'image/jpx':'image/jp2', 'image/x-pcx':'image/x-pcx',
+    'image/x-portable-bitmap':'image/x-portable-pixmap', 'image/x-portable-graymap':'image/x-portable-pixmap',
+    'image/x-portable-anymap':'image/x-portable-pixmap', 'image/tga':'image/x-tga', 'image/x-targa':'image/x-tga',
+    'image/vnd.adobe.photoshop':'image/vnd.adobe.photoshop', 'application/vnd.adobe.photoshop':'image/vnd.adobe.photoshop',
+    'image/dds':'image/vnd-ms.dds',
+  };
+  const imageAttachmentType = (value) => {
+    const raw = typeof value === 'string' ? value : value?.content_type || value?.fileType || value?.type || '';
+    const type = String(raw).toLowerCase().split(';', 1)[0].trim();
+    if (type && !['application/octet-stream', 'binary/octet-stream', 'application/unknown'].includes(type)) return imageMimeAliases[type] || type;
+    const name = typeof value === 'object' ? value?.name || value?.fileName || '' : '';
+    return rasterImageExtensions[String(name).split('.').at(-1).toLowerCase()] || type;
+  };
+  const normalizedImageFile = (file) => {
+    const type = imageAttachmentType(file);
+    return file && type && type !== file.type && Object.values(rasterImageExtensions).includes(type)
+      ? new File([file], file.name, {type, lastModified:file.lastModified}) : file;
+  };
   const previewableAttachmentTypes = new Set([
-    'image/gif', 'image/jpeg', 'image/png', 'image/webp',
+    ...Object.values(rasterImageExtensions),
     'video/mp4', 'video/webm', 'video/quicktime',
   ]);
   const previewableAttachmentKind = (contentType) => {
-    const normalized = String(contentType || '').toLowerCase().split(';', 1)[0].trim();
+    const normalized = imageAttachmentType(contentType);
     if (normalized.startsWith('video/')) return 'video';
     if (!previewableAttachmentTypes.has(normalized)) return '';
     return 'image';
@@ -1741,6 +1773,15 @@
     if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
     const url = new URL(value, location.href);
     url.searchParams.set('preview', variant === 'thumb' ? 'thumb' : 'display');
+    return url.href;
+  };
+  const attachmentViewUrl = (attachment) => {
+    const value = String(attachment?.url || '');
+    const type = imageAttachmentType(attachment);
+    if (previewableAttachmentKind(type) !== 'image' || ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'].includes(type)
+        || !/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
+    const url = new URL(value, location.href);
+    url.searchParams.set('preview', 'full');
     return url.href;
   };
   const attachmentPlaybackUrl = (attachment) => {
@@ -6198,11 +6239,12 @@
       player.append(audio);
       return appendAttachmentUploadState(player, message.attachment);
     }
-    const previewKind = previewableAttachmentKind(message.attachment.content_type);
+    const previewKind = previewableAttachmentKind(message.attachment?.content_type);
     if (previewKind === 'image') {
       const figure = make('figure', 'message-media attachment-image is-loading');
       const open = make('button', 'message-media-open');
-      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.attachment.url;
+      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = attachmentViewUrl(message.attachment);
+      open.dataset.mediaOriginalUrl = message.attachment.url; open.dataset.mediaMime = imageAttachmentType(message.attachment);
       open.dataset.mediaPreviewUrl = attachmentPreviewUrl(message.attachment); open.dataset.mediaKind = 'image';
       open.dataset.mediaTitle = message.attachment.name || tr('Изображение', 'Image');
       open.dataset.mediaDownload = message.attachment.name || 'takt-media';
@@ -6377,11 +6419,11 @@
       if (message.deleted) return [];
       const items = (message.attachments?.length ? message.attachments : [message.attachment].filter(Boolean))
         .filter((attachment) => previewableAttachmentKind(attachment.content_type) && !concealedSpoiler(attachment))
-        .map((attachment) => ({ url: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPlaybackUrl(attachment) : attachment.url,
+        .map((attachment) => ({ url: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPlaybackUrl(attachment) : attachmentViewUrl(attachment),
           originalUrl: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
           posterUrl: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPreviewUrl(attachment) : '',
           kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
-          width: attachment.width, height: attachment.height, mime: attachment.content_type, download: attachment.name || '' }));
+          width: attachment.width, height: attachment.height, mime: imageAttachmentType(attachment), download: attachment.name || '' }));
       if (message.media) items.push({ url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
         kind: message.media.kind, title: message.media.title || 'GIF', providerId: mediaFavoriteKey(message.media),
         width: message.media.width, height: message.media.height, download: '' });
@@ -11849,6 +11891,7 @@
 
   const prepareAttachmentForUpload = async (file, kind = 'file', transcript = '', compression) => {
     if (!file) return null;
+    file = normalizedImageFile(file);
     let uploadFile = file;
     if (kind === 'image') {
       try { uploadFile = await compressImageForUpload(file, compression); }
@@ -12018,7 +12061,7 @@
     if (!chatId || messageInput.disabled) return false;
     const current = composerDraftAttachments(chatId);
     const available = Math.max(0, 8 - current.length);
-    const candidates = [...files].filter((file) => file instanceof File && file.size > 0);
+    const candidates = [...files].filter((file) => file instanceof File && file.size > 0).map(normalizedImageFile);
     const oversized = candidates.filter((file) => {
       const type = String(file.type || '').toLowerCase();
       if (!asFile && type.startsWith('image/')) return false; // Images can fit after compression.
@@ -12077,7 +12120,7 @@
       showToast(tr('Текст скопирован', 'Text copied'));
       return;
     }
-    const mediaUrl = message.media?.url || (previewableAttachmentKind(message.attachment?.content_type) === 'image' ? message.attachment.url : '');
+    const mediaUrl = message.media?.url || (previewableAttachmentKind(message.attachment?.content_type) === 'image' ? attachmentViewUrl(message.attachment) : '');
     if (mediaUrl && navigator.clipboard?.write && window.ClipboardItem) {
       try {
         const response = await fetch(mediaUrl, { credentials: 'same-origin' });
@@ -12362,7 +12405,7 @@
       const mediaItems = attachments.length ? attachments.map((attachment) => ({
         attachment, url: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
         kind: String(attachment.content_type || '').toLowerCase() === 'image/gif' ? 'gif' : previewableAttachmentKind(attachment.content_type) || 'image',
-        title: attachment.name || attachmentPreviewLabel(attachment), download: attachment.name || '', mime: attachment.content_type || '',
+        title: attachment.name || attachmentPreviewLabel(attachment), download: attachment.name || '', mime: imageAttachmentType(attachment),
       })) : message.media ? [{
         url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
         kind: message.media.kind === 'sticker' ? 'sticker' : 'gif', title: message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF'),
@@ -12371,8 +12414,8 @@
       const gallery = make('div', `shared-preview-grid count-${Math.min(mediaItems.length, 4)}`);
       mediaItems.slice(0, 4).forEach((item, index) => {
         const preview = make('button', 'shared-preview'); preview.type = 'button';
-        preview.dataset.openMedia = ''; preview.dataset.mediaUrl = item.kind === 'video' && item.attachment ? attachmentPlaybackUrl(item.attachment) : item.url;
-        if (item.kind === 'video' && item.attachment) preview.dataset.mediaOriginalUrl = item.url;
+        preview.dataset.openMedia = ''; preview.dataset.mediaUrl = item.attachment ? (item.kind === 'video' ? attachmentPlaybackUrl(item.attachment) : attachmentViewUrl(item.attachment)) : item.url;
+        if (item.attachment) preview.dataset.mediaOriginalUrl = item.url;
         preview.dataset.mediaPreviewUrl = item.previewUrl || item.url; preview.dataset.mediaKind = item.kind;
         preview.dataset.mediaTitle = item.title || ''; preview.dataset.mediaDownload = item.download || '';
         preview.dataset.mediaMime = item.mime || ''; preview.dataset.providerId = item.providerId || '';

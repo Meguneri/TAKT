@@ -54,7 +54,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
-from takt_media import video_playback_options, video_playback_status, attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES
+from takt_media import video_playback_options, video_playback_status, attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES, detected_image_metadata
 from takt_realtime import EventWakeups, RealtimeConnection
 from takt_push_delivery import push_delivery_pool
 import takt_search
@@ -661,7 +661,7 @@ BEGIN SELECT RAISE(ABORT, 'STORAGE_QUOTA'); END;
 
 INLINE_ATTACHMENT_TYPES = {
     "audio/mpeg", "audio/mp4", "audio/ogg",
-    "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp",
+    "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp", "image/avif", "image/bmp", "image/vnd.microsoft.icon",
     "video/mp4", "video/webm", "video/quicktime",
 }
 VIDEO_EXTENSION_TYPES = {
@@ -5396,6 +5396,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Файл больше 100 МБ"}), 413
         except FileExistsError:
             return jsonify({"error": "Повторная загрузка содержит другой файл", "code": "UPLOAD_RETRY_CONFLICT"}), 409
+        image_metadata = detected_image_metadata(target)
+        if image_metadata:
+            content_type = image_metadata['content_type']
         preview_upload = request.files.get("preview")
         if preview_upload and content_type.startswith(("image/", "video/")):
             store_uploaded_preview(target, preview_upload.read(MAX_PREVIEW_BYTES + 1))
@@ -5408,6 +5411,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return value if 1 <= value <= 8192 else None
         media_width = media_dimension("width")
         media_height = media_dimension("height")
+        if image_metadata:
+            media_width, media_height = image_metadata['width'], image_metadata['height']
         transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
         created_at = utc_now()
         # Streaming a large file or preparing its preview can outlive session
@@ -5549,7 +5554,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return response
         preview_variant = request.args.get("preview")
         if preview_variant and not force_download:
-            if preview_variant not in {"thumb", "display"}:
+            if preview_variant not in {"thumb", "display", "full"}:
                 return jsonify({"error": "Некорректный размер превью"}), 400
             preview = attachment_preview(path, str(row["content_type"]), preview_variant)
             if preview is None:

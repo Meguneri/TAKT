@@ -5,9 +5,21 @@ import { inflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 
-import worker, { concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
+import worker, { sniffRasterAttachmentType, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
+
+test('uploaded raster signatures include AVIF/HEIF without confusing MP4 or active documents',()=>{
+  const box=brand=>{const bytes=new Uint8Array(24);new DataView(bytes.buffer).setUint32(0,24);bytes.set(new TextEncoder().encode('ftyp'+brand+'\0\0\0\0'+brand+'mif1'),4);return bytes;};
+  assert.equal(sniffRasterAttachmentType(box('avif')),'image/avif');
+  assert.equal(sniffRasterAttachmentType(box('avis')),'image/avif');
+  assert.equal(sniffRasterAttachmentType(box('heic')),'image/heic');
+  assert.equal(sniffRasterAttachmentType(box('mp42')),null);
+  for(const [header,type] of [['BM','image/bmp'],['II*\0','image/tiff'],['MM\0*','image/tiff'],['qoif','image/qoi'],['DDS ','image/vnd-ms.dds'],['8BPS','image/vnd.adobe.photoshop']]){
+    const bytes=new Uint8Array(32);bytes.set(new TextEncoder().encode(header));assert.equal(sniffRasterAttachmentType(bytes),type);
+  }
+  for(const text of ['<svg onload="alert(1)"></svg>','<html><script>alert(1)</script></html>','%PDF-1.7'])assert.equal(sniffRasterAttachmentType(new TextEncoder().encode(text)),null);
+});
 test('Worker spoilers are masked before notification and preview clipping', () => {
   const source='Начало ||'+'секрет '.repeat(100)+'|| конец';
   assert.equal(messagePreviewSlice(source),'Начало Скрытый текст конец');

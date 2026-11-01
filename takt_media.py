@@ -15,6 +15,40 @@ import time
 import uuid
 
 from PIL import Image, ImageOps, ImageStat
+from pillow_heif import register_heif_opener
+
+register_heif_opener()
+
+# Raster formats only. Opening a header never invokes external renderers for
+# documents (SVG/EPS/PDF) and never rewrites the original attachment.
+RASTER_IMAGE_TYPES = {
+    'JPEG': 'image/jpeg', 'MPO': 'image/jpeg', 'PNG': 'image/png',
+    'GIF': 'image/gif', 'WEBP': 'image/webp', 'AVIF': 'image/avif',
+    'HEIF': 'image/heic', 'BMP': 'image/bmp', 'DIB': 'image/bmp',
+    'TIFF': 'image/tiff', 'ICO': 'image/vnd.microsoft.icon', 'CUR': 'image/vnd.microsoft.icon',
+    'JPEG2000': 'image/jp2', 'PCX': 'image/x-pcx', 'TGA': 'image/x-tga',
+    'PPM': 'image/x-portable-pixmap', 'QOI': 'image/qoi',
+    'DDS': 'image/vnd-ms.dds', 'PSD': 'image/vnd.adobe.photoshop',
+}
+
+
+def detected_image_metadata(source: Path) -> dict | None:
+    """Read actual raster headers, independent of filename and supplied MIME."""
+    try:
+        with Image.open(source) as image:
+            content_type = RASTER_IMAGE_TYPES.get(image.format)
+            width, height = image.size
+            if not content_type or min(width, height) <= 0 or width * height > 40_000_000:
+                return None
+            try:
+                orientation = image.getexif().get(274)
+            except (OSError, ValueError, SyntaxError, TypeError):
+                orientation = None
+            if orientation in (5, 6, 7, 8):
+                width, height = height, width
+            return {'content_type': content_type, 'width': width, 'height': height}
+    except (OSError, ValueError, SyntaxError, TypeError, NotImplementedError, Image.DecompressionBombError):
+        return None
 
 _lock = threading.Lock()
 _jobs: dict[str, object] = {}
@@ -63,7 +97,7 @@ def _prune(root: Path, force: bool = False) -> None:
             return
         _last_prune = time.monotonic()
         # A conversion also owns its temporary output and existing posters.
-        active = set(_jobs) | {str(Path(key).parent) for key in _playback_jobs}
+        active = set(_jobs) | {str(Path(key).parent) for key in (*_jobs, *_playback_jobs)}
     files = []
     for path in root.glob('*/*'):
         if path.suffix.lower() not in {'.webp', '.mp4'} or not path.is_file():
@@ -133,8 +167,8 @@ def _nearly_black_poster(image: Image.Image) -> bool:
 def _generate(source: Path, content_type: str, directory: Path) -> None:
     if content_type.startswith('image/'):
         with Image.open(source) as image:
-            if image.width * image.height > 40_000_000:
-                raise ValueError('Image is too large to preview')
+            if image.format not in RASTER_IMAGE_TYPES or image.width * image.height > 40_000_000:
+                raise ValueError('Image is too large or unsupported')
             image.seek(0)
             _write_previews(image, directory)
     elif content_type.startswith('video/'):
@@ -172,8 +206,30 @@ def _generate(source: Path, content_type: str, directory: Path) -> None:
                 except (OSError, ValueError, subprocess.SubprocessError):
                     pass
             _write_previews(image, directory)
+
     else:
         raise ValueError('This file does not have a visual preview')
+
+
+def _generate_full_image(source: Path, directory: Path) -> None:
+    with Image.open(source) as image:
+        if image.format not in RASTER_IMAGE_TYPES or image.width * image.height > 40_000_000:
+            raise ValueError('Image is too large or unsupported')
+        image.seek(0)
+        image = ImageOps.exif_transpose(image)
+        image = image.convert('RGBA' if 'A' in image.getbands() or image.mode == 'P' else 'RGB')
+        # WebP has a 16383px side limit. Keep full detail for normal photos;
+        # extremely long strips still have a bounded compatible view.
+        image.thumbnail((8192, 8192), Image.Resampling.LANCZOS, reducing_gap=3.0)
+        directory.mkdir(parents=True, exist_ok=True)
+        target = directory / 'full.webp'
+        temporary = target.with_suffix(f'.{uuid.uuid4().hex}.next')
+        try:
+            image.save(temporary, format='WEBP', quality=94, method=3)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        _prune(directory.parent)
 
 
 @lru_cache(maxsize=256)
@@ -420,12 +476,23 @@ def warm_attachment_previews(source: Path, content_type: str) -> None:
 
 
 def attachment_preview(source: Path, content_type: str, variant: str) -> Path | None:
-    if variant not in {'thumb', 'display'}:
+    if variant not in {'thumb', 'display', 'full'}:
         return None
     target = preview_directory(source) / f'{variant}.webp'
     if target.is_file():
         return target
-    _, future = _preview_future(source, content_type)
+    if variant == 'full':
+        future = _schedule_job(str(target), _generate_full_image, source, target.parent)
+    else:
+        # Legacy uploads may have arrived with no MIME. Detect by content only
+        # when an authorized recipient requests a preview, without a hot-path
+        # filesystem scan while every chat/state response is serialized.
+        if not content_type.startswith(('image/', 'video/')):
+            metadata = detected_image_metadata(source)
+            if not metadata:
+                return None
+            content_type = metadata['content_type']
+        _, future = _preview_future(source, content_type)
     if future is None:
         return target if target.is_file() else None
     try:

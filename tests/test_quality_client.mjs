@@ -1,3 +1,4 @@
+import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -12,7 +13,7 @@ function harness(){
  const copy=node(),detail=node(),icon=node(),retryLabel=node(),retry={...node(),querySelector:()=>retryLabel};
  const notice={hidden:true,dataset:{},querySelector:s=>({'button':retry,'[data-connection-copy]':copy,'[data-connection-detail]':detail,'[data-connection-icon]':icon})[s],classList:{contains:name=>noticeClasses.has(name),toggle:(name,force)=>force?noticeClasses.add(name):noticeClasses.delete(name)}};
  let pending;let timeout;let now=0;let nextTimer=0;const timers=new Map();
- const context=vm.createContext({AbortController,activeAnimations:new WeakMap(),playMotion:()=>null,window:{clearTimeout:id=>timers.delete(id),setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,at:now+delay});return id;}},navigator:{onLine:true},serverState:null,app:{classList:{toggle(name,on){if(on)appClasses.add(name);else appClasses.delete(name);}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
+ const context=createMediaContext({AbortController,activeAnimations:new WeakMap(),playMotion:()=>null,window:{clearTimeout:id=>timers.delete(id),setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,at:now+delay});return id;}},navigator:{onLine:true},serverState:null,app:{classList:{toggle(name,on){if(on)appClasses.add(name);else appClasses.delete(name);}},querySelectorAll:()=>[notice]},tr:ru=>ru,fetch:(_url,{signal})=>new Promise((resolve,reject)=>{pending={resolve,reject,signal};}),waitForClientOperation:(op,_ms,cancel)=>{timeout=cancel;return op;}});
  context.cachedStartupPending = false;
  context.document = {hidden: false};
  vm.runInContext(section("  let connectionState =","  const requestJson =")+'globalThis.api={checkConnection,renderConnectionState,get:()=>connectionState};',context);
@@ -72,7 +73,7 @@ test('connection status is one solid text line and only the main Takt mark rotat
 test('a network relapse resumes the visible settling angle without snapping the mark',()=>{
  const animations=[];
  const element={animate(frames,options){const animation={frames,options,currentTime:350,cancelled:false,finished:new Promise(()=>{}),cancel(){this.cancelled=true;}};animations.push(animation);return animation;}};
- const context=vm.createContext({WeakMap,document:{hidden:false},motionPreference:{matches:false},app:{querySelectorAll:()=>[element]},window:{getComputedStyle:()=>({rotate:animations.length===2&&!animations[1].cancelled?'17deg':'0deg'})}});
+ const context=createMediaContext({WeakMap,document:{hidden:false},motionPreference:{matches:false},app:{querySelectorAll:()=>[element]},window:{getComputedStyle:()=>({rotate:animations.length===2&&!animations[1].cancelled?'17deg':'0deg'})}});
  vm.runInContext(section('  const connectionBrandSpins =','  function canReachServer()')+'globalThis.sync=syncConnectionBrandAnimation;',context);
  context.sync(true);context.sync(false);
  assert.equal(animations[1].frames[0].rotate,'30deg');
@@ -82,7 +83,7 @@ test('a network relapse resumes the visible settling angle without snapping the 
 });
 test('IME confirmation and mobile Enter do not send a message',()=>{
  const handlers={};let sent=0,prevented=0,stopped=0,backs=0;
- const context=vm.createContext({Date,messageInput:{value:'',addEventListener:(name,fn,options)=>{handlers[name]=fn;if(name==='keydown')assert.equal(options,true,'Application send keys run before ProseMirror consumes Enter');}},sendMessage:()=>sent++,mobileLayoutPreference:{matches:false},composerIsComposing:false,composerCompositionEndedAt:0,replyTarget:null,composerDraftAttachments:()=>[],window:{matchMedia:()=>({matches:true})},latestEditableOwnMessage:()=>null});
+ const context=createMediaContext({Date,messageInput:{value:'',addEventListener:(name,fn,options)=>{handlers[name]=fn;if(name==='keydown')assert.equal(options,true,'Application send keys run before ProseMirror consumes Enter');}},sendMessage:()=>sent++,mobileLayoutPreference:{matches:false},composerIsComposing:false,composerCompositionEndedAt:0,replyTarget:null,composerDraftAttachments:()=>[],window:{matchMedia:()=>({matches:true})},latestEditableOwnMessage:()=>null});
  context.document={querySelector:()=>null};context.handleNativeBack=()=>{backs++;return true;};
  vm.runInContext(section("  messageInput.addEventListener('compositionstart'", "  fileInput.addEventListener('change'"),context);
  const keydown=(properties={})=>handlers.keydown({key:'Enter',defaultPrevented:false,preventDefault(){this.defaultPrevented=true;prevented++;},stopImmediatePropagation(){stopped++;},...properties});
@@ -107,7 +108,7 @@ test('IME confirmation and mobile Enter do not send a message',()=>{
 test('selection inside a message suppresses app actions while unrelated selection does not',()=>{
  const row={contains:(node)=>node==='inside'};
  let selection={isCollapsed:false,toString:()=> 'selected',rangeCount:1,getRangeAt:()=>({commonAncestorContainer:'inside',intersectsNode:()=>true})};
- const context=vm.createContext({window:{getSelection:()=>selection}});
+ const context=createMediaContext({window:{getSelection:()=>selection}});
  vm.runInContext(section('  const hasSelectedTextWithin =', '  const handleExternalMessageLink =')+'globalThis.selected=hasSelectedTextWithin;',context);
  assert.equal(context.selected(row),true);
  selection={...selection,getRangeAt:()=>({commonAncestorContainer:'outside',intersectsNode:()=>false})};
@@ -184,10 +185,10 @@ test('online and last-seen text occupy the same chat-card status track',()=>{
  assert.match(rule,/white-space: nowrap/);
  assert.match(source,/if \(status\) renderChatCardStatus\(status, state\)/);
 });
-test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=vm.createContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
+test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=createMediaContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 
 test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',async()=>{
- const context=vm.createContext({navigator:{userAgent:'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15'},Blob,File,Date,tr:(_ru,en)=>en});
+ const context=createMediaContext({navigator:{userAgent:'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15'},Blob,File,Date,tr:(_ru,en)=>en});
  vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
  const original=new File([Uint8Array.from([1,2,3,4])],'photo.png',{type:'image/png',lastModified:123});
  const copied=await context.materialize(original,'photo.png');
@@ -197,7 +198,7 @@ test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',a
 });
 
 test('Android verifies an ordinary photo before multipart encoding and identifies an unreadable file',async()=>{
- const context=vm.createContext({navigator:{userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36'},Blob,File,Date,tr:ru=>ru});
+ const context=createMediaContext({navigator:{userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36'},Blob,File,Date,tr:ru=>ru});
  vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
  const original=new File([Uint8Array.from([1,2,3])],'photo.jpg',{type:'image/jpeg'});
  const copied=await context.materialize(original,'photo.jpg');
@@ -209,13 +210,13 @@ test('Android verifies an ordinary photo before multipart encoding and identifie
 
 test('cancellation between album files prevents the next network upload',async()=>{
  let requests=0;const cancelled=new Set(['album']);
- const context=vm.createContext({cancelledUploadIds:cancelled,XMLHttpRequest:class{constructor(){requests++;}},navigator:{userAgent:'Android'},Blob,File});
+ const context=createMediaContext({cancelledUploadIds:cancelled,XMLHttpRequest:class{constructor(){requests++;}},navigator:{userAgent:'Android'},Blob,File});
  vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
  await assert.rejects(context.upload({clientId:'album'},()=>{},{},1,3),e=>e.cancelled===true);assert.equal(requests,0);
 });
 
 test('returning to visible UI refreshes calendar presence without refetching messages',()=>{
- const calls=[];const context=vm.createContext({document:{hidden:false},serverState:{chats:[{id:1},{id:2}]},syncChatCardStatus:id=>calls.push(id),refreshHeaderStatus:()=>calls.push('header')});
+ const calls=[];const context=createMediaContext({document:{hidden:false},serverState:{chats:[{id:1},{id:2}]},syncChatCardStatus:id=>calls.push(id),refreshHeaderStatus:()=>calls.push('header')});
  vm.runInContext(section('  const refreshVisiblePresence =','  window.setInterval(refreshVisiblePresence')+'globalThis.refresh=refreshVisiblePresence;',context);
  context.refresh();assert.deepEqual(calls,[1,2,'header']);context.document.hidden=true;context.refresh();assert.equal(calls.length,3);
 });
@@ -223,7 +224,7 @@ test('returning to visible UI refreshes calendar presence without refetching mes
 test('oversized original is rejected without discarding other draft files',()=>{
  class File{constructor(name,size,type){Object.assign(this,{name,size,type});}}
  const previous={id:'existing'};let result;const errors=[];
- const context=vm.createContext({File,activeChatId:1,messageInput:{disabled:false},composerDraftAttachments:()=>[previous],crypto:{randomUUID:()=> 'new'},composerAttachmentDrafts:{set:(_id,value)=>result=value},renderComposerAttachments(){},app:{querySelector:()=>null},persistDraft:async()=>{},mobileLayoutPreference:{matches:false},focusComposer(){},showToast:msg=>errors.push(msg),tr:ru=>ru});
+ const context=createMediaContext({File,activeChatId:1,messageInput:{disabled:false},composerDraftAttachments:()=>[previous],crypto:{randomUUID:()=> 'new'},composerAttachmentDrafts:{set:(_id,value)=>result=value},renderComposerAttachments(){},app:{querySelector:()=>null},persistDraft:async()=>{},mobileLayoutPreference:{matches:false},focusComposer(){},showToast:msg=>errors.push(msg),tr:ru=>ru});
  vm.runInContext(section('  const stageComposerFiles =','  const pasteClipboardFiles =')+'globalThis.stage=stageComposerFiles;',context);
  context.stage([new File('too-large.png',101*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
  assert.equal(result.length,2);assert.equal(result[0],previous);assert.equal(result[1].file.name,'keep.txt');assert.match(errors[0],/too-large.png/);
@@ -231,14 +232,14 @@ test('oversized original is rejected without discarding other draft files',()=>{
 
 test('cancelling an active upload keeps the durable item ready for retry',async()=>{
  const item={clientId:'media-1',chatId:4,status:'sending',attachments:[{uploadState:'uploading'}],uploadIndex:1};let saved=null,rendered=null,aborted=0;
- const context=vm.createContext({serverState:{current_user:{id:7}},listOutboxItems:async()=>[item],cancelledUploadIds:new Set(),activeUploadRequests:new Map([['media-1',{abort:()=>aborted++}]]),putOutboxItem:async value=>saved=value,renderOutboxItem:value=>rendered=value,outboxFlushPromise:Promise.resolve(),tr:ru=>ru});
+ const context=createMediaContext({serverState:{current_user:{id:7}},listOutboxItems:async()=>[item],cancelledUploadIds:new Set(),activeUploadRequests:new Map([['media-1',{abort:()=>aborted++}]]),putOutboxItem:async value=>saved=value,renderOutboxItem:value=>rendered=value,outboxFlushPromise:Promise.resolve(),tr:ru=>ru});
  vm.runInContext(section('  const cancelOutboxItem =','  const waitForNotification =')+'globalThis.cancel=cancelOutboxItem;',context);
  await context.cancel('media-1');
  assert.equal(aborted,1);assert.equal(saved,item);assert.equal(rendered,item);assert.equal(item.status,'failed');assert.equal(item.attachments[0].uploadState,'failed');assert.match(item.error,/можно повторить/);
 });
 
 test('upload status distinguishes queue, offline wait and album progress',()=>{
- const context=vm.createContext({navigator:{onLine:true},tr:(ru,en)=>ru,canReachServer:()=>context.navigator.onLine||context.provenConnection});
+ const context=createMediaContext({navigator:{onLine:true},tr:(ru,en)=>ru,canReachServer:()=>context.navigator.onLine||context.provenConnection});
  vm.runInContext(section('  const messageUploadStatusLabel =','  const syncMessageRowState =')+'globalThis.label=messageUploadStatusLabel;',context);
  assert.equal(context.label({queued:true}),'В очереди');
  context.navigator.onLine=false;assert.equal(context.label({queued:true}),'Ждёт сети');

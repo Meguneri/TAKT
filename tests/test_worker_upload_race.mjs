@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
 import test from 'node:test';
+import {sniffRasterAttachmentType} from '../dist/server/index.js';
 
 const source=readFileSync(new URL('../worker/index.mjs',import.meta.url),'utf8');
 const schema=readFileSync(new URL('../app.py',import.meta.url),'utf8').split('SCHEMA = """')[1].split('"""')[0];
@@ -16,7 +17,7 @@ for (const sameBytes of [true,false]) test(`concurrent Worker retry preserves pu
   const db={prepare(sql){const statement=sqlite.prepare(sql);return {args:[],bind(...args){this.args=args;return this;},
     async first(){return statement.get(...this.args)||null;},async run(){const result=statement.run(...this.args);
       return {meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}};}};}};
-  const ctx=vm.createContext({File,crypto,Date,TextEncoder,json:(data,status=200)=>({data,status}),isMember:async()=>true,
+  const ctx=vm.createContext({File,crypto,Date,TextEncoder,sniffRasterAttachmentType,json:(data,status=200)=>({data,status}),isMember:async()=>true,
     blockedResponse:async()=>null,respondAsTestCompanion:async()=>null,notifyMembers:async()=>{},emitChatEvent:async()=>{},
     repairPendingMessageFanout:async()=>{},messageJson:r=>r,
     messageSql:where=>'SELECT m.*,a.storage_key,a.original_name FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id WHERE '+where});

@@ -1,3 +1,4 @@
+import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Blob, File } from 'node:buffer';
@@ -78,7 +79,7 @@ function storage() {
 
 function harness(db = storage(), userId = 1, userAgent = 'Android') {
   const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
-  const context = vm.createContext({
+  const context = createMediaContext({
     Blob, File, cachedStartupLocalReady: true, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
     messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,

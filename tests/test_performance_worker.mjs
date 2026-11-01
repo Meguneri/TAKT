@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
 import test from 'node:test';
+import {sniffRasterAttachmentType} from '../dist/server/index.js';
 const source=readFileSync(new URL('../worker/index.mjs',import.meta.url),'utf8');
 const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
 
@@ -78,7 +79,7 @@ test('an unavailable optional preview never fails the original upload or duplica
       puts.push(key);if(key.endsWith('.preview-display'))throw new Error('storage temporarily unavailable');
       stored.set(key,new Uint8Array(await new Response(body).arrayBuffer()));
     }}};
-    const context=vm.createContext({File,Uint8Array,DataView,crypto,TextEncoder,
+    const context=vm.createContext({File,Uint8Array,DataView,crypto,TextEncoder,sniffRasterAttachmentType,
       json:(data,status=200)=>({data,status}),isMember:async()=>true,blockedResponse:async()=>null,
       messageJson:row=>row,respondAsTestCompanion:async()=>null,notifyMembers:async()=>notifications.push('new'),
       repairPendingMessageFanout:async()=>false,

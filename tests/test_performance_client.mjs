@@ -1,3 +1,4 @@
+import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -12,7 +13,7 @@ test('snapshot retention avoids cloning every conversation below its limit and s
     const index={count:()=>Promise.resolve(count),getAll:()=>{fullReads++;return Promise.resolve(records);}};
     const store={put:record=>puts.push(record),delete:key=>deleted.push(key),index:()=>index};
     const db={transaction:()=>({objectStore:()=>store,addEventListener:(type,callback)=>{if(type==='complete')queueMicrotask(callback);}})};
-    const context=vm.createContext({serverState:{current_user:{id:1}},conversationCacheLimit:6,
+    const context=createMediaContext({serverState:{current_user:{id:1}},conversationCacheLimit:6,
       openConversationDatabase:async()=>db,indexedRequest:request=>request,conversationSnapshotKey:(user,chat)=>`${user}:${chat}`,Date});
     vm.runInContext(section('  const persistConversationSnapshot =','  const persistMediaDimensions =')+'globalThis.persist=persistConversationSnapshot;',context);
     await context.persist({chat:{id:1},messages:Array.from({length:600},(_,id)=>({id:id+1}))});
@@ -31,7 +32,7 @@ test('startup retains only a bounded recent media-dimension cache and prunes old
     mediaDimensions:{index:()=>({getAll:()=>Promise.resolve(records)}),delete:key=>deleted.push(key)},
   };
   const database={transaction:name=>({objectStore:()=>stores[name]})};
-  const context=vm.createContext({
+  const context=createMediaContext({
     serverState:{current_user:{id:1},chats:[]},conversationHydrationGeneration:0,
     conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
     conversationCache:new Map(),conversationRenderStart:new Map(),conversationWindows:new Map(),conversationDirty:new Set(),
@@ -52,7 +53,7 @@ test('restored conversation snapshots renew native media credentials before the 
   let normalized=0;
   const stores={snapshots:{index:()=>({getAll:()=>Promise.resolve([{chatId:2,payload}])})},
     mediaDimensions:{index:()=>({getAll:()=>Promise.resolve([])})}};
-  const context=vm.createContext({window:{taktNativeNormalizeApiUrls:value=>{
+  const context=createMediaContext({window:{taktNativeNormalizeApiUrls:value=>{
     normalized++;value.messages[0].attachment.url='current-launch';return value;
   }},serverState:{current_user:{id:1},chats:[{id:2}]},conversationHydrationGeneration:0,
     conversationCacheUserId:1,conversationCacheLimit:12,mediaDimensionCacheLimit:1024,
@@ -67,7 +68,7 @@ test('restored conversation snapshots renew native media credentials before the 
 
 test('attachment previews preserve native credentials, originals and legacy video fallback', async () => {
   const loads = [], nodes = [], captured = [], timers = [];
-  const context = vm.createContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},
+  const context = createMediaContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},
     document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},getAttribute(name){return this[name];},removeAttribute(name){delete this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
     window:{setTimeout:callback=>{timers.push(callback);return callback;},clearTimeout:callback=>{const index=timers.indexOf(callback);if(index>=0)timers.splice(index,1);}},
     fetch:async()=>({ok:false,status:404}),
@@ -100,7 +101,7 @@ test('attachment previews preserve native credentials, originals and legacy vide
 test('windowing keeps every cached album and provider item in the media gallery', () => {
   const trigger={closest:()=>({dataset:{messageId:'2'}})};
   const visible={url:'/api/attachments/2',trigger,kind:'image'};
-  const context=vm.createContext({activeChatId:1, messageArea:{},mediaItemsIn:()=>[visible],concealedSpoiler:attachment=>Boolean(attachment.spoiler),
+  const context=createMediaContext({activeChatId:1, messageArea:{},mediaItemsIn:()=>[visible],concealedSpoiler:attachment=>Boolean(attachment.spoiler),
     conversationWindows:new Map([[1,{messages:[{id:1,attachments:[
       {url:'/api/attachments/1',content_type:'video/mp4'}, {url:'/api/attachments/2',content_type:'image/png'},
       {url:'/api/attachments/3',content_type:'application/pdf'}]},
@@ -123,7 +124,7 @@ test('only a selected Cosmos theme eagerly loads its original panorama', () => {
   const boot = readFileSync(new URL('../static/js/boot.js',import.meta.url),'utf8');
   for (const theme of ['dark','light','graphite','cosmos']) {
     const preloads=[];
-    const context=vm.createContext({localStorage:{getItem:key=>key==='takt.theme'?theme:null},
+    const context=createMediaContext({localStorage:{getItem:key=>key==='takt.theme'?theme:null},
       document:{documentElement:{dataset:{}},currentScript:{dataset:{cosmosImage:'/sky.jpg'}},
         head:{append:node=>preloads.push(node)},createElement:()=>({}),addEventListener(){}},window:{setTimeout(){}}});
     vm.runInContext(boot,context);
@@ -148,7 +149,7 @@ test('unchanged dates retain their elements and equal widths without another lay
   };
   rows.forEach(r=>r.parentNode=area);
   const indicator=node();
-  const context=vm.createContext({messageArea:area, dateScrollIndicator:indicator, currentLocale:'ru',
+  const context=createMediaContext({messageArea:area, dateScrollIndicator:indicator, currentLocale:'ru',
     calendarDateKey:v=>new Date(v).toISOString().slice(0,10), formatConversationDate:v=>v.toISOString().slice(0,10),
     Intl,Date, make:(_tag,_class,text)=>{const n=node();n.textContent=text;return n;},
     document:{fonts:{status:'loaded'},createElement:()=>({getContext:()=>null})},window:{requestAnimationFrame:fn=>fn()},
