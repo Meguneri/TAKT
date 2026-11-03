@@ -82,6 +82,7 @@ run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.m
 run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { attempts: 2 });
 run('Video playback, compact shared media and summary source navigation audit', 'audit-video-player.mjs', { attempts: 2 });
 run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.mjs');
+run('Unified media captions without changing photo size on desktop and mobile', 'audit-media-captions.mjs');
 run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
 run('Raster formats, compatible image views and unchanged original downloads', 'audit-image-formats.mjs');
 run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');

@@ -2562,6 +2562,21 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 }
 .message-row.has-media .message-bubble-line > .message-bubble-stack.is-album-preview { --media-preview-max-width: 440px; max-width: 100%; }
 .message-row.has-media .message-bubble-stack > .message-bubble { inline-size: 100%; max-inline-size: none; }
+/* A caption can widen the shared card, but never its bounded media preview.
+   Keep this separate from preview sizing, including late dimension discovery. */
+.message-row.has-media .message-bubble-line > .message-bubble-stack:has(> .message-bubble > :is(.message-body, .inline-message-editor)) {
+  inline-size: fit-content;
+  min-inline-size: min(calc(var(--media-preview-width, 340px) + 14px), calc(var(--media-preview-max-width) + 14px), var(--caption-available-width, calc(100% - 48px)));
+  max-inline-size: min(520px, var(--caption-available-width, calc(100% - 48px)));
+}
+.message-row.has-media .message-bubble-stack:has(> .message-bubble > :is(.message-body, .inline-message-editor)) > .message-bubble > .message-media {
+  inline-size: min(100%, var(--media-preview-width, 340px), var(--media-preview-max-width));
+  margin-inline: auto;
+}
+.message-row.has-media .message-bubble-stack:has(> .message-bubble > :is(.message-body, .inline-message-editor)) > .message-bubble > .message-media-album {
+  max-inline-size: 440px;
+  margin-inline: auto;
+}
 .message-row.has-media .message-media {
   inline-size: 100%;
   max-inline-size: none;
@@ -2706,6 +2721,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
   .message-row.has-media .message-bubble-line > .message-bubble-stack {
+    --caption-available-width: 100%;
     inline-size: min(
       calc(var(--media-preview-width, 340px) + 14px),
       calc(var(--media-preview-max-width) + 14px),
@@ -2718,6 +2734,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
 
 @media (max-width: 520px) and (hover: hover) {
   .message-row.has-media .message-bubble-line > .message-bubble-stack {
+    --caption-available-width: calc(100% - 40px);
     inline-size: min(
       calc(var(--media-preview-width, 340px) + 14px),
       calc(var(--media-preview-max-width) + 14px),
@@ -3108,6 +3125,7 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   .message-row.outgoing .message-bubble-line { justify-content: flex-end; }
   .message-row.outgoing .message-bubble-line > .message-bubble-stack { max-width: 82%; }
   .message-row.outgoing.has-media .message-bubble-line > .message-bubble-stack {
+    --caption-available-width: 88%;
     inline-size: min(
       calc(var(--media-preview-width, 340px) + 14px),
       calc(var(--media-preview-max-width) + 14px),
