@@ -85,7 +85,10 @@ try {
     const offline=route=>route.request().method()==='PATCH'?route.abort():route.continue();
     await page.route('**/api/preferences/appearance',offline);
     await Promise.all([
-      page.waitForEvent('requestfailed',{predicate:request=>request.method()==='PATCH'&&request.url().endsWith('/api/preferences/appearance')}),
+      // Under load the theme PATCH can fail before the next click reaches the
+      // page. Reproduce a failed final choice, not an unattempted fresh color.
+      page.waitForEvent('requestfailed',{predicate:request=>request.method()==='PATCH'
+        &&request.url().endsWith('/api/preferences/appearance')&&request.postDataJSON()?.message_color==='blue'}),
       (async()=>{
         await page.locator(width<821?'[data-mobile-theme-choice="cosmos"]':'[data-theme-choice="cosmos"]').evaluate(button=>button.click());
         await page.locator('[data-message-color-choice="blue"]').evaluate(button=>button.click());
