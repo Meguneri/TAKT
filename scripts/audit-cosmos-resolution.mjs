@@ -161,6 +161,9 @@ try {
         await page.keyboard.press('End');await page.keyboard.press('Enter');
         assert.equal(await chooser.inputValue(),'stars');
         await chooser.click();await page.keyboard.press('Escape');
+        // Native dialog cancellation queues its close event; the picker removes
+        // itself in that handler. Check the completed close, not the same task.
+        await page.locator('.app-choice-dialog').waitFor({state:'detached',timeout:2000});
         assert.equal(await page.locator('.app-choice-dialog').count(),0);
         assert.equal(await chooser.isVisible(),true,'Closing the chooser preserves its parent settings');
         await chooser.click();
