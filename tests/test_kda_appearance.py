@@ -47,3 +47,37 @@ def test_worker_kda_migration_preserves_every_saved_palette():
         assert db.execute('SELECT theme,message_color,updated_at FROM user_appearance_settings').fetchone() == ('cosmos','rose','original-date')
         db.execute("UPDATE user_appearance_settings SET theme='kda-firestar'")
         assert db.execute('PRAGMA user_version').fetchone()[0] == 39
+
+
+def test_delayed_appearance_retry_cannot_replace_a_newer_choice(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    headers = auth_headers(demo_login(client))
+    old = client.patch('/api/preferences/appearance', headers=headers,
+                       json={'theme': 'cosmos', 'message_color': 'violet'}).get_json()['appearance']
+    latest = client.patch('/api/preferences/appearance', headers=headers,
+                          json={'theme': 'kda-firestar', 'message_color': 'raspberry'}).get_json()['appearance']
+    response = client.patch('/api/preferences/appearance', headers=headers,
+                            json={**old, 'expected_updated_at': old['updated_at']})
+    assert response.status_code == 409
+    assert response.get_json()['code'] == 'APPEARANCE_CONFLICT'
+    assert response.get_json()['appearance'] == latest
+    assert client.get('/api/state').get_json()['appearance'] == latest
+
+
+def test_color_only_update_keeps_the_saved_theme_and_old_clients_still_work(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    headers = auth_headers(demo_login(client))
+    latest = client.patch('/api/preferences/appearance', headers=headers,
+                          json={'theme': 'kda-firestar', 'message_color': 'raspberry'}).get_json()['appearance']
+    response = client.patch('/api/preferences/appearance', headers=headers,
+                            json={'theme': 'cosmos', 'message_color': 'rose', 'fields': ['message_color'],
+                                  'expected_updated_at': latest['updated_at']})
+    assert response.status_code == 200
+    saved = response.get_json()['appearance']
+    assert saved['theme'] == 'kda-firestar' and saved['message_color'] == 'rose'
+    legacy = client.patch('/api/preferences/appearance', headers=headers,
+                          json={'theme': 'light', 'message_color': 'blue'})
+    assert legacy.status_code == 200
+    assert client.get('/api/state').get_json()['appearance']['theme'] == 'light'

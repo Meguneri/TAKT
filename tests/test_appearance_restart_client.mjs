@@ -8,9 +8,10 @@ const section=source.slice(source.indexOf('  const currentAppearance ='),source.
 const themes=['dark','graphite','cosmos','kda-firestar','light'],colors=['auto','blue','rose'];
 const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',request=async(_url,options)=>({appearance:JSON.parse(options.body)})}={})=>{
   const root={dataset:{messageColor:color}};
+  const appliedThemes=[];
   const context=vm.createContext({document:{documentElement:root},themeSequence:themes,messageColorSequence:colors,
     normalizeMessageColor:value=>colors.includes(value)?value:'auto',currentTheme:()=>theme,
-    setTheme:value=>{theme=value;},setMessageColor:value=>{root.dataset.messageColor=value;},
+    setTheme:value=>{appliedThemes.push(value);theme=value;},setMessageColor:value=>{root.dataset.messageColor=value;},
     serverState:{current_user:{id:userId}},requestJson:request,
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
     window:{setTimeout:()=>1,clearTimeout(){}}});
@@ -18,8 +19,63 @@ const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',request=a
     ${section}
     globalThis.appearance={schedule:scheduleAppearanceSave,flush:flushAppearanceSave,sync:syncAppearanceFromState,dirty:()=>appearanceDirty,
       scope:typeof setAppearanceScope==='function'?setAppearanceScope:null};`,context);
-  return {...context.appearance,storage,root,theme:()=>theme,choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
+  return {...context.appearance,storage,root,appliedThemes,theme:()=>theme,choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
 };
+
+test('acknowledging the chosen theme does not reapply it and interrupt its running transition',async()=>{
+  const saved={theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-04T10:01:00Z'};
+  const first=harness({request:async()=>({appearance:saved})});
+  first.sync({theme:'cosmos',message_color:'rose',updated_at:'2026-11-04T10:00:00Z'});
+  first.choose('kda-firestar','rose');first.schedule({fields:['theme']});first.appliedThemes.length=0;
+  await first.flush();first.sync(saved);
+  assert.deepEqual(first.appliedThemes,[],'Saving and polling the same choice must let the original visual transition finish');
+});
+
+test('device-only appearance tracks the shared revision without replacing its local choice',async()=>{
+  const writes=[];
+  const first=harness({request:async(_url,options)=>{const value=JSON.parse(options.body);writes.push(value);return {appearance:value};}});
+  first.sync({theme:'cosmos',message_color:'rose',updated_at:'2026-11-04T10:00:00Z'});
+  first.scope('device');first.choose('kda-firestar','blue');first.schedule();
+  first.sync({theme:'graphite',message_color:'auto',updated_at:'2026-11-04T10:01:00Z'});
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'blue');
+  first.scope('account');await first.flush();
+  assert.equal(writes.length,1);assert.equal(writes[0].expected_updated_at,'2026-11-04T10:01:00Z');
+  assert.equal(writes[0].theme,'kda-firestar');assert.equal(writes[0].message_color,'blue');
+});
+
+test('a fresh color action must not rebase an older offline theme along with it',async()=>{
+  const latest={theme:'kda-firestar',message_color:'auto',updated_at:'2026-11-04T10:01:00Z'};
+  const writes=[];
+  const storage=new Map([['takt.appearance-pending.v1:7',JSON.stringify({theme:'cosmos',message_color:'blue',fields:['theme','message_color'],expected_updated_at:'2026-11-04T10:00:00Z',intent_id:'previous-process'})]]);
+  const first=harness({storage,request:async(_url,options)=>{const value=JSON.parse(options.body);writes.push(value);
+    if(writes.length===1)throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:latest});
+    return {appearance:{...latest,theme:value.theme,message_color:value.message_color,updated_at:'2026-11-04T10:02:00Z'}};}});
+  first.sync(latest);first.choose('cosmos','rose');first.schedule({fields:['message_color']});await first.flush();
+  assert.deepEqual(writes[1].fields,['message_color']);assert.equal(writes[1].theme,'kda-firestar');
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');
+});
+
+test('theme and color selected in the same fresh burst both survive one conflict',async()=>{
+  const latest={theme:'graphite',message_color:'auto',updated_at:'2026-11-04T10:01:00Z'},writes=[];
+  const first=harness({request:async(_url,options)=>{const value=JSON.parse(options.body);writes.push(value);
+    if(writes.length===1)throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:latest});
+    return {appearance:{...value,updated_at:'2026-11-04T10:02:00Z'}};}});
+  first.sync({theme:'cosmos',message_color:'blue',updated_at:'2026-11-04T10:00:00Z'});
+  first.choose('kda-firestar','blue');first.schedule({fields:['theme']});
+  first.choose('kda-firestar','rose');first.schedule({fields:['message_color']});await first.flush();
+  assert.deepEqual(writes[1].fields,['theme','message_color']);assert.equal(writes[1].theme,'kda-firestar');
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');
+});
+
+test('a delayed save response cannot roll back a newer account revision received while saving',async()=>{
+  let finish;
+  const first=harness({request:()=>new Promise(resolve=>{finish=resolve;})});
+  first.sync({theme:'cosmos',message_color:'rose',updated_at:'2026-11-04T10:00:00Z'});
+  first.choose('kda-firestar','rose');first.schedule({fields:['theme']});const saving=first.flush();
+  first.sync({theme:'graphite',message_color:'blue',updated_at:'2026-11-04T10:02:00Z'});
+  finish({appearance:{theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-04T10:01:00Z'}});await saving;
+  assert.equal(first.theme(),'graphite');assert.equal(first.root.dataset.messageColor,'blue');assert.equal(first.dirty(),false);
+});
 
 test('a pending background choice survives update restart until its server acknowledgement',async()=>{
   const first=harness();first.sync({theme:'cosmos',message_color:'rose'});first.schedule();
@@ -62,6 +118,26 @@ test('delayed state cannot reset an acknowledged message color, including after 
   assert.equal(restarted.theme(),'light');assert.equal(restarted.root.dataset.messageColor,'blue');
 });
 
+test('background snapshots cannot roll KDA and color back within the same millisecond',()=>{
+  const latest={theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-04T10:00:00.123900+00:00'};
+  const stale={theme:'cosmos',message_color:'auto',updated_at:'2026-11-04T10:00:00.123100+00:00'};
+  assert.equal(Date.parse(latest.updated_at),Date.parse(stale.updated_at),'Reproduce JavaScript timestamp precision loss');
+  const first=harness();first.sync(latest);first.sync(stale);
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');
+  const restarted=harness({storage:first.storage});restarted.sync(stale);
+  assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.root.dataset.messageColor,'rose');
+});
+
+test('an equal acknowledged revision cannot carry different background settings',()=>{
+  const latest={theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-04T10:00:00.123Z'};
+  const first=harness();first.sync(latest);
+  first.sync({...latest,theme:'dark',message_color:'auto'});
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');
+  // A genuinely later choice on another device still synchronizes normally.
+  first.sync({...latest,theme:'light',message_color:'blue',updated_at:'2026-11-04T10:00:00.124Z'});
+  assert.equal(first.theme(),'light');assert.equal(first.root.dataset.messageColor,'blue');
+});
+
 test('the exact requested theme survives restart before its animated DOM update',()=>{
   const first=harness({theme:'cosmos'});first.schedule({desired:{theme:'kda-firestar',message_color:'rose'}});
   const restarted=harness({storage:first.storage});restarted.sync({theme:'dark',message_color:'auto'});
@@ -99,4 +175,26 @@ test('switching to device-only during a failed account save does not restart acc
   fail(Error('Offline'));await sending;assert.equal(first.dirty(),false);
   const restarted=harness({storage:first.storage});restarted.sync({theme:'dark',message_color:'auto'});
   assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.dirty(),false);
+});
+
+test('an old background retry adopts a newer account appearance instead of overwriting it',async()=>{
+  const old={theme:'cosmos',message_color:'blue',updated_at:'2026-11-04T10:00:00.000100+00:00'};
+  const latest={theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-04T10:01:00.000100+00:00'};
+  let offline=true;
+  const first=harness({request:async()=>{if(offline)throw Error('Offline');throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:latest});}});
+  first.sync(old);first.choose('cosmos','auto');first.schedule();await first.flush();
+  offline=false;await first.flush();
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');
+  assert.equal(first.dirty(),false);assert.equal(first.storage.has('takt.appearance-pending.v1:7'),false);
+});
+
+test('a fresh color change rebases on the latest account theme without reverting KDA',async()=>{
+  const old={theme:'cosmos',message_color:'blue',updated_at:'2026-11-04T10:00:00.000100+00:00'};
+  const latest={theme:'kda-firestar',message_color:'blue',updated_at:'2026-11-04T10:01:00.000100+00:00'};
+  const writes=[];
+  const first=harness({request:async(_url,options)=>{const payload=JSON.parse(options.body);writes.push(payload);if(writes.length===1)throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:latest});return {appearance:{...latest,message_color:payload.message_color,updated_at:'2026-11-04T10:02:00.000100+00:00'}};}});
+  first.sync(old);first.choose('cosmos','rose');first.schedule({fields:['message_color']});await first.flush();
+  assert.equal(writes.length,2);assert.equal(writes[0].expected_updated_at,old.updated_at);
+  assert.equal(writes[1].expected_updated_at,latest.updated_at);assert.equal(writes[1].theme,'kda-firestar');
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');assert.equal(first.dirty(),false);
 });

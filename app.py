@@ -3945,8 +3945,29 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         message_color = str(payload.get("message_color") or "")
         if theme not in APPEARANCE_THEMES or message_color not in MESSAGE_COLORS:
             return jsonify({"error": "Некорректные настройки оформления"}), 400
+        fields = payload.get("fields", ["theme", "message_color"])
+        if not isinstance(fields, list) or not fields or any(field not in ("theme", "message_color") for field in fields):
+            return jsonify({"error": "Некорректные настройки оформления"}), 400
         user_id, connection = int(current_user_id()), get_db()
-        updated_at = datetime.now(UTC).isoformat(timespec="microseconds")
+        # Compare and write under the same lock: an offline/background retry
+        # must not replace a newer appearance saved by another device.
+        connection.execute("BEGIN IMMEDIATE")
+        current = appearance_for_user(connection, user_id)
+        if "expected_updated_at" in payload and payload["expected_updated_at"] != current["updated_at"]:
+            connection.rollback()
+            return jsonify({"error": "Настройки оформления уже изменились", "code": "APPEARANCE_CONFLICT", "appearance": current}), 409
+        if current["theme"] and "theme" not in fields:
+            theme = current["theme"]
+        if current["message_color"] and "message_color" not in fields:
+            message_color = current["message_color"]
+        updated = datetime.now(UTC)
+        try:
+            previous = datetime.fromisoformat(current["updated_at"] or "")
+            if previous.tzinfo is not None and previous >= updated:
+                updated = previous + timedelta(microseconds=1)
+        except (ValueError, TypeError):
+            pass
+        updated_at = updated.isoformat(timespec="microseconds")
         connection.execute(
             """
             INSERT INTO user_appearance_settings (user_id, theme, message_color, updated_at)

@@ -711,6 +711,10 @@
     if (state.status === 'downloading') message = tr(`Загружаем обновление: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`, `Downloading update: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`);
     if (state.status === 'verifying') message = tr('Проверяем загруженное обновление…', 'Verifying the downloaded update…');
     if (state.status === 'ready') { message = tr(`Версия ${version} готова к установке.`, `Version ${version} is ready to install.`); label = tr('Установить обновление', 'Install update'); action = 'install'; }
+    if (state.status === 'ready' && ['cancelled', 'interrupted'].includes(state.error)) {
+      message = tr('Установка не завершилась. Обновление сохранено — повторная загрузка не нужна.', 'Installation did not finish. The update is saved; no new download is needed.');
+      label = tr('Повторить установку', 'Retry installation');
+    }
     if (state.status === 'permission') { message = tr('Разрешите «Такту» устанавливать обновления в настройках Android, затем вернитесь в приложение.', 'Allow Takt to install updates in Android settings, then return to the app.'); label = tr('Разрешить установку', 'Allow installation'); action = 'install'; }
     if (state.status === 'installing') message = tr('Устанавливаем обновление. Приложение может перезапуститься или попросить подтверждение.', 'Installing the update. The app may restart or ask for confirmation.');
     if (state.status === 'error') {
@@ -3140,6 +3144,7 @@
       const error = new Error(data.error || tr('Не удалось выполнить запрос', 'The request could not be completed'));
       error.status = response.status;
       error.code = data.code || '';
+      if (error.code === 'APPEARANCE_CONFLICT') error.appearance = data.appearance;
       error.retryAfter = retryAfterSeconds(data.retry_after ?? response.headers.get('Retry-After'));
       throw error;
     }
@@ -14014,7 +14019,7 @@
     if (persist) {
       try { localStorage.setItem('takt.theme', nextTheme); } catch {}
     }
-    if (sync && previousTheme !== nextTheme) scheduleAppearanceSave({ desired: { ...currentAppearance(), theme: nextTheme } });
+    if (sync && previousTheme !== nextTheme) scheduleAppearanceSave({ desired: { ...currentAppearance(), theme: nextTheme }, fields: ['theme'] });
   };
 
   const syncMessageColorControls = () => {
@@ -14033,13 +14038,15 @@
     if (persist) {
       try { localStorage.setItem('takt.message-color', color); } catch {}
     }
-    if (sync && previousColor !== color) scheduleAppearanceSave();
+    if (sync && previousColor !== color) scheduleAppearanceSave({ fields: ['message_color'] });
   };
 
   const currentAppearance = () => ({
     theme: currentTheme(),
     message_color: normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto'),
   });
+  let appearanceIntentSequence = 0;
+  let appearanceLiveIntent = '';
 
   const pendingAppearanceKey = (userId) => `takt.appearance-pending.v1:${userId}`;
   const deviceAppearanceKey = (userId) => `takt.appearance-device.v1:${userId}`;
@@ -14074,6 +14081,15 @@
   // A state request started before PATCH can finish after it. Keep the last
   // acknowledged revision per account, including across a process restart.
   const appearanceRevisionKey = (userId) => `takt.appearance-revision.v1:${userId}`;
+  const appearanceRevisionValue = (appearance) => {
+    const text = String(appearance?.updated_at || '');
+    const milliseconds = Date.parse(text) || 0;
+    if (milliseconds <= 0) return 0;
+    // Flask timestamps have microseconds; Date.parse discards the last three
+    // digits. Preserve them so delayed state cannot look as new as our choice.
+    const fraction = text.match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/i)?.[1] || '';
+    return milliseconds * 1000 + Number((fraction + '000000').slice(3, 6));
+  };
   const readAcknowledgedAppearance = (userId) => {
     try {
       const value = JSON.parse(localStorage.getItem(appearanceRevisionKey(userId)) || 'null');
@@ -14082,10 +14098,10 @@
     } catch { return null; }
   };
   const appearanceRevision = (userId) => {
-    return Date.parse(readAcknowledgedAppearance(userId)?.updated_at) || 0;
+    return appearanceRevisionValue(readAcknowledgedAppearance(userId));
   };
   const rememberAppearanceRevision = (userId, appearance) => {
-    const revision = Date.parse(appearance?.updated_at) || 0;
+    const revision = appearanceRevisionValue(appearance);
     if (revision > appearanceRevision(userId)) {
       try { localStorage.setItem(appearanceRevisionKey(userId), JSON.stringify({
         theme: appearance.theme, message_color: appearance.message_color, updated_at: appearance.updated_at,
@@ -14095,8 +14111,17 @@
   const readPendingAppearance = (userId) => {
     try {
       const value = JSON.parse(localStorage.getItem(pendingAppearanceKey(userId)) || 'null');
-      return themeSequence.includes(value?.theme) && messageColorSequence.includes(value?.message_color)
-        ? { theme: value.theme, message_color: value.message_color } : null;
+      if (!themeSequence.includes(value?.theme) || !messageColorSequence.includes(value?.message_color)) return null;
+      return {
+        theme: value.theme, message_color: value.message_color,
+        fields: Array.isArray(value.fields) && value.fields.length && value.fields.every(field => ['theme', 'message_color'].includes(field))
+          ? value.fields : ['theme', 'message_color'],
+        rebase_fields: Array.isArray(value.rebase_fields) && value.rebase_fields.length
+          && value.rebase_fields.every(field => ['theme', 'message_color'].includes(field)) ? value.rebase_fields : [],
+        expected_updated_at: Object.hasOwn(value, 'expected_updated_at') ? value.expected_updated_at
+          : readAcknowledgedAppearance(userId)?.updated_at || serverState?.appearance?.updated_at || null,
+        intent_id: String(value.intent_id || ''),
+      };
     } catch { return null; }
   };
   const persistPendingAppearance = (userId, desired = currentAppearance()) => {
@@ -14106,8 +14131,10 @@
   const acknowledgePendingAppearance = (userId, desired) => {
     const pending = readPendingAppearance(userId);
     // An older request must not erase a newer choice made while it was saving.
-    if (pending?.theme !== desired.theme || pending?.message_color !== desired.message_color) return;
+    if (pending?.theme !== desired.theme || pending?.message_color !== desired.message_color
+        || (pending.intent_id && pending.intent_id !== desired.intent_id)) return false;
     try { localStorage.removeItem(pendingAppearanceKey(userId)); } catch {}
+    return true;
   };
 
   const flushAppearanceSave = async () => {
@@ -14115,19 +14142,51 @@
     const userId = Number(serverState?.current_user?.id || 0);
     if (readDeviceAppearance(userId)) { appearanceDirty = false; return; }
     if (!userId || !appearanceDirty || appearanceSaveRunning) return;
-    const desired = currentAppearance();
-    persistPendingAppearance(userId, desired);
+    let desired = readPendingAppearance(userId) || { ...currentAppearance(), fields: ['theme', 'message_color'],
+      expected_updated_at: readAcknowledgedAppearance(userId)?.updated_at || serverState?.appearance?.updated_at || null, intent_id: '' };
+    const canRebase = appearanceLiveIntent === `${userId}:${desired.intent_id}`;
+    if (canRebase) appearanceLiveIntent = '';
     appearanceDirty = false;
     appearanceSaveRunning = true;
     let failed = false;
     try {
-      const result = await requestJson('/api/preferences/appearance', {
-        method: 'PATCH', body: JSON.stringify(desired),
-      });
+      let result;
+      try {
+        result = await requestJson('/api/preferences/appearance', { method: 'PATCH', body: JSON.stringify(desired) });
+      } catch (conflict) {
+        const latest = conflict.appearance;
+        if (conflict.status !== 409 || conflict.code !== 'APPEARANCE_CONFLICT'
+            || !themeSequence.includes(latest?.theme) || !messageColorSequence.includes(latest?.message_color)) throw conflict;
+        if (Number(serverState?.current_user?.id || 0) !== userId) return;
+        rememberAppearanceRevision(userId, latest);
+        const pending = readPendingAppearance(userId);
+        const sameIntent = pending?.intent_id === desired.intent_id;
+        if (canRebase && sameIntent && !readDeviceAppearance(userId)) {
+          // Only a fresh user action can rebase once. An old offline retry
+          // adopts the newer account choice instead of replaying its snapshot.
+          const fields = desired.rebase_fields.length ? desired.rebase_fields : desired.fields;
+          desired = { ...desired, fields, theme: fields.includes('theme') ? desired.theme : latest.theme,
+            message_color: fields.includes('message_color') ? desired.message_color : latest.message_color,
+            expected_updated_at: latest.updated_at };
+          persistPendingAppearance(userId, desired);
+          result = await requestJson('/api/preferences/appearance', { method: 'PATCH', body: JSON.stringify(desired) });
+        } else {
+          if (sameIntent) { acknowledgePendingAppearance(userId, desired); appearanceDirty = false; }
+          result = { appearance: latest };
+        }
+      }
       if (Number(serverState?.current_user?.id || 0) !== userId) return;
-      serverState.appearance = result.appearance;
       rememberAppearanceRevision(userId, result.appearance);
+      const acknowledged = readAcknowledgedAppearance(userId);
+      const effective = acknowledged && appearanceRevisionValue(acknowledged) >= appearanceRevisionValue(result.appearance)
+        ? acknowledged : result.appearance;
+      serverState.appearance = effective;
       acknowledgePendingAppearance(userId, desired);
+      if (!readPendingAppearance(userId) && !appearanceDirty && !readDeviceAppearance(userId)) {
+        // A matching acknowledgement must not skip the user's active reveal.
+        if (currentTheme() !== effective.theme) setTheme(effective.theme, { animate: false, persist: true, sync: false });
+        setMessageColor(effective.message_color, { persist: true, sync: false });
+      }
       appearanceRetryMs = 1000;
     } catch {
       if (Number(serverState?.current_user?.id || 0) === userId && !readDeviceAppearance(userId)) {
@@ -14144,7 +14203,7 @@
     }
   };
 
-  const scheduleAppearanceSave = ({ markDirty = true, delay = 180, desired = currentAppearance() } = {}) => {
+  const scheduleAppearanceSave = ({ markDirty = true, delay = 180, desired = currentAppearance(), fields = ['theme', 'message_color'], userInitiated = true } = {}) => {
     const userId = Number(serverState?.current_user?.id || 0);
     if (readDeviceAppearance(userId)) {
       // Local mode neither queues account PATCHes nor lets a remote snapshot
@@ -14159,7 +14218,15 @@
       // The signed Windows updater replaces the process. Keep an unsent theme
       // per account until PATCH succeeds, so its old server snapshot cannot
       // replace the saved background on the first launch of the new version.
-      persistPendingAppearance(Number(serverState?.current_user?.id || 0), desired);
+      const previous = readPendingAppearance(userId);
+      const intentId = `${Date.now()}:${++appearanceIntentSequence}`;
+      const freshFields = previous && appearanceLiveIntent === `${userId}:${previous.intent_id}` ? previous.rebase_fields : [];
+      persistPendingAppearance(userId, { ...desired, fields: [...new Set([...(previous?.fields || []), ...fields])],
+        rebase_fields: [...new Set([...freshFields, ...fields])],
+        expected_updated_at: previous ? previous.expected_updated_at
+          : readAcknowledgedAppearance(userId)?.updated_at || serverState?.appearance?.updated_at || null,
+        intent_id: intentId });
+      appearanceLiveIntent = userInitiated ? `${userId}:${intentId}` : '';
     }
     window.clearTimeout(appearanceSaveTimer);
     appearanceSaveTimer = 0;
@@ -14195,17 +14262,34 @@
       }
     }
     syncAppearanceScopeControl(userId);
-    if (readDeviceAppearance(userId)) return;
+    if (readDeviceAppearance(userId)) {
+      // Keep the account revision fresh without applying it to this device.
+      // Switching back to shared settings should not start from an old base.
+      if (themeSequence.includes(appearance?.theme) && messageColorSequence.includes(appearance?.message_color)) {
+        rememberAppearanceRevision(userId, appearance);
+      }
+      return;
+    }
     if (appearanceDirty || appearanceSaveRunning) {
+      if (themeSequence.includes(appearance?.theme) && messageColorSequence.includes(appearance?.message_color)) {
+        rememberAppearanceRevision(userId, appearance);
+      }
       if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
       return;
     }
-    const revision = Date.parse(appearance?.updated_at) || 0;
-    if (revision < appearanceRevision(userId)) return;
+    const revision = appearanceRevisionValue(appearance);
+    const acknowledged = readAcknowledgedAppearance(userId);
+    if (acknowledged && revision <= appearanceRevisionValue(acknowledged)) {
+      // Equal revisions are immutable, including snapshots read from native
+      // cache. Another window may have acknowledged a newer choice in storage.
+      if (currentTheme() !== acknowledged.theme) setTheme(acknowledged.theme, { animate: false, persist: true, sync: false });
+      setMessageColor(acknowledged.message_color, { persist: true, sync: false });
+      return;
+    }
     const remoteTheme = themeSequence.includes(appearance?.theme) ? appearance.theme : null;
     const remoteColor = messageColorSequence.includes(appearance?.message_color) ? appearance.message_color : null;
     if (!remoteTheme || !remoteColor) {
-      scheduleAppearanceSave();
+      scheduleAppearanceSave({ userInitiated: false });
       return;
     }
     setTheme(remoteTheme, { animate: false, persist: true, sync: false });

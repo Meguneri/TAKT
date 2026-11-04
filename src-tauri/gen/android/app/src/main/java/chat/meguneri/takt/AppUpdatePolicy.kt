@@ -21,6 +21,9 @@ internal object AppUpdatePolicy {
   fun pendingPermission(code: Long, installedCode: Long, requestedAt: Long, now: Long): Boolean =
     code > installedCode && requestedAt > 0 && now >= requestedAt && now - requestedAt <= 10 * 60_000
 
+  fun compatibilityRetry(expectedCode: Long, failedCode: Long): Boolean =
+    expectedCode > 0 && expectedCode == failedCode
+
   fun isBundledPage(value: String): Boolean = try {
     val uri = java.net.URI(value)
     uri.userInfo == null && uri.host == "tauri.localhost"

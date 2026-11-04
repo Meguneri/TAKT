@@ -3607,6 +3607,12 @@ test('native update actions follow download, verification, permission and instal
   for (const status of ['ready', 'permission']) {
     assert.equal(context.present({ ...state, status }).action, 'install');
   }
+  for (const error of ['cancelled', 'interrupted']) {
+    const retry=context.present({...state,status:'ready',error,apk_ready:true});
+    assert.equal(retry.action,'install');assert.equal(retry.busy,false);
+    assert.match(retry.message,/no new download/);
+    assert.equal(retry.label,'Retry installation');
+  }
   assert.equal(context.present({ ...state, status: 'current' }).offered, false);
   assert.equal(context.present({ ...state, status: 'error', error: 'invalid' }).action, 'download');
   assert.equal(context.present({ ...state, status: 'error', error: 'auth' }).action, 'check');
@@ -3665,6 +3671,9 @@ test('native updater uses a narrow provider and verifies APKs before installatio
   assert.match(install, /Intent\(Intent\.ACTION_INSTALL_PACKAGE\)\.setDataAndType\(uri, "application\/vnd\.android\.package-archive"\)/);
   assert.doesNotMatch(install, /Intent\.ACTION_VIEW|https?:\/\//);
   assert.match(install, /FileProvider\.getUriForFile/);
+  assert.match(install, /putExtra\(Intent\.EXTRA_RETURN_RESULT, true\)/);
+  assert.match(install, /clipData = ClipData\.newRawUri/);
+  assert.match(install, /verify\(apk, update\)[\s\S]*installer\.prefersCompatibility\(update\.code\)/);
   const installer = readFileSync(new URL(root + 'java/chat/meguneri/takt/AppUpdateInstaller.kt', import.meta.url), 'utf8');
   const manifest = readFileSync(new URL(root + 'AndroidManifest.xml', import.meta.url), 'utf8');
   assert.match(install, /verify\(apk, update\)[\s\S]*installer\.start\(apk, update\.version, update\.code\)/);

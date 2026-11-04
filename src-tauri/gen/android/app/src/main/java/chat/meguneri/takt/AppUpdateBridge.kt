@@ -1,6 +1,7 @@
 package chat.meguneri.takt
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -52,14 +53,14 @@ class AppUpdateBridge(private val activity: MainActivity) {
     }
   }
   private val installLauncher = activity.activityResultRegistry.register(
-    "takt.app-update.install", activity, ActivityResultContracts.StartActivityForResult()) {
+    "takt.app-update.install", activity, ActivityResultContracts.StartActivityForResult()) { result ->
     installer.setPromptOpen(false)
     if (!legacyInstallerOpened) installer.promptReturned()
     onPage {
       if (legacyInstallerOpened) {
         legacyInstallerOpened = false
         AppUpdateReopen.clearLegacy(activity)
-        finishInstallation()
+        finishInstallation(if (result.resultCode == android.app.Activity.RESULT_FIRST_USER) "installer" else "cancelled")
       } else {
         handleInstallerState()
       }
@@ -303,6 +304,13 @@ class AppUpdateBridge(private val activity: MainActivity) {
           work {
             // Recheck after the app-specific permission screen as well.
             verify(apk, update)
+            if (installer.prefersCompatibility(update.code)) {
+              onPage {
+                pendingLegacyInstaller = true
+                if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) openLegacyInstaller()
+              }
+              return@work
+            }
             try { installer.start(apk, update.version, update.code) }
             catch (failure: AppUpdateInstaller.StartFailure) {
               if (!failure.fallbackAllowed) throw UpdateFailure("installer")
@@ -326,6 +334,10 @@ class AppUpdateBridge(private val activity: MainActivity) {
       AppUpdateReopen.rememberLegacy(activity, update.code)
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
       val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, "application/vnd.android.package-archive")
+        // Without RETURN_RESULT some older installers immediately return to
+        // Takt while their UI is still running, falsely offering Install again.
+        .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        .apply { clipData = ClipData.newRawUri("Takt update", uri) }
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       legacyInstallerOpened = true
       publish("installing")
@@ -333,14 +345,15 @@ class AppUpdateBridge(private val activity: MainActivity) {
     } catch (_: Exception) { AppUpdateReopen.clearLegacy(activity); legacyInstallerOpened = false; installFlow.finish(); publish("error", "installer") }
   }
 
-  private fun finishInstallation() {
+  private fun finishInstallation(incompleteReason: String = "") {
     installFlow.finish()
     publish("verifying")
     work {
       val expected = candidate?.code ?: installer.code
       if (expected > 0 && versionCode(installed()) >= expected) {
         synchronized(this) { candidate = null }; apkReady = false; installer.clear(); publish("current")
-      } else publish("ready")
+      } else if (incompleteReason == "installer") publish("error", "installer")
+      else publish("ready", incompleteReason)
     }
   }
 
@@ -355,7 +368,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
         catch (_: Exception) { installer.setPromptOpen(false); installer.promptFailed(); installFlow.finish(); publish("error", "installer") }
       }
       "success" -> if (status != "verifying") finishInstallation()
-      "ready" -> { installFlow.finish(); publish("ready") }
+      "ready" -> { installFlow.finish(); publish("ready", installer.error) }
       "error" -> { installFlow.finish(); publish("error", installer.error) }
     }
   }

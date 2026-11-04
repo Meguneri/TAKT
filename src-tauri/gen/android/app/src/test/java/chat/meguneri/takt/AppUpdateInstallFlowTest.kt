@@ -51,4 +51,22 @@ class AppUpdateInstallFlowTest {
     flow.finish()
     assertFalse(flow.requested)
   }
+
+  @Test fun abortedSessionUsesCompatibilityOnlyAfterAnotherUserTapForThatVersion() {
+    val flow = AppUpdateInstallFlow()
+    val updateCode = 8168L
+    assertFalse(AppUpdatePolicy.compatibilityRetry(updateCode, 0))
+    assertTrue(flow.request())
+    assertEquals(AppUpdateInstallFlow.Action.INSTALL, flow.next(true, true))
+    // OS cancellation/abandonment leaves the verified package available.
+    val failedCode = updateCode
+    flow.finish()
+    assertTrue(AppUpdatePolicy.compatibilityRetry(updateCode, failedCode))
+    repeat(3) { assertEquals(AppUpdateInstallFlow.Action.NONE, flow.next(true, true)) }
+    assertTrue(flow.request())
+    assertEquals(AppUpdateInstallFlow.Action.INSTALL, flow.next(true, true))
+    assertEquals(AppUpdateInstallFlow.Action.NONE, flow.next(true, true))
+    assertFalse(AppUpdatePolicy.compatibilityRetry(updateCode + 1, failedCode))
+    assertFalse(AppUpdatePolicy.compatibilityRetry(0, 0))
+  }
 }

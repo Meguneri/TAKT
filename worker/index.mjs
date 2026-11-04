@@ -2468,23 +2468,36 @@ async function appearanceForUser(db, userId) {
 
 async function updateAppearance(request, db, user) {
   const payload = await request.json().catch(() => ({}));
-  const theme = String(payload.theme || '');
-  const messageColor = String(payload.message_color || '');
+  let theme = String(payload.theme || '');
+  let messageColor = String(payload.message_color || '');
   if (!APPEARANCE_THEMES.has(theme) || !MESSAGE_COLORS.has(messageColor)) {
     return json({ error: 'Некорректные настройки оформления' }, 400);
   }
-  const updatedAt = new Date().toISOString();
+  const fields = payload.fields === undefined ? ['theme', 'message_color'] : payload.fields;
+  if (!Array.isArray(fields) || !fields.length || fields.some(field => !['theme', 'message_color'].includes(field))) {
+    return json({ error: 'Некорректные настройки оформления' }, 400);
+  }
+  const current = await appearanceForUser(db, user.id);
+  const conditional = Object.hasOwn(payload, 'expected_updated_at');
+  const conflict = async () => json({error:'Настройки оформления уже изменились',code:'APPEARANCE_CONFLICT',appearance:await appearanceForUser(db,user.id)},409);
+  if (conditional && payload.expected_updated_at !== current.updated_at) return conflict();
+  if (current.theme && !fields.includes('theme')) theme = current.theme;
+  if (current.message_color && !fields.includes('message_color')) messageColor = current.message_color;
+  const updatedAt = new Date(Math.max(Date.now(), (Date.parse(current.updated_at) || 0) + 1)).toISOString();
   const appearance = { theme, message_color: messageColor, updated_at: updatedAt };
-  await db.batch([
+  const results = await db.batch([
     db.prepare(`
       INSERT INTO user_appearance_settings (user_id, theme, message_color, updated_at)
-      VALUES (?, ?, ?, ?)
+      SELECT ?, ?, ?, ? WHERE ? = 0 OR
+        (SELECT updated_at FROM user_appearance_settings WHERE user_id = ?) IS ?
       ON CONFLICT(user_id) DO UPDATE SET theme = excluded.theme,
         message_color = excluded.message_color, updated_at = excluded.updated_at
-    `).bind(user.id, theme, messageColor, updatedAt),
-    db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, NULL, 'presence', ?, ?)")
+    `).bind(user.id, theme, messageColor, updatedAt, conditional ? 1 : 0, user.id, payload.expected_updated_at ?? null),
+    // The preceding conditional write and its wakeup are one atomic batch.
+    db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) SELECT ?, NULL, 'presence', ?, ? WHERE changes() = 1")
       .bind(user.id, eventPayload({ appearance }), updatedAt),
   ]);
+  if (results[0].meta.changes !== 1) return conflict();
   return json({ appearance });
 }
 

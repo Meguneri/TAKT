@@ -16,6 +16,9 @@ internal class AppUpdateInstaller(context: Context) {
   class StartFailure(val fallbackAllowed: Boolean, cause: Exception) : Exception(cause)
   private val context = context.applicationContext
   private val store = this.context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+  // Keep the route across activity/process recreation and clear() before an
+  // explicit retry. A different update still starts with the normal session.
+  private val retryStore = this.context.getSharedPreferences("app-update-retry", Context.MODE_PRIVATE)
   private val packages get() = context.packageManager.packageInstaller
   private var observer: (() -> Unit)? = null
   val status get() = store.getString("status", "").orEmpty()
@@ -26,6 +29,13 @@ internal class AppUpdateInstaller(context: Context) {
 
   fun observe(callback: () -> Unit) { observer = callback; changed = callback }
   fun close() { if (changed === observer) changed = null; observer = null }
+
+  fun prefersCompatibility(expectedCode: Long): Boolean =
+    AppUpdatePolicy.compatibilityRetry(expectedCode, retryStore.getLong("failed_code", 0))
+
+  fun rememberCompatibility(expectedCode: Long = code) {
+    if (expectedCode > 0) retryStore.edit().putLong("failed_code", expectedCode).commit()
+  }
 
   fun start(file: File, version: String, code: Long) {
     abandonRecorded()
@@ -62,6 +72,7 @@ internal class AppUpdateInstaller(context: Context) {
         session.commit(sender)
       }
     } catch (failure: Exception) {
+      rememberCompatibility(code)
       abandonRecorded()
       setStatus("error", "installer")
       // Do not launch another installer after an uncertain commit. A real OS
@@ -86,7 +97,7 @@ internal class AppUpdateInstaller(context: Context) {
     setStatus("installing")
   }
 
-  fun promptFailed() { abandonRecorded(); setStatus("error", "installer") }
+  fun promptFailed() { rememberCompatibility(); abandonRecorded(); setStatus("error", "installer") }
 
   fun recover(installedCode: Long) {
     if (!active) return
@@ -96,7 +107,7 @@ internal class AppUpdateInstaller(context: Context) {
     // Interrupted preparation or a lost confirmation after process death is
     // retryable from the cached APK; never reconstruct an OS confirmation Intent.
     if (AppUpdatePolicy.interruptedSession(status, info != null, preparingId == id, confirmation != null, promptOpen)) {
-      abandonRecorded(); setStatus("ready")
+      rememberCompatibility(); abandonRecorded(); setStatus("ready", "interrupted")
     }
   }
 
@@ -151,7 +162,12 @@ internal class AppUpdateInstaller(context: Context) {
           AppUpdateReopen.complete(context)
           installer.abandonRecorded(); installer.setStatus("success")
         }
-        PackageInstaller.STATUS_FAILURE_ABORTED -> { installer.abandonRecorded(); installer.setStatus("ready") }
+        PackageInstaller.STATUS_FAILURE_ABORTED -> {
+          // Aborted can mean an OEM-abandoned session as well as a user cancel.
+          // Never reopen automatically; the next user tap uses the cached APK
+          // with the system file installer instead of repeating the same route.
+          installer.rememberCompatibility(); installer.abandonRecorded(); installer.setStatus("ready", "cancelled")
+        }
         else -> {
           val reason = when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_FAILURE_STORAGE -> "storage"
@@ -159,6 +175,7 @@ internal class AppUpdateInstaller(context: Context) {
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "incompatible"
             else -> "installer"
           }
+          if (reason == "installer") installer.rememberCompatibility()
           installer.abandonRecorded(); installer.setStatus("error", reason)
         }
       }

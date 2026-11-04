@@ -53,6 +53,73 @@ try {
     assert.equal((await(await context.request.get(base+'/api/state')).json()).appearance.theme,'cosmos');
     assert.equal((await setRemote('graphite')).status(),200);
     await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='graphite');
+    // Reproduce a background refresh while the user is already in the app.
+    // Server timestamps include microseconds that Date.parse alone discards.
+    const chosen=page.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().endsWith('/api/preferences/appearance'));
+    await page.locator(width<821?'[data-mobile-theme-choice="kda-firestar"]':'[data-theme-choice="kda-firestar"]').evaluate(button=>button.click());
+    await page.locator('[data-message-color-choice="rose"]').evaluate(button=>button.click());
+    await chosen;
+    await page.waitForFunction(()=>!Object.keys(localStorage).some(key=>key.startsWith('takt.appearance-pending.v1:')));
+    const acknowledged=await page.evaluate(()=>JSON.parse(localStorage.getItem(Object.keys(localStorage).find(key=>key.startsWith('takt.appearance-revision.v1:')))));
+    assert.equal(acknowledged.theme,'kda-firestar');assert.equal(acknowledged.message_color,'rose');
+    const staleStamp=acknowledged.updated_at.replace(/\.(\d{3})\d{3}/,'.$1000');
+    assert.equal(Date.parse(staleStamp),Date.parse(acknowledged.updated_at));
+    for(const [label,stamp]of [['same-millisecond',staleStamp],['equal-revision',acknowledged.updated_at]]){
+      let injected=0;
+      const rewrite=async route=>{const response=await route.fetch();const state=await response.json();state.appearance={theme:'dark',message_color:'auto',updated_at:stamp};injected++;await route.fulfill({response,body:JSON.stringify(state)});};
+      await page.route('**/api/state',rewrite);
+      await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('online'));});
+      const deadline=Date.now()+15000;while(!injected&&Date.now()<deadline)await page.waitForTimeout(100);
+      assert.ok(injected,`${width}/${label}: background state probe did not run`);
+      await page.waitForTimeout(350);
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeVariant),'kda-firestar',`${width}/${label}: theme rolled back`);
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.messageColor),'rose',`${width}/${label}: color rolled back`);
+      await page.unroute('**/api/state',rewrite);
+      report.scenarios.push({width,backgroundSnapshot:label,themePreserved:true,colorPreserved:true});
+    }
+    assert.equal((await setRemote('graphite')).status(),200);
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='graphite'&&!document.documentElement.dataset.messageColor,null,{timeout:15000});
+    // A different device saves KDA while this page still has a failed PATCH.
+    // Its background retry must be rejected and adopt the newer server choice.
+    const offline=route=>route.request().method()==='PATCH'?route.abort():route.continue();
+    await page.route('**/api/preferences/appearance',offline);
+    await Promise.all([
+      page.waitForEvent('requestfailed',{predicate:request=>request.method()==='PATCH'&&request.url().endsWith('/api/preferences/appearance')}),
+      (async()=>{
+        await page.locator(width<821?'[data-mobile-theme-choice="cosmos"]':'[data-theme-choice="cosmos"]').evaluate(button=>button.click());
+        await page.locator('[data-message-color-choice="blue"]').evaluate(button=>button.click());
+      })(),
+    ]);
+    const later=await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme:'kda-firestar',message_color:'raspberry'}});
+    assert.equal(later.status(),200);const latest=(await later.json()).appearance;
+    const rejected=page.waitForResponse(response=>response.status()===409&&response.url().endsWith('/api/preferences/appearance'));
+    await page.unroute('**/api/preferences/appearance',offline);
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));await rejected;
+    await page.waitForFunction(()=>!Object.keys(localStorage).some(key=>key.startsWith('takt.appearance-pending.v1:')));
+    assert.deepEqual((await(await context.request.get(base+'/api/state')).json()).appearance,latest);
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeVariant),'kda-firestar');
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.messageColor),'raspberry');
+    report.scenarios.push({width,oldOfflineWriteRejected:true,newerAccountChoicePreserved:true});
+    // A fresh color change is still allowed: merge it once with the theme
+    // another device saves between this page's read and its first PATCH.
+    assert.equal((await setRemote('graphite')).status(),200);
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='graphite'&&!document.documentElement.dataset.messageColor,null,{timeout:15000});
+    const writes=[];
+    const race=async route=>{if(route.request().method()==='PATCH'){
+      writes.push(route.request().postDataJSON());if(writes.length===1)assert.equal((await setRemote('kda-firestar')).status(),200);
+    }await route.continue();};
+    await page.route('**/api/preferences/appearance',race);
+    await page.locator('[data-message-color-choice="rose"]').evaluate(button=>button.click());
+    await page.waitForFunction(()=>!Object.keys(localStorage).some(key=>key.startsWith('takt.appearance-pending.v1:')));
+    const merged=(await(await context.request.get(base+'/api/state')).json()).appearance;
+    assert.equal(writes.length,2);assert.deepEqual(writes[1].fields,['message_color']);
+    assert.equal(merged.theme,'kda-firestar');assert.equal(merged.message_color,'rose');
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeVariant),'kda-firestar');
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.messageColor),'rose');
+    await page.unroute('**/api/preferences/appearance',race);
+    report.scenarios.push({width,freshColorMergedWithoutThemeRollback:true});
     report.scenarios.push({width,failedDeliveryRestored:true,pendingAcknowledged:true,laterRemoteThemeSynchronized:true});
     await context.close();console.log('Passed appearance restart',width);
   }
