@@ -36,7 +36,7 @@ test('desktop notification bursts share portrait work and a failed portrait can 
 
 test('a newer state snapshot cannot acknowledge realtime events that have not been handled',async()=>{
   const context=vm.createContext({cachedStartupPending:false,Number,Math,realtimeCursor:5,realtimeRunning:true,serverState:{},
-    beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,listStateSignature:()=>'',
+    beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,listStateSignature:()=>'',preserveAcknowledgedReads(){},
     requestStartupJson:async()=>({event_cursor:10})});
   const start=source.indexOf('  const loadState =');
   vm.runInContext(source.slice(start,source.indexOf('    const activeChatIsVisible =',start))+'return nextState;};globalThis.load=loadState;',context);

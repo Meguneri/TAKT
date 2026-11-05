@@ -66,23 +66,53 @@ test('typing keeps the header status and an in-chat thread without shifting mess
 test('composing at the visible end confirms reading once, but scrolling above does not',async()=>{
  let canRead=true;
  const requests=[];
- const context=vm.createContext({activeChatId:1,serverState:{current_user:{id:7},chats:[{id:1,last_message_id:12,last_sender_id:8}]},
+ const context=vm.createContext({activeChatId:1,renderedChatId:1,messagesById:new Map([['12',{}]]),stateRequestSequence:0,
+  serverState:{current_user:{id:7},chats:[{id:1,last_message_id:12,last_sender_id:8}]},
   conversationCanMarkRead:()=>canRead,typingReadConfirmed:new Map(),typingReadPending:new Map(),manuallyUnreadChats:new Set(),
-  closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},
+  list:{querySelector:()=>null},closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},clearNativeReadNotifications(){},
   requestJson:async url=>{requests.push(url);return {chat:{id:1,last_message_id:13}};},
   messageInput:{value:'reply'},window:{clearTimeout(){},setTimeout(){return 1;}},typingTimer:0,localTypingChatId:null,lastTypingSentAt:0,Date});
  vm.runInContext(section('  const publishTyping =','  const presenceId =')+'globalThis.confirmRead=confirmReadWhileComposing;',context);
  await context.confirmRead(1);
  await context.confirmRead(1);
  assert.deepEqual(requests,['/api/chats/1/messages?read=1&through=12&limit=1']);
- context.serverState.chats[0].last_message_id=13;
+ context.messagesById.set('13',{});
  await context.confirmRead(1);
- assert.equal(requests.length,2,'a newer message seen in the response still needs its own read confirmation');
+ assert.equal(requests.length,2,'A rendered message newer than the list preview needs its own read confirmation');
  assert.equal(requests[1],'/api/chats/1/messages?read=1&through=13&limit=1');
- context.serverState.chats[0].last_message_id=14;
+ context.messagesById.set('14',{});
  canRead=false;
  await context.confirmRead(1);
  assert.equal(requests.length,2);
+});
+
+test('confirmed reading survives a delayed list refresh after leaving the conversation',async()=>{
+ let finishRead;
+ const chat={id:1,last_message_id:12,unread_count:1,last_sender_id:8};
+ const context=vm.createContext({activeChatId:1,renderedChatId:1,messagesById:new Map([['12',{}]]),
+  serverState:{current_user:{id:7},chats:[chat]},realtimeCursor:0,
+  conversationCanMarkRead:()=>true,typingReadConfirmed:new Map(),typingReadPending:new Map(),manuallyUnreadChats:new Set(),
+  list:{querySelector:()=>null},closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},clearNativeReadNotifications(){},
+  requestJson:()=>new Promise(resolve=>{finishRead=resolve;})});
+ vm.runInContext(`${section('  const publishTyping =','  const presenceId =')}
+   ${section('  let stateRequestSequence =','  const loadState =')}
+   globalThis.read={confirm:confirmReadWhileComposing,begin:beginStateRequest,preserve:preserveAcknowledgedReads};`,context);
+ const reading=context.read.confirm(1);
+ const pendingSnapshot=context.read.begin();
+ context.activeChatId=null;
+ chat.unread_count=1;
+ finishRead({});await reading;
+ assert.equal(chat.unread_count,0);
+ const stale={current_user:{id:7},chats:[{...chat,unread_count:1}],inbox:[{chat_id:1,message_id:12,status:'active'}]};
+ context.read.preserve(stale,pendingSnapshot);
+ assert.equal(stale.chats[0].unread_count,0);
+ assert.equal(stale.inbox[0].status,'done');
+ const newerMessage={current_user:{id:7},chats:[{...chat,last_message_id:13,unread_count:1}]};
+ context.read.preserve(newerMessage,pendingSnapshot);
+ assert.equal(newerMessage.chats[0].unread_count,1);
+ const markedElsewhere={current_user:{id:7},chats:[{...chat,unread_count:1}]};
+ context.read.preserve(markedElsewhere,context.read.begin());
+ assert.equal(markedElsewhere.chats[0].unread_count,1);
 });
 
 test('group typing status keeps identities and only a new author reply stops typing',()=>{

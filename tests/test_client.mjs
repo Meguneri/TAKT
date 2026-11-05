@@ -2908,7 +2908,7 @@ function mobileViewportHarness() {
       setProperty: (name, value) => values.set(name, value),
       removeProperty: (name) => values.delete(name),
     } } },
-    window: { innerHeight: 844, visualViewport: { height: 844, offsetTop: 0, scale: 1 },
+    window: { innerWidth: 390, innerHeight: 844, visualViewport: { height: 844, offsetTop: 0, scale: 1 },
       requestAnimationFrame: (callback) => { frames.push(callback); return frames.length; } },
   });
   vm.runInContext(`${section('  let mobileViewportFrame =', '  const nativeAppIsForeground =')}
@@ -2925,7 +2925,12 @@ test('keyboard opening, viewport panning and closing keep the whole mobile app v
     assert.equal(h.values.get('--takt-viewport-height'), `${visible}px`);
     assert.equal(h.values.get('--takt-viewport-top'), `${offset}px`);
     assert.equal(h.values.get('--takt-viewport-bottom'), `${layout - visible - offset}px`);
+    assert.equal(h.values.get('--takt-wallpaper-height'), '844px');
   }
+  h.window.innerWidth = 844;
+  h.window.innerHeight = h.window.visualViewport.height = 390;
+  h.syncMobileViewport();
+  assert.equal(h.values.get('--takt-wallpaper-height'), '390px');
 });
 
 test('mobile viewport adapts to different phone sizes, rotation and split-screen', () => {
@@ -3874,7 +3879,8 @@ test('reading a chat clears only Android notifications through the read watermar
   assert.match(script, /read_sync: readSync/);
   assert.match(script, /const clearNativeReadNotifications =/);
   assert.match(script, /bridge\.clearReadNotifications\(String\(userId\), String\(chatId\), String\(readThrough\), -1\)/);
-  assert.match(script, /if \(markRead\) \{[\s\S]*?clearNativeReadNotifications\(chatId, readStartedThrough\)/);
+  assert.match(script, /if \(markRead\) acknowledgeConversationRead\(chatId, readStartedThrough, readUserId\)/);
+  assert.match(script, /clearNativeReadNotifications\(chatId, through\)/);
   assert.match(androidPushService, /data\["type"\] == "read_sync"/);
   assert.match(androidPushService, /NotificationReadState\.clear\(this, user, chat, through/);
   assert.match(androidPushService, /NotificationReadState\.alreadyRead/);

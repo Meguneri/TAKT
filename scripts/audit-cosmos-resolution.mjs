@@ -14,6 +14,26 @@ const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output
 const log=openSync(resolve(output,'server.log'),'w');
 const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
 const report={scenarios:[],errors:[]};let browser,page;
+const checkWallpaperDuringTyping = async (page, width, height) => {
+  const measure = () => page.locator('.chat-panel').evaluate(panel => {
+    const style = getComputedStyle(panel, '::before');
+    return { image: style.backgroundImage, height: style.height, y: panel.getBoundingClientRect().top + parseFloat(style.top) };
+  });
+  const before = await measure();
+  assert.match(before.image, /url\(/);
+  assert.ok(parseFloat(before.height) > 0);
+  const input = page.locator('[data-message-input]');
+  await input.focus();
+  await page.setViewportSize({ width, height: height - 290 });
+  await page.waitForFunction(expected => document.documentElement.style.getPropertyValue('--takt-viewport-height') === `${expected}px`, height - 290);
+  await input.fill('Проверка положения фона');
+  assert.deepEqual(await measure(), before, 'Typing in the resized viewport must preserve the wallpaper canvas');
+  await input.fill('');
+  await input.blur();
+  await page.setViewportSize({ width, height });
+  await page.waitForFunction(expected => document.documentElement.style.getPropertyValue('--takt-viewport-height') === `${expected}px`, height);
+  assert.deepEqual(await measure(), before, 'Closing the keyboard must keep the same wallpaper crop');
+};
 const geometry=()=>{
   const rect=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};};
   const image=document.querySelector('[data-cosmos-panorama]'),style=getComputedStyle(image);
@@ -114,8 +134,10 @@ try {
         await page.locator('.view-card[data-chat-id="1"]').click();
         await page.waitForTimeout(450);
         await page.screenshot({path:resolve(output,'mobile-chat.png')});
+        await checkWallpaperDuringTyping(page,width,height);
         await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(node=>node.click());
         await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='kda-firestar');
+        await checkWallpaperDuringTyping(page,width,height);
         for (const wallpaper of ['evelynn','kaisa','ahri','akali','nebula','milky-way','stars']) {
           await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
           assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);

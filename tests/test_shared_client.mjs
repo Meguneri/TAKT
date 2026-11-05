@@ -125,19 +125,21 @@ test('shared files use the guarded downloader instead of direct browser links', 
 });
 
 function focusedChatHarness() {
-  const requests = [], rendered = [], scrolls = [], laterLoads = [];
+  const requests = [], rendered = [], scrolls = [], laterLoads = [], reads = [];
   const focusClasses = new Set();
   const focusedRow = { offsetWidth: 200, classList: { add: value => focusClasses.add(value), remove: value => focusClasses.delete(value) },
     scrollIntoView: value => scrolls.push(value), querySelector() {} };
   const cache = new Map();
   const context = createMediaContext({
     activeChatId: 7, renderedChatId: 7, chatRequestToken: 0, chatNavigationToken: 0, historyNavigationEpoch: 0, pendingConversationViewport: null,
-    serverState: { current_user: { id: 1 }, chats: [{ id: 7 }] }, typingReadConfirmed: new Map(),
+    serverState: { current_user: { id: 1 }, chats: [{ id: 7, last_message_id: 700 }] },
     conversationCache: cache, conversationCanMarkRead: () => true, manuallyUnreadChats: new Set(),
     requestStartupJson: (url) => new Promise((resolve) => requests.push({ url, resolve })),
     chatPanel: { classList: { remove() {} } },
     messageArea: { scrollHeight: 1000, scrollTop: 700, clientHeight: 280, removeAttribute() {}, querySelector: () => focusedRow },
-    rememberConversation: (payload) => cache.set(7, payload), syncOpenChatChrome() {}, clearNativeReadNotifications() {},
+    rememberConversation: (payload) => cache.set(7, payload), syncOpenChatChrome() {},
+    acknowledgeConversationRead: (...args) => reads.push(args),
+    closeReadInboxItems() {}, syncAppBadge() {}, syncTabNotification() {},
     renderMessages: (payload) => rendered.push(payload), syncActiveConversationCard() {},
     setChatPanelOpen() {}, releaseConversationEnd() {}, playMotion() {}, showToast() {}, checkConnection() {},
     loadLaterHistory: (chatId) => { laterLoads.push(chatId); }, mergeFocusedHistoryPage: (_current, incoming) => incoming,
@@ -147,7 +149,7 @@ function focusedChatHarness() {
     conversationDirty: new Set(), scheduleRealtimeRefresh() {},
   });
   vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')} globalThis.openChat = openChat;`, context);
-  return { context, requests, cache, rendered, scrolls, laterLoads, focusClasses };
+  return { context, requests, cache, rendered, scrolls, laterLoads, focusClasses, reads };
 }
 
 test('a focused source near the temporary end starts loading newer messages even without a scroll event', async () => {
@@ -232,6 +234,18 @@ test('a late source jump cannot replace a newer navigation', async () => {
   assert.equal(rendered.length, 1);
   assert.equal(rendered[0].messages[0].id, 700);
   assert.equal(scrolls.length, 0);
+});
+
+test('a history read that finishes after leaving the chat still confirms the seen message', async () => {
+  const { context, requests, rendered, reads } = focusedChatHarness();
+  const opening = context.openChat(7, false, true, true, 0);
+  assert.match(requests[0].url, /read=1.*&through=700$/);
+  context.chatRequestToken += 1;
+  context.activeChatId = null;
+  requests[0].resolve({ chat: { id: 7, last_message_id: 701 }, messages: [{ id: 701 }] });
+  await opening;
+  assert.deepEqual(reads, [[7, 700, 1]]);
+  assert.equal(rendered.length, 0);
 });
 
 test('background refresh cannot supersede an in-flight source navigation', async () => {

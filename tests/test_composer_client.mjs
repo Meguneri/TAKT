@@ -237,6 +237,47 @@ test('Android sends the detached photo from its durable outbox, not the picker-b
   assert.equal(queued.volatile, undefined);
 });
 
+test('Android sends a readable large photo when temporary storage rejects its chunks', async () => {
+  const { context, db, status } = harness();
+  context.openClientDatabase = async (name) => {
+    if (name === 'takt-blob-staging') {
+      throw Object.assign(new Error('Disk full'), { name: 'QuotaExceededError' });
+    }
+    return db;
+  };
+  const file = new File([new Uint8Array(1024 * 1024 + 1).fill(73)], 'large.jpg', { type: 'image/jpeg' });
+  context.composerAttachmentDrafts.set(7, [{ id: 'large-photo', file, kind: 'image', spoiler: true }]);
+  context.messageInput.value = 'caption';
+  await context.api.persistDraft();
+  assert.match(status.textContent, /Файл готов к отправке/);
+  await context.api.sendMessage();
+  const queued = [...context.outboxMemory.values()].find((item) => item.type === 'attachment');
+  assert.equal(queued?.volatile, true);
+  assert.equal(queued.body, 'caption');
+  assert.equal(queued.spoiler, true);
+  assert.equal(queued.file.size, file.size);
+  assert.equal((new Uint8Array(await queued.file.slice(-1).arrayBuffer()))[0], 73);
+  assert.equal(db.items.size, 0);
+});
+
+test('an unreadable Android photo keeps the draft editable so a replacement can be sent', async () => {
+  const { context, status } = harness();
+  const file = new File(['lost source'], 'picked.jpg', { type: 'image/jpeg' });
+  file.arrayBuffer = async () => { throw new Error('Picker backing file disappeared'); };
+  context.composerAttachmentDrafts.set(7, [{ id: 'unreadable', file, kind: 'image' }]);
+  context.messageInput.value = 'keep this caption';
+  await context.api.sendMessage();
+  assert.match(status.textContent, /прочитать/);
+  assert.equal(context.localComposerDrafts.get('1:7').pendingItems, undefined);
+  assert.equal(context.outboxMemory.size, 0);
+  const replacement = new File(['local copy'], 'picked.jpg', { type: 'image/jpeg' });
+  context.composerAttachmentDrafts.set(7, [{ id: 'replacement', file: replacement, kind: 'image' }]);
+  await context.api.sendMessage();
+  const queued = [...context.outboxMemory.values()].find((item) => item.type === 'attachment');
+  assert.equal(queued.body, 'keep this caption');
+  assert.equal(await queued.file.text(), 'local copy');
+});
+
 test('InvalidBlob on another WebView is retried once with a detached file', async () => {
   const db = storage();
   const original = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
