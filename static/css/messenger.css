@@ -4362,7 +4362,7 @@ html[data-theme] .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-act
     min-height: 42px; max-height: clamp(44px, calc(var(--takt-viewport-height) * .19), 88px);
     padding: 9px 4px 7px; overflow-y: auto !important; scrollbar-width: thin;
   }
-  html[data-composer-keyboard] .message-area { padding-block: 6px; scrollbar-width: thin; }
+  html[data-composer-keyboard] .message-area { scrollbar-width: thin; }
   html[data-composer-keyboard] :is(.message-area, .takt-rich-editor, .composer textarea)::-webkit-scrollbar { width: 3px; }
   html[data-composer-keyboard] .conversation-jump-bottom { right: 8px; bottom: 6px; width: 44px; height: 44px; }
   html[data-composer-keyboard] .replying { padding: 2px 6px; gap: 6px; }
