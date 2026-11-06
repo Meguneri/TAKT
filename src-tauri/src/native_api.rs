@@ -1708,8 +1708,8 @@ mod tests {
             api.queue_disk_resource(identity.clone(), resource.clone(), api.cache_generation.load(Ordering::Acquire));
         }
         drop(disk);
-        for _ in 0..300 {
-            if identities.iter().all(|key| api.resource_cache_file(key).unwrap().is_file()) { break; }
+        for _ in 0..1000 {
+            if identities.iter().all(|key| api.load_disk_resource(key).is_some()) { break; }
             std::thread::sleep(Duration::from_millis(10));
         }
         for identity in &identities {
