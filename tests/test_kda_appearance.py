@@ -32,7 +32,7 @@ def test_kda_preserves_existing_preferences_during_v38_migration_and_syncs(tmp_p
     assert appearance['theme'] == 'kda-firestar'
     assert appearance['message_color'] == 'plum'
     with sqlite3.connect(app.config['DATABASE']) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 39
+        assert db.execute('PRAGMA user_version').fetchone()[0] == app_module.DATABASE_SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -46,7 +46,7 @@ def test_worker_kda_migration_preserves_every_saved_palette():
         db.executescript((root/'drizzle/0039_kda_firestar_theme.sql').read_text(encoding='utf-8'))
         assert db.execute('SELECT theme,message_color,updated_at FROM user_appearance_settings').fetchone() == ('cosmos','rose','original-date')
         db.execute("UPDATE user_appearance_settings SET theme='kda-firestar'")
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 39
+        assert db.execute('PRAGMA user_version').fetchone()[0] == app_module.DATABASE_SCHEMA_VERSION
 
 
 def test_delayed_appearance_retry_cannot_replace_a_newer_choice(tmp_path):
@@ -81,3 +81,4 @@ def test_color_only_update_keeps_the_saved_theme_and_old_clients_still_work(tmp_
                           json={'theme': 'light', 'message_color': 'blue'})
     assert legacy.status_code == 200
     assert client.get('/api/state').get_json()['appearance']['theme'] == 'light'
+
