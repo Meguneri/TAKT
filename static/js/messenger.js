@@ -1038,6 +1038,7 @@
     mobileViewportFrame = 0;
     const root = document.documentElement;
     if (!mobileLayoutPreference.matches) {
+      delete root.dataset.composerKeyboard;
       for (const name of ['height', 'top', 'bottom']) root.style.removeProperty(`--takt-viewport-${name}`);
       root.style.removeProperty('--takt-wallpaper-height');
       mobileWallpaperWidth = mobileWallpaperHeight = 0;
@@ -1061,6 +1062,11 @@
       mobileWallpaperHeight = 0;
     }
     mobileWallpaperHeight = Math.max(mobileWallpaperHeight, layoutHeight);
+    // Works with both visualViewport resizing (browser) and adjustResize (APK).
+    // Focus alone must not compact the UI when a hardware keyboard is in use.
+    const editing = Boolean(document.activeElement?.closest('.composer'));
+    const keyboardOpen = editing && mobileWallpaperHeight - height > 120;
+    root.toggleAttribute('data-composer-keyboard', keyboardOpen);
     root.style.setProperty('--takt-wallpaper-height', `${mobileWallpaperHeight}px`);
     root.style.setProperty('--takt-viewport-height', `${height}px`);
     root.style.setProperty('--takt-viewport-top', `${top}px`);
@@ -9673,8 +9679,8 @@
         scheduleTypingExpiry();
         continue;
       }
-      if (event.kind === 'message') {
-        if (!notificationOnly && applyRealtimeMessagePreview(event, { defer: true })) previewChats.add(Number(event.chat_id));
+      if (event.kind === 'message' || (event.kind === 'chat' && event.payload?.action === 'reaction-notification')) {
+        if (event.kind === 'message' && !notificationOnly && applyRealtimeMessagePreview(event, { defer: true })) previewChats.add(Number(event.chat_id));
         const ownMessage = Number(event.payload?.sender_id) === Number(serverState.current_user?.id);
         if (!ownMessage && !serverState.chats?.some((chat) => Number(chat.id) === Number(event.chat_id))) {
           const key = event.id ? `${Number(serverState.current_user?.id)}:${Number(event.id)}` : Symbol();

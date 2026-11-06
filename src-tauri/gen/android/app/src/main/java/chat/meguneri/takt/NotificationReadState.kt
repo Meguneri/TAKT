@@ -35,6 +35,7 @@ object NotificationReadState {
       val notification = item.notification
       if (android.os.Build.VERSION.SDK_INT >= 26 && !NotificationTone.isMessageChannel(notification.channelId)) continue
       val extras = notification.extras
+      if (extras.getLong("takt_reaction_event", 0) > 0) continue
       val matches = ReadNotificationPolicy.shouldDismiss(user, chat, watermark, extras.getLong(USER, 0),
         extras.getLong(CHAT, 0), extras.getLong(MESSAGE, 0))
       // Untagged notifications may belong to calls, updates or native diagnostics.

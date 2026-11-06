@@ -944,6 +944,10 @@ def test_native_fcm_uses_high_priority_data_delivery_with_offline_ttl(monkeypatc
     assert message.android.priority == "high"
     assert message.android.ttl == timedelta(hours=24)
     assert message.android.collapse_key == "chat-7"
+    app_module.send_fcm_push({'FCM_SERVICE_ACCOUNT_B64': 'configured'},
+        'fcm:test-token_' + 'A' * 64, {'type': 'reaction', 'chat_id': 7, 'notification_id': 12})
+    assert sent[-1][0].android.collapse_key == 'reaction-7'
+    assert sent[-1][0].data['notification_id'] == '12'
 
 
 def test_registration_login_and_user_search(tmp_path):

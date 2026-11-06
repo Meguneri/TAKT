@@ -49,6 +49,8 @@ SCHEMA = (
 def ensure_schema(connection):
     for statement in SCHEMA:
         connection.execute(statement)
+    if 'event_id' not in {row[1] for row in connection.execute('PRAGMA table_info(push_deliveries)')}:
+        connection.execute('ALTER TABLE push_deliveries ADD COLUMN event_id INTEGER NOT NULL DEFAULT 0')
 
 
 def connect(database):
@@ -64,14 +66,20 @@ def subscription_key(channel, subscription):
     return hashlib.sha256(material.encode()).hexdigest()
 
 
-def enqueue(connection, message_id, channel, subscription, *, now=None):
+def delivery_key(channel, subscription, event_id=0):
+    # Preserve existing message identities; reaction events have their own ledger.
+    key = subscription_key(channel, subscription)
+    return f'{key}:reaction:{event_id}' if event_id else key
+
+
+def enqueue(connection, message_id, channel, subscription, *, now=None, event_id=0):
     now = time.time() if now is None else now
     connection.execute('''INSERT OR IGNORE INTO push_deliveries
         (message_id, user_id, channel, subscription_id, device_id, subscription_key,
-         created_at, available_at, expires_at)
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)''', (
+         created_at, available_at, expires_at, event_id)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (
         message_id, subscription['user_id'], channel, subscription['id'], subscription['device_id'],
-        subscription_key(channel, subscription), now, now, now + TTL_SECONDS,
+        delivery_key(channel, subscription, event_id), now, now, now + TTL_SECONDS, event_id,
     ))
 
 

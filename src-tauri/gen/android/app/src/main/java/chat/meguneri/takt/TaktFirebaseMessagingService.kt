@@ -58,12 +58,63 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       if (NotificationVisibilityPolicy.shouldSuppress(
           appForeground, forceShow, userId, chatId, visibleUserId, visibleChatId,
         )) return
-      showNotification(data)
+      if (data["type"] == "reaction") showReactionNotification(data) else showNotification(data)
     }
   }
 
   override fun onDeletedMessages() {
     preferences(this).edit().putBoolean(KEY_FULL_SYNC_REQUIRED, true).apply()
+  }
+
+  private fun showReactionNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
+                                       refresh: Boolean = false, postedAt: Long = System.currentTimeMillis(),
+                                       channelId: String = NotificationTone.channelId(this)) {
+    if (!acceptsAccount(data) || !canPostNotifications(this)) return
+    val user = ReadNotificationPolicy.id(data["user_id"]) ?: return
+    val chat = ReadNotificationPolicy.id(data["chat_id"]) ?: return
+    val event = ReadNotificationPolicy.id(data["notification_id"]) ?: return
+    if (!refresh && NotificationDeliveryState.alreadyDelivered(this, user, chat, event, "reaction:")) return
+    createNotificationChannel(this)
+    val intent = Intent(this, MainActivity::class.java).apply {
+      action = Intent.ACTION_VIEW
+      this.data = android.net.Uri.parse("takt://notification/$user/$chat")
+      flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+      putExtra(NativePushBridge.EXTRA_CHAT_ID, chat.toString())
+      putExtra(NativePushBridge.EXTRA_USER_ID, user)
+    }
+    val pending = PendingIntent.getActivity(this, chat.hashCode(), intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val metadata = android.os.Bundle().apply {
+      putLong(NotificationReadState.USER, user)
+      putLong(NotificationReadState.CHAT, chat)
+      putLong("takt_reaction_event", event)
+    }
+    // A reaction to an old, already-read message is a new event. Keep it out of
+    // message history/watermarks and use a separate tag so it cannot replace messages.
+    val builder = NotificationCompat.Builder(this, channelId)
+      .addExtras(metadata).setSmallIcon(R.drawable.ic_takt_notification)
+      .setContentTitle(data["title"].orEmpty().take(120))
+      .setContentText(data["body"].orEmpty().take(500))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(data["body"].orEmpty().take(500)))
+      .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(refresh)
+      .setWhen(postedAt).setPriority(NotificationCompat.PRIORITY_HIGH)
+    avatar?.let(builder::setLargeIcon)
+    if (Build.VERSION.SDK_INT < 26 && NotificationTone.selected(this) != "system")
+      builder.setSound(NotificationTone.soundUri(this, NotificationTone.selected(this)))
+    val tag = "takt-reaction-$user-$chat"
+    NotificationManagerCompat.from(this).notify(tag, 0, builder.build())
+    if (!refresh) NotificationDeliveryState.record(this, user, chat, event, "reaction:")
+    if (!refresh && avatar == null && !data["avatar_url"].isNullOrBlank()) avatarUpdates.execute {
+      try {
+        val loaded = notificationAvatar(data["avatar_url"]) ?: return@execute
+        synchronized(NotificationReadState) {
+          val current = getSystemService(NotificationManager::class.java).activeNotifications
+            .firstOrNull { it.tag == tag && it.id == 0 } ?: return@synchronized
+          if (current.notification.extras.getLong("takt_reaction_event") == event)
+            showReactionNotification(data, loaded, true, postedAt, channelId)
+        }
+      } catch (_: Exception) { /* Optional portrait never delays delivery. */ }
+    }
   }
 
   private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),

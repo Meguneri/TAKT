@@ -213,7 +213,7 @@ VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 39
+DATABASE_SCHEMA_VERSION = 40
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -1502,7 +1502,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0039_kda_firestar_theme", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0040_reaction_notifications", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -2593,7 +2593,7 @@ def send_fcm_push(config: dict[str, Any], token: str, payload: dict[str, Any]) -
         android=firebase_messaging.AndroidConfig(
             priority="high",
             ttl=timedelta(seconds=max(0, min(86400, int(config.get("PUSH_TTL_SECONDS", 86400))))),
-            collapse_key=f"{'read' if data.get('type') == 'read_sync' else 'chat'}-{data.get('chat_id', 'general')}",
+            collapse_key=f"{'read' if data.get('type') == 'read_sync' else 'reaction' if data.get('type') == 'reaction' else 'chat'}-{data.get('chat_id', 'general')}",
         ),
     )
     firebase_messaging.send(message, app=firebase_app_for_config(config))
@@ -2661,6 +2661,71 @@ def enqueue_message_push(connection, config, message_id: int) -> None:
                     takt_push_queue.enqueue(connection, message_id, channel, subscription)
 
 
+def reaction_notification_recipient(connection, message_id, actor_id):
+    return connection.execute('''SELECT m.sender_id AS user_id, m.chat_id,
+        COALESCE(p.mode, 'all') AS notification_mode,
+        COALESCE(s.quiet_enabled, 0) AS quiet_enabled,
+        COALESCE(s.quiet_start, '22:00') AS quiet_start,
+        COALESCE(s.quiet_end, '08:00') AS quiet_end, COALESCE(s.timezone, 'UTC') AS timezone
+        FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=m.sender_id
+        JOIN chat_members actor ON actor.chat_id=m.chat_id AND actor.user_id=?
+        LEFT JOIN notification_settings s ON s.user_id=m.sender_id
+        LEFT JOIN chat_notification_settings p ON p.user_id=m.sender_id AND p.chat_id=m.chat_id
+        WHERE m.id=? AND m.deleted_at IS NULL AND m.sender_id!=?
+        AND cm.removed_at IS NULL AND cm.trashed_at IS NULL
+        AND actor.removed_at IS NULL AND actor.trashed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
+          (b.blocker_id=m.sender_id AND b.blocked_id=?) OR (b.blocked_id=m.sender_id AND b.blocker_id=?))''',
+        (actor_id, message_id, actor_id, actor_id, actor_id)).fetchone()
+
+
+def reaction_recipient_enabled(recipient):
+    return bool(recipient and recipient['notification_mode'] == 'all' and not quiet_hours_active(recipient))
+
+
+def enqueue_reaction_notification(connection, config, message_id, actor_id, emoji):
+    recipient = reaction_notification_recipient(connection, message_id, actor_id)
+    if not reaction_recipient_enabled(recipient):
+        return
+    actor = connection.execute('SELECT display_name FROM users WHERE id=?', (actor_id,)).fetchone()
+    reaction = connection.execute('SELECT created_at FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?',
+        (message_id, actor_id, emoji)).fetchone()
+    payload = {'action': 'reaction-notification', 'type': 'reaction', 'message_id': message_id,
+               'sender_id': actor_id, 'sender': actor['display_name'], 'emoji': emoji, 'mentioned': False,
+               'reaction_created_at': reaction['created_at'],
+               'body': f'{emoji} Реакция на ваше сообщение',
+               'avatar_url': notification_avatar_url(str(config['SECRET_KEY']), actor_id)}
+    cursor = connection.execute("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(?,?,'chat',?,?)",
+        (recipient['user_id'], recipient['chat_id'], event_payload_json(payload), utc_now()))
+    event_id = cursor.lastrowid
+    for channel, enabled in (('native', fcm_configured(config)), ('web', push_configured(config))):
+        if not enabled:
+            continue
+        table = 'native_push_subscriptions' if channel == 'native' else 'push_subscriptions'
+        for subscription in connection.execute(f'SELECT * FROM {table} WHERE user_id=?', (recipient['user_id'],)):
+            takt_push_queue.enqueue(connection, message_id, channel, subscription, event_id=event_id)
+
+
+def queued_reaction(connection, job):
+    event = connection.execute("SELECT * FROM realtime_events WHERE id=? AND user_id=? AND kind='chat'",
+        (job['event_id'], job['user_id'])).fetchone()
+    if not event:
+        return None
+    payload = json.loads(event['payload'])
+    if payload.get('action') != 'reaction-notification' or payload.get('message_id') != job['message_id']:
+        return None
+    recipient = reaction_notification_recipient(connection, job['message_id'], payload['sender_id'])
+    if not reaction_recipient_enabled(recipient) or recipient['user_id'] != job['user_id']:
+        return None
+    reaction = connection.execute('SELECT created_at FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?',
+        (job['message_id'], payload['sender_id'], payload['emoji'])).fetchone()
+    if not reaction or reaction['created_at'] != payload.get('reaction_created_at'):
+        return None
+    return {**payload, 'notification_id': job['event_id'], 'title': payload['sender'],
+        'sender_name': payload['sender'], 'user_id': job['user_id'], 'chat_id': event['chat_id'],
+        'url': f"/#chat={event['chat_id']}"}
+
+
 def plain_message_summary(raw_body, attachment=None, attachment_count=1):
     """Human-readable labels for notifications; never rewrite stored bodies/events."""
     body = conceal_message_spoilers(raw_body)
@@ -2691,12 +2756,19 @@ def deliver_queued_push(config, job):
         return takt_push_queue.Outcome("skipped", "expired")
     connection = takt_push_queue.connect(config["DATABASE"])
     try:
-        candidates = message_push_targets(connection, job["message_id"], channel, job["subscription_id"])
+        reaction_payload = queued_reaction(connection, job) if job.get('event_id') else None
+        if job.get('event_id'):
+            if not reaction_payload:
+                return takt_push_queue.Outcome('skipped', 'ineligible')
+            table = 'native_push_subscriptions' if channel == 'native' else 'push_subscriptions'
+            candidates = connection.execute(f'SELECT * FROM {table} WHERE id=?', (job['subscription_id'],)).fetchall()
+        else:
+            candidates = message_push_targets(connection, job["message_id"], channel, job["subscription_id"])
         subscription = dict(candidates[0]) if candidates else None
         if (not subscription or int(subscription["user_id"]) != job["user_id"]
                 or subscription["device_id"] != job["device_id"]
-                or takt_push_queue.subscription_key(channel, subscription) != job["subscription_key"]
-                or not push_target_enabled(subscription)):
+                or takt_push_queue.delivery_key(channel, subscription, job.get('event_id', 0)) != job["subscription_key"]
+                or (not reaction_payload and not push_target_enabled(subscription))):
             return takt_push_queue.Outcome("skipped", "ineligible")
         message = connection.execute("""SELECT m.chat_id, m.sender_id, m.body, c.title, c.kind,
             sender.display_name FROM messages m JOIN chats c ON c.id=m.chat_id
@@ -2721,6 +2793,8 @@ def deliver_queued_push(config, job):
             "avatar_url": notification_avatar_url(str(config["SECRET_KEY"]), int(message["sender_id"])),
             "badge_count": unread_count_for_user(connection, job["user_id"]),
         }
+        if reaction_payload:
+            payload = reaction_payload
     finally:
         # A stalled provider never retains a SQLite read/write transaction.
         connection.close()
@@ -5828,9 +5902,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if existing and not desired:
             connection.execute("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user_id, emoji))
         elif not existing and desired:
-            connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, utc_now()))
+            connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, datetime.now(UTC).isoformat(timespec='microseconds')))
+            enqueue_reaction_notification(connection, app.config, message_id, user_id, emoji)
         emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id})
         connection.commit()
+        start_push_queue(app.config, wake=True)
         row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
         return jsonify({"message": serialize_message(row, user_id)})
 

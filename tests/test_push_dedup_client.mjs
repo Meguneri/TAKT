@@ -30,6 +30,22 @@ function setup(store = new Map(), options = {}) {
 }
 const message = (id = 42, user = 1) => ({user_id: user, chat_id: 7, message_id: id, title: 'Name', body: 'Message'});
 
+test('reactions to read messages have independent deduplication and never replace message toasts', async () => {
+  const store = new Map(), client = setup(store);
+  await client.push(message());
+  await client.push({type: 'read_sync', user_id: 1, chat_id: 7, read_through: 42});
+  const reaction = {...message(), type: 'reaction', notification_id: 42};
+  await client.push(reaction);
+  await client.push(reaction);
+  assert.equal(client.shown.length, 2);
+  assert.notEqual(client.shown[0][1].tag, client.shown[1][1].tag);
+  await client.push({type: 'read_sync', user_id: 1, chat_id: 7, read_through: 99});
+  assert.ok(!client.closed.includes(1));
+  const restarted = setup(store);
+  await restarted.push(reaction);
+  assert.equal(restarted.shown.length, 0);
+});
+
 test('identical deliveries notify once, including simultaneous retries and worker restart', async () => {
   const store = new Map();
   const first = setup(store);

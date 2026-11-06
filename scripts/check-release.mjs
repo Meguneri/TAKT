@@ -61,6 +61,7 @@ if (native.error || native.status !== 0) {
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
 }
 queueBrowser = true;
+run('Compact mobile composer with the software keyboard', 'audit-compact-composer.mjs');
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
 run('Incoming messages preserve reading position and reply sources stay visible across themes', 'audit-reading-focus.mjs');

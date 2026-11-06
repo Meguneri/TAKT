@@ -2904,7 +2904,7 @@ function mobileViewportHarness() {
   const frames = [];
   const context = vm.createContext({
     mobileLayoutPreference: { matches: true },
-    document: { documentElement: { style: {
+    document: { documentElement: { dataset: {}, toggleAttribute(name, enabled) { if (enabled) this.dataset.composerKeyboard = ''; else delete this.dataset.composerKeyboard; }, style: {
       setProperty: (name, value) => values.set(name, value),
       removeProperty: (name) => values.delete(name),
     } } },
@@ -2913,8 +2913,24 @@ function mobileViewportHarness() {
   });
   vm.runInContext(`${section('  let mobileViewportFrame =', '  const nativeAppIsForeground =')}
     globalThis.api = { syncMobileViewport, scheduleMobileViewport };`, context);
-  return { ...context.api, values, frames, window: context.window, mobile: context.mobileLayoutPreference };
+  return { ...context.api, values, frames, window: context.window, mobile: context.mobileLayoutPreference, document: context.document };
 }
+
+test('compact composer tracks browser and APK keyboards but not focus alone or rotation', () => {
+  const h = mobileViewportHarness();
+  h.document.activeElement = { closest: () => ({}) };
+  const compact = () => Object.hasOwn(h.document.documentElement.dataset, 'composerKeyboard');
+  h.syncMobileViewport(); assert.equal(compact(), false);
+  h.window.visualViewport.height = 470;
+  h.syncMobileViewport(); assert.equal(compact(), true);
+  h.window.innerHeight = 470;
+  h.syncMobileViewport(); assert.equal(compact(), true);
+  h.window.visualViewport.height = h.window.innerHeight = 844;
+  h.syncMobileViewport(); assert.equal(compact(), false);
+  h.window.innerWidth = 844;
+  h.window.visualViewport.height = h.window.innerHeight = 390;
+  h.syncMobileViewport(); assert.equal(compact(), false);
+});
 
 test('keyboard opening, viewport panning and closing keep the whole mobile app visible', () => {
   const h = mobileViewportHarness();

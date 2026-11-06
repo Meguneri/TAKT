@@ -46,6 +46,21 @@ function notificationHarness() {
   return { context, api: context.api, chats, notifications, sounds, refreshes, previews, button, attributes, icon, message };
 }
 
+test('reaction events notify through the existing Windows path without changing message previews', async () => {
+  const h = notificationHarness();
+  const reaction = {kind:'chat',chat_id:8,payload:{action:'reaction-notification',type:'reaction',sender_id:2,sender:'Антон',body:'❤️ Реакция на ваше сообщение',mentioned:false}};
+  await h.api.handleRealtimeEvents([reaction]);
+  assert.equal(h.notifications.length,1);assert.match(h.notifications[0][1],/❤️/);
+  assert.deepEqual(h.sounds,['toast']);assert.deepEqual(h.previews,[]);
+  h.api.applyChatNotificationMode(8,'muted');
+  await h.api.handleRealtimeEvents([reaction]);assert.equal(h.notifications.length,1);
+  h.api.applyChatNotificationMode(8,'mentions');
+  await h.api.handleRealtimeEvents([reaction]);assert.equal(h.notifications.length,1);
+  h.api.applyChatNotificationMode(8,'all');
+  h.context.activeChatId=8;h.context.presenceSurfaceActive=()=>true;
+  await h.api.handleRealtimeEvents([reaction]);assert.equal(h.notifications.length,1);
+});
+
 test('feed and personal chat notification controls expose mute mode while keeping calls and Saved controls', () => {
   const h = notificationHarness();
   h.api.syncFeedNotificationControl(h.chats[0]);

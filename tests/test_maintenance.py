@@ -187,7 +187,7 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-        ).fetchone()[0] == "0039_kda_firestar_theme"
+        ).fetchone()[0] == "0040_reaction_notifications"
     connection.close()
 
 
@@ -212,6 +212,7 @@ def test_reliability_migration_preserves_v34_messages_and_favorites(tmp_path):
         with sqlite3.connect(':memory:') as migration:
             migration.execute('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT,applied_at TEXT)')
             migration.executescript((Path(__file__).resolve().parents[1] / 'drizzle/0035_reliability_account_safety.sql').read_text(encoding='utf-8'))
+            migration.executescript((Path(__file__).resolve().parents[1] / 'drizzle/0040_reaction_notifications.sql').read_text(encoding='utf-8'))
             for table in tables:
                 assert migration.execute(f'PRAGMA table_info({table})').fetchall() == db.execute(f'PRAGMA table_info({table})').fetchall()
     assert len(list((tmp_path / 'backups').glob(f'pre-migration-v34-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3'))) == 1

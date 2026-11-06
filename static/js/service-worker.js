@@ -78,10 +78,12 @@ let pushDeliveryHistoryReady = null;
 let pushNotificationWork = Promise.resolve();
 const pushDeliveryId = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
 const pushDeliveryKey = (payload) => {
-  const values = [payload.user_id, payload.chat_id, payload.message_id].map(pushDeliveryId);
-  return values.every(Boolean) ? values.join(':') : '';
+  const reaction = payload.type === 'reaction';
+  const values = [payload.user_id, payload.chat_id, reaction ? payload.notification_id : payload.message_id].map(pushDeliveryId);
+  return values.every(Boolean) ? (reaction ? 'reaction:' : '') + values.join(':') : '';
 };
 const pushAlreadyRead = (payload) => {
+  if (payload.type === 'reaction') return false;
   const message = pushDeliveryId(payload.message_id);
   return message > 0 && message <= (pushReadWatermarks.get(`${pushDeliveryId(payload.user_id)}:${pushDeliveryId(payload.chat_id)}`) || 0);
 };
@@ -104,7 +106,7 @@ const loadPushDeliveryHistory = () => {
       const response = await cache.match(pushDeliveryCacheKey());
       const entries = response ? await response.json() : [];
       for (const item of Array.isArray(entries) ? entries.slice(-2048) : []) {
-        if (!Array.isArray(item) || !/^[1-9]\d*:[1-9]\d*:[1-9]\d*$/.test(item[0])) continue;
+        if (!Array.isArray(item) || !/^(?:reaction:)?[1-9]\d*:[1-9]\d*:[1-9]\d*$/.test(item[0])) continue;
         pushDeliveryHistory.set(item[0], Math.max(Number(item[1]) || 0, pushDeliveryHistory.get(item[0]) || 0));
       }
       prunePushDeliveryHistory();
@@ -143,7 +145,7 @@ self.addEventListener('push', (event) => {
         await pushNotificationWork.catch(() => {});
         for (const notification of await self.registration.getNotifications()) {
           const data = notification.data || {};
-          if (pushDeliveryId(data.user_id) === user && pushDeliveryId(data.chat_id) === chat
+          if (data.type !== 'reaction' && pushDeliveryId(data.user_id) === user && pushDeliveryId(data.chat_id) === chat
               && pushDeliveryId(data.message_id) > 0 && pushDeliveryId(data.message_id) <= through) notification.close();
         }
       }
@@ -169,10 +171,11 @@ self.addEventListener('push', (event) => {
       body: payload.body || 'Новое сообщение',
       icon: payload.avatar_url || '/assets/icons/app-icon-192.png?v=20260905meeting',
       badge: '/assets/icons/app-icon-192.png?v=20260905meeting',
-      tag: payload.chat_id ? 'takt-chat-' + payload.chat_id : 'takt-message',
+      tag: payload.type === 'reaction' ? `takt-reaction-${payload.user_id}-${payload.chat_id}`
+        : payload.chat_id ? 'takt-chat-' + payload.chat_id : 'takt-message',
       renotify: true,
       silent: Boolean(payload.silent),
-      data: { user_id: payload.user_id || null, message_id: payload.message_id || null,
+      data: { type: payload.type, user_id: payload.user_id || null, message_id: payload.message_id || null,
         chat_id: payload.chat_id || null, url: payload.url || '/' },
       });
       if (key) {
