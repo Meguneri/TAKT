@@ -46,7 +46,7 @@ def test_worker_kda_migration_preserves_every_saved_palette():
         db.executescript((root/'drizzle/0039_kda_firestar_theme.sql').read_text(encoding='utf-8'))
         assert db.execute('SELECT theme,message_color,updated_at FROM user_appearance_settings').fetchone() == ('cosmos','rose','original-date')
         db.execute("UPDATE user_appearance_settings SET theme='kda-firestar'")
-        assert db.execute('PRAGMA user_version').fetchone()[0] == app_module.DATABASE_SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 39
 
 
 def test_delayed_appearance_retry_cannot_replace_a_newer_choice(tmp_path):
