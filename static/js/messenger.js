@@ -5911,7 +5911,7 @@
         const count = make('b', 'view-card-count', String(chat.unread_count));
         count.setAttribute('aria-label', `${tr('Непрочитанных сообщений', 'Unread messages')}: ${chat.unread_count}`);
         count.title = tr('Непрочитанные сообщения', 'Unread messages');
-        card.append(count);
+        heading.append(count);
       }
       const menu = make('button', 'view-card-menu-button');
       menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = chat.id;
@@ -9596,9 +9596,15 @@
     const readThrough = Number(payload.last_read_message_id || 0);
     if (event.kind !== 'read' || !readThrough || !payload.read_at) return;
     if (Number(payload.user_id) === Number(serverState?.current_user?.id)) return;
+    // A peer can read the realtime preview before our send request returns.
+    // Retain that bounded receipt even if the confirmed message is not here yet.
+    const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
+    const cached = conversationCache.get(chatId) || { chat: stateChat || { id: chatId, kind: chatKind }, messages: [] };
+    if (readThrough > Number(cached.peer_read_through || 0)) {
+      rememberConversation({ ...cached, peer_read_through: readThrough, peer_read_at: payload.read_at }, { persist: false });
+    }
     syncCachedReceipts((candidate) => Number(candidate.id) <= readThrough,
       { delivered_at: payload.read_at, read_at: payload.read_at });
-    const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
     if (stateChat?.last_sent_message_id && Number(stateChat.last_sent_message_id) <= readThrough) {
       stateChat.last_sent_read_at ||= payload.read_at;
     }
@@ -10356,16 +10362,26 @@
   const rememberConversation = (payload, { persist = true } = {}) => {
     const chatId = Number(payload?.chat?.id);
     if (!chatId) return;
-    const priorMessages = new Map((conversationCache.get(chatId)?.messages || [])
+    const cached = conversationCache.get(chatId);
+    if (Number(cached?.peer_read_through || 0) > Number(payload.peer_read_through || 0)) {
+      payload.peer_read_through = cached.peer_read_through;
+      payload.peer_read_at = cached.peer_read_at;
+    }
+    const priorMessages = new Map((cached?.messages || [])
       .filter((message) => message.mine && (message.delivered_at || message.read_at))
       .map((message) => [Number(message.id), message]));
-    if (priorMessages.size) payload = { ...payload, messages: payload.messages.map((message) => {
+    // Normalize the caller's payload too: it is rendered immediately after this
+    // call. Updating only the cache lets a late response close the envelope again.
+    if (priorMessages.size || payload.peer_read_through) payload.messages = payload.messages.map((message) => {
+      if (!message.mine) return message;
       const previous = priorMessages.get(Number(message.id));
-      if (!previous || !message.mine) return message;
+      const readAt = Number(message.id) > 0 && Number(message.id) <= Number(payload.peer_read_through)
+        ? payload.peer_read_at : null;
+      if (!previous && !readAt) return message;
       return { ...message,
-        delivered_at: message.delivered_at || previous.delivered_at || previous.read_at || null,
-        read_at: message.read_at || previous.read_at || null };
-    }) };
+        delivered_at: message.delivered_at || previous?.delivered_at || previous?.read_at || readAt || null,
+        read_at: message.read_at || previous?.read_at || readAt || null };
+    });
     conversationCache.delete(chatId);
     conversationCache.set(chatId, payload);
     conversationDirty.delete(chatId);
@@ -14105,6 +14121,7 @@
   });
   let appearanceIntentSequence = 0;
   let appearanceLiveIntent = '';
+  const appearanceWindowId = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 
   const pendingAppearanceKey = (userId) => `takt.appearance-pending.v1:${userId}`;
   const deviceAppearanceKey = (userId) => `takt.appearance-device.v1:${userId}`;
@@ -14203,13 +14220,15 @@
     const userId = Number(serverState?.current_user?.id || 0);
     if (readDeviceAppearance(userId)) { appearanceDirty = false; return; }
     if (!userId || !appearanceDirty || appearanceSaveRunning) return;
-    let desired = readPendingAppearance(userId) || { ...currentAppearance(), fields: ['theme', 'message_color'],
+    const queued = readPendingAppearance(userId);
+    let desired = queued || { ...currentAppearance(), fields: ['theme', 'message_color'],
       expected_updated_at: readAcknowledgedAppearance(userId)?.updated_at || serverState?.appearance?.updated_at || null, intent_id: '' };
     const canRebase = appearanceLiveIntent === `${userId}:${desired.intent_id}`;
     if (canRebase) appearanceLiveIntent = '';
     appearanceDirty = false;
     appearanceSaveRunning = true;
     let failed = false;
+    let settledElsewhere = false;
     try {
       let result;
       try {
@@ -14256,11 +14275,16 @@
       appearanceRetryMs = 1000;
     } catch {
       if (Number(serverState?.current_user?.id || 0) === userId && !readDeviceAppearance(userId)) {
-        appearanceDirty = true;
-        failed = true;
+        // A newer save in another window may have already consumed this queue.
+        // Its success survives our older request failing: retrying a fallback
+        // whole pair here would publish this window's stale untouched fields.
+        settledElsewhere = Boolean(queued && !readPendingAppearance(userId));
+        appearanceDirty = !settledElsewhere;
+        failed = !settledElsewhere;
       }
     } finally {
       appearanceSaveRunning = false;
+      if (settledElsewhere && Number(serverState?.current_user?.id || 0) === userId) syncAppearanceFromState(serverState.appearance);
       if (appearanceDirty && !appearanceSaveTimer && Number(serverState?.current_user?.id || 0) === userId) {
         const delay = failed ? appearanceRetryMs : 0;
         appearanceRetryMs = failed ? Math.min(15000, appearanceRetryMs * 2) : 1000;
@@ -14271,10 +14295,15 @@
 
   const scheduleAppearanceSave = ({ markDirty = true, delay = 180, desired = currentAppearance(), fields = ['theme', 'message_color'], userInitiated = true } = {}) => {
     const userId = Number(serverState?.current_user?.id || 0);
-    if (readDeviceAppearance(userId)) {
+    const local = readDeviceAppearance(userId);
+    if (local) {
       // Local mode neither queues account PATCHes nor lets a remote snapshot
       // replace this device's selection. Persist before animated DOM changes.
-      try { localStorage.setItem(deviceAppearanceKey(userId), JSON.stringify(desired)); } catch {}
+      // Another live window can still display the previous pair. Only the
+      // field explicitly changed here may replace that window's saved choice.
+      const next = { ...local };
+      for (const field of fields) next[field] = desired[field];
+      try { localStorage.setItem(deviceAppearanceKey(userId), JSON.stringify(next)); } catch {}
       appearanceDirty = false;
       window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
       return;
@@ -14285,9 +14314,13 @@
       // per account until PATCH succeeds, so its old server snapshot cannot
       // replace the saved background on the first launch of the new version.
       const previous = readPendingAppearance(userId);
-      const intentId = `${Date.now()}:${++appearanceIntentSequence}`;
+      const merged = { ...desired };
+      for (const field of previous?.fields || []) {
+        if (!fields.includes(field)) merged[field] = previous[field];
+      }
+      const intentId = `${Date.now()}:${appearanceWindowId}:${++appearanceIntentSequence}`;
       const freshFields = previous && appearanceLiveIntent === `${userId}:${previous.intent_id}` ? previous.rebase_fields : [];
-      persistPendingAppearance(userId, { ...desired, fields: [...new Set([...(previous?.fields || []), ...fields])],
+      persistPendingAppearance(userId, { ...merged, fields: [...new Set([...(previous?.fields || []), ...fields])],
         rebase_fields: [...new Set([...freshFields, ...fields])],
         base_appearance: previous?.base_appearance || (previous ? null : readAcknowledgedAppearance(userId) || serverState?.appearance || null),
         expected_updated_at: previous ? previous.expected_updated_at
@@ -14304,70 +14337,76 @@
   const syncAppearanceFromState = (appearance) => {
     const userId = Number(serverState?.current_user?.id || 0);
     if (!userId) return;
-    if (appearanceSyncUserId !== userId) {
+    const firstSync = appearanceSyncUserId !== userId;
+    if (firstSync) {
       appearanceSyncUserId = userId;
       appearanceDirty = false;
       appearanceRetryMs = 1000;
       window.clearTimeout(appearanceSaveTimer);
       appearanceSaveTimer = 0;
-      if (readDeviceAppearance(userId)) {
-        const local = readDeviceAppearance(userId);
-        setTheme(local.theme, { animate: false, persist: true, sync: false });
-        setMessageColor(local.message_color, { persist: true, sync: false });
-      } else {
-        const acknowledged = readAcknowledgedAppearance(userId);
-        if (acknowledged) {
-          setTheme(acknowledged.theme, { animate: false, persist: true, sync: false });
-          setMessageColor(acknowledged.message_color, { persist: true, sync: false });
-        }
-        const pending = readPendingAppearance(userId);
-        if (pending) {
-          setTheme(pending.theme, { animate: false, persist: true, sync: false });
-          setMessageColor(pending.message_color, { persist: true, sync: false });
-          appearanceDirty = true;
-        }
-      }
     }
     syncAppearanceScopeControl(userId);
-    if (readDeviceAppearance(userId)) {
-      // Keep the account revision fresh without applying it to this device.
-      // Switching back to shared settings should not start from an old base.
-      if (themeSequence.includes(appearance?.theme) && messageColorSequence.includes(appearance?.message_color)) {
-        rememberAppearanceRevision(userId, appearance);
-      }
+    const validRemote = themeSequence.includes(appearance?.theme) && messageColorSequence.includes(appearance?.message_color);
+    if (validRemote) rememberAppearanceRevision(userId, appearance);
+    const acknowledged = readAcknowledgedAppearance(userId);
+    // Equal revisions are immutable, including native cache snapshots and an
+    // acknowledgement already received by another window of this account.
+    const effective = acknowledged && (!validRemote || appearanceRevisionValue(appearance) <= appearanceRevisionValue(acknowledged))
+      ? acknowledged : validRemote ? appearance : null;
+    const local = readDeviceAppearance(userId);
+    if (local) {
+      // Read the shared device choice on every refresh, not only at startup.
+      // Account revisions still advance above for a later return to sync mode.
+      if (currentTheme() !== local.theme) setTheme(local.theme, { animate: false, persist: true, sync: false });
+      setMessageColor(local.message_color, { persist: true, sync: false });
+      appearanceDirty = false;
+      window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
       return;
     }
-    if (appearanceDirty || appearanceSaveRunning) {
-      if (themeSequence.includes(appearance?.theme) && messageColorSequence.includes(appearance?.message_color)) {
-        rememberAppearanceRevision(userId, appearance);
-      }
+    const pending = readPendingAppearance(userId);
+    if (pending) {
+      // A different live window can own an unsent edit. Overlay only its changed
+      // fields; untouched fields must follow the latest acknowledged revision.
+      const visible = { ...(effective || pending) };
+      for (const field of pending.fields) visible[field] = pending[field];
+      if (currentTheme() !== visible.theme) setTheme(visible.theme, { animate: false, persist: true, sync: false });
+      setMessageColor(visible.message_color, { persist: true, sync: false });
+      // Recover pending delivery after restart, but observing another live
+      // window's edit must not create a fresh intent or take over its writer.
+      if (firstSync) appearanceDirty = true;
       if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
       return;
     }
-    const revision = appearanceRevisionValue(appearance);
-    const acknowledged = readAcknowledgedAppearance(userId);
-    if (acknowledged && revision <= appearanceRevisionValue(acknowledged)) {
-      // Equal revisions are immutable, including snapshots read from native
-      // cache. Another window may have acknowledged a newer choice in storage.
-      if (currentTheme() !== acknowledged.theme) setTheme(acknowledged.theme, { animate: false, persist: true, sync: false });
-      setMessageColor(acknowledged.message_color, { persist: true, sync: false });
+    if (appearanceDirty || appearanceSaveRunning) {
+      if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
       return;
     }
-    const remoteTheme = themeSequence.includes(appearance?.theme) ? appearance.theme : null;
-    const remoteColor = messageColorSequence.includes(appearance?.message_color) ? appearance.message_color : null;
-    if (!remoteTheme || !remoteColor) {
+    if (!effective) {
       scheduleAppearanceSave({ userInitiated: false });
       return;
     }
-    setTheme(remoteTheme, { animate: false, persist: true, sync: false });
+    const remoteTheme = effective.theme, remoteColor = effective.message_color;
+    if (currentTheme() !== remoteTheme) setTheme(remoteTheme, { animate: false, persist: true, sync: false });
     setMessageColor(remoteColor, { persist: true, sync: false });
-    rememberAppearanceRevision(userId, appearance);
   };
 
   document.querySelector?.('[data-appearance-scope]')?.addEventListener('change', (event) => {
     if (!setAppearanceScope(event.target.value)) {
       showToast(tr('Не удалось сохранить настройку оформления.', 'Could not save the appearance setting.'));
     }
+  });
+
+  globalThis.window?.addEventListener?.('storage', (event) => {
+    const userId = Number(serverState?.current_user?.id || 0);
+    if (!userId || (event.storageArea && event.storageArea !== localStorage)
+      || ![deviceAppearanceKey(userId), pendingAppearanceKey(userId), appearanceRevisionKey(userId)].includes(event.key)) return;
+    if (event.key === pendingAppearanceKey(userId) && !readPendingAppearance(userId)) {
+      // Another window acknowledged this exact queued choice. Do not let an
+      // old timer fall back to publishing this window's previous whole pair.
+      appearanceDirty = false;
+      window.clearTimeout(appearanceSaveTimer); appearanceSaveTimer = 0;
+    }
+    syncAppearanceFromState(serverState.appearance);
   });
 
   const toggleLocale = () => {

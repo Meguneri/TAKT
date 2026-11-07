@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Real app image selection: preserve the existing crop, tint, layout and motion.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -53,7 +54,7 @@ try {
     const context=await browser.newContext({viewport:{width,height},deviceScaleFactor,reducedMotion:motion?'no-preference':'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     await context.addInitScript(theme=>localStorage.setItem('takt.theme',theme),theme);
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
-    const appearance=await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
+    const appearance=await setAuditAppearance(context,base,auth.csrf_token,{theme,message_color:'auto'});
     assert.equal(appearance.status(),200,'Fixture account and local theme agree before loading the page');
     await context.addInitScript(()=>{localStorage.setItem('takt.wallpaper.rotate','false');localStorage.setItem('takt.wallpaper.selected','nebula');});page=await context.newPage();
     if(old)await page.route(base+'/',async route=>{const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replace(/ data-cosmos-(?:srcset|sizes)="[^"]*"/g,'')});});
@@ -150,7 +151,7 @@ try {
           const chrome=await page.evaluate(()=>{
             const style=selector=>getComputedStyle(document.querySelector(selector));
             const app=document.querySelector('.messenger-app').getBoundingClientRect();
-            return {canvas:style('.messenger-app').backgroundImage,top:app.top,
+            return {canvas:getComputedStyle(document.querySelector('.messenger-app'),'::before').backgroundImage,top:app.top,
               listBackground:style('.list-panel').backgroundImage,
               railBackground:style('.nav-rail').backgroundColor,railBorder:style('.nav-rail').borderTopWidth,
               fade:getComputedStyle(document.querySelector('.nav-rail'),'::before').backgroundImage,

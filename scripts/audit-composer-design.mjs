@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Isolated real-app coverage for excerpts, formatting and explicit drop quality.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -18,7 +19,7 @@ try{
   for(const[name,width,height]of [['desktop',1440,1000],['phone',390,844]]){
     const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,reducedMotion:'no-preference',serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json(),headers={'X-CSRF-Token':auth.csrf_token};
-    await context.request.patch(base+'/api/preferences/appearance',{headers,data:{theme:'cosmos',message_color:'rose'}});
+    await setAuditAppearance(context,base,auth.csrf_token,{theme:'cosmos',message_color:'rose'});
     const text='Начало. **Нужный** отрывок ✨. Конец.';
     const source=(await(await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:text}})).json()).message;
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));

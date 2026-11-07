@@ -37,14 +37,52 @@ test('Worker rejects a delayed appearance retry without publishing an event',asy
   }finally{f.close();}
 });
 
-test('Worker updates only the selected field and retains legacy full updates',async()=>{
+test('Worker updates only the selected field and retains legacy first-write initialization',async()=>{
   const f=fixture();try{
     const first=(await f.write({theme:'kda-firestar',message_color:'raspberry'})).data.appearance;
     const response=await f.write({theme:'cosmos',message_color:'rose',fields:['message_color'],expected_updated_at:first.updated_at});
     assert.equal(response.status,200);assert.equal(f.current().theme,'kda-firestar');assert.equal(f.current().message_color,'rose');
     assert.ok(Date.parse(response.data.appearance.updated_at)>Date.parse(first.updated_at));
-    assert.equal((await f.write({theme:'light',message_color:'blue'})).status,200);
+    assert.equal((await f.write({theme:'light',message_color:'blue'})).status,409);
+    assert.equal(f.current().theme,'kda-firestar');
+    assert.equal((await f.write({theme:'light',message_color:'blue',expected_updated_at:response.data.appearance.updated_at})).status,200);
     assert.equal(f.current().theme,'light');assert.equal(f.events().length,3);
+  }finally{f.close();}
+});
+
+test('Worker blocks old unversioned cosmos/violet background writes without publishing events',async()=>{
+  const f=fixture();try{
+    const old=(await f.write({theme:'cosmos',message_color:'violet'})).data.appearance;
+    const chosen=(await f.write({theme:'kda-firestar',message_color:'rose',expected_updated_at:old.updated_at})).data.appearance;
+    for(const extra of [{},{fields:['theme']},{fields:['message_color']},{expected_updated_at:null}]) {
+      const response=await f.write({theme:'cosmos',message_color:'violet',...extra});
+      assert.equal(response.status,409);assert.equal(response.data.code,'APPEARANCE_CONFLICT');
+      assert.deepEqual(response.data.appearance,chosen);assert.deepEqual({...f.current()},chosen);
+    }
+    assert.equal(f.events().length,2);
+  }finally{f.close();}
+});
+
+test('Worker accepts identical legacy retries without a new revision or event',async()=>{
+  const f=fixture();try{
+    const chosen=(await f.write({theme:'kda-firestar',message_color:'rose'})).data.appearance;
+    for(const payload of [{theme:'kda-firestar',message_color:'rose'},
+      {theme:'cosmos',message_color:'rose',fields:['message_color']}]) {
+      const response=await f.write(payload);assert.equal(response.status,200);
+      assert.deepEqual(response.data.appearance,chosen);
+    }
+    assert.equal(f.events().length,1);
+  }finally{f.close();}
+});
+
+test('Worker legacy initialization cannot race past a modern first choice',async()=>{
+  const f=fixture();try{
+    const chosen={theme:'kda-firestar',message_color:'rose',updated_at:'2099-01-01T00:00:00.000Z'};
+    f.race(()=>f.sqlite.prepare('INSERT INTO user_appearance_settings(user_id,theme,message_color,updated_at) VALUES(1,?,?,?)')
+      .run(chosen.theme,chosen.message_color,chosen.updated_at));
+    const response=await f.write({theme:'cosmos',message_color:'violet'});
+    assert.equal(response.status,409);assert.deepEqual(response.data.appearance,chosen);
+    assert.deepEqual({...f.current()},chosen);assert.equal(f.events().length,0);
   }finally{f.close();}
 });
 

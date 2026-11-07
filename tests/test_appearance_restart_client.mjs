@@ -6,21 +6,131 @@ import vm from 'node:vm';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const section=source.slice(source.indexOf('  const currentAppearance ='),source.indexOf('  const toggleLocale ='));
 const themes=['dark','graphite','cosmos','kda-firestar','light'],colors=['auto','blue','rose'];
-const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',request=async(_url,options)=>({appearance:JSON.parse(options.body)})}={})=>{
+const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',clock=Date,request=async(_url,options)=>({appearance:JSON.parse(options.body)})}={})=>{
   const root={dataset:{messageColor:color}};
   const appliedThemes=[];
-  const context=vm.createContext({document:{documentElement:root},themeSequence:themes,messageColorSequence:colors,
+  let storageListener;
+  const context=vm.createContext({document:{documentElement:root},themeSequence:themes,messageColorSequence:colors,Date:clock,
     normalizeMessageColor:value=>colors.includes(value)?value:'auto',currentTheme:()=>theme,
     setTheme:value=>{appliedThemes.push(value);theme=value;},setMessageColor:value=>{root.dataset.messageColor=value;},
     serverState:{current_user:{id:userId}},requestJson:request,
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
-    window:{setTimeout:()=>1,clearTimeout(){}}});
+    window:{setTimeout:()=>1,clearTimeout(){},addEventListener(type,listener){if(type==='storage')storageListener=listener;}}});
   vm.runInContext(`let appearanceSyncUserId=null,appearanceDirty=false,appearanceSaveRunning=false,appearanceSaveTimer=0,appearanceRetryMs=1000;
     ${section}
     globalThis.appearance={schedule:scheduleAppearanceSave,flush:flushAppearanceSave,sync:syncAppearanceFromState,dirty:()=>appearanceDirty,
       scope:typeof setAppearanceScope==='function'?setAppearanceScope:null};`,context);
-  return {...context.appearance,storage,root,appliedThemes,theme:()=>theme,choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
+  return {...context.appearance,storage,root,appliedThemes,theme:()=>theme,storageChanged:key=>storageListener?.({key}),choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
 };
+
+for (const firstField of ['theme','message_color']) test(`two live windows preserve the other window's pending ${firstField}`,async()=>{
+  const storage=new Map(),writes=[];
+  const base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  const first=harness({storage,theme:'cosmos',color:'blue'});
+  const second=harness({storage,theme:'cosmos',color:'blue',request:async(_url,options)=>{
+    const value=JSON.parse(options.body);writes.push(value);
+    return {appearance:{...value,updated_at:'2026-11-07T10:01:00Z'}};
+  }});
+  first.sync(base);second.sync(base);
+  first.choose(firstField==='theme'?'kda-firestar':'cosmos',firstField==='message_color'?'rose':'blue');
+  first.schedule({fields:[firstField]});
+  second.choose(firstField==='theme'?'cosmos':'kda-firestar',firstField==='theme'?'rose':'blue');
+  second.schedule({fields:[firstField==='theme'?'message_color':'theme']});
+  await second.flush();
+  assert.equal(writes[0].theme,'kda-firestar');assert.equal(writes[0].message_color,'rose');
+  assert.deepEqual(new Set(writes[0].fields),new Set(['theme','message_color']));
+  assert.equal(second.theme(),'kda-firestar');assert.equal(second.root.dataset.messageColor,'rose');
+});
+
+for (const firstField of ['theme','message_color']) test(`device-only edits in another window preserve the saved ${firstField}`,async()=>{
+  const storage=new Map();let writes=0;
+  const request=async()=>{writes++;throw Error('Device-only appearance must not be sent');};
+  const base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  const first=harness({storage,theme:'cosmos',color:'blue',request});
+  first.sync(base);first.scope('device');
+  const second=harness({storage,theme:'cosmos',color:'blue',request});second.sync(base);
+  first.choose(firstField==='theme'?'kda-firestar':'cosmos',firstField==='message_color'?'rose':'blue');
+  first.schedule({fields:[firstField]});
+  second.choose(firstField==='theme'?'cosmos':'kda-firestar',firstField==='theme'?'rose':'blue');
+  second.schedule({fields:[firstField==='theme'?'message_color':'theme']});
+  await first.flush();await second.flush();
+  const restarted=harness({storage,request});restarted.sync(base);
+  assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.root.dataset.messageColor,'rose');
+  assert.equal(writes,0);
+});
+
+test('an already-open window overlays shared pending fields onto the newest acknowledged appearance',()=>{
+  const storage=new Map(),base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  const first=harness({storage}),second=harness({storage});first.sync(base);second.sync(base);
+  first.choose('kda-firestar','blue');first.schedule({fields:['theme']});
+  const queued=storage.get('takt.appearance-pending.v1:7');
+  second.sync({...base,message_color:'rose',updated_at:'2026-11-07T10:01:00Z'});
+  assert.equal(second.theme(),'kda-firestar');assert.equal(second.root.dataset.messageColor,'rose');
+  assert.equal(storage.get('takt.appearance-pending.v1:7'),queued,'A background refresh must not rewrite or promote another window intent');
+  assert.equal(second.dirty(),false,'The already-open observing window does not take over the pending writer');
+});
+
+test('an already-open device-only window reloads shared local settings without adopting remote ones',()=>{
+  const storage=new Map(),base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  const first=harness({storage});first.sync(base);first.scope('device');
+  const second=harness({storage});second.sync(base);
+  first.choose('kda-firestar','rose');first.schedule();
+  second.sync({...base,theme:'graphite',updated_at:'2026-11-07T10:01:00Z'});
+  assert.equal(second.theme(),'kda-firestar');assert.equal(second.root.dataset.messageColor,'rose');
+  assert.equal(second.dirty(),false);
+});
+
+test('storage notifications refresh pending, acknowledged and device choices without an API poll',async()=>{
+  const storage=new Map(),base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  const first=harness({storage,request:async(_url,options)=>({appearance:{...JSON.parse(options.body),updated_at:'2026-11-07T10:01:00Z'}})});
+  const second=harness({storage});first.sync(base);second.sync(base);
+  first.choose('kda-firestar','blue');first.schedule({fields:['theme']});
+  second.storageChanged('takt.appearance-pending.v1:8');assert.equal(second.theme(),'cosmos','Other accounts stay isolated');
+  second.storageChanged('takt.appearance-pending.v1:7');assert.equal(second.theme(),'kda-firestar');assert.equal(second.dirty(),false);
+  await first.flush();second.storageChanged('takt.appearance-revision.v1:7');second.storageChanged('takt.appearance-pending.v1:7');
+  assert.equal(second.theme(),'kda-firestar');assert.equal(second.dirty(),false);
+  first.scope('device');first.choose('graphite','rose');first.schedule();
+  second.storageChanged('takt.appearance-device.v1:7');assert.equal(second.theme(),'graphite');assert.equal(second.root.dataset.messageColor,'rose');
+});
+
+test('refresh during an in-flight appearance save does not schedule a stale extra save',async()=>{
+  let finish;const first=harness({request:()=>new Promise(resolve=>{finish=resolve;})});
+  const base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};first.sync(base);
+  first.choose('kda-firestar','blue');first.schedule({fields:['theme']});const saving=first.flush();
+  first.sync(base);assert.equal(first.dirty(),false);
+  finish({appearance:{...base,theme:'kda-firestar',updated_at:'2026-11-07T10:01:00Z'}});await saving;
+  assert.equal(first.dirty(),false);assert.equal(first.theme(),'kda-firestar');
+});
+
+test('same-millisecond intents from different windows cannot acknowledge each other',async()=>{
+  class FrozenDate extends Date { static now(){return 1794070000000;} }
+  const storage=new Map(),base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  let finish;const first=harness({storage,clock:FrozenDate,request:()=>new Promise(resolve=>{finish=resolve;})});
+  const second=harness({storage,clock:FrozenDate});first.sync(base);second.sync(base);
+  first.choose('kda-firestar','blue');first.schedule({fields:['theme']});
+  const firstId=JSON.parse(storage.get('takt.appearance-pending.v1:7')).intent_id;
+  const saving=first.flush();
+  second.choose('kda-firestar','blue');second.schedule({fields:['theme']});
+  const secondId=JSON.parse(storage.get('takt.appearance-pending.v1:7')).intent_id;
+  assert.notEqual(firstId,secondId);
+  finish({appearance:{...base,theme:'kda-firestar',updated_at:'2026-11-07T10:01:00Z'}});await saving;
+  assert.equal(JSON.parse(storage.get('takt.appearance-pending.v1:7')).intent_id,secondId);
+});
+
+test('an older failed save cannot retry a whole stale pair after another window acknowledged it',async()=>{
+  const storage=new Map(),base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-07T10:00:00Z'};
+  let rejectFirst,writes=0;
+  const first=harness({storage,request:()=>{writes++;return new Promise((_resolve,reject)=>{rejectFirst=reject;});}});
+  const second=harness({storage,request:async(_url,options)=>({appearance:{...JSON.parse(options.body),updated_at:'2026-11-07T10:01:00Z'}})});
+  first.sync(base);second.sync(base);
+  first.choose('kda-firestar','blue');first.schedule({fields:['theme']});const saving=first.flush();
+  second.choose('cosmos','rose');second.schedule({fields:['message_color']});await second.flush();
+  first.storageChanged('takt.appearance-revision.v1:7');first.storageChanged('takt.appearance-pending.v1:7');
+  rejectFirst(Error('Older request failed'));await saving;
+  assert.equal(first.dirty(),false,'The cleared queue must not be recreated from the stale window');
+  assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');
+  await first.flush();assert.equal(writes,1);
+});
 
 test('acknowledging the chosen theme does not reapply it and interrupt its running transition',async()=>{
   const saved={theme:'kda-firestar',message_color:'rose',updated_at:'2026-11-04T10:01:00Z'};

@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Real app sound settings: preview, persistence, keyboard and mobile back.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -26,7 +27,7 @@ try {
       if(android){let selected=localStorage.getItem('android.test.tone')||'system';window.TaktFirebasePush={getNotificationTone:()=>selected,setNotificationTone:id=>{selected=id;localStorage.setItem('android.test.tone',id);return true;},stopNotificationTonePreview:()=>{}};}
     },{theme,android});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
-    await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
+    await setAuditAppearance(context,base,auth.csrf_token,{theme,message_color:'auto'});
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
     const settings=async()=>{if(width<821)await page.locator('.mobile-settings-button').click();else{await page.locator('[data-action="profile"]').click();await page.locator('[data-profile-popover] [data-action="settings"]').click();}};

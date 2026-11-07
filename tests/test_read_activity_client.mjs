@@ -4,6 +4,40 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+
+function receiptRace() {
+ const cache=new Map();
+ const context=vm.createContext({conversationCache:cache,conversationCacheLimit:20,conversationWindows:new Map(),conversationRenderStart:new Map(),conversationDirty:new Set(),
+  messagesById:new Map(),serverState:{current_user:{id:1},chats:[{id:1,kind:'direct'}]},
+  messageArea:{querySelector:()=>null},syncMessageRowState(){},discardConversationView(){},persistConversationSnapshot:async()=>{}});
+ vm.runInContext(section('  const rememberConversation =','  const warmConversation =')+
+  section('  const applyRealtimeReceipt =','  const removeConversationMessage =')+'globalThis.receipts={apply:applyRealtimeReceipt,remember:rememberConversation};',context);
+ return {cache,context,...context.receipts};
+}
+
+test('an immediate peer read arriving before the send response opens its first confirmed envelope',()=>{
+ const {cache,apply,remember}=receiptRace();
+ const read_at='2026-11-07T17:00:01Z';
+ apply({kind:'read',chat_id:1,payload:{user_id:2,last_read_message_id:11,read_at}});
+ const response={chat:{id:1},messages:[{id:11,chat_id:1,mine:true,read_at:null},{id:12,chat_id:1,mine:true,read_at:null},{id:10,chat_id:1,mine:false,read_at:null}]};
+ remember(response,{persist:false});
+ assert.equal(response.messages[0].read_at,read_at,'the very payload rendered by the send callback must already be read');
+ assert.equal(cache.get(1).messages[0].read_at,read_at);
+ assert.equal(response.messages[1].read_at,null,'later sends remain unread');
+ assert.equal(response.messages[2].read_at,null,'incoming messages are not marked read by a peer receipt');
+});
+
+test('stale send/history payloads cannot close read envelopes, or leak reading into another chat',()=>{
+ const {apply,remember}=receiptRace();
+ const read_at='2026-11-07T17:00:01Z';
+ remember({chat:{id:1},messages:[{id:11,mine:true,read_at}]},{persist:false});
+ const stale={chat:{id:1},messages:[{id:11,mine:true,read_at:null}]};
+ remember(stale,{persist:false});
+ assert.equal(stale.messages[0].read_at,read_at,'preserve the receipt in both cache and the caller render payload');
+ apply({kind:'read',chat_id:2,payload:{user_id:1,last_read_message_id:22,read_at}});
+ const other={chat:{id:2},messages:[{id:21,mine:true,read_at:null}]};
+ remember(other,{persist:false});assert.equal(other.messages[0].read_at,null);
+});
 test('read receipts require recent activity and the end of the visible conversation',()=>{
  let active=true;const context=vm.createContext({cachedStartupPending:false,pinterestActive:false,activeChatId:1,presenceWindowActive:()=>active,conversationFollowsEnd:true,conversationCache:new Map(),document:{querySelector:()=>null},profilePopover:{hidden:true},mobileLayoutPreference:{matches:false}});
  const start=source.indexOf('  const conversationCanMarkRead =');const end=source.indexOf('  const syncMobilePanelAccessibility =',start);vm.runInContext(source.slice(start,end)+'globalThis.canRead=conversationCanMarkRead;',context);

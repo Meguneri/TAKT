@@ -18,19 +18,36 @@ try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
   browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   for (const [width,native] of [[390,false],[320,false],[1280,false],[390,true]]) {
-    const context=await browser.newContext({viewport:{width,height:844},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
-    await context.request.post(base+'/api/auth/demo');
+    const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
+    const auth=await (await context.request.post(base+'/api/auth/demo')).json();
+    assert.ok((await context.request.put(base+'/api/messages/1/pin',{headers:{'X-CSRF-Token':auth.csrf_token}})).ok());
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));
-    await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();
+    await page.route('**/api/state',async route=>{
+      const response=await route.fetch(),state=await response.json();
+      const chat=state.chats.find(c=>c.id===1);chat.unread_count=12;chat.avatar='';
+      await route.fulfill({response,json:state});
+    });
+    await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(n=>n.click());
+    const card=page.locator('.view-card[data-chat-id="1"]');await card.focus();
+    assert.equal(await card.locator('time').evaluate(n=>getComputedStyle(n).opacity),'1');
+    assert.equal(await card.locator('.view-card-heading .view-card-count').textContent(),'12');
+    await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-list.png`)});
+    await page.locator('.view-card[data-chat-id="1"]').click();
     if(native) await page.evaluate(()=>{
       document.documentElement.dataset.appShell='native';
+      document.documentElement.dataset.nativePlatform='android';
       document.documentElement.style.setProperty('--takt-native-safe-top','24px');
       document.documentElement.style.setProperty('--takt-native-safe-bottom','24px');
+      document.documentElement.style.setProperty('--takt-native-safe-left','0px');
+      document.documentElement.style.setProperty('--takt-native-safe-right','0px');
     });
     const editor=page.locator('[data-message-input]');await editor.waitFor();await editor.focus();
     const measure=()=>page.evaluate(()=>{
       const rect=s=>document.querySelector(s).getBoundingClientRect();
-      return {header:rect('.chat-header').height,composer:rect('.composer').height,
+      const canvas=s=>{const n=document.querySelector(s),style=getComputedStyle(n,'::before');return {top:n.getBoundingClientRect().top+parseFloat(style.top),height:parseFloat(style.height),width:parseFloat(style.width),background:style.backgroundImage,size:style.backgroundSize};};
+      return {header:rect('.chat-header').height,headerTop:rect('.chat-header').top,pinned:rect('.pinned-message-bar').height,composer:rect('.composer').height,
+        canvas:canvas('.messenger-app'),chatCanvas:canvas('.chat-panel'),
         history:rect('.message-area').height, bottom:rect('.composer').bottom,
         keyboard:document.documentElement.hasAttribute('data-composer-keyboard'),
         overflow:document.documentElement.scrollWidth>window.innerWidth,
@@ -41,7 +58,12 @@ try {
     await page.setViewportSize({width,height:470});await page.waitForTimeout(200);
     const compact=await measure();
     if(width<821){
-      assert.equal(compact.keyboard,true);assert.ok(compact.header<normal.header);
+      assert.equal(compact.keyboard,true);assert.equal(compact.header,normal.header,'Typing must preserve the header');
+      assert.equal(compact.headerTop,normal.headerTop);
+      assert.equal(compact.pinned,normal.pinned,'The pinned message also stays in place');
+      assert.deepEqual(compact.canvas,normal.canvas,'The system-bar wallpaper must not rescale behind the keyboard');
+      assert.deepEqual(compact.chatCanvas,normal.chatCanvas,'The chat wallpaper must not rescale behind the keyboard');
+      assert.deepEqual(compact.canvas,compact.chatCanvas,'Status bar and chat must share the exact wallpaper canvas');
       assert.ok(compact.composer<normal.composer);assert.ok(compact.history>=270,JSON.stringify(compact));
       assert.ok(compact.targets.every(t=>t.width>=44 && t.height>=44));
     } else assert.equal(compact.keyboard,false);

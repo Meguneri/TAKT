@@ -88,9 +88,11 @@ def test_additional_presets_migrate_without_losing_saved_appearance(tmp_path):
     appearance = client.get('/api/state').get_json()['appearance']
     assert appearance['theme'] == 'cosmos' and appearance['message_color'] == 'teal'
     for color in ['rose','amber','cyan','indigo','mint','raspberry','plum']:
-        response = client.patch('/api/preferences/appearance', headers=headers, json={'theme':'cosmos','message_color':color})
+        response = client.patch('/api/preferences/appearance', headers=headers,
+                                json={'theme':'cosmos','message_color':color,'expected_updated_at':appearance['updated_at']})
         assert response.status_code == 200
-        assert client.get('/api/state').get_json()['appearance']['message_color'] == color
+        appearance = client.get('/api/state').get_json()['appearance']
+        assert appearance['message_color'] == color
     with sqlite3.connect(app.config['DATABASE']) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == app_module.DATABASE_SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()

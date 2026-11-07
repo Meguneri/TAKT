@@ -62,6 +62,7 @@ if (native.error || native.status !== 0) {
 }
 queueBrowser = true;
 run('Compact mobile composer with the software keyboard', 'audit-compact-composer.mjs');
+run('Immediate read receipts before the send response on desktop and mobile', 'audit-immediate-receipts.mjs');
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
 run('Incoming messages preserve reading position and reply sources stay visible across themes', 'audit-reading-focus.mjs');
@@ -76,6 +77,7 @@ run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 
 run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
 run('KDA FIRESTAR palette, saved colors and compact settings', 'audit-kda-firestar.mjs');
 run('Personal wallpaper upload, saved themes and reset on desktop/mobile', 'audit-custom-appearance.mjs');
+run('Concurrent appearance choices and rejected stale-client resets', 'audit-appearance-multiwindow.mjs');
 run('Device-local appearance and native desktop KDA recovery', 'audit-device-appearance.mjs');
 run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
 run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });

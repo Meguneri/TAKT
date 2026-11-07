@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Real uploads with delayed server previews, including album and caption updates.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -23,7 +24,7 @@ try{
       HTMLImageElement.prototype.decode=function(){const result=decode.call(this);return this.src.startsWith('blob:')?result.then(()=>new Promise(done=>setTimeout(done,250))):result;};
     });
     const auth=await(await context.request.post(base+'/api/auth/demo')).json(),headers={'X-CSRF-Token':auth.csrf_token};
-    await context.request.patch(base+'/api/preferences/appearance',{headers,data:{theme:'cosmos',message_color:'rose'}});
+    await setAuditAppearance(context,base,auth.csrf_token,{theme:'cosmos',message_color:'rose'});
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
     let holdPreviews=true;const previewWaiters=[];
     await page.route('**/api/attachments/*?preview=*',async route=>{if(holdPreviews)await new Promise(done=>previewWaiters.push(done));await route.continue().catch(()=>{});});

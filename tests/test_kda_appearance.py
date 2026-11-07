@@ -25,7 +25,7 @@ def test_kda_preserves_existing_preferences_during_v38_migration_and_syncs(tmp_p
     app_module.init_database(app)
     assert phone.get('/api/state').get_json()['appearance'] == saved
     response = desktop.patch('/api/preferences/appearance', headers=headers,
-                             json={'theme': 'kda-firestar', 'message_color': 'plum'})
+                             json={'theme': 'kda-firestar', 'message_color': 'plum', 'expected_updated_at': saved['updated_at']})
     assert response.status_code == 200
     appearance = response.get_json()['appearance']
     assert phone.get('/api/state').get_json()['appearance'] == appearance
@@ -56,7 +56,7 @@ def test_delayed_appearance_retry_cannot_replace_a_newer_choice(tmp_path):
     old = client.patch('/api/preferences/appearance', headers=headers,
                        json={'theme': 'cosmos', 'message_color': 'violet'}).get_json()['appearance']
     latest = client.patch('/api/preferences/appearance', headers=headers,
-                          json={'theme': 'kda-firestar', 'message_color': 'raspberry'}).get_json()['appearance']
+                          json={'theme': 'kda-firestar', 'message_color': 'raspberry', 'expected_updated_at': old['updated_at']}).get_json()['appearance']
     response = client.patch('/api/preferences/appearance', headers=headers,
                             json={**old, 'expected_updated_at': old['updated_at']})
     assert response.status_code == 409
@@ -65,7 +65,7 @@ def test_delayed_appearance_retry_cannot_replace_a_newer_choice(tmp_path):
     assert client.get('/api/state').get_json()['appearance'] == latest
 
 
-def test_color_only_update_keeps_the_saved_theme_and_old_clients_still_work(tmp_path):
+def test_color_only_update_keeps_the_saved_theme_and_legacy_initialization_still_works(tmp_path):
     app = make_test_app(tmp_path)
     client = app.test_client()
     headers = auth_headers(demo_login(client))
@@ -79,6 +79,47 @@ def test_color_only_update_keeps_the_saved_theme_and_old_clients_still_work(tmp_
     assert saved['theme'] == 'kda-firestar' and saved['message_color'] == 'rose'
     legacy = client.patch('/api/preferences/appearance', headers=headers,
                           json={'theme': 'light', 'message_color': 'blue'})
-    assert legacy.status_code == 200
+    assert legacy.status_code == 409
+    assert legacy.get_json()['appearance'] == saved
+    assert client.get('/api/state').get_json()['appearance'] == saved
+    versioned = client.patch('/api/preferences/appearance', headers=headers,
+                             json={'theme': 'light', 'message_color': 'blue', 'expected_updated_at': saved['updated_at']})
+    assert versioned.status_code == 200
     assert client.get('/api/state').get_json()['appearance']['theme'] == 'light'
+
+
+def test_legacy_background_appearance_cannot_restore_old_cosmos_and_violet(tmp_path):
+    app = make_test_app(tmp_path)
+    desktop, old_phone = app.test_client(), app.test_client()
+    headers = auth_headers(demo_login(desktop))
+    phone_headers = auth_headers(demo_login(old_phone))
+    old = old_phone.patch('/api/preferences/appearance', headers=phone_headers,
+                          json={'theme': 'cosmos', 'message_color': 'violet'}).get_json()['appearance']
+    chosen = desktop.patch('/api/preferences/appearance', headers=headers,
+                           json={'theme': 'kda-firestar', 'message_color': 'rose',
+                                 'expected_updated_at': old['updated_at']}).get_json()['appearance']
+    for extra in ({}, {'fields': ['theme']}, {'fields': ['message_color']}, {'expected_updated_at': None}):
+        response = old_phone.patch('/api/preferences/appearance', headers=phone_headers,
+                                   json={'theme': 'cosmos', 'message_color': 'violet', **extra})
+        assert response.status_code == 409
+        assert response.get_json()['code'] == 'APPEARANCE_CONFLICT'
+        assert response.get_json()['appearance'] == chosen
+    assert desktop.get('/api/state').get_json()['appearance'] == chosen
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE json_extract(payload, '$.appearance') IS NOT NULL").fetchone()[0] == 2
+
+
+def test_identical_legacy_appearance_retry_is_read_only(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    headers = auth_headers(demo_login(client))
+    chosen = client.patch('/api/preferences/appearance', headers=headers,
+                          json={'theme': 'kda-firestar', 'message_color': 'rose'}).get_json()['appearance']
+    for payload in ({'theme': 'kda-firestar', 'message_color': 'rose'},
+                    {'theme': 'cosmos', 'message_color': 'rose', 'fields': ['message_color']}):
+        response = client.patch('/api/preferences/appearance', headers=headers, json=payload)
+        assert response.status_code == 200
+        assert response.get_json()['appearance'] == chosen
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE json_extract(payload, '$.appearance') IS NOT NULL").fetchone()[0] == 1
 

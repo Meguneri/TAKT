@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Contact profile only: no production accounts, database or external push are used.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
@@ -57,7 +58,7 @@ try{
   for(const[name,width,height,theme,largeText,motion=false]of cases){
     const context=await browser.newContext({viewport:{width,height},reducedMotion:motion?'no-preference':'reduce',isMobile:width<=667,hasTouch:width<=667,serviceWorkers:'block'});
     await context.addInitScript(({theme,largeText})=>{localStorage.setItem('takt.theme',theme);if(largeText)document.addEventListener('DOMContentLoaded',()=>document.documentElement.style.fontSize='200%');},{theme,largeText});
-    const auth=await(await context.request.post(base+'/api/auth/demo')).json();await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});const page=await context.newPage();activePage=page;page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
+    const auth=await(await context.request.post(base+'/api/auth/demo')).json();await setAuditAppearance(context,base,auth.csrf_token,{theme,message_color:'auto'});const page=await context.newPage();activePage=page;page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
     let failLinks=false,holdMedia=false,previewRequests=0;const pending=[];
     await page.route('**/api/chats/*/shared?*',async route=>{
       const url=new URL(route.request().url());

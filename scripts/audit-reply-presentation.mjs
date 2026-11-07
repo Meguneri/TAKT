@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Local-only reply layout, source navigation and preserved full-text regressions.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -72,9 +73,7 @@ try {
     // A quoted link is a local representation; it must never fetch its destination.
     await context.route('**/soundmag.ua/**', () => { throw new Error('Unexpected external quote fetch'); });
     const session = await (await context.request.post(base + '/api/auth/demo')).json();
-    const preference = await context.request.patch(base + '/api/preferences/appearance', {
-      headers: {'X-CSRF-Token': session.csrf_token}, data: {theme, message_color: 'auto'},
-    });
+    const preference = await setAuditAppearance(context,base,session.csrf_token,{theme,message_color:'auto'});
     assert.equal(preference.status(), 200);
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(error.message));

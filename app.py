@@ -4034,6 +4034,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             theme = current["theme"]
         if current["message_color"] and "message_color" not in fields:
             message_color = current["message_color"]
+        if "expected_updated_at" not in payload and current["updated_at"] is not None:
+            # Legacy clients may replay a saved palette after a newer device
+            # changed it. Never turn that blind retry into a fresh revision.
+            connection.rollback()
+            if theme == current["theme"] and message_color == current["message_color"]:
+                return jsonify({"appearance": current})
+            return jsonify({"error": "Настройки оформления уже изменились", "code": "APPEARANCE_CONFLICT", "appearance": current}), 409
         updated = datetime.now(UTC)
         try:
             previous = datetime.fromisoformat(current["updated_at"] or "")

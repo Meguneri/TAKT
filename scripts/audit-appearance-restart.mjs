@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Exercise saved appearance through a process/document restart with a failed
 // preferences PATCH, using an isolated account/database and normal application.
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ try {
   for(const width of [1280,390]) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
-    const setRemote=theme=>context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
+    const setRemote=theme=>setAuditAppearance(context,base,auth.csrf_token,{theme,message_color:'auto'});
     assert.equal((await setRemote('dark')).status(),200);
     await context.addInitScript(()=>{localStorage.setItem('takt.wallpaper.rotate','false');localStorage.setItem('takt.wallpaper.selected','nebula');});page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${width}: ${error.message}`));
     let blocked=0;
@@ -100,7 +101,7 @@ try {
         await page.locator('[data-message-color-choice="blue"]').evaluate(button=>button.click());
       })(),
     ]);
-    const later=await context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme:'kda-firestar',message_color:'raspberry'}});
+    const later=await setAuditAppearance(context,base,auth.csrf_token,{theme:'kda-firestar',message_color:'raspberry'});
     assert.equal(later.status(),200);const latest=(await later.json()).appearance;
     const rejected=page.waitForResponse(response=>response.status()===409&&response.url().endsWith('/api/preferences/appearance'));
     await page.unroute('**/api/preferences/appearance',offline);

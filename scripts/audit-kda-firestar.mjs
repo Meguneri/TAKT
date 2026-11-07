@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Exercise saved appearance through a process/document restart with a failed
 // preferences PATCH, using an isolated account/database and normal application.
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ try {
   for(const width of [1280,390,320]) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
-    const setRemote=theme=>context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
+    const setRemote=theme=>setAuditAppearance(context,base,auth.csrf_token,{theme,message_color:'auto'});
     assert.equal((await setRemote('dark')).status(),200);
     assert.equal((await context.request.put(base+'/api/messages/1/pin',{headers:{'X-CSRF-Token':auth.csrf_token}})).status(),200);
     await context.addInitScript(()=>{localStorage.setItem('takt.wallpaper.rotate','false');localStorage.setItem('takt.wallpaper.selected','akali');});page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${width}: ${error.message}`));
@@ -45,7 +46,7 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeVariant),'kda-firestar');
     assert.equal((await(await context.request.get(base+'/api/state')).json()).appearance.theme,'dark');
     if(width<821) {
-      assert.match(await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-akali\.png/);
+      assert.match(await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node,'::before').backgroundImage),/wallpaper-akali\.png/);
       assert.equal(await page.locator('[data-cosmos-panorama]').getAttribute('src'),null);
     }
     await page.locator('.view-card[data-chat-id="1"]').click();

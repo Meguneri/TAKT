@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Persistent microphone controls against an isolated local fixture and Chromium fake audio.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -40,8 +41,7 @@ try {
     const context = await browser.newContext({viewport:{width,height},hasTouch:width<821,
       isMobile:width<821,serviceWorkers:'block',permissions:['microphone'],reducedMotion:motion});
     const auth = await(await context.request.post(base + '/api/auth/demo')).json();
-    const preferences = await context.request.patch(base + '/api/preferences/appearance', {
-      headers:{'X-CSRF-Token':auth.csrf_token},data:{theme,message_color:'auto'}});
+    const preferences = await setAuditAppearance(context,base,auth.csrf_token,{theme,message_color:'auto'});
     assert.equal(preferences.status(),200);
     await context.addInitScript(() => {
       window.auditVoiceTracks = [];

@@ -2483,16 +2483,22 @@ async function updateAppearance(request, db, user) {
   if (conditional && payload.expected_updated_at !== current.updated_at) return conflict();
   if (current.theme && !fields.includes('theme')) theme = current.theme;
   if (current.message_color && !fields.includes('message_color')) messageColor = current.message_color;
+  if (!conditional && current.updated_at !== null) {
+    // An old/background client cannot replace a newer palette without knowing
+    // its revision. An identical legacy retry is a read-only acknowledgement.
+    if (theme === current.theme && messageColor === current.message_color) return json({appearance:current});
+    return conflict();
+  }
   const updatedAt = new Date(Math.max(Date.now(), (Date.parse(current.updated_at) || 0) + 1)).toISOString();
   const appearance = { theme, message_color: messageColor, updated_at: updatedAt };
   const results = await db.batch([
     db.prepare(`
       INSERT INTO user_appearance_settings (user_id, theme, message_color, updated_at)
-      SELECT ?, ?, ?, ? WHERE ? = 0 OR
+      SELECT ?, ?, ?, ? WHERE
         (SELECT updated_at FROM user_appearance_settings WHERE user_id = ?) IS ?
       ON CONFLICT(user_id) DO UPDATE SET theme = excluded.theme,
         message_color = excluded.message_color, updated_at = excluded.updated_at
-    `).bind(user.id, theme, messageColor, updatedAt, conditional ? 1 : 0, user.id, payload.expected_updated_at ?? null),
+    `).bind(user.id, theme, messageColor, updatedAt, user.id, payload.expected_updated_at ?? null),
     // The preceding conditional write and its wakeup are one atomic batch.
     db.prepare("INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) SELECT ?, NULL, 'presence', ?, ? WHERE changes() = 1")
       .bind(user.id, eventPayload({ appearance }), updatedAt),

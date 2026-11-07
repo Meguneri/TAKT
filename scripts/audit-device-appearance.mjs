@@ -1,3 +1,4 @@
+import {setAuditAppearance} from './audit-appearance.mjs';
 // Check device-local/account appearance and desktop wallpaper recovery in the real UI.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -33,7 +34,7 @@ try {
   const selectTheme=async(device,theme)=>{await settings(device);await device.page.locator(`[data-mobile-theme-choice="${theme}"]`).click();};
   const eventually=async fn=>{for(let i=0;i<100;i++){if(await fn())return;await new Promise(done=>setTimeout(done,100));}assert.fail('Expected appearance synchronization');};
   const desktop=await setup('windows',1440,true),phone=await setup('phone',390);
-  await desktop.context.request.patch(base+'/api/preferences/appearance',{headers:{'X-CSRF-Token':desktop.auth.csrf_token},data:{theme:'dark',message_color:'auto'}});
+  await setAuditAppearance(desktop.context,base,desktop.auth.csrf_token,{theme:'dark',message_color:'auto'});
   await desktop.page.reload();await desktop.page.locator('.view-card[data-chat-id="1"]').waitFor();
   let desktopWrites=0;desktop.page.on('request',request=>{if(request.method()==='PATCH'&&new URL(request.url()).pathname==='/api/preferences/appearance')desktopWrites++;});
   await settings(desktop);await desktop.page.locator('[data-appearance-scope]').selectOption('device');
@@ -51,7 +52,7 @@ try {
   await eventually(async()=>(await state(desktop)).theme==='kda-firestar');assert.equal(desktopWrites,1);
   await phone.page.reload();await phone.page.locator('.view-card[data-chat-id="1"]').waitFor();
   assert.equal(await phone.page.locator('html').getAttribute('data-theme-variant'),'kda-firestar');assert.equal(await phone.page.locator('html').getAttribute('data-message-color'),'rose');
-  assert.match(await phone.page.locator('.messenger-app').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-akali\.png/);
+  assert.match(await phone.page.locator('.messenger-app').evaluate(node=>getComputedStyle(node,'::before').backgroundImage),/wallpaper-akali\.png/);
   await settings(phone);await phone.page.locator('[data-appearance-scope]').scrollIntoViewIfNeeded();await phone.page.screenshot({path:resolve(output,'phone-scope-setting.png')});await close(phone);
   const late=await setup('windows-late-wallpaper',2560,true,true);
   assert.equal(await late.page.evaluate(()=>typeof globalThis.TaktWallpaperPreferences),'undefined');
@@ -75,7 +76,7 @@ try {
   assert.match(await late.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),/kda-desktop-kda-rooftop\.webp/);
   await late.page.setViewportSize({width:390,height:844});await settings(late);
   assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),7);
-  assert.match(await late.page.locator('.messenger-app').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-akali\.png/);
+  assert.match(await late.page.locator('.messenger-app').evaluate(node=>getComputedStyle(node,'::before').backgroundImage),/wallpaper-akali\.png/);
   await late.page.setViewportSize({width:1440,height:900});
   assert.equal(await late.page.locator('[data-wallpaper-settings] select').inputValue(),'kda-rooftop');
   await close(late);
