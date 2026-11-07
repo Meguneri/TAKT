@@ -86,7 +86,7 @@ try {
     const withAttachment=await measure();assert.ok(withAttachment.history>100,JSON.stringify(withAttachment));assert.equal(withAttachment.overflow,false);
     await page.setViewportSize({width,height:844});await page.waitForTimeout(200);
     assert.equal((await measure()).keyboard,false);
-    report.scenarios.push({width,native,normal,compact,withAttachment});await context.close();
+    report.scenarios.push({width,native,normal,compact,withAttachment});await page.unrouteAll({behavior:'wait'});await context.close();
   }
   assert.deepEqual(report.errors,[]);
 } finally {
