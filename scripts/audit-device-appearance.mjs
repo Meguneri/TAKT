@@ -45,7 +45,7 @@ try {
   await selectTheme(phone,'graphite');await close(phone);await eventually(async()=>(await state(phone)).theme==='graphite');
   await desktop.page.reload();await desktop.page.locator('.view-card[data-chat-id="1"]').waitFor();
   assert.equal(await desktop.page.locator('html').getAttribute('data-theme-variant'),'kda-firestar');assert.equal(desktopWrites,0);
-  const bodyBackground=await desktop.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage);assert.match(bodyBackground,/kda-desktop-akali\.webp/);
+  const bodyBackground=await desktop.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage);assert.match(bodyBackground,/kda-desktop-akali\.jpg/);
   await desktop.page.locator('.view-card[data-chat-id="1"]').click();await desktop.page.screenshot({path:resolve(output,'windows-device-only.png')});
   await settings(desktop);await desktop.page.locator('[data-appearance-scope]').selectOption('account');await close(desktop);
   await eventually(async()=>(await state(desktop)).theme==='kda-firestar');assert.equal(desktopWrites,1);
@@ -56,14 +56,15 @@ try {
   const late=await setup('windows-late-wallpaper',2560,true,true);
   assert.equal(await late.page.evaluate(()=>typeof globalThis.TaktWallpaperPreferences),'undefined');
   const fallback=await late.page.evaluate(()=>({ink:getComputedStyle(document.documentElement).getPropertyValue('--wallpaper-ink').trim(),background:getComputedStyle(document.body).backgroundImage}));
-  assert.ok(fallback.ink);assert.match(fallback.background,/kda-desktop-akali\.webp/);
+  assert.ok(fallback.ink);assert.match(fallback.background,/kda-desktop-akali\.jpg/);
   await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),12);
   await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),12,'recovery never duplicates controls or rotation');
   await settings(late);
   for(const identity of ['evelynn','evelynn-allout','kaisa','ahri','ahri-baddest','akali','akali-metro','kda-allout','kda-rooftop']){
     await late.page.locator('[data-wallpaper-settings] select').selectOption(identity);
-    assert.ok((await late.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage)).includes(`kda-desktop-${identity}.webp`));
-    const response=await late.context.request.get(base+`/static/images/kda-desktop-${identity}.webp`);assert.equal(response.status(),200);
+    const extension=['kaisa','akali','kda-allout'].includes(identity)?'jpg':'webp';
+    assert.ok((await late.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage)).includes(`kda-desktop-${identity}.${extension}`));
+    const response=await late.context.request.get(base+`/static/images/kda-desktop-${identity}.${extension}`);assert.equal(response.status(),200);
   }
   await close(late);
   await late.page.locator('.view-card[data-chat-id="1"]').click();await late.page.screenshot({path:resolve(output,'windows-wide-recovered.png')});

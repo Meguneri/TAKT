@@ -51,6 +51,7 @@ html = html
   .replaceAll("{{ url_for('messenger') }}", '/')
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
   .replaceAll("{{ url_for('static', filename='js/wallpaper-preferences.js') }}", '/assets/js/wallpaper-preferences.js')
+  .replaceAll("{{ url_for('static', filename='js/custom-appearance.js') }}", '/assets/js/custom-appearance.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
   .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
@@ -99,6 +100,7 @@ await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/s
 await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
 await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
 await cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
+await cp(resolve(root, 'static/js/custom-appearance.js'), resolve(dist, 'assets/js/custom-appearance.js'));
 await cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
 await cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
 await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
@@ -153,6 +155,7 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/rich-editor.js', 'text/javascript; charset=utf-8'],
     ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
     ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
+    ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
@@ -176,7 +179,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
   .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
   .replace('__COSMOS_DETAILS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
-    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-nebula.png', 'image/png'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'], ...['evelynn','kaisa','ahri','akali'].map(name=>[`wallpaper-${name}.png`, 'image/png']), ...desktopKdaImages.map(name=>[name, 'image/webp']),
+    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-nebula.png', 'image/png'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'], ...['evelynn','kaisa','ahri','akali'].map(name=>[`wallpaper-${name}.png`, 'image/png']), ...desktopKdaImages.map(name=>[name, name.endsWith('.jpg') ? 'image/jpeg' : 'image/webp']),
   ].map(async ([name, type]) => [name, {type, data: (await readFile(resolve(root, 'static/images', name))).toString('base64')}])))))
   .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
   .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))

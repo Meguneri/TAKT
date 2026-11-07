@@ -38,6 +38,7 @@
     document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar'].includes(theme) ? 'dark' : theme;
     if (['cosmos', 'graphite', 'kda-firestar'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
     else delete document.documentElement.dataset.themeVariant;
+    globalThis.TaktCustomAppearance?.apply?.();
   };
   const initialTheme = (() => {
     try { return normalizeTheme(localStorage.getItem('takt.theme') || 'dark'); }
@@ -45,7 +46,7 @@
   })();
   applyThemeAttributes(initialTheme);
   const initialThemeMeta = document.querySelector('meta[name="theme-color"]');
-  if (initialThemeMeta) initialThemeMeta.content = themeMetaColors[initialTheme];
+  if (initialThemeMeta) initialThemeMeta.content = document.documentElement.style.getPropertyValue('--native-chrome-bg') || themeMetaColors[initialTheme];
 
   const messageColorSequence = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'];
   const normalizeMessageColor = (value) => messageColorSequence.includes(value) ? value : 'auto';
@@ -14003,7 +14004,7 @@
 
   const syncThemeControls = () => {
     const theme = currentTheme();
-    const label = themeLabel(theme);
+    const label = globalThis.TaktCustomAppearance?.name?.() || themeLabel(theme);
     const description = tr(
       `Тема: ${label}. Нажмите, чтобы выбрать оформление`,
       `Theme: ${label}. Click to choose an appearance`,
@@ -14038,7 +14039,7 @@
         if (!mobileLayoutPreference.matches) void loadCosmosPanorama();
         void loadCosmosCatalog(); syncCosmosAnimation();
       } else resetCosmosParallax();
-      if (themeMeta) themeMeta.content = themeMetaColors[nextTheme];
+      if (themeMeta) themeMeta.content = root.style.getPropertyValue('--native-chrome-bg') || themeMetaColors[nextTheme];
       syncThemeControls();
     };
     const finishThemeTransition = () => {
@@ -14175,6 +14176,9 @@
           ? value.fields : ['theme', 'message_color'],
         rebase_fields: Array.isArray(value.rebase_fields) && value.rebase_fields.length
           && value.rebase_fields.every(field => ['theme', 'message_color'].includes(field)) ? value.rebase_fields : [],
+        base_appearance: themeSequence.includes(value.base_appearance?.theme)
+          && messageColorSequence.includes(value.base_appearance?.message_color)
+          ? {theme: value.base_appearance.theme, message_color: value.base_appearance.message_color} : null,
         expected_updated_at: Object.hasOwn(value, 'expected_updated_at') ? value.expected_updated_at
           : readAcknowledgedAppearance(userId)?.updated_at || serverState?.appearance?.updated_at || null,
         intent_id: String(value.intent_id || ''),
@@ -14218,13 +14222,18 @@
         rememberAppearanceRevision(userId, latest);
         const pending = readPendingAppearance(userId);
         const sameIntent = pending?.intent_id === desired.intent_id;
-        if (canRebase && sameIntent && !readDeviceAppearance(userId)) {
-          // Only a fresh user action can rebase once. An old offline retry
-          // adopts the newer account choice instead of replaying its snapshot.
-          const fields = desired.rebase_fields.length ? desired.rebase_fields : desired.fields;
+        // A new revision is not necessarily a conflicting choice: another
+        // device may have changed only color, or saved the same values again.
+        // Compare against the persisted base so offline/restarted edits retain
+        // unchanged fields without overwriting genuinely newer remote choices.
+        const unchangedFields = desired.base_appearance
+          ? desired.fields.filter(field => latest[field] === desired.base_appearance[field]) : [];
+        const freshFields = canRebase ? (desired.rebase_fields.length ? desired.rebase_fields : desired.fields) : [];
+        const fields = [...new Set([...freshFields, ...unchangedFields])];
+        if (fields.length && sameIntent && !readDeviceAppearance(userId)) {
           desired = { ...desired, fields, theme: fields.includes('theme') ? desired.theme : latest.theme,
             message_color: fields.includes('message_color') ? desired.message_color : latest.message_color,
-            expected_updated_at: latest.updated_at };
+            expected_updated_at: latest.updated_at, base_appearance: {theme: latest.theme, message_color: latest.message_color} };
           persistPendingAppearance(userId, desired);
           result = await requestJson('/api/preferences/appearance', { method: 'PATCH', body: JSON.stringify(desired) });
         } else {
@@ -14280,6 +14289,7 @@
       const freshFields = previous && appearanceLiveIntent === `${userId}:${previous.intent_id}` ? previous.rebase_fields : [];
       persistPendingAppearance(userId, { ...desired, fields: [...new Set([...(previous?.fields || []), ...fields])],
         rebase_fields: [...new Set([...freshFields, ...fields])],
+        base_appearance: previous?.base_appearance || (previous ? null : readAcknowledgedAppearance(userId) || serverState?.appearance || null),
         expected_updated_at: previous ? previous.expected_updated_at
           : readAcknowledgedAppearance(userId)?.updated_at || serverState?.appearance?.updated_at || null,
         intent_id: intentId });
@@ -14472,6 +14482,7 @@
     if (action === 'new-chat') { newChatForm.reset(); app.querySelector('[data-group-title]').hidden = true; openAppDialog(newChatDialog); window.setTimeout(() => peopleInput.focus(), 30); }
     if (action === 'close-new-chat') newChatDialog.close();
     if (action === 'set-theme') {
+      globalThis.TaktCustomAppearance?.clearTheme?.();
       setTheme(target.dataset.themeChoice || target.dataset.mobileThemeChoice);
     }
     if (action === 'set-message-color') setMessageColor(target.dataset.messageColorChoice);
@@ -16333,6 +16344,7 @@
   };
   new MutationObserver(syncSettingsNavigation).observe(profilePopover, { attributes: true, attributeFilter: ['hidden'] });
   new MutationObserver(syncSettingsNavigation).observe(settingsDialog, { attributes: true, attributeFilter: ['open'] });
+  document.addEventListener('takt:custom-appearance', () => setTheme(currentTheme(), {animate: false, persist: false, sync: false}));
   setTheme(initialTheme, { animate: false, persist: false, sync: false });
   setMessageColor(initialMessageColor, { persist: false, sync: false });
   syncNativeSafeArea();

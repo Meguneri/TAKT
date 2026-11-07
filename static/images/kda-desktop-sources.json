@@ -1,5 +1,5 @@
 {
-  "description": "Nine user-approved K/DA landscape candidates from the collage. WebP derivatives, no upscaling. Mobile portraits unchanged.",
+  "description": "Nine K/DA landscapes. Three rejected assets replaced with unmodified originals from Riot Games official gallery; no upscaling. Mobile portraits unchanged.",
   "images": [
     {
       "id": "evelynn",
@@ -31,17 +31,17 @@
     },
     {
       "id": "akali",
-      "label": "Акали — ALL OUT, Shirogahara",
-      "file": "kda-desktop-akali.webp",
-      "width": 3840,
-      "height": 2160,
-      "original_width": 3840,
-      "original_height": 2160,
-      "bytes": 1127100,
-      "sha256": "108c1cf0719de3adadcaf28ac4bcb9f7e0c98a68f8868f75a5596da488f79397",
-      "source": "https://images5.alphacoders.com/114/1144688.jpg",
-      "page": "https://wall.alphacoders.com/big.php?i=1144688",
-      "original_sha256": "4bc44bfd451d45b7623475716d8bd2a1516ba58b93a28858d94ccece62bb858b"
+      "label": "Акали — на закате, Riot Games",
+      "file": "kda-desktop-akali.jpg",
+      "width": 5434,
+      "height": 3059,
+      "original_width": 5434,
+      "original_height": 3059,
+      "bytes": 1263320,
+      "sha256": "aaf3c3859c4fee14f3a9f8074fed3327ad87650fc4791eb89f9510e1d2de7340",
+      "source": "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/58883d56da27ec21a52394198d576cf90b56547e-5434x3059.jpg",
+      "page": "https://www.leagueoflegends.com/en-us/event/kda-official-fan-club/",
+      "original_sha256": "aaf3c3859c4fee14f3a9f8074fed3327ad87650fc4791eb89f9510e1d2de7340"
     },
     {
       "id": "akali-metro",
@@ -87,17 +87,17 @@
     },
     {
       "id": "kda-allout",
-      "label": "ALL OUT — общая сцена",
-      "file": "kda-desktop-kda-allout.webp",
-      "width": 3840,
-      "height": 1620,
-      "original_width": 5120,
-      "original_height": 2160,
-      "bytes": 642874,
-      "sha256": "b32ea3b080ba141daa0462eaf91f5ff5d82da06489ee92f1dfa8d1d802f04813",
-      "source": "https://images3.alphacoders.com/111/1110619.png",
-      "page": "https://wall.alphacoders.com/big.php?i=1110619",
-      "original_sha256": "44c55f32b52c9d9e24d686b4684d4ae84d9c2c4fe693e7a5d7a69f407597ad95"
+      "label": "K/DA — вместе с Серафиной, Riot Games",
+      "file": "kda-desktop-kda-allout.jpg",
+      "width": 3648,
+      "height": 2052,
+      "original_width": 3648,
+      "original_height": 2052,
+      "bytes": 880992,
+      "sha256": "a36a6dbeb19570c6c1c22e6a21e2fe542ada6325d087a4298f3d6f546e65a6ce",
+      "source": "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/801dba309f65afd00731f30a63ec3e1fdc89964b-3648x2052.jpg",
+      "page": "https://www.leagueoflegends.com/en-us/event/kda-official-fan-club/",
+      "original_sha256": "a36a6dbeb19570c6c1c22e6a21e2fe542ada6325d087a4298f3d6f546e65a6ce"
     },
     {
       "id": "kda-rooftop",
@@ -115,17 +115,17 @@
     },
     {
       "id": "kaisa",
-      "label": "Акали и Кай’Са — мотоцикл",
-      "file": "kda-desktop-kaisa.webp",
-      "width": 3840,
-      "height": 2160,
-      "original_width": 3840,
-      "original_height": 2160,
-      "bytes": 532542,
-      "sha256": "4d9b544c18ec7e86b0a5ceb797b1c89245cda806cdb01764251596627b345058",
-      "source": "https://rare-gallery.com/uploads/posts/340751-KDA-MORE-All-Out-Motorcycle-Akali-KaiSa-LoL-League-of-Legends-Video-Game.jpg",
-      "page": "https://rare-gallery.com/340751-kda-more-all-out-motorcycle-akali-kaisa-lol-league-of-legends-video-game.html",
-      "original_sha256": "84bd8195246c148e2922c9de51a22aaddda58489346ca04a054f8d654d33e4aa"
+      "label": "Кай’Са — портрет, Riot Games",
+      "file": "kda-desktop-kaisa.jpg",
+      "width": 1920,
+      "height": 1080,
+      "original_width": 1920,
+      "original_height": 1080,
+      "bytes": 234565,
+      "sha256": "23dceef7cad82a86b6c0f09eb1606a0d1eaef578d6eb28d806d4ccccb4ffef8c",
+      "source": "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/2f0c93ad0ec553f013ac799cff4c8484b2d78b7a-1920x1080.jpg",
+      "page": "https://www.leagueoflegends.com/en-us/event/kda-official-fan-club/",
+      "original_sha256": "23dceef7cad82a86b6c0f09eb1606a0d1eaef578d6eb28d806d4ccccb4ffef8c"
     }
   ]
 }

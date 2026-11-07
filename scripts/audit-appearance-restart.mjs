@@ -37,11 +37,16 @@ try {
     await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='cosmos');
     await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('takt.appearance-pending.v1:')));
     assert.ok(blocked>0,'Reproduce failed appearance delivery');
+    await page.locator('[data-message-color-choice="rose"]').evaluate(button=>button.click());
+    // Another device resaves the same values: the revision changed, but neither
+    // selected field conflicts. The queued local choice must survive restart.
+    assert.equal((await setRemote('dark')).status(),200);
     // No init script reseeds storage: the new document must recover the local
     // choice even after receiving the server's still-old dark appearance.
     await page.reload();await page.locator('.view-card[data-chat-id="1"]').waitFor();
     await page.waitForTimeout(350);
     assert.equal(await page.evaluate(()=>document.documentElement.dataset.themeVariant),'cosmos');
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.messageColor),'rose');
     assert.equal((await(await context.request.get(base+'/api/state')).json()).appearance.theme,'dark');
     if(width<821) {
       assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
@@ -51,6 +56,7 @@ try {
     await page.unroute('**/api/preferences/appearance');
     await page.waitForFunction(()=>!Object.keys(localStorage).some(key=>key.startsWith('takt.appearance-pending.v1:')),null,{timeout:18000});
     assert.equal((await(await context.request.get(base+'/api/state')).json()).appearance.theme,'cosmos');
+    assert.equal((await(await context.request.get(base+'/api/state')).json()).appearance.message_color,'rose');
     assert.equal((await setRemote('graphite')).status(),200);
     await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='graphite');
     // Reproduce a background refresh while the user is already in the app.

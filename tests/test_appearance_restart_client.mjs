@@ -198,3 +198,33 @@ test('a fresh color change rebases on the latest account theme without reverting
   assert.equal(writes[1].expected_updated_at,latest.updated_at);assert.equal(writes[1].theme,'kda-firestar');
   assert.equal(first.theme(),'kda-firestar');assert.equal(first.root.dataset.messageColor,'rose');assert.equal(first.dirty(),false);
 });
+
+test('an offline choice survives a restart when the server revision changed but its selected fields did not',async()=>{
+  const base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-06T10:00:00Z'};
+  const first=harness({request:async()=>{throw Error('Offline');}});
+  first.sync(base);first.choose('kda-firestar','rose');first.schedule();await first.flush();
+  const latest={...base,updated_at:'2026-11-06T10:01:00Z'},writes=[];
+  const restarted=harness({storage:first.storage,request:async(_url,options)=>{
+    const value=JSON.parse(options.body);writes.push(value);
+    if(writes.length===1)throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:latest});
+    return {appearance:{...value,updated_at:'2026-11-06T10:02:00Z'}};
+  }});
+  restarted.sync(latest);await restarted.flush();
+  assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.root.dataset.messageColor,'rose');
+  assert.equal(restarted.dirty(),false);assert.equal(writes.length,2);
+});
+
+test('an offline theme and a newer remote color merge independently after restart',async()=>{
+  const base={theme:'cosmos',message_color:'blue',updated_at:'2026-11-06T10:00:00Z'};
+  const first=harness({request:async()=>{throw Error('Offline');}});
+  first.sync(base);first.choose('kda-firestar','blue');first.schedule({fields:['theme']});await first.flush();
+  const latest={...base,message_color:'rose',updated_at:'2026-11-06T10:01:00Z'},writes=[];
+  const restarted=harness({storage:first.storage,request:async(_url,options)=>{
+    const value=JSON.parse(options.body);writes.push(value);
+    if(writes.length===1)throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:latest});
+    return {appearance:{...value,updated_at:'2026-11-06T10:02:00Z'}};
+  }});
+  restarted.sync(latest);await restarted.flush();
+  assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.root.dataset.messageColor,'rose');
+  assert.deepEqual(writes[1].fields,['theme']);
+});

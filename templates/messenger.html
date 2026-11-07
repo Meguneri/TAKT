@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0d1525">
   <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)"></script>
   <script src="{{ url_for('static', filename='js/wallpaper-preferences.js') }}?v=__RELEASE_VERSION__"></script>
+  <script src="{{ url_for('static', filename='js/custom-appearance.js') }}?v=__RELEASE_VERSION__"></script>
   <meta name="application-name" content="Такт">
   <meta name="apple-mobile-web-app-title" content="Такт">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -808,6 +809,23 @@
         </div>
       </div>
       <fieldset class="wallpaper-settings" data-wallpaper-settings><legend>Фон KDA FIRESTAR</legend><label class="wallpaper-rotation"><span>Чередовать при запуске</span><input type="checkbox" role="switch" aria-label="Чередовать фон при запуске"><span class="wallpaper-switch" aria-hidden="true"></span></label><label class="wallpaper-selection"><span>Изображение</span><select aria-label="Фон KDA FIRESTAR"></select></label><small>Выбор изображения отключает чередование. Применяется только к теме KDA FIRESTAR.</small></fieldset>
+      <fieldset class="personal-appearance" data-custom-appearance>
+        <legend>Свои фоны и темы</legend>
+        <p>Сохраняются на этом устройстве. Изображения не сжимаются и не отправляются на сервер.</p>
+        <label>Мой фон<select data-personal-wallpapers aria-label="Мой фон"><option value="">Фон выбранной темы</option></select></label>
+        <div class="personal-actions"><button type="button" data-personal-upload-button>Добавить изображение</button><button type="button" data-personal-delete-wallpaper disabled>Удалить фон</button></div>
+        <input type="file" accept="image/jpeg,image/png,image/webp" data-personal-upload hidden>
+        <label>Затемнение фона <output data-personal-dim-value>45%</output><input type="range" min="0" max="80" step="5" value="45" data-personal-dim aria-label="Затемнение своего фона"></label>
+        <label>Моя тема<select data-personal-themes aria-label="Моя тема"><option value="">Стандартная тема</option></select></label>
+        <div class="personal-actions"><button type="button" data-personal-new-theme>Создать тему</button><button type="button" data-personal-delete-theme disabled>Удалить тему</button></div>
+        <div class="personal-editor" data-personal-editor hidden>
+          <label>Название<input type="text" maxlength="40" data-personal-name autocomplete="off"></label>
+          <div class="personal-colors"><label>Фон<input type="color" value="#21101e" data-personal-background></label><label>Акцент<input type="color" value="#c75c8c" data-personal-accent></label></div>
+          <div class="personal-preview" data-personal-preview><strong>Предпросмотр</strong><span>Входящее сообщение</span><span>Ваше сообщение <b>♥</b></span><small>Цвет текста подбирается для читаемости.</small></div>
+          <div class="personal-actions"><button type="button" data-personal-save-theme>Сохранить и применить</button><button type="button" data-personal-cancel-theme>Отмена</button></div>
+        </div>
+        <p role="status" aria-live="polite" data-personal-status></p>
+      </fieldset>
       <div class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений">
         <strong>Цвет моих сообщений</strong>
         <div>

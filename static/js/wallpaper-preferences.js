@@ -6,7 +6,7 @@
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const save = (key,value) => { try { localStorage.setItem(key,value); } catch {} };
   const desktopNames = ['evelynn', 'evelynn-allout', 'akali', 'akali-metro', 'ahri-baddest', 'ahri', 'kda-allout', 'kda-rooftop', 'kaisa', 'nebula', 'milky-way', 'stars'];
-  const desktopLabels = ['Эвелинн · POP/STARS', 'Эвелинн · ALL OUT', 'Акали · ALL OUT', 'Акали · Метро', 'Ари · THE BADDEST', 'Ари · Неоновый портрет', 'K/DA · ALL OUT', 'K/DA · На крыше', 'Акали и Кай’Са · Мотоцикл', ...labels.slice(4)];
+  const desktopLabels = ['Эвелинн · POP/STARS', 'Эвелинн · ALL OUT', 'Акали · На закате', 'Акали · Метро', 'Ари · THE BADDEST', 'Ари · Неоновый портрет', 'K/DA · Вместе с Серафиной', 'K/DA · На крыше', 'Кай’Са · Портрет', ...labels.slice(4)];
   const createState = (choices, titles, prefix, rotationCount) => {
     const load = key => read(prefix + key) ?? read('takt.wallpaper.' + key);
     const rotating = load('rotate') !== 'false';

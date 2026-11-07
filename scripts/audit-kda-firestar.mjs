@@ -52,6 +52,19 @@ try {
     await page.locator('.message-bubble').first().waitFor();
     const palette=await page.evaluate(()=>{const root=getComputedStyle(document.documentElement);return {primary:root.getPropertyValue('--primary').trim(),ink:root.getPropertyValue('--wallpaper-ink').trim(),overflow:document.documentElement.scrollWidth>innerWidth};});
     assert.equal(palette.overflow,false);assert.ok(palette.ink);
+    // Cover the reported placeholders, Saved icon, action button and unread
+    // badges with the real cascade on desktop and both mobile widths.
+    const accents=await page.evaluate(()=>{
+      const probe=document.createElement('div');document.body.append(probe);
+      probe.innerHTML='<span class="avatar avatar-blue"></span><span class="avatar avatar-lilac"></span><span class="avatar is-saved"></span><button class="message-menu-trigger"></button><b class="view-card-count"></b><div class="view-card has-quiet-unread"><b class="view-card-count"></b></div>';
+      const colors=[...probe.children].slice(0,5).map(node=>({bg:getComputedStyle(node).background,fg:getComputedStyle(node).color}));
+      const quiet=getComputedStyle(probe.lastElementChild.firstElementChild).background;
+      probe.remove();return {colors,quiet};
+    });
+    for(const color of accents.colors) assert.doesNotMatch(color.bg,/39, 59, 105|64, 52, 95|244, 239, 255|69, 98, 232|116, 73, 223|38, 58, 92/,'KDA must not inherit fixed blue/purple fills');
+    assert.notEqual(accents.quiet,accents.colors[4].bg,'Muted unread badges stay quieter than normal unread');
+    const receiptColor=await page.evaluate(()=>{const node=document.createElement('span');node.className='message-receipt';node.dataset.status='sent';document.body.append(node);const color=getComputedStyle(node).color;node.remove();return color;});
+    assert.notEqual(receiptColor,'rgb(143, 197, 255)','The unread outgoing envelope also follows KDA');
     await page.locator('.pinned-message-bar').waitFor();
     const pinned=await page.locator('.pinned-message-bar').evaluate(node=>getComputedStyle(node).backgroundColor);
     assert.notEqual(pinned,'rgb(24, 35, 56)');
