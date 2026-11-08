@@ -946,7 +946,7 @@ function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos'
     drawImage() { counters.bitmaps += 1; },
     createRadialGradient() { counters.gradients += 1; return { addColorStop() {} }; },
   });
-  const document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { themeVariant: theme } },
+  const document = { hidden: false, hasFocus: () => true, transitioning:false, documentElement: { dataset: { themeVariant: theme }, classList: {contains:()=>document.transitioning} },
     createElement: () => { counters.canvases += 1; return { width: 0, height: 0, getContext: drawing }; } };
   const canvas = { width: 0, height: 0, dataset: {} };
   const motion = { matches: false }; const viewer = { open: false };
@@ -1123,6 +1123,19 @@ test('Cosmos gives scrolling and input priority, then resumes one animation loop
   assert.equal(h.frames.size, 1);
 });
 
+test('Cosmos yields during theme transitions and resumes a single animation loop', () => {
+  const h = cosmosHarness();
+  h.syncCosmosAnimation();
+  assert.equal(h.frames.size, 1);
+  h.document.transitioning = true;
+  h.syncCosmosAnimation();
+  assert.equal(h.frames.size, 0);
+  h.document.transitioning = false;
+  h.syncCosmosAnimation();
+  h.syncCosmosAnimation();
+  assert.equal(h.frames.size, 1);
+});
+
 test('Cosmos moves the cheap panorama every display frame while throttling canvas paints', () => {
   const h = cosmosHarness();
   h.syncCosmosAnimation();
@@ -1289,6 +1302,7 @@ test('jump-to-bottom affordance appears away from the end and hides after return
   h.scrollConversationToEnd(); h.flush();
   assert.equal(h.jumpBottom.hidden, true);
   h.releaseConversationEnd(); h.area.scrollTop = 500; h.emit('scroll');
+  h.tick(); // Visual controls are batched into the next animation frame.
   assert.equal(h.jumpBottom.hidden, false);
   h.scrollConversationToEnd(true);
   assert.equal(h.area.lastScroll.behavior, 'smooth');
@@ -1716,7 +1730,7 @@ test('background tabs neither stay online nor mark a preloaded mobile chat as re
 });
 
 test('packaged apps use native notification permission and FCM delivery outside the process', () => {
-  const notificationSource = section('  const pushSupported =', '  const formatTime =');
+  const notificationSource = section('  const pushSupported =', '  const { formatTime, calendarDateKey, formatConversationDate } =');
   const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
   assert.match(notificationSource, /request_native_notification_permission/);
   assert.match(notificationSource, /native_notification_permission/);

@@ -3,8 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const section = source.slice(source.indexOf('  const callIsCurrent ='), source.indexOf('  const poll = async'));
+const source = readFileSync(new URL('../static/js/call-controller.js', import.meta.url), 'utf8');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function track(kind, id) {
@@ -54,7 +53,9 @@ function harness() {
     requestJson: async (url, options) => { requests.push({ url, options }); return options?.method === 'POST' ? { call: { id: 'created' } } : url.includes('/signals') ? { signals: [] } : { call: { status: 'ringing' } }; },
     waitForClientOperation: (promise) => promise,
   });
-  vm.runInContext(`${section}\nglobalThis.api = { acquireCallMedia, createRtcPeer, startOutgoingCall, showIncomingCall, acceptIncomingCall, endCurrentCall, cleanupCall, pollCallSignals, processSignal, toggleCallTrack, switchCallDevice, refreshCallDevices };`, context);
+  vm.runInContext(source, context);
+  context.api = context.window.TaktCallController({...context, state:context,
+    requestJson:(...args)=>context.requestJson(...args), waitForClientOperation:(...args)=>context.waitForClientOperation(...args)});
   return { c: context, api: context.api, node, requests, timers, peers };
 }
 function ready(h, mode = 'video') {

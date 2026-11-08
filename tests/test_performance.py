@@ -6,6 +6,29 @@ import time
 import app as app_module
 
 
+def test_search_enriches_repeated_chat_once_without_changing_results(tmp_path, monkeypatch):
+    app = app_module.create_app({"TESTING": True, "SECRET_KEY": "search-performance",
+        "DATABASE": str(tmp_path / "search.sqlite3"), "UPLOAD_FOLDER": str(tmp_path / "uploads")})
+    client = app.test_client()
+    client.post('/api/auth/demo')
+    with sqlite3.connect(app.config['DATABASE']) as connection:
+        for i in range(35):
+            connection.execute("INSERT INTO messages(chat_id,sender_id,body,kind,created_at) VALUES(1,1,?,'text','2026-11-08T00:00:00+00:00')", (f'audituniquesearch {i}',))
+    enriched = []
+    original = app_module.chat_for_user
+    def traced(connection, row, user_id, summaries=None):
+        enriched.append(row['id'])
+        return original(connection, row, user_id, summaries)
+    monkeypatch.setattr(app_module, 'chat_for_user', traced)
+    response = client.get('/api/search?q=audituniquesearch')
+    assert response.status_code == 200
+    result = response.get_json()
+    assert len(result['results']) == 30
+    assert all(item['chat_title'] == result['results'][0]['chat_title'] for item in result['results'])
+    assert enriched == [1]
+    assert result['next_before']
+
+
 def test_static_compression_preserves_cache_validation_and_byte_ranges(tmp_path):
     app = app_module.create_app({'TESTING': True, 'DATABASE': str(tmp_path / 'static.sqlite3'), 'UPLOAD_FOLDER': str(tmp_path / 'uploads')})
     client = app.test_client()

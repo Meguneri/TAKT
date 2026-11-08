@@ -15,6 +15,41 @@ const harness = () => {
   return { cache, records, storage };
 };
 const state = id => ({ current_user: { id, username: `user${id}`, display_name: 'Name', avatar: 'A', bio: '', secret: 'never' }, chats: [{ id: 7, last_message: 'hello' }], inbox: [], drafts: [{ chat_id: 7, body: 'unsent' }], feeds: [], appearance: { theme: 'dark' }, event_cursor: 920, csrf_token: 'secret', incoming_call: { id: 9 }, calls: [{ id: 9 }] });
+
+test('identical snapshots skip disk writes, queued snapshots coalesce and failures remain retryable', async () => {
+  const storage = new Map(); let writes = 0, fail = false, saved;
+  const context = vm.createContext({window:{}, structuredClone, Date, JSON});
+  vm.runInContext(readFileSync(path,'utf8'), context);
+  const cache = context.window.TaktStartupCache.create({
+    storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}, read:async()=>saved,
+    write:async(k,v)=>{ writes++; if(fail) throw Error('disk'); saved=v; },
+  });
+  await Promise.all(Array.from({length:100},()=>cache.save(state(1))));
+  assert.equal(writes,1);
+  await cache.save(state(1)); assert.equal(writes,1);
+  const next=state(1); next.drafts[0].body='new draft';
+  fail=true; await assert.rejects(cache.save(next));
+  fail=false; await cache.save(next); assert.equal(saved.drafts[0].body,'new draft');
+  const queued=state(1); const pending=cache.save(queued); queued.chats[0].last_message='mutated after save';
+  await pending; assert.equal(saved.chats[0].last_message,'hello');
+  cache.invalidate(); await cache.save(state(1)); assert.equal(writes,5);
+});
+
+test('a slow disk keeps the in-flight write and only the newest queued snapshot', async () => {
+  let unblock, started; const ready=new Promise(resolve=>{started=resolve;});
+  const values=new Map(), written=[];
+  const context=vm.createContext({window:{},structuredClone,Date,JSON});
+  vm.runInContext(readFileSync(path,'utf8'),context);
+  const cache=context.window.TaktStartupCache.create({
+    storage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)},read:async()=>null,
+    write:async(_id,value)=>{written.push(value.chats[0].last_message);if(written.length===1){started();await new Promise(resolve=>{unblock=resolve;});}},
+  });
+  const first=cache.save(state(1));await ready;
+  const second=state(1);second.chats[0].last_message='intermediate';const pending=cache.save(second);
+  second.chats[0].last_message='latest';const last=cache.save(second);const settled=cache.settled();
+  unblock();await Promise.all([first,pending,last,settled]);
+  assert.deepEqual(written,['hello','latest']);
+});
 test('cache restores display state, without credentials, live calls or an authoritative cursor', async () => {
   const { cache } = harness();
   await cache.save(state(1));

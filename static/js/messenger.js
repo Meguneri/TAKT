@@ -512,6 +512,7 @@
   let hostedAuth = false;
   let authMode = 'login';
   let accountSecurityUI = null;
+  let composerMeasure = null;
   let accountSwitchPending = false;
   let toastTimer = 0;
   let searchTimer = 0;
@@ -1515,6 +1516,7 @@
   };
 
   const shouldAnimateCosmos = () => document.documentElement.dataset.themeVariant === 'cosmos'
+    && !document.documentElement.classList.contains('theme-transitioning')
     && !motionPreference.matches && !navigator.connection?.saveData && !document.hidden
     && cosmosWindowFocused && !mediaViewer.open && !cosmosInteractionTimer;
 
@@ -2496,7 +2498,7 @@
     const focusedHistory = Boolean(chatId && conversationCache.get(chatId)?.focus_message_id);
     const visible = Boolean(chatId && Number(renderedChatId) === chatId && messageArea.querySelector('.message-row')
       && (focusedHistory || distance > 72));
-    conversationJumpBottom.toggleAttribute('hidden', !visible);
+    if (conversationJumpBottom.hidden !== !visible) conversationJumpBottom.toggleAttribute('hidden', !visible);
   };
 
   let conversationHasLeftEnd = false;
@@ -3060,6 +3062,10 @@
     }
   };
   const checkConnection = async ({interactive = false} = {}) => {
+    // Successful authenticated traffic is already evidence of reachability.
+    // Never suppress an explicit retry or recovery from an error.
+    if (!interactive && connectionState === 'connected'
+        && Date.now() - (globalThis.TaktConnectionStatus?.lastSuccess || 0) < 15000) return;
     if (connectionProbe) {
       if (!interactive) return;
       ++connectionGeneration; connectionProbe.abort(); connectionProbe = null;
@@ -3094,7 +3100,9 @@
     }
   };
   globalThis.TaktConnectionStatus = {
+    lastSuccess: 0,
     success() {
+      this.lastSuccess = Date.now();
       if (connectionState === 'connected') return;
       ++connectionGeneration; connectionProbe?.abort(); connectionProbe = null;
       window.clearTimeout(connectionRetryTimer); connectionRetryTimer = 0;
@@ -4807,39 +4815,7 @@
     });
   }
 
-  const formatTime = (value) => {
-    if (!value) return '';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    if (formatTime.locale !== currentLocale) {
-      formatTime.locale = currentLocale;
-      formatTime.formatter = new Intl.DateTimeFormat(currentLocale, { hour: '2-digit', minute: '2-digit' });
-    }
-    return formatTime.formatter.format(date);
-  };
-
-  const calendarDateKey = (value) => {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  };
-
-  const formatConversationDate = (value) => {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const target = new Date(date); target.setHours(0, 0, 0, 0);
-    const days = Math.round((today.getTime() - target.getTime()) / 86400000);
-    if (days === 0) return tr('Сегодня', 'Today');
-    if (days === 1) return tr('Вчера', 'Yesterday');
-    const withYear = date.getFullYear() !== today.getFullYear();
-    const key = `${currentLocale}:${withYear}`;
-    const formatters = formatConversationDate.formatters ||= new Map();
-    if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(currentLocale, {
-      day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}),
-    }));
-    return formatters.get(key).format(date);
-  };
+  const { formatTime, calendarDateKey, formatConversationDate } = window.TaktDateFormatting({ getLocale: () => currentLocale, tr });
 
   const formatPresence = (chat) => {
     if (!chat) return tr('личный чат', 'direct chat');
@@ -5605,6 +5581,8 @@
       renderNoActiveChat();
     }
     accountSecurityUI?.reset();
+    if (composerMeasure) { composerMeasure.replaceChildren(); composerMeasure.sourceHTML = null; }
+    writeComposerJournal.last = null;
     cancelVoiceRecording();
     outboxSessionPaused = true;
     app.classList.add('is-locked');
@@ -5825,6 +5803,10 @@
   };
 
   const renderChatCardStatus = (status, state) => {
+    const cache = renderChatCardStatus.cache ||= new WeakMap();
+    const previous = cache.get(status);
+    if (previous?.text === state.text && previous.typing === state.typing) return;
+    cache.set(status, { text: state.text, typing: state.typing });
     status.classList.toggle('is-typing', state.typing);
     status.textContent = state.text;
     if (!state.typing) return;
@@ -5885,7 +5867,12 @@
     }
     const cards = chats.map((chat) => {
       const listStatus = chat.saved ? null : chatListStatus(chat);
-      const card = make('article', `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${chat.feed_key || chat.notification_mode === 'muted' ? ' has-quiet-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`);
+      const existing = existingCards.get(String(chat.id));
+      const signature = JSON.stringify([chat, listStatus, currentLocale, formatTime(chat.updated_at)]);
+      const className = `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${chat.feed_key || chat.notification_mode === 'muted' ? ' has-quiet-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`;
+      if (existing?.dataset.chatRenderSignature === signature && existing.className === className) return existing;
+      const card = make('article', className);
+      card.dataset.chatRenderSignature = signature;
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       if (Number(chat.id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
@@ -5920,8 +5907,8 @@
       menu.innerHTML = iconMarkup('more');
       menu.hidden = Boolean(chat.saved);
       card.append(menu);
-      const existing = existingCards.get(String(chat.id));
       if (!existing) return card;
+      existing.dataset.chatRenderSignature = signature;
       // Retain the card node across state refreshes so its typing glow can
       // transition in either direction instead of popping on a new element.
       existing.className = card.className;
@@ -5943,13 +5930,19 @@
     list.hidden = false;
     const spaces = (serverState?.chats || []).filter((chat) => chat.kind === 'group' && !chat.feed_key);
     const retainedAvatars = captureListAvatars('.view-card');
+    const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')].map(card => [String(card.dataset.chatId), card]));
     if (!spaces.length) {
       const empty = make('div', 'empty-state');
       empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет групп', 'No groups yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
       list.replaceChildren(empty); return;
     }
     const cards = spaces.map((space) => {
-      const card = make('article', `view-card${space.id === activeChatId ? ' is-active' : ''}`);
+      const signature = JSON.stringify([space, currentLocale, activeChatId]);
+      const existing = existingCards.get(String(space.id));
+      const className = `view-card${space.id === activeChatId ? ' is-active' : ''}`;
+      if (existing?.dataset.spaceRenderSignature === signature && existing.className === className) return existing;
+      const card = make('article', className);
+      card.dataset.spaceRenderSignature = signature;
       card.tabIndex = 0; card.dataset.chatId = space.id;
       if (Number(space.id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
       const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
@@ -5964,7 +5957,8 @@
       menu.innerHTML = iconMarkup('more');
       card.append(avatar, copy, menu); return card;
     });
-    list.replaceChildren(...cards);
+    cards.forEach((card, index) => { if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null); });
+    while (list.children.length > cards.length) list.lastElementChild.remove();
   };
 
   const renderFeeds = () => {
@@ -6494,301 +6488,7 @@
     return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
   };
 
-  const waitForVideoPlayback = async (source, signal, onPreparing) => {
-    const url = new URL(source, location.href);
-    if (!['1', 'compat', 'full'].includes(url.searchParams.get('playback'))) return;
-    url.searchParams.set('playback_status', '1');
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-      const state = await requestJson(url.href, { signal });
-      if (state.state === 'ready') return;
-      if (!['preparing', 'queued'].includes(state.state)) {
-        throw new Error(tr('Не удалось подготовить выбранное качество. Повторите позже или выберите другое разрешение.',
-          'This quality could not be prepared. Try again later or choose another resolution.'));
-      }
-      onPreparing?.();
-      await new Promise((resolve, reject) => {
-        const cancel = () => { window.clearTimeout(timer); reject(new DOMException('Cancelled', 'AbortError')); };
-        const timer = window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, 3000);
-        signal.addEventListener('abort', cancel, { once: true });
-        if (signal.aborted) cancel();
-      });
-    }
-    throw new Error(tr('Подготовка занимает больше времени. Повторите позже или выберите другое разрешение.',
-      'Preparation is taking longer. Retry later or choose another resolution.'));
-  };
-
-  const loadVideoQualities = async (item, signal) => {
-    const original = item.originalUrl || item.url;
-    if (!/\/api\/attachments\/\d+(?:\?|$)/.test(original)) return null;
-    const url = new URL(original, location.href);
-    url.searchParams.delete('playback'); url.searchParams.set('playback_options', '1');
-    const data = await requestJson(url.href, { signal });
-    return Array.isArray(data.qualities) ? data.qualities : null;
-  };
-
-  const viewerVideoQualities = (item) => {
-    const original = item.originalUrl || item.url;
-    const qualities = [{ id: 'original', url: original, label: item.height > 0 ? `${item.height}p` : tr('Авто', 'Auto') }];
-    if (/\/api\/attachments\/\d+(?:\?|$)/.test(original)) {
-      if (item.preferCompatibleSource) {
-        const url = new URL(original, location.href);
-        url.searchParams.set('playback', 'full'); url.searchParams.set('playback_ready', '1');
-        qualities[0].url = url.href;
-      }
-      for (const [id, playback, label] of [['hd', '1', '720p'], ['low', 'compat', '480p']]) {
-        const url = new URL(original, location.href);
-        url.searchParams.set('playback', playback);
-        url.searchParams.set('playback_ready', '1');
-        qualities.push({ id, url: url.href, label });
-      }
-    }
-    return qualities;
-  };
-
-  const syncVideoQualitySelect = (select, qualities, selected) => {
-    // Keep existing options alive while Android's native select popup is open.
-    const choices = qualities.filter(quality => !qualities.some(other => other.label === quality.label
-      && other !== quality && (other.id === selected.id || (quality.id !== selected.id && qualities.indexOf(other) < qualities.indexOf(quality)))));
-    if (select.options.length !== choices.length || choices.some((quality, index) => select.options[index]?.value !== quality.id)) {
-      select.replaceChildren(...choices.map(quality => { const option = make('option', '', quality.label); option.value = quality.id; return option; }));
-    }
-    choices.forEach((quality, index) => { select.options[index].textContent = quality.label; select.options[index].title = quality.label; });
-    if (select.value !== selected.id) select.value = selected.id;
-    select.disabled = choices.length < 2;
-  };
-
-  // Each source attempt owns its callbacks. Late play/fetch failures cannot
-  // downgrade a newer selection, and transport errors never diagnose hardware.
-  const createViewerVideoPlayback = ({ item, video, prepare, isCurrent, onReady, onError, onQuality, onPreparing, onOptions, onBlocked, onWaiting, initialState, preferCompatibleSource = false, checkPrepared = waitForVideoPlayback, discoverQualities = loadVideoQualities }) => {
-    let qualities = viewerVideoQualities({ ...item, preferCompatibleSource });
-    let generation = 0, index = 0, disposed = false, ready = false, restoring = false;
-    let automaticRecoveries = 0, hasPlaybackProgress = false;
-    let preparationController, playbackTimer, detachEvents = () => {};
-    let playCurrent = () => Promise.resolve();
-    const playbackDocument = typeof document === 'undefined' ? null : document;
-    const playbackHidden = () => Boolean(playbackDocument?.hidden);
-    let resume = {
-      time: Number.isFinite(initialState?.time) ? Math.max(0, initialState.time) : 0,
-      paused: initialState?.paused === true,
-      rate: Number.isFinite(initialState?.rate) && initialState.rate > 0 ? initialState.rate : video.playbackRate || 1,
-    };
-    if (typeof initialState?.muted === 'boolean') video.muted = initialState.muted;
-    if (Number.isFinite(initialState?.volume)) video.volume = Math.max(0, Math.min(1, initialState.volume));
-    const clearPlaybackTimer = () => { window.clearTimeout(playbackTimer); playbackTimer = null; };
-    const capture = () => {
-      if (ready && !restoring) resume = { time: video.currentTime || 0, paused: video.paused && !video.error, rate: video.playbackRate || 1 };
-    };
-    const select = async (id, fallback = false, force = false, automaticRecovery = false) => {
-      const next = qualities.findIndex((quality) => quality.id === id);
-      if (next < 0 || disposed) return;
-      if (!force && !fallback && ready && next === index && !video.error) return;
-      if (!force && !fallback) { automaticRecoveries = 0; hasPlaybackProgress = false; }
-      preparationController?.abort();
-      preparationController = new AbortController();
-      const preparation = preparationController;
-      capture(); ready = false; restoring = false; index = next;
-      const selected = qualities[index];
-      const attempt = ++generation;
-      const current = () => !disposed && isCurrent() && attempt === generation;
-      clearPlaybackTimer(); detachEvents();
-      playCurrent = () => Promise.resolve();
-      video.pause(); video.removeAttribute('src');
-      onQuality(qualities, selected, fallback);
-      let failed = false, blocked = false, visibilityResumePending = false, lastTime = resume.time;
-      const reveal = () => {
-        if (!current() || failed || ready || restoring || video.seeking) return;
-        ready = true; onReady();
-      };
-      const fail = (error, mediaFailure = false) => {
-        if (!current() || failed || error?.name === 'AbortError') return;
-        if (error?.name === 'NotAllowedError') {
-          blocked = true; onWaiting?.(false);
-          if (video.readyState >= 1) { clearPlaybackTimer(); reveal(); }
-          onBlocked?.(error);
-          return;
-        }
-        failed = true;
-        clearPlaybackTimer(); onWaiting?.(false);
-        const decodeFailure = error?.name === 'NotSupportedError' || (mediaFailure && [3, 4].includes(video.error?.code));
-        // Keep the user's playback intent for retry, then stop media that
-        // might recover late behind the visible error surface.
-        capture(); ready = false; video.pause();
-        if (decodeFailure && index + 1 < qualities.length) {
-          void select(qualities[index + 1].id, true);
-        } else onError(error);
-      };
-      const watchPlayback = () => {
-        // Repeated waiting/stalled events must not postpone this deadline.
-        if (playbackTimer != null || playbackHidden() || video.ended || (ready && video.paused)) return;
-        const watchedTimer = window.setTimeout(() => {
-          if (playbackTimer !== watchedTimer) return;
-          playbackTimer = null;
-          if (!current() || failed || playbackHidden() || video.ended || ((ready || restoring) && video.paused)) return;
-          // Some WebViews stop emitting progress events before reporting an
-          // error. Check the clock as well, without treating a live decoder as
-          // stalled merely because its timeupdate notification was delayed.
-          if (!restoring && !video.seeking && video.currentTime > lastTime) {
-            lastTime = video.currentTime; hasPlaybackProgress = true; capture(); watchPlayback(); return;
-          }
-          if (hasPlaybackProgress && !blocked && !resume.paused && automaticRecoveries < 2) {
-            automaticRecoveries += 1;
-            // Retry the same source and keep the playback intent captured
-            // before select pauses/removes it. A slow link is not a codec error.
-            void select(selected.id, false, true, true);
-            return;
-          }
-          fail(new Error(tr('Видео долго не отвечает. Повторите загрузку или выберите другое качество.',
-            'Video is taking too long. Retry loading or choose another quality.')));
-        }, 20000);
-        playbackTimer = watchedTimer;
-      };
-      try {
-        await waitForClientOperation(checkPrepared(selected.url, preparation.signal, () => {
-          if (current()) onPreparing?.();
-        }), 135000, () => preparation.abort());
-        if (!current()) return;
-        const source = await waitForClientOperation(prepare(selected.url, preparation.signal), 30000, () => preparation.abort());
-        if (!current()) return;
-        if (!source) throw new Error(tr('Не удалось загрузить видео. Повторите загрузку.', 'Could not load video. Retry loading.'));
-        const events = {
-          onloadedmetadata: () => {
-            if (!current() || failed) return;
-            video.playbackRate = resume.rate;
-            // The same element retains its live mute/volume values across src
-            // changes, including user adjustments made while preparation waits.
-            if (resume.time > 0) {
-              const time = Number.isFinite(video.duration) ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
-              restoring = Math.abs(video.currentTime - time) > .01;
-              video.currentTime = time;
-            }
-            if (Number.isFinite(video.videoHeight) && video.videoHeight > 0) {
-              const option = qualities.find(quality => quality.id === selected.id) || selected;
-              option.height = video.videoHeight;
-              option.label = `${video.videoHeight}p`;
-              onOptions?.(qualities, option);
-            }
-            if (resume.paused || blocked) { clearPlaybackTimer(); reveal(); }
-          },
-          onloadeddata: () => { if (current()) { reveal(); if (resume.paused || blocked) clearPlaybackTimer(); } },
-          oncanplay: reveal,
-          onplaying: () => {
-            if (!current() || failed) return;
-            onWaiting?.(false); reveal(); watchPlayback();
-          },
-          ontimeupdate: () => {
-            if (!current() || failed || video.currentTime === lastTime) return;
-            if (!restoring && !video.seeking && !video.paused && video.currentTime > lastTime) hasPlaybackProgress = true;
-            lastTime = video.currentTime;
-            clearPlaybackTimer(); onWaiting?.(false); reveal();
-            capture(); watchPlayback();
-          },
-          onpause: () => {
-            if (!current()) return;
-            if (restoring) resume.paused = true;
-            else if (ready) { capture(); clearPlaybackTimer(); onWaiting?.(false); }
-          },
-          onended: () => { if (current() && !failed) { capture(); resume.paused = true; clearPlaybackTimer(); onWaiting?.(false); } },
-          onseeking: () => { if (current() && !failed && !resume.paused) { onWaiting?.(true); watchPlayback(); } },
-          onseeked: () => {
-            if (!current() || failed) return;
-            restoring = false;
-            if (resume.paused || blocked) { clearPlaybackTimer(); onWaiting?.(false); reveal(); }
-            else void playCurrent();
-          },
-          onwaiting: () => {
-            if (!current() || failed || video.paused) return;
-            onWaiting?.(true); watchPlayback();
-          },
-          onstalled: () => {
-            if (!current() || failed || video.paused) return;
-            if (video.readyState < 3) onWaiting?.(true);
-            watchPlayback();
-          },
-          onerror: () => fail(null, true),
-        };
-        for (const [name, handler] of Object.entries(events)) video[name] = handler;
-        const visibilityChanged = () => {
-          if (!current() || failed) return;
-          if (playbackHidden()) clearPlaybackTimer();
-          else if (visibilityResumePending && !resume.paused && !blocked && !video.ended) {
-            visibilityResumePending = false;
-            void playCurrent();
-          }
-          else if (!video.paused && !video.ended) watchPlayback();
-        };
-        playbackDocument?.addEventListener?.('visibilitychange', visibilityChanged);
-        detachEvents = () => {
-          for (const [name, handler] of Object.entries(events)) if (video[name] === handler) video[name] = null;
-          playbackDocument?.removeEventListener?.('visibilitychange', visibilityChanged);
-        };
-        // Opening a player is an explicit request to play. Metadata-only
-        // preload can withhold loadeddata indefinitely in mobile WebViews.
-        video.preload = 'auto';
-        video.src = source; video.load();
-        playCurrent = async () => {
-          if (!current() || failed) return;
-          if (playbackHidden()) {
-            // Only an interrupted automatic recovery may carry a deferred
-            // play intent across the background. User pause/ended/current()
-            // guards still decide whether returning can resume this attempt.
-            visibilityResumePending = automaticRecovery && !resume.paused && !blocked && !video.ended;
-            return;
-          }
-          visibilityResumePending = false;
-          blocked = false;
-          resume.paused = false;
-          watchPlayback();
-          try {
-            const started = video.play();
-            // play() changes paused synchronously, before its promise resolves.
-            // Arm now too: a ready paused source can skip the earlier guard,
-            // then wait forever for playing/seeked after returning from hiding.
-            watchPlayback();
-            await started;
-          } catch (error) { fail(error); }
-        };
-        watchPlayback();
-        if (!resume.paused) void playCurrent();
-      } catch (error) { fail(error); }
-    };
-    const discovery = new AbortController();
-    void waitForClientOperation(discoverQualities(item, discovery.signal), 8000, () => discovery.abort()).then((available) => {
-      if (disposed || !available?.some(quality => quality.id === 'original')) return;
-      const selectedId = qualities[index]?.id;
-      qualities = qualities.filter(quality => available.some(option => option.id === quality.id)).map(quality => {
-        const option = available.find(candidate => candidate.id === quality.id);
-        const height = quality.height || Number(option.height);
-        return { ...quality, height, label: height > 0 ? `${height}p` : quality.label };
-      });
-      index = qualities.findIndex(quality => quality.id === selectedId);
-      if (index < 0) { index = 0; void select('original'); }
-      else onOptions?.(qualities, qualities[index]);
-    }).catch(() => { /* Older servers keep the established quality menu. */ });
-    return { select, retry() {
-      automaticRecoveries = 0;
-      return select(qualities[index]?.id || 'original', false, true);
-    }, setRate(value) {
-      const rate = Number(value);
-      if (disposed || !Number.isFinite(rate) || rate <= 0) return;
-      video.playbackRate = rate;
-      // Unlike mute/volume, media load may reset the rate. Record the explicit
-      // choice even while preparation/restoration prevents capture().
-      resume.rate = rate;
-    }, play() {
-      if (disposed) return Promise.resolve();
-      // A play command can arrive while a replacement source is still being
-      // prepared. Keep that latest intent even before playCurrent is attached.
-      resume.paused = false;
-      return playCurrent();
-    }, pause() {
-      // User intent must survive metadata loading and an outstanding seek.
-      resume.paused = true; video.pause(); clearPlaybackTimer(); onWaiting?.(false);
-    }, dispose() {
-      disposed = true; generation += 1;
-      clearPlaybackTimer(); detachEvents(); preparationController?.abort(); discovery.abort();
-    } };
-  };
+  const { waitForVideoPlayback, loadVideoQualities, viewerVideoQualities, syncVideoQualitySelect, createViewerVideoPlayback } = window.TaktVideoPlayback({ requestJson, tr, make, waitForClientOperation });
   let viewerVideoPlayback = null;
 
   let viewerVideoBlobUrl = '';
@@ -8841,9 +8541,10 @@
       else high = mid - 1;
     }
     const activeDivider = dividers[low];
-    dateScrollIndicator.textContent = activeDivider.textContent;
-    dateScrollIndicator.dateTime = activeDivider.dateTime;
-    dateScrollIndicator.setAttribute('aria-label', activeDivider.getAttribute('aria-label') || activeDivider.textContent);
+    if (dateScrollIndicator.textContent !== activeDivider.textContent) dateScrollIndicator.textContent = activeDivider.textContent;
+    if (dateScrollIndicator.dateTime !== activeDivider.dateTime) dateScrollIndicator.dateTime = activeDivider.dateTime;
+    const label = activeDivider.getAttribute('aria-label') || activeDivider.textContent;
+    if (dateScrollIndicator.getAttribute('aria-label') !== label) dateScrollIndicator.setAttribute('aria-label', label);
     dateScrollIndicator.hidden = false;
   };
 
@@ -10128,10 +9829,15 @@
   });
   const writeComposerJournal = (snapshot) => {
     try {
-      const previous = JSON.parse(localStorage.getItem(composerJournalKey(snapshot.key)) || 'null');
+      const key = composerJournalKey(snapshot.key), raw = localStorage.getItem(key);
+      const cached = writeComposerJournal.last;
+      const previous = cached?.key === key && cached.raw === raw ? cached.value : JSON.parse(raw || 'null');
       if (previous?.updatedAt > snapshot.updatedAt) return;
       const { attachments, pendingItems, ...text } = snapshot;
-      localStorage.setItem(composerJournalKey(snapshot.key), JSON.stringify({ ...text, attachmentIds: (attachments || []).map((attachment) => attachment.id) }));
+      const value = { ...text, attachmentIds: (attachments || []).map((attachment) => attachment.id) };
+      const serialized = JSON.stringify(value);
+      if (serialized !== raw) localStorage.setItem(key, serialized);
+      writeComposerJournal.last = { key, raw: serialized, value };
     } catch (error) { showComposerSaveError(error); }
   };
   const captureLocalComposer = (chatId = activeChatId) => {
@@ -13460,6 +13166,15 @@
     if (!messageId || !chatId || message?.deleted) return;
     const mutation = { url: `/api/messages/${messageId}/pin`, method: pinned ? 'PUT' : 'DELETE' };
     closeFloatingMenus();
+    if (!pinned) {
+      const userId = Number(serverState?.current_user?.id);
+      const confirmed = await requestAppConfirmation({
+        title: tr('Открепить сообщение?', 'Unpin message?'),
+        message: tr('Оно останется в переписке, но исчезнет из закреплённых у участников.', 'It will remain in the conversation but leave the participants’ pinned messages.'),
+        acceptLabel: tr('Открепить', 'Unpin'), cancelLabel: tr('Отмена', 'Cancel'),
+      });
+      if (!confirmed || Number(serverState?.current_user?.id) !== userId) return;
+    }
     try {
       const payload = await requestJson(mutation.url, { method: mutation.method });
       const cached = conversationCache.get(chatId);
@@ -13657,7 +13372,7 @@
     sessionStorage.removeItem(conversationViewportStorageKey);
   };
 
-  accountSecurityUI = window.TaktAccountUI?.({
+  const initializeAccountSecurity = () => accountSecurityUI ||= window.TaktAccountUI?.({
     root: app, request: requestJson, user: () => serverState?.current_user, tr,
     setCsrf: (token) => { csrfToken = token; window.TaktNativeAppState?.persistSession?.(); },
     openDialog: openAppDialog, confirm: requestAppConfirmation,
@@ -13679,6 +13394,27 @@
       finally { window.location.reload(); }
     },
   });
+
+  let accountSecurityLoading = null;
+  const openAccountSecurity = async () => {
+    const userId = Number(serverState?.current_user?.id);
+    try {
+      if (!window.TaktAccountUI) {
+        accountSecurityLoading ||= new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = document.querySelector('[data-account-security-script]').dataset.accountSecurityScript;
+          script.onload = resolve;
+          script.onerror = () => { script.remove(); accountSecurityLoading = null; reject(new Error(tr('Не удалось загрузить настройки. Повторите попытку.', 'Could not load settings. Please retry.'))); };
+          document.head.append(script);
+        });
+        await accountSecurityLoading;
+      }
+      if (Number(serverState?.current_user?.id) !== userId || !userId) return;
+      initializeAccountSecurity();
+      settingsDialog.close();
+      await accountSecurityUI?.open();
+    } catch (error) { showToast(error.message); }
+  };
 
   const openSessions = async () => {
     profilePopover.hidden = true; sessionList.innerHTML = `<p class="summary-muted">${tr('Загружаем…', 'Loading…')}</p>`; openAppDialog(sessionsDialog);
@@ -13704,274 +13440,21 @@
     } catch (error) { showToast(error.message); }
   };
 
-  const callIsCurrent = (call) => Boolean(call && currentCall === call);
-  const requireCurrentCall = (call) => { if (!callIsCurrent(call)) throw new DOMException('Call cancelled', 'AbortError'); };
-  const stopCallStream = (stream) => stream?.getTracks().forEach((track) => track.stop());
-  const showCallDeviceError = (message = '') => {
-    const status = app.querySelector('[data-call-device-status]');
-    status.hidden = !message; status.textContent = message;
-  };
-  const syncCallControls = () => {
-    const ready = Boolean(currentCall?.mediaReady && callStream);
-    app.querySelector('[data-call-controls]').hidden = !ready;
-    for (const kind of ['audio', 'video']) {
-      const track = callStream?.getTracks().find((item) => item.kind === kind);
-      const button = app.querySelector(`[data-action="toggle-call-${kind}"]`);
-      button.hidden = !ready || !track;
-      button.disabled = Boolean(currentCall?.deviceBusy?.has(kind)) || track?.readyState === 'ended';
-      button.setAttribute('aria-pressed', String(Boolean(track && !track.enabled)));
-      button.textContent = kind === 'audio'
-        ? (track?.enabled ? tr('Выключить микрофон', 'Mute microphone') : tr('Включить микрофон', 'Unmute microphone'))
-        : (track?.enabled ? tr('Выключить камеру', 'Turn camera off') : tr('Включить камеру', 'Turn camera on'));
-      const select = app.querySelector(`[data-call-device="${kind}"]`);
-      select.disabled = !ready || !track || Boolean(currentCall?.deviceBusy?.has(kind)) || !select.options.length;
-    }
-    app.querySelector('[data-call-camera-control]').hidden = !callStream?.getVideoTracks().length;
-    localVideo.hidden = !callStream?.getVideoTracks().some((track) => track.enabled && track.readyState !== 'ended');
-  };
-  const refreshCallDevices = async (call = currentCall) => {
-    if (!callIsCurrent(call) || !callStream || !navigator.mediaDevices?.enumerateDevices) return;
-    const revision = call.deviceListRevision = (call.deviceListRevision || 0) + 1;
-    try {
-      const devices = await waitForClientOperation(navigator.mediaDevices.enumerateDevices(), 8000);
-      if (!callIsCurrent(call) || revision !== call.deviceListRevision) return;
-      for (const kind of ['audio', 'video']) {
-        const select = app.querySelector(`[data-call-device="${kind}"]`);
-        const label = kind === 'audio' ? tr('Микрофон', 'Microphone') : tr('Камера', 'Camera');
-        app.querySelector(kind === 'audio' ? '[data-call-microphone-label]' : '[data-call-camera-label]').textContent = label;
-        select.setAttribute('aria-label', label);
-        const track = callStream.getTracks().find((item) => item.kind === kind);
-        const selected = track?.getSettings().deviceId;
-        select.replaceChildren();
-        devices.filter((device) => device.kind === `${kind}input` && device.deviceId).forEach((device, index) => {
-          const option = make('option', '', device.label || `${label} ${index + 1}`);
-          option.value = device.deviceId; select.append(option);
-        });
-        if (selected && [...select.options].some((option) => option.value === selected)) select.value = selected;
-        else select.selectedIndex = -1;
-      }
-      syncCallControls();
-    } catch { if (callIsCurrent(call)) showCallDeviceError(tr('Не удалось получить список устройств. Подключите устройство заново или повторите звонок.', 'Could not list devices. Reconnect the device or retry the call.')); }
-  };
-  const acquireCallMedia = async (call, constraints) => {
-    let expired = false;
-    const pending = navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
-      if (expired || !callIsCurrent(call)) { stopCallStream(stream); throw new DOMException('Call cancelled', 'AbortError'); }
-      return stream;
-    });
-    try { return await waitForClientOperation(pending, 20000); }
-    catch (error) {
-      const message = {
-        NotAllowedError: tr('Разрешите доступ к микрофону и камере в настройках приложения или браузера и повторите звонок.', 'Allow microphone and camera access in app or browser settings, then retry the call.'),
-        NotFoundError: tr('Микрофон или камера не найдены. Подключите устройство и повторите.', 'Microphone or camera not found. Connect a device and retry.'),
-        NotReadableError: tr('Не удалось открыть микрофон или камеру. Проверьте, не заняты ли они другим приложением.', 'Could not open the microphone or camera. Check whether another app is using them.'),
-        OverconstrainedError: tr('Выбранное устройство недоступно. Выберите другое.', 'The selected device is unavailable. Select another device.'),
-      }[error.name];
-      if (message) throw Object.assign(new Error(message), { name: error.name });
-      throw error;
-    }
-    finally { expired = true; }
-  };
-  const watchCallTrack = (call, track) => track.addEventListener('ended', () => {
-    if (!callIsCurrent(call) || !callStream?.getTracks().includes(track)) return;
-    syncCallControls();
-    showCallDeviceError(track.kind === 'audio'
-      ? tr('Микрофон отключён. Выберите доступный микрофон.', 'Microphone disconnected. Select an available microphone.')
-      : tr('Камера отключена. Выберите доступную камеру.', 'Camera disconnected. Select an available camera.'));
-    void refreshCallDevices(call);
+  const { acquireCallMedia, createRtcPeer, startOutgoingCall, showIncomingCall, acceptIncomingCall, endCurrentCall, cleanupCall, pollCallSignals, processSignal, toggleCallTrack, switchCallDevice, refreshCallDevices, configureCallDialog } = window.TaktCallController({
+    state: {
+      get currentCall() { return currentCall; }, set currentCall(value) { currentCall = value; },
+      get rtcPeer() { return rtcPeer; }, set rtcPeer(value) { rtcPeer = value; },
+      get callStream() { return callStream; }, set callStream(value) { callStream = value; },
+      get signalTimer() { return signalTimer; }, set signalTimer(value) { signalTimer = value; },
+      get lastSignalId() { return lastSignalId; }, set lastSignalId(value) { lastSignalId = value; },
+      get pendingIceCandidates() { return pendingIceCandidates; }, set pendingIceCandidates(value) { pendingIceCandidates = value; },
+      get activeChatId() { return activeChatId; }, set activeChatId(value) { activeChatId = value; },
+      get serverState() { return serverState; }, set serverState(value) { serverState = value; },
+      get currentView() { return currentView; }, set currentView(value) { currentView = value; },
+    },
+    app, headerName, headerAvatar, callAvatar, callStatus, callTitle, localVideo, remoteVideo, callDialog, dismissedCallIds, openAppDialog, setAvatar, showToast, loadState, tr, make, requestJson, waitForClientOperation
   });
-  const switchCallDevice = async (kind, selectedId) => {
-    const call = currentCall, peer = rtcPeer, stream = callStream;
-    const oldTrack = stream?.getTracks().find((track) => track.kind === kind);
-    if (!call?.mediaReady || !peer || !oldTrack || !selectedId || call.deviceBusy?.has(kind)) return;
-    call.deviceBusy ||= new Set(); call.deviceBusy.add(kind); syncCallControls(); showCallDeviceError();
-    let replacement;
-    try {
-      replacement = await acquireCallMedia(call, { audio: kind === 'audio' ? { deviceId: { exact: selectedId } } : false,
-        video: kind === 'video' ? { deviceId: { exact: selectedId } } : false });
-      requireCurrentCall(call);
-      const track = replacement.getTracks().find((item) => item.kind === kind);
-      const sender = peer.getSenders().find((item) => item.track === oldTrack);
-      if (!track || !sender) throw new Error(tr('Устройство недоступно', 'Device unavailable'));
-      track.enabled = oldTrack.enabled;
-      let replacementFinished = false;
-      try {
-        await waitForClientOperation(sender.replaceTrack(track).finally(() => { replacementFinished = true; }), 8000);
-      } catch (error) {
-        if (!replacementFinished && callIsCurrent(call)) void endCurrentCall();
-        throw error;
-      }
-      requireCurrentCall(call);
-      stream.removeTrack(oldTrack); stream.addTrack(track); oldTrack.stop();
-      replacement.getTracks().filter((item) => item !== track).forEach((item) => item.stop());
-      replacement = null; watchCallTrack(call, track);
-    } catch (error) {
-      stopCallStream(replacement);
-      // A failed replacement retains the original source. A hung replacement is closed
-      // with the call so that a late browser result cannot silently switch its source.
-      if (callIsCurrent(call)) {
-        showCallDeviceError(tr('Не удалось переключить устройство. Прежнее остаётся выбранным; можно повторить.', 'Could not switch devices. The previous device is retained; you can retry.'));
-      }
-    } finally {
-      call.deviceBusy.delete(kind);
-      if (callIsCurrent(call)) { syncCallControls(); void refreshCallDevices(call); }
-    }
-  };
-  const toggleCallTrack = (kind) => {
-    if (currentCall?.deviceBusy?.has(kind)) return;
-    const track = callStream?.getTracks().find((item) => item.kind === kind && item.readyState !== 'ended');
-    if (track) { track.enabled = !track.enabled; syncCallControls(); }
-  };
-  const configureCallDialog = (call, incoming = false, chooser = false) => {
-    callTitle.textContent = chooser ? tr('Начать звонок', 'Start a call') : call?.title || headerName.textContent || tr('Звонок', 'Call');
-    callStatus.textContent = chooser ? tr('Выберите формат', 'Choose a format') : incoming ? `${call.initiator_name || call.title} ${tr('звонит', 'is calling')}` : tr('Подключение…', 'Connecting…');
-    setAvatar(callAvatar, call?.avatar || headerAvatar.querySelector('img')?.src || headerAvatar.textContent.trim() || 'Т', call?.title || headerName.textContent || 'Т');
-    app.querySelector('[data-action="accept-call"]').hidden = !incoming;
-    app.querySelector('[data-action="start-audio-call"]').hidden = !chooser;
-    app.querySelector('[data-action="start-video-call"]').hidden = !chooser;
-    const end = app.querySelector('[data-action="end-call"]'); end.hidden = false;
-    end.textContent = chooser ? tr('Отмена', 'Cancel') : incoming ? tr('Отклонить', 'Decline') : tr('Завершить', 'End');
-    syncCallControls();
-    if (!callDialog.open) openAppDialog(callDialog);
-  };
-  const sendCallSignal = (payload, call = currentCall) => {
-    requireCurrentCall(call);
-    if (!call.id) throw new Error('Call not created');
-    return requestJson(`/api/calls/${call.id}/signals`, { method: 'POST', body: JSON.stringify(payload) });
-  };
-  const createRtcPeer = async (mode, call = currentCall) => {
-    const stream = await acquireCallMedia(call, { audio: true, video: mode === 'video' });
-    if (!callIsCurrent(call)) { stopCallStream(stream); requireCurrentCall(call); }
-    callStream = stream; localVideo.srcObject = stream;
-    const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    rtcPeer = peer;
-    stream.getTracks().forEach((track) => { peer.addTrack(track, stream); watchCallTrack(call, track); });
-    peer.addEventListener('track', (event) => {
-      if (!callIsCurrent(call)) return;
-      remoteVideo.srcObject = event.streams[0] || remoteVideo.srcObject || new MediaStream();
-      if (!remoteVideo.srcObject.getTracks().includes(event.track)) remoteVideo.srcObject.addTrack(event.track);
-      if (event.track.kind === 'video') app.querySelector('.call-stage').classList.add('has-video');
-    });
-    peer.addEventListener('icecandidate', (event) => {
-      if (event.candidate && callIsCurrent(call)) void sendCallSignal({ type: 'candidate', candidate: event.candidate }, call).catch(() => {});
-    });
-    peer.addEventListener('connectionstatechange', () => {
-      if (!callIsCurrent(call)) return;
-      if (peer.connectionState === 'connected') callStatus.textContent = tr('Соединение установлено', 'Connected');
-      if (['failed', 'disconnected'].includes(peer.connectionState)) callStatus.textContent = tr('Соединение прервано. Если связь не вернётся, повторите звонок.', 'Connection lost. If it does not return, retry the call.');
-    });
-    call.mediaReady = true; syncCallControls(); void refreshCallDevices(call);
-    return peer;
-  };
-  const flushIceCandidates = async (call, peer) => {
-    if (!peer.remoteDescription) return;
-    while (pendingIceCandidates.length && callIsCurrent(call)) {
-      const candidate = pendingIceCandidates.shift();
-      try { await peer.addIceCandidate(candidate); } catch { /* Invalid candidates do not block later signals. */ }
-    }
-  };
-  const processSignal = async (signal, call = currentCall) => {
-    requireCurrentCall(call);
-    const payload = signal.payload || {}, peer = rtcPeer;
-    if (!peer) return;
-    if (payload.type === 'offer') {
-      if (!peer.remoteDescription) await peer.setRemoteDescription(payload.description);
-      requireCurrentCall(call);
-      if (!peer.localDescription) { const answer = await peer.createAnswer(); requireCurrentCall(call); await peer.setLocalDescription(answer); }
-      requireCurrentCall(call);
-      await sendCallSignal({ type: 'answer', description: peer.localDescription }, call);
-      requireCurrentCall(call);
-      await requestJson(`/api/calls/${call.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active' }) });
-      requireCurrentCall(call); await flushIceCandidates(call, peer);
-    } else if (payload.type === 'answer') {
-      if (!peer.remoteDescription) await peer.setRemoteDescription(payload.description);
-      requireCurrentCall(call); await flushIceCandidates(call, peer);
-    } else if (payload.type === 'candidate' && payload.candidate) {
-      if (peer.remoteDescription) { try { await peer.addIceCandidate(payload.candidate); } catch {} }
-      else pendingIceCandidates.push(payload.candidate);
-    }
-  };
-  const pollCallSignals = async (call = currentCall) => {
-    if (!callIsCurrent(call) || !call.id || call.polling) return;
-    window.clearTimeout(signalTimer); call.polling = true;
-    try {
-      const state = await requestJson(`/api/calls/${call.id}`);
-      if (!callIsCurrent(call)) return;
-      if (['ended', 'declined'].includes(state.call.status)) { cleanupCall(state.call.status === 'declined' ? tr('Звонок отклонён', 'Call declined') : tr('Звонок завершён', 'Call ended')); return; }
-      if (call.mediaReady && !call.preparing) {
-        const signals = await requestJson(`/api/calls/${call.id}/signals?after=${lastSignalId}`);
-        requireCurrentCall(call);
-        for (const signal of signals.signals) {
-          await processSignal(signal, call); requireCurrentCall(call);
-          lastSignalId = Math.max(lastSignalId, Number(signal.id));
-        }
-      }
-    } catch { /* Retry from the last successfully applied signal. */ }
-    finally {
-      call.polling = false;
-      if (callIsCurrent(call)) signalTimer = window.setTimeout(() => void pollCallSignals(call), 800);
-    }
-  };
-  const startOutgoingCall = async (mode) => {
-    if (currentCall) return;
-    if (!activeChatId || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) { showToast(tr('Звонки не поддерживаются этим браузером', 'Calls are not supported by this browser')); return; }
-    const chatId = activeChatId, chat = serverState.chats.find((item) => item.id === chatId);
-    const call = currentCall = { chat_id: chatId, mode, title: chat?.title, avatar: chat?.avatar, initiator_id: serverState.current_user.id, preparing: true };
-    configureCallDialog(call); showCallDeviceError();
-    try {
-      const peer = await createRtcPeer(mode, call); requireCurrentCall(call);
-      const data = await requestJson(`/api/chats/${chatId}/calls`, { method: 'POST', body: JSON.stringify({ mode }) });
-      call.id = data.call.id;
-      if (!callIsCurrent(call)) {
-        if (serverState?.current_user?.id === call.initiator_id) void requestJson(`/api/calls/${call.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'ended' }) }).catch(() => {});
-        return;
-      }
-      const offer = await peer.createOffer(); requireCurrentCall(call); await peer.setLocalDescription(offer);
-      requireCurrentCall(call); await sendCallSignal({ type: 'offer', description: peer.localDescription }, call);
-      requireCurrentCall(call); call.preparing = false;
-      callStatus.textContent = tr('Ждём ответа…', 'Waiting for an answer…'); void pollCallSignals(call);
-    } catch (error) { if (callIsCurrent(call)) { await endCurrentCall(); showToast(error.message); } }
-  };
-  const showIncomingCall = (incoming) => {
-    if (currentCall || dismissedCallIds.has(incoming.id)) return;
-    const call = currentCall = { ...incoming };
-    lastSignalId = 0; pendingIceCandidates = [];
-    configureCallDialog(call, true); showCallDeviceError(); void pollCallSignals(call);
-  };
-  const acceptIncomingCall = async () => {
-    const call = currentCall;
-    if (!call || call.preparing || call.mediaReady) return;
-    call.preparing = true; configureCallDialog(call);
-    try {
-      await createRtcPeer(call.mode, call); requireCurrentCall(call);
-      call.preparing = false; callStatus.textContent = tr('Подключение…', 'Connecting…'); void pollCallSignals(call);
-    } catch (error) { if (callIsCurrent(call)) { await endCurrentCall('declined'); showToast(error.message); } }
-  };
-  const cleanupCall = (notice = '', refresh = true) => {
-    if (currentCall?.id) {
-      dismissedCallIds.add(currentCall.id);
-      if (dismissedCallIds.size > 100) dismissedCallIds.delete(dismissedCallIds.values().next().value);
-    }
-    currentCall = null;
-    window.clearTimeout(signalTimer); signalTimer = 0;
-    rtcPeer?.close(); rtcPeer = null;
-    stopCallStream(callStream); callStream = null;
-    remoteVideo.srcObject = null; localVideo.srcObject = null;
-    app.querySelector('.call-stage').classList.remove('has-video');
-    lastSignalId = 0; pendingIceCandidates = [];
-    syncCallControls(); showCallDeviceError();
-    if (callDialog.open) callDialog.close();
-    if (notice) showToast(notice);
-    if (refresh) void loadState(currentView === 'calls').catch(() => {});
-  };
-  const endCurrentCall = async (forcedStatus = '') => {
-    const call = currentCall;
-    if (!call) { if (callDialog.open) callDialog.close(); return; }
-    const incoming = call.initiator_id !== serverState?.current_user?.id && !call.mediaReady;
-    const status = forcedStatus || (incoming ? 'declined' : 'ended');
-    cleanupCall(status === 'declined' ? tr('Звонок отклонён', 'Call declined') : tr('Звонок завершён', 'Call ended'));
-    if (call.id) { try { await requestJson(`/api/calls/${call.id}`, { method: 'PATCH', body: JSON.stringify({ status }) }); } catch { /* Local media is already stopped. */ } }
-  };
+
   const poll = async () => {
     if (pollBusy || !serverState) return;
     if (cachedStartupPending) { void resumeStartupSession(); return; }
@@ -14062,6 +13545,7 @@
       if (transitionToken !== themeTransitionToken) return;
       root.classList.remove('theme-transitioning', 'theme-gradient-transition');
       window.clearTimeout(themeTimer);
+      if (nextTheme === 'cosmos') syncCosmosAnimation();
     };
 
     window.clearTimeout(themeTimer);
@@ -14069,8 +13553,8 @@
     activeThemeTransition = null;
     root.classList.remove('theme-gradient-transition');
     if (!animate || previousTheme === nextTheme) {
-      applyTheme();
       root.classList.remove('theme-transitioning');
+      applyTheme();
     } else {
       root.classList.add('theme-transitioning');
       if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
@@ -14572,7 +14056,7 @@
     if (action === 'remove-profile-avatar') void removeProfileAvatar();
     if (action === 'language') toggleLocale();
     if (action === 'sessions') void openSessions();
-    if (action === 'account-security') { settingsDialog.close(); void accountSecurityUI?.open(); }
+    if (action === 'account-security') void openAccountSecurity();
     if (action === 'privacy') { openAppDialog(privacyDialog); }
     if (action === 'close-privacy') privacyDialog.close();
     if (action === 'privacy-sessions') { privacyDialog.close(); void openSessions(); }
@@ -15510,15 +14994,30 @@
     syncHotsComposerPreview();
     window.cancelAnimationFrame(textareaFrame);
     textareaFrame = window.requestAnimationFrame(() => {
-      const probe = messageInput.cloneNode(Boolean(messageInput.isRich));
-      probe.removeAttribute('data-message-input'); probe.removeAttribute('id');
-      probe.setAttribute('aria-hidden', 'true'); probe.tabIndex = -1;
-      if (messageInput.isRich) probe.setAttribute('contenteditable', 'false');
-      else probe.value = messageInput.value;
-      Object.assign(probe.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', height: '0', minHeight: '0', maxHeight: 'none', width: `${messageInput.getBoundingClientRect().width}px` });
-      messageInput.parentElement.append(probe);
-      const height = probe.scrollHeight;
-      probe.remove();
+      // Reuse an isolated measuring element. Measuring the live editor can
+      // include selection/spelling geometry and prevent it shrinking again.
+      if (!composerMeasure) {
+        composerMeasure = messageInput.cloneNode(false);
+        composerMeasure.removeAttribute('data-message-input'); composerMeasure.removeAttribute('id');
+        composerMeasure.setAttribute('aria-hidden', 'true'); composerMeasure.tabIndex = -1;
+        composerMeasure.inert = true;
+        if (messageInput.isRich) composerMeasure.setAttribute('contenteditable', 'false');
+        Object.assign(composerMeasure.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', height: '0', minHeight: '0', maxHeight: 'none', contain: 'layout style' });
+        messageInput.parentElement.append(composerMeasure);
+      }
+      composerMeasure.style.width = `${messageInput.getBoundingClientRect().width}px`;
+      if (messageInput.isRich) {
+        const html = messageInput.innerHTML;
+        if (composerMeasure.sourceHTML !== html) {
+          const paragraph = messageInput.childNodes.length === 1 && messageInput.firstChild;
+          if (paragraph?.nodeName === 'P' && !paragraph.attributes.length && paragraph.childNodes.length === 1 && paragraph.firstChild.nodeType === 3) {
+            if (composerMeasure.childNodes.length !== 1 || composerMeasure.firstChild.nodeName !== 'P') composerMeasure.replaceChildren(document.createElement('p'));
+            composerMeasure.firstChild.textContent = paragraph.textContent;
+          } else composerMeasure.innerHTML = html;
+          composerMeasure.sourceHTML = html;
+        }
+      } else composerMeasure.value = messageInput.value;
+      const height = composerMeasure.scrollHeight;
       const nextHeight = `${Math.min(120, height)}px`;
       if (messageInput.style.height !== nextHeight) messageInput.style.height = nextHeight;
       messageInput.style.overflowY = height > 120 ? 'auto' : 'hidden';
@@ -15770,18 +15269,20 @@
   window.addEventListener('resize', stabilizeConversationEnd, { passive: true });
   window.addEventListener('pageshow', stabilizeConversationEnd);
   let conversationDateHideTimer = 0;
+  let conversationDateFrame = 0;
   messageArea.addEventListener('scroll', () => {
     scheduleConversationWindow();
-    syncConversationDateIndicator();
-    window.clearTimeout(conversationDateHideTimer);
-    conversationDateHideTimer = window.setTimeout(() => {
-      dateScrollIndicator.hidden = true;
-    }, 650);
     const remaining = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight;
     const focusedCursor = conversationCache.get(Number(activeChatId))?.next_after;
     if (!conversationFollowsEnd && remaining > 2) conversationHasLeftEnd = true;
     if (!conversationFollowsEnd && conversationHasLeftEnd && !focusedCursor && remaining <= 2) conversationFollowsEnd = true;
-    syncConversationJumpBottom();
+    if (!conversationDateFrame) conversationDateFrame = window.requestAnimationFrame(() => {
+      conversationDateFrame = 0;
+      syncConversationJumpBottom();
+      syncConversationDateIndicator();
+      window.clearTimeout(conversationDateHideTimer);
+      conversationDateHideTimer = window.setTimeout(() => { dateScrollIndicator.hidden = true; }, 650);
+    });
     scheduleConversationViewportCapture();
     if (focusedCursor && remaining <= 180) void loadLaterHistory(Number(activeChatId));
     const earlierControl = messageArea.querySelector('.earlier-messages');

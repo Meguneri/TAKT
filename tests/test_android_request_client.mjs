@@ -12,15 +12,16 @@ test('bundled mutation transport is authorized on Android, macOS and Windows onl
   assert.deepEqual(capability.windows, ['main']);
 });
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
-function harness({platform = 'Android', hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false} = {}) {
+function harness({platform = 'Android', binary = false, hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false} = {}) {
   const calls = [], pending = new Map(), webviewReads = [];
   class XHR extends EventTarget {
     constructor() { super(); this.upload = new EventTarget(); }
     open() {} setRequestHeader() {} send() { throw Error('body sent through broken WebView path'); } abort() {}
   }
   const fallback = async (input) => { webviewReads.push(String(input)); if (stalledReads) return new Promise(() => {}); if (brokenReads) throw new TypeError('Failed to fetch'); return new Response('fallback'); };
-  const invoke = async (command, args) => {
+  const invoke = async (command, args, options) => {
     calls.push({command, args});
+    if (command === 'native_request_capabilities') return binary;
     if (command === 'native_request_start') {
       if (nativeRealtimeFailure && args.path.startsWith('/api/events')) throw new TypeError('Native connection unavailable');
       pending.set(args.id, {...args, chunks:[], loaded:0});
@@ -31,10 +32,11 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
       }
     }
     if (command === 'native_request_cancel') pending.delete(args.id);
-    if (command === 'native_request_chunk') {
-      const request = pending.get(args.id), bytes = Buffer.from(args.body, 'base64');
+    if (command === 'native_request_chunk' || command === 'native_request_binary_chunk') {
+      const id = command === 'native_request_binary_chunk' ? options.headers['x-takt-request-id'] : args.id;
+      const request = pending.get(id), bytes = command === 'native_request_binary_chunk' ? Buffer.from(args) : Buffer.from(args.body, 'base64');
       if (earlyResponse && !request.loaded) {
-        pending.delete(args.id);
+        pending.delete(id);
         setTimeout(() => request.events.onmessage({type:'response', status:429,
           headers:{'content-type':'application/json','retry-after':'60'},
           body:Buffer.from('{"error":"Rate limited","retry_after":60}').toString('base64')}), 0);
@@ -51,8 +53,8 @@ function harness({platform = 'Android', hold = false, brokenReads = false, stall
     setTimeout:(callback, delay)=>setTimeout(callback, stalledReads && delay===3500 ? 10 : delay), clearTimeout});
   return {window, calls, pending, XHR, fallback, webviewReads};
 }
-test('an early HTTP rejection wins over a late native upload chunk error', async () => {
-  const h = harness({earlyResponse:true}), xhr = new h.XHR();
+for (const binary of [false,true]) test(`${binary?'binary':'legacy'} early HTTP rejection wins over a late native upload chunk error`, async () => {
+  const h = harness({earlyResponse:true,binary}), xhr = new h.XHR();
   let networkErrors = 0;
   xhr.open('POST','/api/chats/1/attachments'); xhr.responseType='json';
   xhr.addEventListener('error',()=>networkErrors++);
@@ -64,6 +66,7 @@ test('an early HTTP rejection wins over a late native upload chunk error', async
   assert.equal(xhr.status,429);
   assert.equal(xhr.response.retry_after,60);
   assert.equal(xhr.getResponseHeader('Retry-After'),'60');
+  if(binary) assert.ok(!h.calls.some(call=>call.command==='native_request_chunk'),'Never resend a possibly accepted binary chunk');
 });
 for (const platform of ['Android', 'Macintosh', 'Windows']) {
   test(`${platform} forwards exact message JSON and headers through IPC`, async () => {
@@ -75,9 +78,9 @@ for (const platform of ['Android', 'Macintosh', 'Windows']) {
     assert.equal(request.path,'/api/chats/1/messages'); assert.equal(request.headers['content-type'],'application/json');
   });
 }
-for (const platform of ['Android', 'Macintosh', 'Windows']) {
-  test(`${platform} multipart upload preserves every byte, boundary, spoiler, progress and JSON response`, async () => {
-    const h = harness({platform}), xhr = new h.XHR(), progress=[];
+for (const platform of ['Android', 'Macintosh', 'Windows']) for (const binary of [false,true]) {
+  test(`${platform} ${binary?'binary':'legacy'} multipart upload preserves every byte, boundary, spoiler, progress and JSON response`, async () => {
+    const h = harness({platform,binary}), xhr = new h.XHR(), progress=[];
     xhr.open('POST','/api/chats/1/attachments'); xhr.responseType='json'; xhr.setRequestHeader('X-CSRF-Token','fixture');
     xhr.upload.addEventListener('progress', event=>progress.push(event.loaded));
     const done = new Promise((resolve,reject)=>{xhr.addEventListener('loadend',resolve);xhr.addEventListener('error',reject);});

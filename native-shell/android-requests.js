@@ -17,6 +17,8 @@
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
     return btoa(binary);
   };
+  let binarySupport;
+  const supportsBinary = () => binarySupport ||= invoke('native_request_capabilities', new Uint8Array([84,65,75,84]), {headers:{'x-takt-request-id':'probe'}}).then(value => value === true, () => false);
   const send = async (input, init = {}, progress) => {
     const request = new Request(new URL(input instanceof Request ? input.url : input, location.href), input instanceof Request ? input : init);
     const effective = input instanceof Request ? new Request(request, init) : request;
@@ -62,12 +64,17 @@
     };
     void (async () => {
       try {
+        const binary = blob.size > 0 && await supportsBinary();
+        signal.throwIfAborted();
         await invoke('native_request_start', {id, path:effectivePath, method:effective.method, headers:Object.fromEntries(effective.headers), total:blob.size, events});
         if (signal.aborted) { cancel(); return; }
         for (let offset = 0; offset < blob.size && !settled; offset += 65536) {
           const bytes = new Uint8Array(await blob.slice(offset, offset + 65536).arrayBuffer());
           if (settled) break;
-          await invoke('native_request_chunk', {id, body:encode(bytes)});
+          // Capability negotiation happens before uploading. Never retry a
+          // failed binary chunk via base64: the server may already have it.
+          if (binary) await invoke('native_request_binary_chunk', bytes, {headers:{'x-takt-request-id':id}});
+          else await invoke('native_request_chunk', {id, body:encode(bytes)});
         }
       } catch (error) {
         // An upstream 4xx may stop reading the multipart body early. Rust can

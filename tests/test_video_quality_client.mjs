@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const code = source.slice(source.indexOf('  const viewerVideoQualities ='), source.indexOf('  let viewerVideoPlayback ='));
+const playbackSource = readFileSync(new URL('../static/js/video-playback.js', import.meta.url), 'utf8');
+const code = playbackSource.slice(playbackSource.indexOf('  const viewerVideoQualities ='), playbackSource.indexOf('  return { waitForVideoPlayback'));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fullscreenHarness() {
@@ -595,7 +596,7 @@ test('late source completion and old play failure cannot replace a newer selecti
   assert.equal(h.errors.length,0); assert.equal(h.changes.length,2);
 });
 
-const preparationCode = source.slice(source.indexOf('  const waitForVideoPlayback ='), source.indexOf('  const viewerVideoQualities ='));
+const preparationCode = playbackSource.slice(playbackSource.indexOf('  const waitForVideoPlayback ='), playbackSource.indexOf('  const viewerVideoQualities ='));
 function preparationHarness(states) {
   const calls = [], timers = [];
   const context = vm.createContext({ URL, DOMException, location: {href:'https://takt.test/'}, tr:ru=>ru,

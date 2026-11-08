@@ -344,7 +344,7 @@ try {
     result.maxTaskMs=Math.max(0,...result.tasks.map(task=>task.duration));
     if(process.env.TAKT_AUDIT_PROFILE){const {profile}=await cdp.send('Profiler.stop');writeFileSync(resolve(output,`${name}.cpuprofile`),JSON.stringify(profile));}
     // Regression ceilings for this fixture, not a claim of universal 60 fps.
-    result.performanceBudgetPassed=result.maxTaskMs< (name==='mobile'?400:120);
+    result.performanceBudgetPassed=result.maxTaskMs< (name==='mobile'?250:120);
     result.errors=await page.evaluate(()=>window.auditErrors);
     assert.deepEqual(result.errors,[]);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

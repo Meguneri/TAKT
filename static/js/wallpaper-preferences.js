@@ -23,9 +23,10 @@
   const media = globalThis.matchMedia?.('(min-width: 821px)');
   const active = () => document.documentElement.dataset.nativePlatform !== 'android' && media?.matches ? desktop : mobile;
   const paint = () => {
-    document.documentElement.dataset.mobileWallpaper = mobile.current;
-    document.documentElement.dataset.desktopWallpaper = desktop.current;
-    save(mobile.prefix + 'last', mobile.current); save(desktop.prefix + 'last', desktop.current);
+    if(document.documentElement.dataset.mobileWallpaper !== mobile.current) document.documentElement.dataset.mobileWallpaper = mobile.current;
+    if(document.documentElement.dataset.desktopWallpaper !== desktop.current) document.documentElement.dataset.desktopWallpaper = desktop.current;
+    if(read(mobile.prefix + 'last') !== mobile.current) save(mobile.prefix + 'last', mobile.current);
+    if(read(desktop.prefix + 'last') !== desktop.current) save(desktop.prefix + 'last', desktop.current);
   };
   paint();
   let bound = false;

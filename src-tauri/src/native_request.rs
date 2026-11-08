@@ -172,6 +172,27 @@ pub fn native_request_start(
 pub async fn native_request_chunk(requests: tauri::State<'_, NativeRequests>, id: String, body: String) -> Result<(), String> {
     if body.len() > CHUNK.div_ceil(3) * 4 { return Err("Request chunk too large".into()); }
     let bytes = STANDARD.decode(body).map_err(|_| "Invalid chunk encoding")?;
+    enqueue_chunk(requests.inner().clone(), id, bytes).await
+}
+
+#[tauri::command]
+pub fn native_request_capabilities(request: tauri::ipc::Request<'_>) -> bool {
+    matches!(request.body(), tauri::ipc::InvokeBody::Raw(bytes) if bytes == b"TAKT")
+        && request.headers().get("x-takt-request-id").is_some_and(|id| id == "probe")
+}
+
+#[tauri::command]
+pub async fn native_request_binary_chunk(requests: tauri::State<'_, NativeRequests>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let id = request.headers().get("x-takt-request-id").and_then(|value| value.to_str().ok())
+        .ok_or("Missing request ID")?.to_owned();
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if !bytes.is_empty() && bytes.len() <= CHUNK => bytes.clone(),
+        _ => return Err("Invalid binary chunk".into()),
+    };
+    enqueue_chunk(requests.inner().clone(), id, bytes).await
+}
+
+async fn enqueue_chunk(requests: NativeRequests, id: String, bytes: Vec<u8>) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > CHUNK { return Err("Invalid chunk size".into()); }
     let (upload, _) = requests.0.lock().map_err(|_| "Request lock unavailable")?.get(&id).cloned().ok_or("Request finished")?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -192,6 +213,27 @@ pub fn native_request_cancel(requests: tauri::State<'_, NativeRequests>, id: Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_and_legacy_queue_preserves_bytes_limits_and_cancellation() {
+        let requests = NativeRequests::default();
+        let (sender, receiver) = sync_channel(2);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let bytes: Vec<u8> = (0..CHUNK).map(|i| (i % 256) as u8).collect();
+        requests.0.lock().unwrap().insert("fixture".into(), (Arc::new(Mutex::new(Upload {
+            sender, cancelled: cancelled.clone(), sent: 0, total: CHUNK as u64,
+        })), cancelled.clone()));
+        tauri::async_runtime::block_on(async {
+            assert!(enqueue_chunk(requests.clone(), "fixture".into(), vec![]).await.is_err());
+            assert!(enqueue_chunk(requests.clone(), "fixture".into(), vec![0; CHUNK + 1]).await.is_err());
+            enqueue_chunk(requests.clone(), "fixture".into(), bytes.clone()).await.unwrap();
+            assert_eq!(receiver.recv().unwrap(), bytes);
+            assert!(enqueue_chunk(requests.clone(), "fixture".into(), vec![1]).await.is_err());
+            requests.cancel("fixture");
+            assert!(enqueue_chunk(requests.clone(), "fixture".into(), vec![1]).await.is_err());
+        });
+        assert!(cancelled.load(Ordering::Acquire));
+    }
 
     #[test]
     fn ipc_preserves_feed_capability_and_session_headers_without_trusting_transport_headers() {

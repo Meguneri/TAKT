@@ -6772,6 +6772,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ).fetchall()
         results = []
         examined = 0
+        # Search pages often contain many messages from the same conversation.
+        # Keep personal titles/access enrichment local to this request only.
+        search_chat_titles: dict[int, str] = {}
         for row in rows[:500]:
             examined += 1
             if kind == 'links' and not message_links(row['body']):
@@ -6785,8 +6788,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             matched = all(token in haystack for token in tokens) if tokens else normalized in haystack
             score = 1 if matched else 0
             if score:
-                chat = connection.execute("SELECT * FROM chats WHERE id = ?", (row["chat_id"],)).fetchone()
-                results.append(serialize_message(row, user_id) | {"score": score, "chat_title": chat_for_user(connection, chat, user_id)["title"]})
+                result_chat_id = int(row["chat_id"])
+                if result_chat_id not in search_chat_titles:
+                    chat = connection.execute("SELECT * FROM chats WHERE id = ?", (result_chat_id,)).fetchone()
+                    search_chat_titles[result_chat_id] = chat_for_user(connection, chat, user_id)["title"]
+                results.append(serialize_message(row, user_id) | {"score": score, "chat_title": search_chat_titles[result_chat_id]})
                 if len(results) >= 30:
                     break
         return jsonify({"query": query, "results": results, "next_before": int(rows[examined - 1]["id"]) if examined and examined < len(rows) else None})

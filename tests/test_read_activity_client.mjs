@@ -221,6 +221,9 @@ test('chat list typing status shows three dots and restores presence afterwards'
  assert.ok(classes.has('is-typing'));
  assert.equal(status.children[0].children.length,3);
  assert.equal(status.children[0]['aria-hidden'],'true');
+ const dots=status.children[0];
+ context.render(status,{typing:true,text:'печатает'});
+ assert.equal(status.children[0],dots,'Repeated typing updates preserve the animated dots');
  context.render(status,{typing:false,text:'был(а) в сети 7 мин назад'});
  assert.equal(status.textContent,'был(а) в сети 7 мин назад');
  assert.equal(status.children.length,0);

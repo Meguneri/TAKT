@@ -62,6 +62,7 @@ if (native.error || native.status !== 0) {
 }
 queueBrowser = true;
 run('Compact mobile composer with the software keyboard', 'audit-compact-composer.mjs');
+run('Chat card reuse and safe unpin on mobile and desktop', 'audit-mobile-responsiveness.mjs');
 run('Immediate read receipts before the send response on desktop and mobile', 'audit-immediate-receipts.mjs');
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });

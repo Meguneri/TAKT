@@ -25,15 +25,17 @@
   const properties = ['--wallpaper-surface','--wallpaper-accent','--wallpaper-ink','--text','--muted','--faint','--message-author','--message-author-mine','--native-chrome-bg','--personal-on-accent'];
   const apply = () => {
     const theme = selected();
-    for (const name of properties) root.style.removeProperty(name);
-    delete root.dataset.customTheme;
-    if (!theme) return;
+    if (!theme) {
+      for (const name of properties) if (root.style.getPropertyValue(name)) root.style.removeProperty(name);
+      if (root.dataset.customTheme) delete root.dataset.customTheme;
+      return;
+    }
     root.dataset.theme = 'dark'; root.dataset.themeVariant = 'kda-firestar'; root.dataset.customTheme = theme.id;
     const foreground = readable(theme.background);
     const contrast = (Math.max(luminance(theme.accent),luminance(theme.background))+.05)/(Math.min(luminance(theme.accent),luminance(theme.background))+.05);
     const ink = contrast >= 4.5 ? theme.accent : foreground;
     const values = [theme.background,theme.accent,ink,foreground,`color-mix(in srgb, ${foreground} 72%, ${theme.background})`,`color-mix(in srgb, ${foreground} 58%, ${theme.background})`,ink,ink,theme.background,readable(theme.accent)];
-    properties.forEach((name,i)=>root.style.setProperty(name,values[i]));
+    properties.forEach((name,i)=>{ if(root.style.getPropertyValue(name)!==values[i]) root.style.setProperty(name,values[i]); });
   };
   const refresh = () => { apply(); document.dispatchEvent(new Event('takt:custom-appearance')); };
   globalThis.TaktCustomAppearance = {

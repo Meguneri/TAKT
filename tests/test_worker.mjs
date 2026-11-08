@@ -1215,7 +1215,13 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const themeSource = script.slice(script.indexOf('  const setTheme ='), script.indexOf('  const syncMessageColorControls ='));
   assert.doesNotMatch(themeSource, /offsetWidth/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
-  assert.match(script, /RTCPeerConnection/);
+  assert.match(script, /TaktCallController/);
+  for (const name of ['call-controller', 'video-playback', 'date-formatting']) {
+    const response = await worker.fetch(new Request(`https://takt.test/assets/js/${name}.js`), {});
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /javascript/);
+    assert.equal(await response.text(), readFileSync(new URL(`../static/js/${name}.js`, import.meta.url), 'utf8'));
+  }
   assert.match(script, /prepareDeviceKey/);
   assert.match(script, /\/draft/);
   assert.match(script, /toggleReaction/);

@@ -5,5 +5,5 @@
   "windows": ["main"],
   "local": true,
   "platforms": ["android", "macOS", "windows"],
-  "permissions": ["allow-native-request-start", "allow-native-request-chunk", "allow-native-request-cancel"]
+  "permissions": ["allow-native-request-start", "allow-native-request-chunk", "allow-native-request-capabilities", "allow-native-request-binary-chunk", "allow-native-request-cancel"]
 }

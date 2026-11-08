@@ -4,14 +4,21 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const dateSource = readFileSync(new URL('../static/js/date-formatting.js', import.meta.url), 'utf8');
+const dateHarness = () => {
+  const context = vm.createContext({ currentLocale: 'ru', tr: (ru) => ru, Intl, Date });
+  context.window = context;
+  vm.runInContext(dateSource, context);
+  context.dates = context.TaktDateFormatting({getLocale: () => context.currentLocale, tr: context.tr});
+  return context;
+};
 const stylesheet = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const payload = (ids, next_before = null, focus_message_id = 0) => ({ chat: { id: 7 }, messages: ids.map((id) => ({ id, created_at: String(id).padStart(8, '0') })), next_before, focus_message_id });
 
 test('conversation dates use compact relative labels and stable local calendar keys', () => {
-  const context = vm.createContext({ currentLocale: 'ru', tr: (ru) => ru, Intl, Date });
-  vm.runInContext(`${section('  const calendarDateKey =', '  const formatPresence =')} globalThis.dates = { calendarDateKey, formatConversationDate };`, context);
+  const context = dateHarness();
   const today = new Date();
   const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
   const old = new Date(today); old.setFullYear(old.getFullYear() - 1);
@@ -20,6 +27,22 @@ test('conversation dates use compact relative labels and stable local calendar k
   assert.match(context.dates.calendarDateKey(today), /^\d{4}-\d{2}-\d{2}$/);
   assert.match(context.dates.formatConversationDate(old), /\d{4}/);
   assert.equal(context.dates.calendarDateKey('broken'), '');
+});
+
+test('time formatting preserves invalid input, formatter reuse and live language changes', () => {
+  const context = dateHarness();
+  const value = new Date(2026, 1, 4, 17, 35);
+  const format = context.dates.formatTime;
+  assert.equal(format('broken'), '');
+  assert.equal(format(null), '');
+  assert.equal(format(value), new Intl.DateTimeFormat('ru', {hour:'2-digit',minute:'2-digit'}).format(value));
+  const cached = format.formatter;
+  format(value);
+  assert.equal(format.formatter, cached);
+  context.currentLocale = 'en';
+  assert.equal(format(value), new Intl.DateTimeFormat('en', {hour:'2-digit',minute:'2-digit'}).format(value));
+  assert.notEqual(format.formatter, cached);
+  assert.equal(context.dates.formatConversationDate('broken'), '');
 });
 
 test('conversation dates use one separate scrolling indicator and a measured shared width', () => {

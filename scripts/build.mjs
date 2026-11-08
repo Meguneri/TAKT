@@ -54,6 +54,9 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/custom-appearance.js') }}", '/assets/js/custom-appearance.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
+  .replaceAll("{{ url_for('static', filename='js/call-controller.js') }}", '/assets/js/call-controller.js')
+  .replaceAll("{{ url_for('static', filename='js/video-playback.js') }}", '/assets/js/video-playback.js')
+  .replaceAll("{{ url_for('static', filename='js/date-formatting.js') }}", '/assets/js/date-formatting.js')
   .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
   .replaceAll("{{ url_for('static', filename='js/text-formatting.js') }}", '/assets/js/text-formatting.js')
   .replaceAll("{{ url_for('static', filename='js/rich-editor.js') }}", '/assets/js/rich-editor.js')
@@ -96,6 +99,9 @@ await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
 await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
+await cp(resolve(root, 'static/js/call-controller.js'), resolve(dist, 'assets/js/call-controller.js'));
+await cp(resolve(root, 'static/js/video-playback.js'), resolve(dist, 'assets/js/video-playback.js'));
+await cp(resolve(root, 'static/js/date-formatting.js'), resolve(dist, 'assets/js/date-formatting.js'));
 await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
 await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
 await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
@@ -158,6 +164,9 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
+    ['js/call-controller.js', 'text/javascript; charset=utf-8'],
+    ['js/video-playback.js', 'text/javascript; charset=utf-8'],
+    ['js/date-formatting.js', 'text/javascript; charset=utf-8'],
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
     ['css/account-security.css', 'text/css; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),

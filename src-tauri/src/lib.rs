@@ -535,6 +535,8 @@ pub fn run() {
             native_download::native_download_attachment,
             native_request::native_request_start,
             native_request::native_request_chunk,
+            native_request::native_request_capabilities,
+            native_request::native_request_binary_chunk,
             native_request::native_request_cancel,
             #[cfg(desktop)]
             desktop_update::desktop_update_check,

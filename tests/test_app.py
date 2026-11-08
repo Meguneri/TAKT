@@ -3132,7 +3132,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .context-card' in css
     assert '.detail-panel' not in css
     assert '.privacy-note' not in css
-    assert "RTCPeerConnection" in script
+    assert "TaktCallController" in script
+    assert "RTCPeerConnection" in (ROOT / "static/js/call-controller.js").read_text(encoding="utf-8")
     assert "prepareDeviceKey" in script
     assert "toggleReaction" in script
     assert "persistDraft" in script

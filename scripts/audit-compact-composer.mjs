@@ -49,6 +49,7 @@ try {
       return {header:rect('.chat-header').height,headerTop:rect('.chat-header').top,pinned:rect('.pinned-message-bar').height,composer:rect('.composer').height,
         canvas:canvas('.messenger-app'),chatCanvas:canvas('.chat-panel'),
         history:rect('.message-area').height, bottom:rect('.composer').bottom,
+        editor: (()=>{const e=document.querySelector('[data-message-input]');return {height:e.clientHeight,scroll:e.scrollHeight,style:e.getAttribute('style'),text:e.textContent.length};})(),
         keyboard:document.documentElement.hasAttribute('data-composer-keyboard'),
         overflow:document.documentElement.scrollWidth>window.innerWidth,
         targets:[...document.querySelectorAll('.composer-row > button')].map(b=>({width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height}))};

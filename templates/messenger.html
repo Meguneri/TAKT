@@ -218,7 +218,7 @@
             <span class="pinned-message-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-pin"/></svg></span>
             <span class="pinned-message-copy"><span><strong>Закреплённое сообщение</strong><small data-pinned-message-count></small></span><span data-pinned-message-copy></span></span>
           </button>
-          <button class="pinned-message-unpin" type="button" data-action="unpin-current-message" aria-label="Открепить сообщение" title="Открепить сообщение"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+          <button class="pinned-message-unpin" type="button" data-action="unpin-current-message" aria-label="Открепить сообщение" title="Открепить сообщение"><svg class="ui-icon"><use href="#icon-pin"/></svg></button>
         </div>
         <div class="history-actions" data-history-actions hidden>
           <button type="button" class="history-return" data-action="latest-messages" data-history-return>К последним сообщениям</button>
@@ -918,11 +918,14 @@
   </div>
   <script defer src="{{ url_for('static', filename='js/spelling.js') }}?v=__RELEASE_VERSION__" data-spelling-worker="{{ url_for('static', filename='js/spelling-worker.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/hots-catalog.js') }}?v=__RELEASE_VERSION__"></script>
-  <script defer src="{{ url_for('static', filename='js/account-security.js') }}?v=__RELEASE_VERSION__"></script>
+  <meta data-account-security-script="{{ url_for('static', filename='js/account-security.js') }}?v=__RELEASE_VERSION__">
   <script defer src="{{ url_for('static', filename='js/startup-cache.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/text-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/rich-editor.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/notification-sounds.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/call-controller.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/video-playback.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/date-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

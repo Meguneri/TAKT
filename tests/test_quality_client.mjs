@@ -26,6 +26,16 @@ test('browser offline flag does not hide a reachable Takt server',async()=>{
  h.pending().resolve({ok:true,json:async()=>({release:'test'})});await p;
  assert.equal(h.get(),'connected');
 });
+
+test('recent successful traffic skips a redundant probe but explicit retry always probes',async()=>{
+ const h=harness();h.render('connected');
+ h.context.TaktConnectionStatus.success();
+ await h.probe();assert.equal(h.pending(),undefined);
+ const retry=h.context.api.checkConnection({interactive:true});
+ assert.ok(h.pending());h.pending().resolve({ok:true,json:async()=>({release:'test'})});await retry;
+ h.context.TaktConnectionStatus.lastSuccess=0;
+ const expired=h.probe();h.pending().resolve({ok:true,json:async()=>({release:'test'})});await expired;
+});
 test('a failed probe with browser offline flag still shows offline',async()=>{
  const h=harness();h.context.navigator.onLine=false;const p=h.probe();
  h.pending().reject(Error('network'));await p;

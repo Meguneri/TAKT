@@ -36,10 +36,12 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
           const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
           const contrast=(a,b)=>{const x=lum(rgba(a)),y=lum(rgba(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
           const avatar=getComputedStyle(card.querySelector('.avatar'));
-          return {timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
+          const box=card.getBoundingClientRect();
+          return {badgeCenterOffset:Math.abs((badge.top+badge.bottom-box.top-box.bottom)/2),timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
             avatarContrast:contrast(avatar.backgroundColor,getComputedStyle(card).backgroundColor),textContrast:contrast(avatar.color,avatar.backgroundColor)};
         });
         assert.equal(details.timeBadgeOverlap,false,JSON.stringify({width,theme,details}));
+        assert.ok(details.badgeCenterOffset<=1,JSON.stringify({width,theme,details}));
         assert.equal(details.badgeMenuOverlap,false,JSON.stringify({width,theme,details}));
         assert.equal(details.timeMenuOverlap,false,JSON.stringify({width,theme,details}));
         if(theme==='kda-firestar') {

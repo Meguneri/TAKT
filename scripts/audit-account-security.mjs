@@ -37,10 +37,20 @@ try {
     await page.goto(base); await page.waitForSelector('.takt-app:not(.is-locked):not(.is-booting)', {timeout: 15000}).catch(async () => {
       await page.waitForFunction(() => !document.querySelector('[data-auth-dialog]').open);
     });
+    assert.equal(await page.evaluate(()=>Boolean(window.TaktAccountUI)),false,'Optional account code must not block startup');
+    let firstAccountLoad = true;
+    await page.route('**/js/account-security.js*', async route => {
+      if(firstAccountLoad) { firstAccountLoad=false; await route.abort(); }
+      else await route.continue();
+    });
     const open = async () => {
       if (width > 820) await page.locator('[data-action="profile"]').click();
       await page.locator('[data-action="settings"]:visible').first().click();
       await page.locator('[data-action="account-security"]').click();
+      if (!await page.evaluate(()=>Boolean(window.TaktAccountUI))) {
+        await page.getByText('Не удалось загрузить настройки. Повторите попытку.',{exact:true}).waitFor();
+        await page.locator('[data-action="account-security"]').click();
+      }
       await page.getByRole('button', {name: 'Код восстановления', exact: false}).waitFor();
       await page.waitForTimeout(350);
     };

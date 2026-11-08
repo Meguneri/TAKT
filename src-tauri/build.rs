@@ -48,6 +48,8 @@ fn main() {
             "native_download_attachment",
             "native_request_start",
             "native_request_chunk",
+            "native_request_capabilities",
+            "native_request_binary_chunk",
             "native_request_cancel",
             "desktop_update_check",
             "desktop_update_install",

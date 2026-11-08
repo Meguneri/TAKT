@@ -17,6 +17,8 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  await page.addScriptTag({content:`
  const app=document.querySelector('.messenger-app'),authDialog=app.querySelector('[data-auth-dialog]'),authForm=app.querySelector('[data-auth-form]'),authError=app.querySelector('[data-auth-error]'),demoAuth=app.querySelector('[data-demo-auth]');
  let hostedAuth=false,csrfToken='',authMode='register',outboxSessionPaused=false,accountSecurityUI=null;
+ const composerMeasure=document.createElement('div');composerMeasure.textContent='Private draft';
+ const writeComposerJournal=()=>{};writeComposerJournal.last={value:'Private draft'};
  let startupViewGeneration=0,cachedStartupPending=false,stateRequestSequence=0,stateCommittedSequence=0;const startupCache=null;
  const tr=(ru)=>ru,openAppDialog=dialog=>dialog.showModal(),completeInitialBoot=()=>{},cancelVoiceRecording=()=>{},cancelStartupJson=()=>{};
  const requestStartupJson=async()=>({authenticated:false,hosted_auth:false,session_revoked:true,demo_available:false});
@@ -25,6 +27,8 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  globalThis.start=establishFrontendSession;globalThis.setMode=setAuthMode;
  `});
  assert.equal(await page.evaluate(()=>start()),false);
+ assert.equal(await page.evaluate(()=>composerMeasure.textContent),'');
+ assert.equal(await page.evaluate(()=>writeComposerJournal.last),null);
  assert.equal(await page.locator('[data-auth-submit]').isVisible(),true);
  assert.equal(await page.locator('input[name=password]').isVisible(),true);
  assert.equal(await page.locator('[data-renew-session]').isVisible(),false);
