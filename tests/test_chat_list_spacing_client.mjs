@@ -16,12 +16,16 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
           const outer=list.getBoundingClientRect(),card=list.firstElementChild.getBoundingClientRect();
           const style=getComputedStyle(list.firstElementChild);
           return {left:card.left-outer.left,right:outer.right-card.right,width:card.width,overflow:list.scrollWidth>list.clientWidth+1,
-            shadow:style.boxShadow,radius:style.borderRadius,border:style.borderTopWidth};
+            height:card.height,paddingTop:parseFloat(style.paddingTop),shadow:style.boxShadow,radius:style.borderRadius,border:style.borderTopWidth};
         });
         assert.ok(Math.abs(bounds.left-bounds.right)<=1.5,JSON.stringify({width,theme,count,...bounds}));
         const maximumInset=width>=821?10:19;
         assert.ok(bounds.left<=maximumInset&&bounds.right<=maximumInset,JSON.stringify({width,theme,count,...bounds}));
         assert.equal(bounds.overflow,false);
+        {
+          assert.ok(bounds.height<=92,JSON.stringify({width,theme,...bounds}));
+          assert.ok(bounds.paddingTop<=8);
+        }
         assert.match(bounds.shadow,/3px 0px 0px 0px inset/,JSON.stringify({width,theme,count,shadow:bounds.shadow}));
         assert.equal(bounds.radius,'18px');assert.equal(bounds.border,'1px');
         if(previous && width>=821) assert.ok(Math.abs(previous.width-bounds.width)<1,'The list must not jump when scrolling becomes necessary');
@@ -36,12 +40,12 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
           const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
           const contrast=(a,b)=>{const x=lum(rgba(a)),y=lum(rgba(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
           const avatar=getComputedStyle(card.querySelector('.avatar'));
-          const box=card.getBoundingClientRect();
-          return {badgeCenterOffset:Math.abs((badge.top+badge.bottom-box.top-box.bottom)/2),timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
+          const x=rect=>(rect.left+rect.right)/2;
+          return {columnOffset:Math.max(Math.abs(x(time)-x(badge)),Math.abs(x(menu)-x(badge))), ordered:time.bottom<=badge.top&&badge.bottom<=menu.top,timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
             avatarContrast:contrast(avatar.backgroundColor,getComputedStyle(card).backgroundColor),textContrast:contrast(avatar.color,avatar.backgroundColor)};
         });
         assert.equal(details.timeBadgeOverlap,false,JSON.stringify({width,theme,details}));
-        assert.ok(details.badgeCenterOffset<=1,JSON.stringify({width,theme,details}));
+        assert.ok(details.ordered&&details.columnOffset<=1,JSON.stringify({width,theme,details}));
         assert.equal(details.badgeMenuOverlap,false,JSON.stringify({width,theme,details}));
         assert.equal(details.timeMenuOverlap,false,JSON.stringify({width,theme,details}));
         if(theme==='kda-firestar') {
