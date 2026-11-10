@@ -14656,6 +14656,7 @@
   let pressedChatCard = null;
   let fastActivatedChatCard = null;
   const clearPressedChatCard = () => {
+    window.clearTimeout(pressedChatCard?.holdTimer);
     pressedChatCard?.card.classList.remove('is-pressed');
     pressedChatCard = null;
   };
@@ -14666,13 +14667,28 @@
     if (!card || event.target.closest('[data-action], button, a, input')) return;
     pressedChatCard = { card, x: event.clientX, y: event.clientY };
     card.classList.add('is-pressed');
+    if (event.pointerType === 'touch' && card.matches('.view-card:not(.feed-card):not(.is-saved)')) {
+      const pressed = pressedChatCard;
+      pressed.holdTimer = window.setTimeout(() => {
+        if (pressedChatCard !== pressed || !card.isConnected) return;
+        pressed.menuOpened = true;
+        card.classList.remove('is-pressed');
+        openChatCardMenu(card, { x: pressed.x, y: pressed.y });
+      }, 500);
+    }
   }, { passive: true });
   list.addEventListener('pointermove', (event) => {
     if (pressedChatCard && Math.hypot(event.clientX - pressedChatCard.x, event.clientY - pressedChatCard.y) > 10) clearPressedChatCard();
   }, { passive: true });
   list.addEventListener('pointerup', (event) => {
     const pressed = pressedChatCard;
-    if (!pressed || event.pointerType !== 'touch' || Date.now() > swipeCloseInteractionDeadline) return;
+    if (!pressed || event.pointerType !== 'touch') return;
+    if (pressed.menuOpened) {
+      fastActivatedChatCard = { x: event.clientX, y: event.clientY, until: Date.now() + 500 };
+      clearPressedChatCard();
+      return;
+    }
+    if (Date.now() > swipeCloseInteractionDeadline) return;
     const card = event.target.closest?.('.inbox-card[data-chat-id], .view-card[data-chat-id]');
     if (card !== pressed.card || event.target.closest?.('[data-action], button, a, input')
       || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 10) return;
@@ -14722,10 +14738,21 @@
     const card = event.target.closest('.view-card[data-chat-id]');
     if (!card) return;
     event.preventDefault();
+    if (pressedChatCard?.card === card && pressedChatCard.holdTimer) {
+      window.clearTimeout(pressedChatCard.holdTimer);
+      if (pressedChatCard.menuOpened) return;
+      pressedChatCard.menuOpened = true;
+    }
     openChatCardMenu(card, { x: event.clientX, y: event.clientY });
   });
 
   app.addEventListener('keydown', (event) => {
+    const focusedChatCard = event.target.closest?.('.view-card[data-chat-id]:not(.is-saved)');
+    if (focusedChatCard && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault();
+      openChatCardMenu(focusedChatCard);
+      return;
+    }
     const themeChoice = event.target.closest?.('[data-theme-choice], [data-mobile-theme-choice]');
     if (themeChoice && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();

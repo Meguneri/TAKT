@@ -23,7 +23,7 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
         assert.ok(bounds.left<=maximumInset&&bounds.right<=maximumInset,JSON.stringify({width,theme,count,...bounds}));
         assert.equal(bounds.overflow,false);
         {
-          assert.ok(bounds.height<=92,JSON.stringify({width,theme,...bounds}));
+          assert.ok(bounds.height<=(width<821?70:92),JSON.stringify({width,theme,...bounds}));
           assert.ok(bounds.paddingTop<=8);
         }
         assert.match(bounds.shadow,/3px 0px 0px 0px inset/,JSON.stringify({width,theme,count,shadow:bounds.shadow}));
@@ -41,11 +41,20 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
           const contrast=(a,b)=>{const x=lum(rgba(a)),y=lum(rgba(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
           const avatar=getComputedStyle(card.querySelector('.avatar'));
           const x=rect=>(rect.left+rect.right)/2;
-          return {columnOffset:Math.max(Math.abs(x(time)-x(badge)),Math.abs(x(menu)-x(badge))), ordered:time.bottom<=badge.top&&badge.bottom<=menu.top,timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
+          const bounds=card.getBoundingClientRect();
+          return {verticalOffset:Math.abs((badge.top+badge.bottom-bounds.top-bounds.bottom)/2),columnOffset:Math.abs(x(time)-x(badge)), mobileAligned:Math.abs(time.right-badge.right)<=1&&time.bottom<=badge.top, menuHidden:getComputedStyle(card.querySelector('button')).display==='none',timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
             avatarContrast:contrast(avatar.backgroundColor,getComputedStyle(card).backgroundColor),textContrast:contrast(avatar.color,avatar.backgroundColor)};
         });
         assert.equal(details.timeBadgeOverlap,false,JSON.stringify({width,theme,details}));
-        assert.ok(details.ordered&&details.columnOffset<=1,JSON.stringify({width,theme,details}));
+        if(width<821) assert.ok(details.mobileAligned&&details.menuHidden,JSON.stringify({width,theme,details}));
+        else assert.ok(details.columnOffset<=1&&details.verticalOffset<=1&&details.menuHidden,JSON.stringify({width,theme,details}));
+        const withoutBadge=await page.locator('.view-card').first().evaluate(card=>{
+          const layout=()=>[card,card.querySelector('time'),card.querySelector('button'),card.querySelector('.view-card-copy')].map(node=>node.getBoundingClientRect().toJSON());
+          const withBadge=layout();
+          card.querySelector('.view-card-count').remove();
+          return {withBadge,withoutBadge:layout()};
+        });
+        assert.deepEqual(withoutBadge.withoutBadge,withoutBadge.withBadge,'Unread badge must not move the card or its controls');
         assert.equal(details.badgeMenuOverlap,false,JSON.stringify({width,theme,details}));
         assert.equal(details.timeMenuOverlap,false,JSON.stringify({width,theme,details}));
         if(theme==='kda-firestar') {
