@@ -3088,7 +3088,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "actions.append(menuButton)" in script
     assert "bubble.append(actions)" in script
     assert "syncMessageQuickActions(bubble, message)" in script
-    assert ".message-row.outgoing .message-quick-actions" not in css
+    phone_start = css.index("/* Phone conversations use")
+    phone_rhythm = css[phone_start:css.index("\n}", phone_start) + 2]
+    assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in phone_rhythm
+    assert ".message-row.outgoing .message-quick-actions" not in css.replace(phone_rhythm, "")
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script
     assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in script
