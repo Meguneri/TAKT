@@ -24,7 +24,7 @@ def test_installer_pair_and_independent_platforms(tmp_path):
    p=data/'downloads'/f'Takt-0.8.{version}-{suffix}';p.write_bytes(b'file');os.utime(p,(0,0))
  p=data/'downloads'/'Takt-0.8.1-macos-arm64.dmg';p.write_bytes(b'mac');os.utime(p,(0,0))
  records=m.plan(data,releases,releases/'current',now=100*m.DAY)
- assert len(records)==3 and all('0.8.1-' in r['path'] and 'macos' not in r['path'] for r in records)
+ assert len(records)==3 and all('0.8.1-' in Path(r['path']).name and 'macos' not in Path(r['path']).name for r in records)
 
 def test_keeps_active_mount_and_cached_release(tmp_path):
  data,releases=fixture(tmp_path)
