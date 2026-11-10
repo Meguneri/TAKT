@@ -324,7 +324,8 @@ try {
       return image?.complete && image.naturalWidth > 0;
     }, fixtures.memes.messageId);
     await capture('memes');
-    await memeRow.locator('.message-media img').click();
+    // Crossfade may temporarily retain a second image inside the same button.
+    await memeRow.locator('.message-media-open').click();
     await page.locator('[data-media-viewer]').waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
       const image = document.querySelector('[data-media-viewer-image]');
