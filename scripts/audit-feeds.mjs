@@ -220,7 +220,7 @@ try {
     };
     const markUnread = async chatId => {
       const card = page.locator(`.view-card[data-chat-id="${chatId}"]`);
-      await card.locator('[data-action="chat-card-menu"]').click();
+      await card.click({ button: 'right' });
       const changed = page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname === `/api/chats/${chatId}/unread`);
       await page.locator('[data-chat-card-menu] [data-action="mark-chat-unread"]').click();

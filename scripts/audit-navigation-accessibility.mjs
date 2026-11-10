@@ -63,9 +63,13 @@ try {
         if(!baseline) assert.equal(await card.getAttribute('aria-current'),null);
       }
     }
-    // Nested menu controls must still open the menu instead of opening a chat.
-    const menu=page.locator('.view-card[data-chat-id="1"] [data-action="chat-card-menu"]');
-    await menu.focus(); await page.keyboard.press('Space');
+    // The chat's actions remain keyboard-accessible without a visible button.
+    if (baseline) {
+      const menu=page.locator('.view-card[data-chat-id="1"] [data-action="chat-card-menu"]');
+      await menu.focus(); await page.keyboard.press('Space');
+    } else {
+      await card.focus(); await page.keyboard.press('Shift+F10');
+    }
     await page.locator('[data-chat-card-menu]').waitFor({state:'visible'});
     await page.keyboard.press('Escape');
     if(width<821) await page.locator('.mobile-settings-button').click();
