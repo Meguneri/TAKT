@@ -31,9 +31,9 @@ test('selection menu and shortcuts keep editing, undo and safe rendering working
       const page=await browser.newPage({viewport:{width,height:900}});
       await page.setContent('<div class="composer"><div class="composer-row"><textarea></textarea><button class="emoji-button">🙂</button></div></div><div id="message"></div>');
       await page.addScriptTag({content:script});await page.evaluate(()=>TaktTextFormatting.bind(document.querySelector('textarea')));
-      const input=page.locator('textarea');await input.fill('Точный текст');await input.focus();await page.keyboard.press('Control+A');await page.keyboard.press('Control+B');
-      assert.equal(await input.inputValue(),'**Точный текст**');await page.keyboard.press('Control+Z');assert.equal(await input.inputValue(),'Точный текст');
-      await input.selectText();await input.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'и',code:'KeyB',ctrlKey:true,bubbles:true,cancelable:true})));assert.equal(await input.inputValue(),'**Точный текст**');await page.keyboard.press('Control+B');assert.equal(await input.inputValue(),'Точный текст');
+      const input=page.locator('textarea');await input.fill('Точный текст');await input.focus();await page.keyboard.press('ControlOrMeta+A');await page.keyboard.press('ControlOrMeta+B');
+      assert.equal(await input.inputValue(),'**Точный текст**');await page.keyboard.press('ControlOrMeta+Z');assert.equal(await input.inputValue(),'Точный текст');
+      await input.selectText();await input.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'и',code:'KeyB',ctrlKey:true,bubbles:true,cancelable:true})));assert.equal(await input.inputValue(),'**Точный текст**');await page.keyboard.press('ControlOrMeta+B');assert.equal(await input.inputValue(),'Точный текст');
       assert.equal(await page.locator('.text-formatting-toggle').count(),0);await input.selectText();await page.keyboard.press('Shift+F10');await page.locator('[data-formatting-submenu]').click();await page.locator('[data-text-format="underline"]').click();assert.equal(await input.inputValue(),'__Точный текст__');
       const result=await page.evaluate(()=>{
         const node=document.querySelector('#message');TaktTextFormatting.render(node,'***bold*** <img src=x onerror=alert(1)> ||secret|| [**ok**](https://example.com)');

@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
+import {settleAuditLayout} from '../scripts/audit-layout-settled.mjs';
 const source=readFileSync(new URL('../native-shell/native-transport.js',import.meta.url),'utf8');
 const pageHtml=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
@@ -51,6 +52,7 @@ test('Windows chrome never covers media, fullscreen or short-window dialog actio
       await page.addScriptTag({content:`window.commands=[];window.clicked=[];document.addEventListener('click',event=>{if(event.target.closest('[data-viewer-download]'))window.clicked.push('download');});const invoke=async(command,args)=>window.commands.push([command,args.action]);${source.slice(from,to)}`});
       for(const [selector,video] of [['.media-viewer',false],['.media-viewer',true],['.youtube-dialog',false],['#tall-dialog',false]]) {
         await page.locator(selector).evaluate((dialog,video)=>{dialog.classList.toggle('is-video-viewer',video);dialog.showModal();},video);
+        await settleAuditLayout(code=>page.evaluate(code));
         const state=await page.locator(selector).evaluate(dialog=>{
           const bar=document.querySelector('.windows-titlebar').getBoundingClientRect();
           const actions=[...dialog.querySelectorAll('.media-viewer-actions > :not([hidden]), .dialog-header > button')].filter(node=>node.getClientRects().length>0).map(node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,hit:node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};});
@@ -69,12 +71,29 @@ test('Windows chrome never covers media, fullscreen or short-window dialog actio
         }
         await page.locator('[data-window-control="minimize"]').click();
         await page.locator(selector).evaluate(dialog=>{dialog.close();dialog.classList.remove('is-video-viewer');});
+        await settleAuditLayout(code=>page.evaluate(code));
       }
       await page.locator('.media-viewer').evaluate(dialog=>dialog.showModal());await page.locator('[data-viewer-download]').click();assert.deepEqual(await page.evaluate(()=>window.clicked),['download']);
       await page.locator('.media-viewer').evaluate(dialog=>dialog.close());
       const style=await page.locator('.windows-titlebar').evaluate(node=>({background:getComputedStyle(node).backgroundColor,border:getComputedStyle(node).borderBottomWidth,blur:getComputedStyle(node).backdropFilter}));
       assert.deepEqual(style,{background:'rgba(0, 0, 0, 0)',border:'0px',blur:'none'},'The window controls share the app wallpaper without a separate opaque band');
       await page.close();
+    }
+  } finally {await browser.close();}
+});
+
+test('narrow fullscreen YouTube keeps its close action visible and clickable on every platform',async()=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  try {
+    for(const platform of ['windows','macos','android','browser']) {
+      const page=await browser.newPage({viewport:{width:390,height:844}});
+      const attributes=platform==='browser'?'':`data-app-shell="native" data-native-platform="${platform}"`;
+      await page.setContent(`<html ${attributes}><style>${css}</style><dialog class="youtube-dialog is-app-fullscreen"><section class="dialog-shell youtube-shell"><header class="dialog-header"><h2>YouTube</h2><button type="button">Закрыть</button></header></section></dialog></html>`);
+      await page.locator('dialog').evaluate(dialog=>dialog.showModal());
+      await settleAuditLayout(code=>page.evaluate(code));
+      const bounds=await page.locator('button').evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,hit:node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};});
+      assert.ok(bounds.top>=(platform==='windows'?34:0)&&bounds.bottom<=844&&bounds.left>=0&&bounds.right<=390&&bounds.hit,`${platform}: ${JSON.stringify(bounds)}`);
+      await page.locator('button').click();await page.close();
     }
   } finally {await browser.close();}
 });

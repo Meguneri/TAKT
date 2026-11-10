@@ -3612,7 +3612,7 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
   .profile-popover .profile-popover-close .ui-icon { width: 20px; height: 20px; }
   .settings-section-label { margin-top: 14px !important; }
 
-  dialog:not(.media-viewer) .dialog-shell:not(.settings-shell) > .dialog-header {
+  dialog:not(.media-viewer):not(.is-app-fullscreen) .dialog-shell:not(.settings-shell) > .dialog-header {
     position: sticky;
     top: -20px;
     z-index: 8;

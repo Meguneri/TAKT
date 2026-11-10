@@ -197,11 +197,11 @@ test('real keyboard editing shows formatting immediately and mobile Enter retain
   for(const mobile of [false,true]) {
     const {context,page}=await fixture({mobile,native:mobile});
     try {
-      await page.locator('.takt-rich-editor').focus();await page.keyboard.type('hello');await page.keyboard.press('Control+a');await page.keyboard.press('Control+b');
+      await page.locator('.takt-rich-editor').focus();await page.keyboard.type('hello');await page.keyboard.press('ControlOrMeta+a');await page.keyboard.press('ControlOrMeta+b');
       assert.equal(await page.locator('.takt-rich-editor strong').textContent(),'hello');assert.equal((await state(page)).wire,'**hello**');
       await page.keyboard.type('replacement');assert.equal((await state(page)).plain,'replacement');assert.equal(await page.locator('.takt-rich-editor strong').textContent(),'replacement');
-      await page.keyboard.press('Control+z');assert.equal((await state(page)).plain,'hello');
-      await page.keyboard.press('Control+Shift+z');assert.equal((await state(page)).plain,'replacement');
+      await page.keyboard.press('ControlOrMeta+z');assert.equal((await state(page)).plain,'hello');
+      await page.keyboard.press('ControlOrMeta+Shift+z');assert.equal((await state(page)).plain,'replacement');
       if(mobile) {
         await page.evaluate(()=>editor.value='hello');await page.keyboard.press('End');await page.keyboard.press('Enter');await page.keyboard.type('world');
         assert.equal((await state(page)).plain,'hello\nworld');
