@@ -2651,6 +2651,11 @@
     const apply = () => {
       if (!activeChatId || document.hidden || messageInput.disabled || !app.classList.contains('chat-open')) return;
       if (document.querySelector('dialog[open]')) return;
+      // Sending can settle after the user has already selected another
+      // message. Delayed keyboard restoration must not erase that selection.
+      const selection = window.getSelection?.();
+      if (!immediate && selection && !selection.isCollapsed
+        && (messageArea.contains(selection.anchorNode) || messageArea.contains(selection.focusNode))) return;
       const active = document.activeElement;
       const editingElsewhere = active && active !== document.body && active !== messageInput
         && active.matches?.('input, textarea, select, [contenteditable="true"]');

@@ -263,8 +263,11 @@ try {
     // A partial back drag reveals the list progressively; reversing through
     // the start point cancels this gesture rather than turning it into reply.
     await touch('touchStart'); await touch('touchMove', 34, 2);
+    await page.waitForFunction(()=>document.querySelector('.messenger-app.is-chat-back-swiping')&&Number(document.querySelector('.messenger-app').style.getPropertyValue('--chat-back-progress'))>0,null,{timeout:3000});
+    const partialProgress=await page.locator('.messenger-app').evaluate(node=>Number(node.style.getPropertyValue('--chat-back-progress')));
     const partialOpacity = await page.locator('.list-panel').evaluate(node=>Number(getComputedStyle(node).opacity));
     await touch('touchMove', 62, 2);
+    await page.waitForFunction(previous=>Number(document.querySelector('.messenger-app').style.getPropertyValue('--chat-back-progress'))>previous,partialProgress,{timeout:3000});
     const furtherOpacity = await page.locator('.list-panel').evaluate(node=>Number(getComputedStyle(node).opacity));
     assert.ok(furtherOpacity > partialOpacity, 'The list must follow drag progress, without a fixed-opacity jump');
     await touch('touchMove', -60, 2); await touch('touchEnd');

@@ -27,7 +27,8 @@ try {
       const emit=patch=>{Object.assign(window.__updateAudit.state,patch);window.dispatchEvent(new Event('takt-native-update'));};
       window.__updateAudit.emit=emit;
       window.TaktAppUpdates={getState:()=>JSON.stringify(window.__updateAudit.state),
-        checkForUpdate:()=>{if(['checking','downloading','verifying','installing','permission','ready'].includes(window.__updateAudit.state.status))return;window.__updateAudit.calls.push('check');emit({status:'available'});},
+        // Like AppUpdateBridge, metadata refresh must retain a verified APK.
+        checkForUpdate:()=>{if(['checking','downloading','verifying','installing','permission','ready'].includes(window.__updateAudit.state.status))return;window.__updateAudit.calls.push('check');emit({status:window.__updateAudit.state.apk_ready?'ready':'available'});},
         downloadUpdate:()=>{window.__updateAudit.calls.push('download');emit({status:'downloading',progress:42});},
         installUpdate:()=>{window.__updateAudit.calls.push('install');emit({status:'installing'});}};
     });

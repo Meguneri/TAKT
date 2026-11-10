@@ -3136,7 +3136,7 @@ test('phone profile and settings open with stable symmetric chrome', () => {
   assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \{ width: 100%; text-align: center; pointer-events: none; \}/);
   assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \.eyebrow \{ display: none; \}/);
   assert.match(css, /\.settings-dialog-header > button \{ position: absolute; right: 12px; top: 50%; transform: translateY\(-50%\); \}/);
-  assert.match(css, /dialog:not\(\.media-viewer\):not\(\.is-app-fullscreen\) \.dialog-shell:not\(\.settings-shell\) > \.dialog-header \{[^}]*position: sticky;/);
+  assert.match(css, /dialog:not\(\.media-viewer\):where\(:not\(\.is-app-fullscreen\)\) \.dialog-shell:not\(\.settings-shell\) > \.dialog-header \{[^}]*position: sticky;/);
   assert.doesNotMatch(css, /dialog:not\(\.media-viewer\) \.dialog-shell > \.dialog-header \{[^}]*position: sticky;/);
   assert.match(css, /@media \(max-width: 360px\) \{[\s\S]*?\.settings-dialog-header \.settings-header-mark \{ display: none; \}/);
   assert.match(css, /dialog\.peer-profile-dialog \{ overflow: hidden; \}/);
