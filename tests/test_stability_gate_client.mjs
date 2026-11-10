@@ -85,7 +85,9 @@ test('P0 avatar gates bind every rendered image to its direct-chat peer', () => 
   assert.match(audit, /diagnostic\.decoded,true/);
   assert.match(audit, /diagnostic\.visible,true/);
   assert.match(audit, /const senderPage=await senderContext\.newPage\(\)/);
-  assert.match(audit, /page\.locator\('\[data-message-input\]'\)\.fill\(crossClientBody\)/);
+  assert.match(audit, /replaceEditorText\(page,page\.locator\('\[data-message-input\]'\),crossClientBody\)/);
+  assert.match(audit, /page\.keyboard\.press\('ControlOrMeta\+A'\)/);
+  assert.match(audit, /page\.keyboard\.insertText\(text\)/);
   assert.match(audit, /senderPage\.waitForFunction/);
   assert.match(audit, /result\.crossClientText=true/);
   assert.match(audit, /result\.crossClientAlbum=true/);
