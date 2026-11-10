@@ -45,3 +45,8 @@ test('delayed focus retains existing modal, hidden-page and other-editor guards'
     h.context.focus();h.run();assert.equal(h.calls(),0,guard);
   }
 });
+test('a delayed chat-opening focus cannot steal a newer keyboard navigation target',()=>{
+  const h=fixture();h.context.focus({force:true});
+  const nextCard={matches:()=>false};h.document.activeElement=nextCard;h.run();
+  assert.equal(h.calls(),0);assert.equal(h.document.activeElement,nextCard);
+});

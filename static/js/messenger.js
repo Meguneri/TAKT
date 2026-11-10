@@ -2648,6 +2648,7 @@
   };
 
   const focusComposer = ({ force = false, immediate = false } = {}) => {
+    const requestedFocus = document.activeElement;
     const apply = () => {
       if (!activeChatId || document.hidden || messageInput.disabled || !app.classList.contains('chat-open')) return;
       if (document.querySelector('dialog[open]')) return;
@@ -2657,6 +2658,7 @@
       if (!immediate && selection && !selection.isCollapsed
         && (messageArea.contains(selection.anchorNode) || messageArea.contains(selection.focusNode))) return;
       const active = document.activeElement;
+      if (!immediate && active && active !== document.body && active !== messageInput && active !== requestedFocus) return;
       const editingElsewhere = active && active !== document.body && active !== messageInput
         && active.matches?.('input, textarea, select, [contenteditable="true"]');
       if (!force && editingElsewhere) return;
