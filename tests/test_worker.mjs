@@ -1323,7 +1323,10 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--text\) 28%, transparent\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
-  assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions/);
+  const phoneRhythm=css.match(/\/\* Phone conversations use[\s\S]*?\n\}/)?.[0];
+  assert.ok(phoneRhythm);
+  assert.match(phoneRhythm, /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\); \}/);
+  assert.doesNotMatch(css.replace(phoneRhythm,''), /\.message-row\.outgoing \.message-quick-actions/);
   assert.match(script, /footer\.append\(reactions\);\s+bubbleStack\.append\(footer\)/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]+\.message-quick-actions \{ display: none; \}/);
   assert.match(script, /event\.target\.closest\('\.message-row\[data-message-id\]'/);
