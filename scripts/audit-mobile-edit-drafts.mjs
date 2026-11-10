@@ -127,7 +127,9 @@ try {
       assert.equal(await editor.count(),0,'Explicit cancel clears the edit draft');
       await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
       await editor.fill('Сохранённая правка');
+      const savedResponse=page.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===`/api/messages/${message.id}`);
       if(width>=821) await editor.press('Enter');else await page.locator('.inline-message-edit-save').click();
+      assert.equal((await savedResponse).status(),200,'Reload only after the server acknowledges the saved edit');
       await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent==='Сохранённая правка',message.id);
       await page.reload();await open(1);
       assert.equal(await editor.count(),0,'Saving clears the edit journal');
