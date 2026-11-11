@@ -237,6 +237,56 @@ test('Android sends the detached photo from its durable outbox, not the picker-b
   assert.equal(queued.volatile, undefined);
 });
 
+test('Android starts reading a selected file before draft storage can invalidate its picker handle', async () => {
+  const { context, db } = harness();
+  let accessible = true;
+  const file = new File(['picker bytes'], 'picked.jpg', { type: 'image/jpeg' });
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => {
+    if (!accessible) throw new Error('Picker backing file disappeared');
+    return read();
+  };
+  context.openClientDatabase = async () => { accessible = false; return db; };
+  Object.assign(context, {
+    normalizedImageFile: value => value,
+    mobileLayoutPreference: { matches: false },
+    persistDraft: context.api.persistDraft,
+  });
+  vm.runInContext(section('  const stageComposerFiles =', '  const pasteClipboardFiles =')
+    + 'globalThis.stageComposerFiles = stageComposerFiles;', context);
+  assert.equal(context.stageComposerFiles([file]), true);
+  await context.api.sendMessage();
+  const queued = [...db.items.values()].find((item) => item.type === 'attachment');
+  assert.equal(accessible, false);
+  assert.equal(await queued.file.text(), 'picker bytes');
+});
+
+test('Android retries a failed Blob read with FileReader and sends the original bytes without an unreadable preview', async () => {
+  const { context, db } = harness();
+  const original = new File(['original bytes'], 'photo.jpg', { type: 'image/jpeg' });
+  original.arrayBuffer = async () => { throw new Error('Blob arrayBuffer failed'); };
+  const brokenPreview = new Blob(['preview']);
+  brokenPreview.arrayBuffer = async () => { throw new Error('Preview is unavailable'); };
+  context.FileReader = class {
+    readAsArrayBuffer(value) {
+      if (value === original) {
+        Blob.prototype.arrayBuffer.call(value).then(bytes => { this.result = bytes; this.onload(); });
+      } else {
+        this.error = new Error('No backing file');
+        this.onerror();
+      }
+    }
+  };
+  context.prepareAttachmentForUpload = async (file, kind) => ({
+    clientId: randomUUID(), file, fileName: file.name, kind, preview: brokenPreview,
+  });
+  context.composerAttachmentDrafts.set(7, [{ id: 'photo', file: original, kind: 'image' }]);
+  await context.api.sendMessage();
+  const queued = [...db.items.values()].find((item) => item.type === 'attachment');
+  assert.equal(await queued.file.text(), 'original bytes');
+  assert.equal(queued.preview, null);
+});
+
 test('Android sends a readable large photo when temporary storage rejects its chunks', async () => {
   const { context, db, status } = harness();
   context.openClientDatabase = async (name) => {

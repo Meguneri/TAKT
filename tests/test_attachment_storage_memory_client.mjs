@@ -73,10 +73,24 @@ test('large albums use bounded detached reads and survive a real IndexedDB reloa
         const scratch=await window.database('takt-blob-staging',()=>{});
         await new Promise((resolve,reject)=>{const tx=scratch.transaction('chunks','readwrite');tx.objectStore('chunks').put({key:'terminated-tab',createdAt:Date.now()-2*86400000,blob:new Blob(['abandoned scratch'])});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
         const file=new File([new Uint8Array(3*1024*1024)],'retry.mp4',{type:'video/mp4'});
-        const originalSlice=file.slice;let reads=0;
-        file.slice=function(...args){const chunk=originalSlice.apply(this,args);if(++reads===2)chunk.arrayBuffer=async()=>{throw new Error('Picker backing file disappeared');};return chunk;};
-        let unreadable='';try{await window.copyFile(file);}catch(error){unreadable=error.code;}
-        delete file.slice;
+        const originalSlice=file.slice, originalReader=FileReader.prototype.readAsArrayBuffer;
+        const inaccessible=new WeakSet();
+        let reads=0;
+        file.slice=function(...args){
+          const chunk=originalSlice.apply(this,args);
+          if(++reads===2){
+            inaccessible.add(chunk);
+            chunk.arrayBuffer=async()=>{throw new Error('Picker backing file disappeared');};
+          }
+          return chunk;
+        };
+        FileReader.prototype.readAsArrayBuffer=function(blob){
+          if(inaccessible.has(blob)) throw new DOMException('Backing file disappeared','NotReadableError');
+          return originalReader.call(this,blob);
+        };
+        let unreadable='';
+        try{await window.copyFile(file);}catch(error){unreadable=error.code;}
+        finally{delete file.slice;FileReader.prototype.readAsArrayBuffer=originalReader;}
         const retried=await window.copyFile(file);
         const put=IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put=function(...args){if(this.name==='chunks')throw new DOMException('Disk full','QuotaExceededError');return put.apply(this,args);};

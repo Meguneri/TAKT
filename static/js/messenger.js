@@ -9771,8 +9771,19 @@
         const parts = [];
         const read = async (blob) => {
           try {
-            const bytes = await blob.arrayBuffer();
-            if (bytes.byteLength !== blob.size) throw new Error('Source file size changed');
+            let bytes;
+            try { bytes = await blob.arrayBuffer(); }
+            catch (error) {
+              if (typeof FileReader !== 'function') throw error;
+              const reader = new FileReader();
+              bytes = await waitForClientOperation(new Promise((resolve, reject) => {
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(reader.error || error);
+                reader.onabort = () => reject(error);
+                reader.readAsArrayBuffer(blob);
+              }), 8000, () => reader.abort());
+            }
+            if (bytes?.byteLength !== blob.size) throw new Error('Source file size changed');
             return bytes;
           } catch (cause) {
             const error = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }), { cause });
@@ -9810,11 +9821,18 @@
   };
   const durableAttachmentCopy = async (attachment, copyBlob = durableBlobCopy) => {
     if (!attachment) return attachment;
+    const copyPreview = async (blob) => {
+      try { return await copyBlob(blob); }
+      catch (error) {
+        if (error?.code !== 'INVALID_LOCAL_FILE') throw error;
+        return null;
+      }
+    };
     return {
       ...attachment,
       file: await copyBlob(attachment.file, attachment.fileName || attachment.file?.name || ''),
-      preview: await copyBlob(attachment.preview),
-      thumbnail: await copyBlob(attachment.thumbnail),
+      preview: await copyPreview(attachment.preview),
+      thumbnail: await copyPreview(attachment.thumbnail),
     };
   };
   const durableOutboxCopy = async (item, copyBlob = durableBlobCopy) => item?.type === 'album'
@@ -11860,6 +11878,8 @@
     const additions = accepted.map((file) => {
       const type = String(file.type || '').toLowerCase();
       const kind = asFile ? 'file' : type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
+      // Start copying picker-backed bytes before draft database I/O or preview decoding.
+      if (androidBlobStorage) void durableBlobCopy(file).catch(() => {});
       return {
         id: crypto.randomUUID(), file, kind, compression,
         previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
