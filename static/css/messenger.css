@@ -2101,8 +2101,8 @@ html[data-theme="dark"] .notification-status[data-state="denied"] .notification-
 .inbox-list, .message-area, .people-results, .dialog-shell { overscroll-behavior: contain; scrollbar-gutter: stable; }
 .inbox-list { scrollbar-gutter: stable both-edges; }
 @media (min-width: 821px) and (min-height: 521px) {
-  /* The reserved scrollbar space is already an inset: balance it on both sides. */
-  .inbox-list { padding-inline: 0; }
+  /* Overlay scrollbars on macOS reserve no gutter, so keep a real inset. */
+  .inbox-list { padding-inline: 8px; }
 }
 
 :where(
