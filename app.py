@@ -62,6 +62,7 @@ import takt_account
 import takt_push_queue
 import takt_feeds
 import takt_hero_packs
+import takt_spotify
 
 
 # IANA IDN root-zone snapshot 2026-09-30, shared with the client/Worker.
@@ -3623,6 +3624,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response = jsonify({"title": title})
         response.headers["Cache-Control"] = "private, max-age=86400"
         return response
+
+    takt_spotify.install(app, login_required)
 
     @app.post("/api/cache/clear")
     @login_required

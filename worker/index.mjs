@@ -2413,6 +2413,38 @@ async function youtubeLinkPreviewMetadata(videoId) {
     : json({ error: 'Название видео недоступно' }, 502);
 }
 
+async function spotifyLinkPreview(id, cover = false) {
+  if(!/^[A-Za-z0-9]{22}$/.test(id))return json({error:'Трек не найден'},404);
+  const get=async(url,limit)=>{
+    const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(4000),cf:{cacheEverything:true,cacheTtl:3600}});
+    if(!r.ok)throw Error('Spotify unavailable');
+    const reader=r.body.getReader(),chunks=[];let size=0;
+    try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>limit)throw Error('Response too large');chunks.push(value);}}finally{await reader.cancel();}
+    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    return {bytes,type:(r.headers.get('content-type')||'').split(';')[0]};
+  };
+  try{
+    const page=await get(`https://open.spotify.com/track/${id}`,512*1024);
+    if(page.type!=='text/html')throw Error('Invalid page');
+    const values={};
+    const decode=value=>value.replace(/&(?:amp|quot|apos|lt|gt|#\d+|#x[0-9a-f]+);/gi,token=>{
+      const named={'&amp;':'&','&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>'};if(named[token])return named[token];
+      const hex=token[2]?.toLowerCase()==='x',n=parseInt(token.slice(hex?3:2,-1),hex?16:10);return n>0&&n<=0x10ffff?String.fromCodePoint(n):'';
+    });
+    for(const tag of new TextDecoder().decode(page.bytes).matchAll(/<meta\s[^>]{1,4096}>/gi)){
+      const attrs={};for(const a of tag[0].matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g))attrs[a[1].toLowerCase()]=decode(a[3]);
+      if(['og:title','og:description','og:image'].includes(attrs.property))values[attrs.property]??=attrs.content||'';
+    }
+    const title=(values['og:title']||'').replace(/\s+/g,' ').trim().slice(0,300),artist=(values['og:description']||'').split(' · ')[0].replace(/\s+/g,' ').trim().slice(0,300);
+    if(!title)throw Error('Missing title');
+    let image='';try{const u=new URL(values['og:image']);if(u.protocol==='https:'&&['i.scdn.co','image-cdn-fa.spotifycdn.com'].includes(u.hostname)&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^\/image\/[a-f0-9]{40}$/.test(u.pathname))image=u.href;}catch{}
+    if(!cover)return json({title,artist,cover_url:image?`/api/link-preview/spotify/track/${id}/cover`:''},200,{'cache-control':'private, max-age=3600'});
+    if(!image)return new Response('',{status:404});const r=await get(image,2*1024*1024);
+    if(!['image/jpeg','image/png','image/webp'].includes(r.type))throw Error('Invalid cover');
+    return new Response(r.bytes,{headers:{'content-type':r.type,'cache-control':'private, max-age=86400','x-content-type-options':'nosniff'}});
+  }catch{return json({error:'Spotify временно недоступен'},502);}
+}
+
 async function unreadCountForUser(db, userId) {
   const row = await db.prepare(`
     SELECT COUNT(*) AS total
@@ -3847,6 +3879,8 @@ async function handleRequest(request, env, context) {
       if (youtubePreviewMatch && request.method === 'GET') return youtubeLinkPreview(youtubePreviewMatch[1]);
       const youtubeMetadataMatch = url.pathname.match(/^\/api\/link-preview\/youtube\/([A-Za-z0-9_-]+)\/metadata$/);
       if (youtubeMetadataMatch && request.method === 'GET') return youtubeLinkPreviewMetadata(youtubeMetadataMatch[1]);
+      const spotifyPreviewMatch=url.pathname.match(/^\/api\/link-preview\/spotify\/track\/([^/]+)(\/cover)?$/);
+      if(spotifyPreviewMatch&&request.method==='GET')return spotifyLinkPreview(spotifyPreviewMatch[1],Boolean(spotifyPreviewMatch[2]));
       if (request.method === 'POST' && url.pathname === '/api/cache/clear') return new Response(JSON.stringify({ok:true}), {headers:{'content-type':'application/json','cache-control':'no-store','clear-site-data':'\"cache\"'}});
       if (request.method === 'POST' && url.pathname === '/api/metrics') return collectOperationalMetrics(request, env.DB);
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);

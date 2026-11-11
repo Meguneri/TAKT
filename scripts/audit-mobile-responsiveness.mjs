@@ -17,18 +17,30 @@ const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
   browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
-  for(const width of [390,1280]) {
+  for(const [width,platform] of [[390,null],[1280,null],[1280,'macos']]) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
     await context.request.put(base+'/api/messages/1/pin',{headers:{'X-CSRF-Token':auth.csrf_token}});
     page=await context.newPage();page.on('pageerror',e=>report.errors.push(e.message));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    if(platform==='macos') {
+      await page.evaluate(()=>{document.documentElement.dataset.appShell='native';document.documentElement.dataset.nativePlatform='macos';});
+      const card=page.locator('.view-card[data-chat-id="1"]');
+      assert.equal(await card.locator('.view-card-menu-button').isVisible(),false,'macOS cards use context actions without an ellipsis button');
+      await card.click({button:'right'});
+      await page.locator('[data-chat-card-menu]').waitFor({state:'visible'});
+      await page.keyboard.press('Escape');
+      await card.focus();await page.keyboard.press('Shift+F10');
+      await page.locator('[data-chat-card-menu]').waitFor({state:'visible'});
+      assert.ok(await page.locator('[data-chat-card-menu] button:visible').count()>1,'Context actions remain available');
+      await page.keyboard.press('Escape');
+    }
     const reuse=await page.evaluate(()=>{
       const cards=[...document.querySelectorAll('.view-card')];const copies=cards.map(c=>c.querySelector('.view-card-copy'));
       const start=performance.now();for(let i=0;i<30;i++)document.querySelector('[data-view="chats"]').click();
       return {milliseconds:performance.now()-start,retained:copies.filter((c,i)=>c===cards[i].querySelector('.view-card-copy')).length,total:cards.length};
     });
-    report.scenarios.push({width,reuse});assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
+    report.scenarios.push({width,platform,reuse});assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
     await page.route('**/api/state*',async route=>{
       const response=await route.fetch();const state=await response.json();
       const chat=state.chats.find(chat=>Number(chat.id)===1);
@@ -38,8 +50,15 @@ try {
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.waitForFunction(()=>document.querySelector('.view-card[data-chat-id="1"] strong')?.textContent==='Updated chat title');
     assert.equal(await page.locator('.view-card[data-chat-id="1"] .view-card-count').textContent(),'3');
+    if(platform==='macos') {
+      const geometry=await page.locator('.view-card[data-chat-id="1"]').evaluate(card=>{
+        const row=card.getBoundingClientRect(),time=card.querySelector('time').getBoundingClientRect(),badge=card.querySelector('.view-card-count').getBoundingClientRect();
+        return {centerOffset:Math.abs((badge.top+badge.bottom-row.top-row.bottom)/2),columnOffset:Math.abs((badge.left+badge.right-time.left-time.right)/2),separate:time.bottom<=badge.top,inside:badge.right<=row.right&&badge.left>=row.left};
+      });
+      assert.ok(geometry.centerOffset<=1&&geometry.columnOffset<=1&&geometry.separate&&geometry.inside,JSON.stringify(geometry));
+    }
     await page.unroute('**/api/state*');
-    await page.screenshot({path:resolve(output,`${width}-cards.png`)});
+    await page.screenshot({path:resolve(output,`${width}${platform?'-'+platform:''}-cards.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.pinned-message-unpin').waitFor();
     let deletes=0;page.on('request',r=>{if(r.method()==='DELETE'&&r.url().endsWith('/pin'))deletes++;});
     await page.locator('.pinned-message-unpin').click();await page.locator('[data-confirm-dialog]').waitFor();

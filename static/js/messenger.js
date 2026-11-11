@@ -5066,6 +5066,7 @@
       mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
       return;
     }
+    const sections = document.createDocumentFragment();
     groups.forEach(({ group, items }) => {
       const section = make('section', 'emoji-section');
       section.dataset.emojiSection = group.id;
@@ -5075,8 +5076,9 @@
         grid.append(emojiFavoriteTile(emoji));
       });
       section.append(grid);
-      mediaResults.append(section);
+      sections.append(section);
     });
+    mediaResults.append(sections);
     if (!query) mediaResults.scrollTop = 0;
   };
 
@@ -7818,6 +7820,39 @@
     preview.replaceChildren(make('small', '', tr('Так будет выглядеть сообщение', 'Message preview')), messageBodyElement(body));
   };
 
+  const spotifyTrackId = (url) => url?.protocol === 'https:' && url.hostname === 'open.spotify.com'
+    && !url.username && !url.password && !url.port
+    ? url.pathname.match(/^\/(?:intl-[a-z]{2}\/)?track\/([A-Za-z0-9]{22})\/?$/)?.[1] || '' : '';
+  const spotifyRequests = new Map();
+  const loadSpotifyCard = async (card) => {
+    const id = card.dataset.spotifyTrack;
+    if (!id) return;
+    try {
+      if (!spotifyRequests.has(id)) {
+        if (spotifyRequests.size >= 128) spotifyRequests.delete(spotifyRequests.keys().next().value);
+        spotifyRequests.set(id, requestJson(`/api/link-preview/spotify/track/${id}`).catch(error=>{spotifyRequests.delete(id);throw error;}));
+      }
+      const data = await spotifyRequests.get(id);
+      delete card.dataset.spotifyUnavailable;
+      card.querySelector('strong').textContent = data.title || tr('Трек Spotify', 'Spotify track');
+      card.querySelector('small').textContent = data.artist || 'Spotify';
+      if (data.cover_url === `/api/link-preview/spotify/track/${id}/cover`) {
+        loadImageSource(card.querySelector('img'), window.taktNativeApiResourceUrl?.(data.cover_url) || data.cover_url, {protectedBlob: true});
+      }
+    } catch { card.dataset.spotifyUnavailable='true'; /* Keep the link during an outage. */ }
+  };
+  const spotifyPendingCards = new Set();
+  const spotifyCardObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries=>{
+    for(const entry of entries) if(entry.isIntersecting){spotifyCardObserver.unobserve(entry.target);spotifyPendingCards.delete(entry.target);void loadSpotifyCard(entry.target);}
+  }, {rootMargin:'160px'}) : null;
+  if(spotifyCardObserver)new MutationObserver(records=>{
+    if(!records.some(record=>record.removedNodes.length))return;
+    for(const card of spotifyPendingCards)if(!card.isConnected){spotifyCardObserver.unobserve(card);spotifyPendingCards.delete(card);}
+  }).observe(messageArea,{childList:true,subtree:true});
+  window.addEventListener('online',()=>{
+    for(const card of document.querySelectorAll('.spotify-preview[data-spotify-unavailable]'))void loadSpotifyCard(card);
+  });
+
   const messageLinkPreview = (body) => {
     const url = firstMessageUrl(body);
     if (!url) return null;
@@ -7825,6 +7860,20 @@
     card.href = url.href;
     card.target = '_blank';
     card.rel = 'noopener noreferrer';
+    const trackId = spotifyTrackId(url);
+    if (trackId) {
+      card.href = `https://open.spotify.com/track/${trackId}`;
+      card.classList.add('spotify-preview');card.dataset.spotifyTrack=trackId;
+      const artwork=make('span','spotify-preview-artwork','♪');
+      const image=make('img');image.alt='';image.width=96;image.height=96;image.decoding='async';image.loading='lazy';
+      image.addEventListener('load',()=>artwork.classList.add('is-ready'),{once:true});
+      artwork.append(image);
+      const copy=make('span','message-link-preview-copy');
+      copy.append(make('strong','',tr('Трек Spotify','Spotify track')),make('small','','Spotify'),make('span','spotify-preview-open',tr('Открыть в Spotify ↗','Open in Spotify ↗')));
+      card.append(artwork,copy);
+      if(spotifyCardObserver){spotifyPendingCards.add(card);spotifyCardObserver.observe(card);}else void loadSpotifyCard(card);
+      return card;
+    }
     const videoId = youtubeVideoId(url);
     const directVideo = /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname);
     if (videoId) {
@@ -14733,6 +14782,14 @@
   });
 
   app.addEventListener('keydown', (event) => {
+    if (!event.defaultPrevented && !event.isComposing
+      && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))
+      && document.documentElement.dataset.nativePlatform === 'macos'
+      && event.target.matches?.('.view-card[data-chat-id]')) {
+      event.preventDefault();
+      openChatCardMenu(event.target);
+      return;
+    }
     const themeChoice = event.target.closest?.('[data-theme-choice], [data-mobile-theme-choice]');
     if (themeChoice && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
