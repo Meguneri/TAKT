@@ -2658,6 +2658,7 @@
       if (!immediate && selection && !selection.isCollapsed
         && (messageArea.contains(selection.anchorNode) || messageArea.contains(selection.focusNode))) return;
       const active = document.activeElement;
+      if (!immediate && active?.matches?.('.view-card[data-chat-id], .inbox-card[data-chat-id]')) return;
       if (!immediate && active && active !== document.body && active !== messageInput && active !== requestedFocus) return;
       const editingElsewhere = active && active !== document.body && active !== messageInput
         && active.matches?.('input, textarea, select, [contenteditable="true"]');
@@ -7824,13 +7825,15 @@
     && !url.username && !url.password && !url.port
     ? url.pathname.match(/^\/(?:intl-[a-z]{2}\/)?track\/([A-Za-z0-9]{22})\/?$/)?.[1] || '' : '';
   const spotifyRequests = new Map();
+  const spotifyFailures = new Map();
   const loadSpotifyCard = async (card) => {
     const id = card.dataset.spotifyTrack;
     if (!id) return;
     try {
+      if(spotifyFailures.has(id)&&Date.now()-spotifyFailures.get(id)>30000){spotifyFailures.delete(id);spotifyRequests.delete(id);}
       if (!spotifyRequests.has(id)) {
-        if (spotifyRequests.size >= 128) spotifyRequests.delete(spotifyRequests.keys().next().value);
-        spotifyRequests.set(id, requestJson(`/api/link-preview/spotify/track/${id}`).catch(error=>{spotifyRequests.delete(id);throw error;}));
+        if (spotifyRequests.size >= 128) {const oldest=spotifyRequests.keys().next().value;spotifyRequests.delete(oldest);spotifyFailures.delete(oldest);}
+        spotifyRequests.set(id, requestJson(`/api/link-preview/spotify/track/${id}`).catch(error=>{spotifyFailures.set(id,Date.now());throw error;}));
       }
       const data = await spotifyRequests.get(id);
       delete card.dataset.spotifyUnavailable;
@@ -15133,6 +15136,8 @@
   });
   const fileDropSurface = document;
   window.addEventListener('online',()=>{
+    for(const id of spotifyFailures.keys())spotifyRequests.delete(id);
+    spotifyFailures.clear();
     for(const card of document.querySelectorAll('.spotify-preview[data-spotify-unavailable]'))void loadSpotifyCard(card);
   });
   fileDropSurface.addEventListener('dragenter', (event) => {

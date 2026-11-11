@@ -50,3 +50,9 @@ test('a delayed chat-opening focus cannot steal a newer keyboard navigation targ
   const nextCard={matches:()=>false};h.document.activeElement=nextCard;h.run();
   assert.equal(h.calls(),0);assert.equal(h.document.activeElement,nextCard);
 });
+test('background restoration leaves a card already focused for keyboard navigation alone',()=>{
+  const h=fixture(),card={matches:selector=>selector.includes('.view-card')};
+  h.document.activeElement=card;h.context.focus({force:true});h.run();
+  assert.equal(h.calls(),0);assert.equal(h.document.activeElement,card);
+  h.context.focus({force:true,immediate:true});assert.equal(h.calls(),1);
+});
