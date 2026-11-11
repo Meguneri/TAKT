@@ -38,6 +38,7 @@ test('YouTube cover recovers after an outage in browser and native layouts witho
         ${section('  const isNativeApiImageSource =', '  const previewableAttachmentTypes =')}
         ${section('  let lastImageRecoveryAt =', '  const makeAvatar =')}
         ${section('  const youtubePreviewTitleRequests =', '  const youtubeDialog =')}
+        ${section('  const spotifyTrackId =', '  const spotifyRequests =')}
         ${section('  const messageLinkPreview =', '  const messageSignature =')}
         window.retryPreview = retryVisibleImages;
         document.body.append(messageLinkPreview('https://youtube.com/shorts/LkYDhPCYWHE'));

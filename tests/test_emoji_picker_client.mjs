@@ -10,7 +10,7 @@ const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url)
 
 const node = (tag, className = '', textContent = '') => ({
   tag, className, textContent, dataset: {}, children: [], scrollTop: 0,
-  append(child) { this.children.push(child); },
+  append(child) { this.children.push(...(child.tag === '#document-fragment' ? child.children : [child])); },
   replaceChildren(...children) { this.children = children; },
   setAttribute(name,value) {this[name]=value;}, getAttribute(name) {return this[name];},
 });
@@ -22,6 +22,7 @@ test('emoji picker shows every category as a scrollable section, not only the se
     mediaResults: results, mediaSearch: search, currentLocale: 'ru', emojiGroup: 'faces',
     localStorage: { getItem: () => JSON.stringify(['❤️']) },
     make: node, tr: (ru) => ru,
+    document: {createDocumentFragment: () => node('#document-fragment')},
     hotsEmojis: new Map(), favoriteMedia: new Map(), iconMarkup: () => '',
   });
   const start = source.indexOf('  const emojiGroups =');

@@ -7849,9 +7849,6 @@
     if(!records.some(record=>record.removedNodes.length))return;
     for(const card of spotifyPendingCards)if(!card.isConnected){spotifyCardObserver.unobserve(card);spotifyPendingCards.delete(card);}
   }).observe(messageArea,{childList:true,subtree:true});
-  window.addEventListener('online',()=>{
-    for(const card of document.querySelectorAll('.spotify-preview[data-spotify-unavailable]'))void loadSpotifyCard(card);
-  });
 
   const messageLinkPreview = (body) => {
     const url = firstMessageUrl(body);
@@ -15135,6 +15132,9 @@
     try { localStorage.setItem('takt.compressUploads', compressUploads ? 'on' : 'off'); } catch {}
   });
   const fileDropSurface = document;
+  window.addEventListener('online',()=>{
+    for(const card of document.querySelectorAll('.spotify-preview[data-spotify-unavailable]'))void loadSpotifyCard(card);
+  });
   fileDropSurface.addEventListener('dragenter', (event) => {
     if (!dragHasFiles(event)) return;
     event.preventDefault();
