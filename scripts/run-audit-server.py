@@ -13,6 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import app
 
 if os.environ.get('TAKT_WK_PICKER_AUDIT') == '1':
+    @app.get('/__audit/wk-start')
+    def wk_picker_login():
+        from flask import redirect
+        app.view_functions['api_demo']()
+        return redirect('/')
+
     @app.get('/__audit/wk-picker.js')
     def wk_picker_script():
         return app.response_class((Path(__file__).resolve().parents[1] / 'src-tauri/examples/macos_picker_regression.js').read_text(), content_type='application/javascript')

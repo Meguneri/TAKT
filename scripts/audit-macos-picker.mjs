@@ -11,6 +11,17 @@ env.TAKT_WK_PICKER_AUDIT='1';
 const fd=openSync(resolve(output,'server.log'),'w');const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{env,stdio:['pipe',fd,fd]});closeSync(fd);
 try{
   for(let i=0;i<100;i++){try{if((await fetch(base+'/api/version')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
-  const child=spawn('cargo',['run','--manifest-path','src-tauri/Cargo.toml','--locked','--release','--example','macos_picker_regression'],{env:{...process.env,TAKT_WK_FIXTURE_URL:base,TAKT_WK_FIXTURE_STATUS:resolve(output,'wk-status.txt'),TAKT_UPDATER_PUBLIC_KEY:readFileSync('scripts/takt-updater.pub','utf8').trim(),CARGO_TARGET_DIR:resolve(process.env.HOME,'Library/Caches/Takt/build-cache/macos-cargo-target-aarch64')},stdio:'inherit'});
-  const result=await new Promise((done,reject)=>{child.on('error',reject);child.on('exit',done);});if(result!==0)process.exitCode=1;
+  const login=await fetch(base+'/api/auth/demo',{method:'POST'}),auth=await login.json();
+  const cookie=login.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  const headers={'Cookie':cookie,'Content-Type':'application/json','X-CSRF-Token':auth.csrf_token};
+  const state=await(await fetch(base+'/api/state',{headers})).json();
+  const appearance=await fetch(base+'/api/preferences/appearance',{method:'PATCH',headers,body:JSON.stringify({theme:'kda-firestar',message_color:'auto',expected_updated_at:state.appearance?.updated_at??null})});
+  if(!appearance.ok)throw Error('Could not prepare WK theme');
+  for(let n=0;n<70;n++){
+    const sent=await fetch(base+'/api/chats/1/messages',{method:'POST',headers,body:JSON.stringify({body:'Проверка длинного диалога '+n+' — '.repeat(40)})});
+    if(!sent.ok)throw Error('Could not prepare WK history');
+  }
+  const child=spawn('cargo',['run','--manifest-path','src-tauri/Cargo.toml','--locked','--release','--example','macos_picker_regression'],{env:{...process.env,TAKT_WK_FIXTURE_URL:base+'/__audit/wk-start',TAKT_WK_FIXTURE_STATUS:resolve(output,'wk-status.txt'),TAKT_UPDATER_PUBLIC_KEY:readFileSync('scripts/takt-updater.pub','utf8').trim(),CARGO_TARGET_DIR:resolve(process.env.HOME,'Library/Caches/Takt/build-cache/macos-cargo-target-aarch64')},stdio:'inherit'});
+  const result=await new Promise((done,reject)=>{child.on('error',reject);child.on('exit',done);});
+  if(result!==0||readFileSync(resolve(output,'wk-status.txt'),'utf8').trim()!=='pass')throw Error('WK picker did not confirm success');
 }finally{server.stdin.end();await new Promise(done=>{if(server.exitCode!==null)return done();server.once('exit',done);});console.log(output);}

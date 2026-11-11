@@ -5,15 +5,6 @@ if (!window.__taktPickerAudit) {
     const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     const wait=async predicate=>{for(let i=0;i<160;i++){if(predicate())return;await pause(50);}throw Error('wait');};
     try {
-      if(!sessionStorage.wkAuditLogin){
-        const response=await fetch('/api/auth/demo',{method:'POST'});
-        if(!response.ok)throw Error('demo-login');
-        const auth=await response.json(),state=await(await fetch('/api/state')).json();
-        const appearance=await fetch('/api/preferences/appearance',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':auth.csrf_token},body:JSON.stringify({theme:'kda-firestar',message_color:'auto',expected_updated_at:state.appearance?.updated_at??null})});
-        if(!appearance.ok)throw Error('fixture-theme');
-        for(let n=0;n<70;n++)await fetch('/api/chats/1/messages',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':auth.csrf_token},body:JSON.stringify({body:'Проверка длинного диалога '+n+' — '.repeat(40)})});
-        sessionStorage.wkAuditLogin='1';location.replace('/');return;
-      }
       await wait(()=>document.querySelector('.view-card[data-chat-id="1"]'));
       await report('chat-ready');
       document.documentElement.dataset.nativePlatform='macos';
