@@ -61,7 +61,7 @@ try {
     }
     reactionPhotos.push({ id: message.id, label, emojis });
   }
-  for (const count of [2, 5, 7, 8, 9, 10]) {
+  for (const count of [2, 5, 7, 9, 10, 20]) {
     let message;
     for (let index = 0; index < count; index++) {
       const response = await setup.request.post(`${base}/api/chats/1/attachments`, { headers: { 'X-CSRF-Token': auth.csrf_token }, multipart: {

@@ -11864,7 +11864,8 @@
     const chatId = Number(activeChatId);
     if (!chatId || messageInput.disabled) return false;
     const current = composerDraftAttachments(chatId);
-    const available = Math.max(0, 8 - current.length);
+    const attachmentLimit = 20;
+    const available = Math.max(0, attachmentLimit - current.length);
     const candidates = [...files].filter((file) => file instanceof File && file.size > 0).map(normalizedImageFile);
     const oversized = candidates.filter((file) => {
       const type = String(file.type || '').toLowerCase();
@@ -11874,6 +11875,10 @@
     if (oversized.length) showToast(`${tr('Не добавлены слишком большие файлы', 'Files exceed the size limit')}: ${oversized.map((file) => file.name).join(', ')}. ${tr('До 100 МБ на файл.', 'Up to 100 MB per file.')}`);
     const eligible = candidates.filter((file) => !oversized.includes(file));
     const accepted = eligible.slice(0, available);
+    if (eligible.length > accepted.length) showToast(tr(
+      `К сообщению можно прикрепить до ${attachmentLimit} файлов`,
+      `You can attach up to ${attachmentLimit} files to a message`,
+    ));
     if (!accepted.length) return false;
     const additions = accepted.map((file) => {
       const type = String(file.type || '').toLowerCase();
@@ -11890,7 +11895,6 @@
     void persistDraft(chatId).catch(() => {});
     if (mobileLayoutPreference.matches) dismissMobileKeyboard();
     else focusComposer({ force: true, immediate: true });
-    if (eligible.length > accepted.length) showToast(tr('К сообщению можно прикрепить до 8 файлов', 'You can attach up to 8 files to a message'));
     return true;
   };
 

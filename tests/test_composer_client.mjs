@@ -237,6 +237,32 @@ test('Android sends the detached photo from its durable outbox, not the picker-b
   assert.equal(queued.volatile, undefined);
 });
 
+test('the composer accepts twenty photos across selections and queues one ordered album', async () => {
+  const { context, db } = harness();
+  const notices = [];
+  Object.assign(context, {
+    normalizedImageFile: value => value,
+    mobileLayoutPreference: { matches: false },
+    persistDraft: async () => {},
+    showToast: message => notices.push(message),
+  });
+  vm.runInContext(section('  const stageComposerFiles =', '  const pasteClipboardFiles =')
+    + 'globalThis.stageComposerFiles = stageComposerFiles;', context);
+  const files = Array.from({ length: 22 }, (_, index) =>
+    new File([String(index)], `photo-${index}.jpg`, { type: 'image/jpeg' }));
+  assert.equal(context.stageComposerFiles(files.slice(0, 12)), true);
+  assert.equal(context.stageComposerFiles(files.slice(12, 21)), true);
+  assert.match(notices.at(-1), /20/);
+  assert.equal(context.stageComposerFiles(files.slice(21)), false);
+  assert.equal(notices.length, 2, 'Adding to a full album should also explain the limit');
+  await context.api.sendMessage();
+  const uploads = [...db.items.values()].filter(item => item.type !== 'operation');
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].type, 'album');
+  assert.deepEqual(Array.from(uploads[0].attachments, item => item.fileName),
+    files.slice(0, 20).map(file => file.name));
+});
+
 test('Android starts reading a selected file before draft storage can invalidate its picker handle', async () => {
   const { context, db } = harness();
   let accessible = true;
