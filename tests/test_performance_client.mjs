@@ -167,4 +167,13 @@ test('unchanged dates retain their elements and equal widths without another lay
   assert.equal(indicator.style.values.get('--date-divider-inline-size'),first[0].style.values.get('--date-divider-inline-size'));
   context.sync(messages.slice(2));
   assert.equal(area.querySelectorAll('.date-divider').length,1);
+  // Server ID order can revisit a date, for example after a delayed album send.
+  const revisited = [messages[0], messages[2], messages[1]];
+  context.sync(revisited);
+  const dividers = area.querySelectorAll('.date-divider');
+  assert.equal(dividers.length, 3);
+  context.sync(revisited);
+  assert.deepEqual(area.querySelectorAll('.date-divider'), dividers);
+  context.sync([]);
+  assert.equal(area.querySelectorAll('.date-divider').length, 0);
 });

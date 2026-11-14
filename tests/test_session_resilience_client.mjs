@@ -24,6 +24,21 @@ test('album retry skips confirmed photos and persists each newly completed posit
  await context.send(item);
  assert.deepEqual(uploaded,[{id:'photo-2',position:1},{id:'photo-3',position:2}]);
  assert.deepEqual(persisted,[['sent','sent','queued'],['sent','sent','sent']]);
+ uploaded.length = 0;
+ assert.equal((await context.send(item)).message.id, 42);
+ assert.deepEqual(uploaded,[{id:'photo-3',position:2}]);
+});
+test('the outbox replays staged photos if the final response does not confirm the album',async()=>{
+ const context=vm.createContext({serverState:{current_user:{id:1}},outboxSessionPaused:false,
+  uploadOutboxAttachment:async()=>({message:null,staged:true}),tr:(_ru,en)=>en,
+  putOutboxItem:async()=>{},renderOutboxItem(){}});
+ vm.runInContext(section('  const albumUploadProgress =','  const scheduleOutboxFlush =')+'globalThis.send=sendOutboxItem;',context);
+ const item={type:'album',userId:1,attachments:[
+  {clientId:'photo-1',uploadState:'sent',uploadProgress:100},
+  {clientId:'photo-2',uploadState:'queued'},
+ ]};
+ await assert.rejects(context.send(item), /not confirmed/);
+ assert.deepEqual(item.attachments.map(part=>[part.uploadState,part.uploadProgress]),[['queued',0],['queued',0]]);
 });
 test('manual album retry preserves already confirmed photos',async()=>{
  const item={clientId:'album-1',type:'album',attachments:[

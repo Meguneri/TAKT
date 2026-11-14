@@ -2864,14 +2864,27 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
   }
   const position = Number(form.get('position') || 0);
   const total = Number(form.get('total') || 1);
-  if (!Number.isInteger(position) || !Number.isInteger(total) || position < 0 || position >= 8 || total < 1 || total > 8 || position >= total) {
+  const maxMediaGroupAttachments = 20;
+  if (!Number.isInteger(position) || !Number.isInteger(total)
+    || position < 0 || position >= total || total > maxMediaGroupAttachments || (total > 1 && !clientId)) {
     return json({ error: 'Некорректная медиагруппа' }, 400);
   }
-  if (clientId) {
+  const groupConflict = () => json({ error: 'Параметры медиагруппы изменились', code: 'MEDIA_GROUP_CONFLICT' }, 409);
+  const groupState = () => messageClientId ? env.DB.prepare(`
+    SELECT p.chat_id, p.total, p.position, a.client_id AS attachment_client_id
+    FROM media_group_parts p JOIN attachments a ON a.id=p.attachment_id
+    WHERE p.sender_id=? AND p.client_id=? ORDER BY (p.position=?) DESC LIMIT 1
+  `).bind(user.id, messageClientId, position).first() : null;
+  let group = await groupState();
+  const conflictsWithGroup = () => group && (Number(group.chat_id) !== Number(chatId) || Number(group.total) !== total
+    || (Number(group.position) === position && group.attachment_client_id !== clientId));
+  if (conflictsWithGroup()) return groupConflict();
+  if (clientId && !group) {
     const existingAttachment = await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
     if (existingAttachment) {
       const existing = await env.DB.prepare(messageSql('m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)')).bind(existingAttachment.id).first();
       if (existing) {
+        if (Number(existing.chat_id) !== Number(chatId) || existing.client_id !== messageClientId) return groupConflict();
         await repairPendingMessageFanout(env.DB, existing);
         return json({ message: messageJson(existing, user.id), duplicate: true });
       }
@@ -2944,6 +2957,36 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
     ? await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first()
     : null;
   if (storedMessage && Number(storedMessage.chat_id) !== Number(chatId)) return json({ error: 'Идентификатор медиагруппы уже используется' }, 409);
+  group = await groupState();
+  if (conflictsWithGroup()) return groupConflict();
+  if (total > 1 && (group || !storedMessage)) {
+    const staged = await env.DB.prepare(`
+      INSERT INTO media_group_parts
+        (sender_id, client_id, chat_id, position, total, attachment_id, body, kind,
+         transcript, reply_to_id, reply_quote, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM media_group_parts
+        WHERE (sender_id=? AND client_id=? AND (chat_id!=? OR total!=? OR position=?)) OR attachment_id=?)
+        AND NOT EXISTS (SELECT 1 FROM messages WHERE sender_id=? AND client_id=?)
+        AND NOT EXISTS (SELECT 1 FROM message_attachments WHERE attachment_id=?)
+    `).bind(user.id, messageClientId, chatId, position, total, storedAttachment.id,
+      messageBody || `Медиа · ${total}`, kind === 'voice' ? 'voice' : 'text', transcript, replyToId, replyQuote, now,
+      user.id, messageClientId, chatId, total, position, storedAttachment.id, user.id, messageClientId, storedAttachment.id).run();
+    const part = await env.DB.prepare(`
+      SELECT attachment_id, published_here FROM media_group_parts WHERE sender_id=? AND client_id=? AND position=?
+    `).bind(user.id, messageClientId, position).first();
+    if (!part || Number(part.attachment_id) !== Number(storedAttachment.id)) return groupConflict();
+    const row = await env.DB.prepare(messageSql('m.sender_id=? AND m.client_id=?')).bind(user.id, messageClientId).first();
+    const messageCreated = Boolean(staged.meta.changes && part.published_here);
+    if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, row.id, 'вложение') === null) {
+      await notifyMembers(env.DB, chatId, row.id, user.id, now);
+    } else if (!messageCreated && row) {
+      await repairPendingMessageFanout(env.DB, row);
+    }
+    if (context && messageCreated) context.waitUntil(sendPushForMessage(env, chatId, row.id, user.id));
+    return json({ message: row ? messageJson(row, user.id) : null, staged: !row,
+      duplicate: !staged.meta.changes }, staged.meta.changes ? 201 : 200);
+  }
   let messageCreated = !storedMessage;
   if (messageCreated) {
     const body = messageBody || (kind === 'voice' ? 'Голосовое сообщение' : (total > 1 ? `Медиа · ${total}` : file.name.slice(0, 240)));
@@ -2954,8 +2997,15 @@ async function uploadAttachment(request, env, chatId, user, context = null) {
       : await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first();
     messageCreated = Boolean(message.meta.changes);
   }
-  await env.DB.prepare('INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) VALUES (?, ?, ?)')
-    .bind(storedMessage.id, storedAttachment.id, position).run();
+  const link = await env.DB.prepare(`
+    INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) SELECT ?, ?, ?
+    WHERE ?=1 OR NOT EXISTS (SELECT 1 FROM message_attachments WHERE message_id=? AND position=? AND attachment_id!=?)
+  `).bind(storedMessage.id, storedAttachment.id, position, total, storedMessage.id, position, storedAttachment.id).run();
+  if (total > 1 && !link.meta.changes) {
+    const existingLink = await env.DB.prepare('SELECT 1 FROM message_attachments WHERE message_id=? AND attachment_id=? AND position=?')
+      .bind(storedMessage.id, storedAttachment.id, position).first();
+    if (!existingLink) return groupConflict();
+  }
   if (!messageCreated) await repairPendingMessageFanout(env.DB, storedMessage);
   if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
     await notifyMembers(env.DB, chatId, storedMessage.id, user.id, now);

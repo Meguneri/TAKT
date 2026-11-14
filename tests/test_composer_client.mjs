@@ -78,7 +78,8 @@ function storage() {
 }
 
 function harness(db = storage(), userId = 1, userAgent = 'Android') {
-  const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
+  const status = { hidden: true, setAttribute() { this.hidden = true; } };
+  const retry = { hidden: true, dataset: {}, setAttribute() { this.hidden = true; } };
   const context = createMediaContext({
     Blob, File, cachedStartupLocalReady: true, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
     messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
@@ -87,7 +88,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     composerPreparationStates: new Map(),
     composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
     outboxMemory: new Map(), outboxChannel: { postMessage() {} }, outboxTabId: 'test',
-    app: { querySelector: () => status }, tr: (ru) => ru, showToast() {},
+    app: { querySelector: (selector) => selector === '[data-composer-retry]' ? retry : status }, tr: (ru) => ru, showToast() {},
     window: { clearTimeout() {}, setTimeout: () => 1 },
     localStorage: { setItem: (key, value) => db.journal.set(key, value), getItem: (key) => db.journal.get(key),
       key: (index) => [...db.journal.keys()][index], get length() { return db.journal.size; } },
@@ -110,7 +111,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
       prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation,
       putOutboxItem, deleteOutboxItem, listOutboxItems, composerDraftEventIsCurrent, preserveAcknowledgedDrafts };`, context);
-  return { context, db, status };
+  return { context, db, status, retry };
 }
 
 test('leaving a read-only feed stores no draft and preserves an ordinary chat draft', async () => {
@@ -451,7 +452,7 @@ test('cancelled preparation stops before enqueue and keeps the draft untouched',
 });
 
 test('failure preparing any attachment retains the entire composer and queues nothing', async () => {
-  const { context, db } = harness();
+  const { context, db, retry } = harness();
   context.messageInput.value = 'caption';
   context.composerAttachmentDrafts.set(7, [1, 2].map((id) => ({ id, file: new File(['x'], `${id}.txt`), kind: 'file' })));
   context.prepareAttachmentForUpload = async (file, kind) => file.name === '2.txt' ? null : { clientId: randomUUID(), file, fileName: file.name, kind };
@@ -460,6 +461,10 @@ test('failure preparing any attachment retains the entire composer and queues no
   assert.equal(context.composerAttachmentDrafts.get(7).length, 2);
   assert.equal(db.items.size, 0);
   assert.equal(context.composerSendLocks.size, 0);
+  assert.equal(retry.dataset.retrySend, 'true');
+  assert.equal(retry.dataset.retryKey, '1:7');
+  await context.api.persistDraft();
+  assert.equal(retry.hidden, false);
 });
 
 test('outbox abort retains input and durable intent; retry reuses every message ID', async () => {

@@ -8,7 +8,12 @@ param(
 
     [string]$StatusPath = (Join-Path $env:TEMP 'takt-deploy-last.log'),
 
-    [switch]$SkipRetention
+    [switch]$SkipRetention,
+
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$OverlayFrom,
+
+    [switch]$PublishNativeApps
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +31,10 @@ if ($LASTEXITCODE -ne 0 -or $resolvedCommit -notmatch '^[0-9a-f]{40}$') {
     throw 'Requested deployment commit is unavailable locally'
 }
 $Commit = $resolvedCommit
+if ($OverlayFrom) {
+    & git -C $repoRoot merge-base --is-ancestor $OverlayFrom $Commit
+    if ($LASTEXITCODE -ne 0) { throw 'The overlay source must be an ancestor of the requested commit.' }
+}
 
 if (-not (Test-Path -LiteralPath $keyPath)) { throw 'Takt deployment key is missing' }
 
@@ -60,6 +69,7 @@ trap 'printf "TAKT_DEPLOY_ERROR line=%s\n" "$LINENO" >&2' ERR
 container=takt-messenger
 expected_commit='__COMMIT__'
 archive_path='__REMOTE_ARCHIVE__'
+overlay_from='__OVERLAY_FROM__'
 trap 'rm -f -- "$archive_path"' EXIT
 
 current="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$container")"
@@ -75,9 +85,21 @@ printf 'TAKT_DEPLOY_STEP current-release-found path=%s\n' "$current"
 
 release_parent="$(dirname -- "$current")"
 release="$(mktemp -d "$release_parent/__SHORT_COMMIT__-release-XXXXXXXX")"
-tar -xf "$archive_path" -C "$release"
+if [ -f "$current/.takt-backend-overlay-base" ]; then
+  if [ -z "$overlay_from" ] || [ "$(cat "$current/.takt-frontend-overlay")" != "$overlay_from" ]; then
+    printf 'Active backend overlay requires its exact deployed source as -OverlayFrom\n' >&2
+    exit 1
+  fi
+  cp -a "$current/." "$release/"
+  (cd "$release" && git apply --ignore-space-change --check -- "$archive_path" &&
+    git apply --ignore-space-change -- "$archive_path")
+  printf '%s\n' "$expected_commit" > "$release/.takt-frontend-overlay"
+else
+  test -z "$overlay_from"
+  tar -xf "$archive_path" -C "$release"
+  printf '%s\n' "$expected_commit" > "$release/.takt-release-commit"
+fi
 test -f "$release/docker-compose.vps.yml"
-printf '%s\n' "$expected_commit" > "$release/.takt-release-commit"
 if [ -n "$env_source" ] && [ -f "$env_source/.env" ]; then
   install -m 600 "$env_source/.env" "$release/.env"
   env_strategy=existing-file
@@ -181,8 +203,9 @@ $remoteArchive = "/tmp/takt-source-$shortCommit-$deploymentId.tar.gz"
 $remoteScript = $remoteScript.Replace('__COMMIT__', $Commit)
 $remoteScript = $remoteScript.Replace('__SHORT_COMMIT__', $shortCommit)
 $remoteScript = $remoteScript.Replace('__REMOTE_ARCHIVE__', $remoteArchive)
+$remoteScript = $remoteScript.Replace('__OVERLAY_FROM__', $OverlayFrom)
 $remoteScript = $remoteScript.Replace('__SKIP_RETENTION__', $(if ($SkipRetention) { '1' } else { '0' }))
-$sourceBytes = [Text.Encoding]::UTF8.GetBytes($remoteScript)
+$sourceBytes = [Text.Encoding]::UTF8.GetBytes($remoteScript.Replace("`r`n", "`n"))
 $compressedStream = New-Object IO.MemoryStream
 $gzipStream = New-Object IO.Compression.GZipStream($compressedStream, [IO.Compression.CompressionMode]::Compress)
 $gzipStream.Write($sourceBytes, 0, $sourceBytes.Length)
@@ -195,7 +218,11 @@ $sshExitCode = 1
 try {
     $serverSourcePaths = @(& git -C $repoRoot show "${Commit}:scripts/vps-source-paths.txt")
     if ($LASTEXITCODE -ne 0 -or -not $serverSourcePaths.Count) { throw 'Server source manifest is missing in the deployment commit' }
-    & git -C $repoRoot archive --format=tar.gz "--output=$localArchive" $Commit -- @serverSourcePaths
+    if ($OverlayFrom) {
+        & git -C $repoRoot diff --binary "--output=$localArchive" $OverlayFrom $Commit -- @serverSourcePaths
+    } else {
+        & git -C $repoRoot archive --format=tar.gz "--output=$localArchive" $Commit -- @serverSourcePaths
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Could not package the deployment commit' }
 
     $previousErrorActionPreference = $ErrorActionPreference
@@ -213,5 +240,8 @@ finally {
         Remove-Item -LiteralPath $localArchive -Force
     }
 }
-exit $sshExitCode
+if ($sshExitCode -ne 0) { exit $sshExitCode }
+if ($PublishNativeApps) {
+    & (Join-Path $PSScriptRoot 'publish-app-updates.ps1') -Target $Target -KeyPath $KeyPath -ExpectedServerCommit $Commit
+}
 

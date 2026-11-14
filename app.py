@@ -209,11 +209,12 @@ except ImportError:  # Android FCM remains disabled until the production depende
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024
 MESSAGE_TEXT_MAX_CHARACTERS = 12000
+MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 40
+DATABASE_SCHEMA_VERSION = 41
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -657,6 +658,45 @@ WHEN NOT EXISTS (SELECT 1 FROM attachment_storage_reservations WHERE storage_key
 AND ((SELECT COUNT(*) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) >= 10000
  OR (SELECT COALESCE(SUM(size), 0) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) + NEW.size > 10737418240)
 BEGIN SELECT RAISE(ABORT, 'STORAGE_QUOTA'); END;
+CREATE TABLE IF NOT EXISTS media_group_parts (
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    attachment_id INTEGER NOT NULL UNIQUE REFERENCES attachments(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    transcript TEXT NOT NULL,
+    reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    reply_quote TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    published_here INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (sender_id, client_id, position),
+    CHECK (position >= 0 AND position < total AND total BETWEEN 2 AND 20)
+);
+CREATE TRIGGER IF NOT EXISTS trg_media_group_publish AFTER INSERT ON media_group_parts
+WHEN (SELECT COUNT(*) FROM media_group_parts
+      WHERE sender_id=NEW.sender_id AND client_id=NEW.client_id) = NEW.total
+BEGIN
+    INSERT INTO messages
+        (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, reply_quote, client_id, created_at)
+    SELECT chat_id, sender_id, body, kind, attachment_id, transcript,
+           CASE WHEN EXISTS (SELECT 1 FROM messages WHERE id=media_group_parts.reply_to_id AND deleted_at IS NULL)
+                THEN reply_to_id END,
+           CASE WHEN EXISTS (SELECT 1 FROM messages WHERE id=media_group_parts.reply_to_id AND deleted_at IS NULL)
+                THEN reply_quote ELSE '' END,
+           client_id, NEW.created_at
+    FROM media_group_parts
+    WHERE sender_id=NEW.sender_id AND client_id=NEW.client_id AND position=0;
+    INSERT INTO message_attachments (message_id, attachment_id, position)
+    SELECT m.id, p.attachment_id, p.position
+    FROM media_group_parts p JOIN messages m
+        ON m.sender_id=p.sender_id AND m.client_id=p.client_id
+    WHERE p.sender_id=NEW.sender_id AND p.client_id=NEW.client_id;
+    UPDATE media_group_parts SET published_here=1
+    WHERE sender_id=NEW.sender_id AND client_id=NEW.client_id AND position=NEW.position;
+END;
 """ + takt_feeds.SCHEMA
 
 INLINE_ATTACHMENT_TYPES = {
@@ -1502,7 +1542,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0040_reaction_notifications", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0041_media_group_parts", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -5451,9 +5491,25 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             attachment_total = int(request.form.get("total", 1))
         except (TypeError, ValueError):
             return jsonify({"error": "Некорректная медиагруппа"}), 400
-        if not (0 <= attachment_position < 8 and 1 <= attachment_total <= 8 and attachment_position < attachment_total):
+        if not (0 <= attachment_position < attachment_total <= MEDIA_GROUP_MAX_ATTACHMENTS):
             return jsonify({"error": "Некорректная медиагруппа"}), 400
-        if client_id:
+        if attachment_total > 1 and not client_id:
+            return jsonify({"error": "Некорректная медиагруппа"}), 400
+
+        def group_state():
+            return connection.execute(
+                """SELECT chat_id, total FROM media_group_parts
+                   WHERE sender_id=? AND client_id=? LIMIT 1""",
+                (user_id, message_client_id),
+            ).fetchone() if message_client_id else None
+
+        def group_conflict():
+            return jsonify({"error": "Параметры медиагруппы изменились", "code": "MEDIA_GROUP_CONFLICT"}), 409
+
+        group = group_state()
+        if group and (group["chat_id"] != chat_id or group["total"] != attachment_total):
+            return group_conflict()
+        if client_id and not group:
             existing_attachment = connection.execute(
                 "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
             ).fetchone()
@@ -5463,6 +5519,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                     (int(existing_attachment["id"]),),
                 ).fetchone()
                 if existing:
+                    if existing["chat_id"] != chat_id or existing["client_id"] != message_client_id:
+                        return group_conflict()
                     return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
         stored_message = connection.execute("SELECT chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)).fetchone() if message_client_id else None
         if stored_message and int(stored_message["chat_id"]) != chat_id:
@@ -5555,6 +5613,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return abort_upload(readonly)
         if blocked := blocked_response(connection, chat_id, user_id):
             return abort_upload(blocked)
+        group = group_state()
+        if group and (group["chat_id"] != chat_id or group["total"] != attachment_total):
+            return abort_upload(group_conflict())
+        if attachment_total > 1:
+            occupied = connection.execute(
+                """SELECT a.client_id FROM media_group_parts p JOIN attachments a ON a.id=p.attachment_id
+                   WHERE p.sender_id=? AND p.client_id=? AND p.position=?""",
+                (user_id, message_client_id, attachment_position),
+            ).fetchone()
+            if occupied and occupied["client_id"] != client_id:
+                return abort_upload(group_conflict())
         attachment_cursor = connection.execute(
             "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at, int(request.form.get("spoiler") == "1" and content_type.startswith("image/"))),
@@ -5569,7 +5638,51 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
         ).fetchone() if message_client_id else None
         if stored_message and int(stored_message["chat_id"]) != chat_id:
-            return jsonify({"error": "Идентификатор медиагруппы уже используется"}), 409
+            return abort_upload(group_conflict())
+        if attachment_total > 1 and (group or not stored_message):
+            staged = connection.execute(
+                """INSERT INTO media_group_parts
+                   (sender_id, client_id, chat_id, position, total, attachment_id, body, kind,
+                    transcript, reply_to_id, reply_quote, created_at)
+                   SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                   WHERE NOT EXISTS (SELECT 1 FROM media_group_parts
+                     WHERE (sender_id=? AND client_id=? AND position=?) OR attachment_id=?)
+                     AND NOT EXISTS (SELECT 1 FROM message_attachments WHERE attachment_id=?)""",
+                (user_id, message_client_id, chat_id, attachment_position, attachment_total, attachment_id,
+                 message_body or f"Медиа · {attachment_total}", "voice" if attachment_kind == "voice" else "text",
+                 transcript, reply_to_id, reply_quote, created_at,
+                 user_id, message_client_id, attachment_position, attachment_id, attachment_id),
+            )
+            part = connection.execute(
+                """SELECT attachment_id, published_here FROM media_group_parts
+                   WHERE sender_id=? AND client_id=? AND position=?""",
+                (user_id, message_client_id, attachment_position),
+            ).fetchone()
+            if not part or part["attachment_id"] != attachment_id:
+                return abort_upload(group_conflict())
+            message_created = bool(staged.rowcount and part["published_here"])
+            row = connection.execute(
+                message_select("m.sender_id=? AND m.client_id=?"), (user_id, message_client_id),
+            ).fetchone()
+            if message_created:
+                message_id = int(row["id"])
+                if respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
+                    notify_chat_members(connection, chat_id, message_id, user_id, created_at)
+                    enqueue_message_push(connection, current_app.config, message_id)
+            connection.commit()
+            warm_attachment_previews(target, content_type)
+            warm_video_playback(target, content_type)
+            if message_created:
+                schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
+            return jsonify({"message": serialize_message(row, user_id) if row else None,
+                            "staged": not bool(row), "duplicate": not bool(staged.rowcount)}), 201 if staged.rowcount else 200
+        if attachment_total > 1 and stored_message:
+            occupied = connection.execute(
+                "SELECT attachment_id FROM message_attachments WHERE message_id=? AND position=? AND attachment_id!=?",
+                (stored_message["id"], attachment_position, attachment_id),
+            ).fetchone()
+            if occupied:
+                return abort_upload(group_conflict())
         message_created = stored_message is None
         if message_created:
             stored_body = message_body or ("Голосовое сообщение" if attachment_kind == "voice" else (f"Медиа · {attachment_total}" if attachment_total > 1 else upload.filename[:240]))

@@ -65,11 +65,15 @@ try {
     let message;
     for (let index = 0; index < count; index++) {
       const response = await setup.request.post(`${base}/api/chats/1/attachments`, { headers: { 'X-CSRF-Token': auth.csrf_token }, multipart: {
-        client_id: `album-${count}-${index}`, message_client_id: `album-${count}`, width: '360', height: '540', file: { name: `photo-${count}-${index}.png`, mimeType: 'image/png', buffer: photo },
+        client_id: `album-${count}-${index}`, message_client_id: `album-${count}`, position: String(index), total: String(count),
+        width: '360', height: '540', file: { name: `photo-${count}-${index}.png`, mimeType: 'image/png', buffer: photo },
       } });
       assert.equal(response.status(), 201, await response.text());
       message = (await response.json()).message;
+      if (index < count - 1) assert.equal(message, null, 'An unfinished album is invisible');
     }
+    assert.deepEqual(message.attachments.map(item => item.name),
+      Array.from({ length: count }, (_, index) => `photo-${count}-${index}.png`));
     albums.push({ id: message.id, count });
   }
   await setup.close();
@@ -241,6 +245,16 @@ try {
       const trigger = album.locator('[data-open-media]').first();
       await trigger.click();
       await page.waitForFunction(() => document.querySelector('[data-media-viewer-image]')?.naturalWidth > 0);
+      if (!mobile && count === 20) {
+        const counter = page.locator('[data-media-viewer-counter]');
+        const position = Number((await counter.textContent()).split('/')[0]);
+        // Opening a modal can focus a toolbar control. Navigation must still work.
+        await page.locator('[data-viewer-download]').focus();
+        await page.keyboard.press('ArrowRight');
+        assert.equal(Number((await counter.textContent()).split('/')[0]), position + 1);
+        await page.keyboard.press('ArrowLeft');
+        assert.equal(Number((await counter.textContent()).split('/')[0]), position);
+      }
       await page.keyboard.press('Escape');
       await page.locator('[data-media-viewer]').waitFor({ state: 'hidden' });
       report.scenarios.push({ name, count, geometry, allLoaded: true, viewerReturn: true });

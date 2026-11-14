@@ -3859,7 +3859,9 @@
       const total = item.attachments.length;
       for (const [position, attachment] of item.attachments.entries()) {
         requireOwner();
-        if (attachment.uploadState === 'sent') continue;
+        // Recheck the final position if the app stopped after publication but
+        // before removing the album from the durable outbox.
+        if (attachment.uploadState === 'sent' && position < total - 1) continue;
         item.uploadIndex = position + 1;
         item.attachments.forEach((candidate, index) => {
           if (candidate.uploadState === 'sent') return;
@@ -3872,6 +3874,15 @@
           item.progress = albumUploadProgress(item.attachments);
           renderOutboxItem(item);
         }, attachment, position, total);
+        if (position === total - 1 && !response?.message) {
+          // A restored server may have lost staged positions that were saved
+          // by this device. Replay the same IDs to deduplicate surviving parts.
+          for (const candidate of item.attachments) {
+            candidate.uploadState = 'queued';
+            candidate.uploadProgress = 0;
+          }
+          throw new TypeError(tr('Альбом ещё не подтверждён. Повторяем отправку.', 'The album is not confirmed yet. Retrying.'));
+        }
         attachment.uploadState = 'sent'; attachment.uploadProgress = 100;
         item.progress = albumUploadProgress(item.attachments); renderOutboxItem(item);
         // Keep the confirmed positions across an app restart without re-uploading
@@ -8468,7 +8479,12 @@
       state.widths.clear();
       state.formatter = new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' });
     }
-    const existing = new Map([...messageArea.querySelectorAll('.date-divider')].map((divider) => [divider.dateTime, divider]));
+    const existing = [...messageArea.querySelectorAll('.date-divider')];
+    const byDay = new Map();
+    for (const divider of existing) {
+      if (!byDay.has(divider.dateTime)) byDay.set(divider.dateTime, []);
+      byDay.get(divider.dateTime).push(divider);
+    }
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')]
       .map((row) => [row.dataset.messageId, row]));
     const dividers = [];
@@ -8481,8 +8497,7 @@
       const row = rows.get(String(message.id));
       if (!row) return;
       previousDay = day;
-      const divider = existing.get(day) || make('time', 'date-divider');
-      existing.delete(day);
+      const divider = byDay.get(day)?.shift() || make('time', 'date-divider');
       const labelKey = `${currentLocale}:${today}:${day}`;
       if (divider.dataset.dateLabelKey !== labelKey) {
         const date = new Date(message.created_at);
@@ -8495,7 +8510,9 @@
       if (divider.nextSibling !== row) { messageArea.insertBefore(divider, row); changed = true; }
       dividers.push(divider);
     });
-    existing.forEach((divider) => { divider.remove(); changed = true; });
+    for (const unused of byDay.values()) {
+      for (const divider of unused) { divider.remove(); changed = true; }
+    }
     const syncDividerWidths = (remeasure = false) => {
       if (remeasure) state.widths.clear();
       if (!state.measure) {
@@ -9700,10 +9717,20 @@
     volatileAttachmentWarningShown = true;
     showToast(copy);
   };
-  const showComposerSaveError = (error = null) => {
+  const showComposerSaveError = (error = null, retrySend = false, key = composerKey(activeChatId)) => {
+    if (key !== composerKey(activeChatId)) return;
     const status = app.querySelector('[data-composer-save-status]');
-    if (status) { status.hidden = false; status.textContent = composerStorageErrorCopy(error); }
-    app.querySelector('[data-composer-retry]')?.removeAttribute('hidden');
+    const retry = app.querySelector('[data-composer-retry]');
+    if (retrySend !== true && retry && !retry.hidden && retry.dataset.retryKey === key && retry.dataset.retrySend === 'true') return;
+    const copy = retrySend === true && error?.code !== 'INVALID_LOCAL_FILE' && !attachmentStorageUnavailable(error)
+      ? error?.message || tr('Не удалось подготовить сообщение к отправке.', 'The message could not be prepared for sending.')
+      : composerStorageErrorCopy(error);
+    if (status) { status.hidden = false; status.textContent = copy; }
+    if (retry) {
+      retry.dataset.retryKey = key;
+      retry.dataset.retrySend = String(retrySend === true);
+      retry.hidden = false;
+    }
   };
   const androidBlobStorage = /Android/i.test(navigator.userAgent || '');
   const durableBlobCopies = new WeakMap();
@@ -9996,7 +10023,10 @@
       void sync.finally(() => { if (draftSyncChains.get(snapshot.key) === sync) draftSyncChains.delete(snapshot.key); }).catch(() => {});
       await sync;
       if (Number(serverState?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(activeChatId) === snapshot.chatId) {
-        app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
+        const retry = app.querySelector('[data-composer-retry]');
+        if (retry?.dataset.retrySend !== 'true' || retry.dataset.retryKey !== snapshot.key) {
+          app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); retry?.setAttribute('hidden', '');
+        }
       }
     } catch (error) {
       if (snapshot.attachments?.length && attachmentStorageUnavailable(error)) {
@@ -10005,7 +10035,7 @@
         showVolatileAttachmentWarning(false);
         return;
       }
-      showComposerSaveError(error);
+      showComposerSaveError(error, false, snapshot.key);
       throw error;
     }
   };
@@ -11581,7 +11611,10 @@
       });
     } catch (error) {
       if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
-      else { showComposerSaveError(error); showToast(attachmentStorageUnavailable(error) ? composerStorageErrorCopy(error) : error.message); }
+      else if (snapshot.key === composerKey(activeChatId)) {
+        showComposerSaveError(error, true, snapshot.key);
+        showToast(attachmentStorageUnavailable(error) ? composerStorageErrorCopy(error) : error.message);
+      }
     }
     finally {
       if (composerPreparationStates.get(snapshot.key) === preparation) composerPreparationStates.delete(snapshot.key);
@@ -11795,6 +11828,11 @@
   };
 
   const renderComposerAttachments = (chatId = activeChatId) => {
+    const retry = app.querySelector('[data-composer-retry]');
+    if (retry?.dataset.retryKey && retry.dataset.retryKey !== composerKey(chatId)) {
+      app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', '');
+      retry.hidden = true;
+    }
     const attachments = chatId ? composerDraftAttachments(chatId) : [];
     composerAttachments.hidden = !attachments.length;
     const totalSize = attachments.reduce((sum, attachment) => sum + Number(attachment.file?.size || 0), 0);
@@ -14005,7 +14043,8 @@
     if (action === 'open-feed') { void navigateToChat(Number(target.dataset.chatId)); return; }
     if (['reply', 'reply-message', 'menu-reply', 'cancel-reply'].includes(action) && messageInput.disabled) return;
     if (action === 'retry-composer-save') {
-      if (localComposerDrafts.get(composerKey(activeChatId))?.pendingItems) void sendMessage();
+      if (target.dataset.retryKey !== composerKey(activeChatId)) return;
+      if (target.dataset.retrySend === 'true') void sendMessage();
       else void persistDraft().catch(() => {});
       return;
     }
@@ -15753,12 +15792,18 @@
   }, { capture: true });
   document.addEventListener('keydown', (event) => {
     if (topAppDialog() === mediaViewer) {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+          || mediaViewer.dataset.closing === 'true'
+          || event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), video, audio')) return;
+        event.preventDefault();
+        navigateMediaViewer(event.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
       if (event.target.closest?.('input, select, button, a')) return;
       if (mediaViewer.classList.contains('is-video-viewer') && event.key === ' ') {
         event.preventDefault(); toggleViewerVideoPlayback(); return;
       }
-      if (event.key === 'ArrowLeft') { event.preventDefault(); navigateMediaViewer(-1); }
-      if (event.key === 'ArrowRight') { event.preventDefault(); navigateMediaViewer(1); }
       if (event.key === 'Escape') { event.preventDefault(); closeMediaViewer(); }
       return;
     }

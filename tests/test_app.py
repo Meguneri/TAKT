@@ -1924,7 +1924,6 @@ def test_message_changes_reach_other_sessions_of_the_author(tmp_path):
     token = demo_login(desktop)
     demo_login(phone)
     cursor = phone.get('/api/state').get_json()['event_cursor']
-    message_ids = []
     for position in range(2):
         response = desktop.post('/api/chats/1/attachments', headers=auth_headers(token), data={
             'file': (io.BytesIO(b'attachment'), f'file-{position}.txt'),
@@ -1932,16 +1931,17 @@ def test_message_changes_reach_other_sessions_of_the_author(tmp_path):
             'position': str(position), 'total': '2', 'body': 'Album',
         }, content_type='multipart/form-data')
         assert response.status_code == 201
-        message_ids.append(response.get_json()['message']['id'])
-    assert message_ids[0] == message_ids[1]
-    message_id = message_ids[0]
+        if position == 0:
+            assert response.get_json() == {'message': None, 'staged': True, 'duplicate': False}
+            assert not any(event['type'] == 'message' for event in phone.get(f'/api/events?after={cursor}&wait=0').get_json()['events'])
+    message_id = response.get_json()['message']['id']
     assert desktop.patch(f'/api/messages/{message_id}', headers=auth_headers(token), json={'body': 'Updated'}).status_code == 200
     assert desktop.put(f'/api/messages/{message_id}/reactions', headers=auth_headers(token), json={'emoji': '👍'}).status_code == 200
     assert desktop.delete(f'/api/messages/{message_id}', headers=auth_headers(token)).status_code == 200
     events = phone.get(f'/api/events?after={cursor}&wait=0').get_json()['events']
     changes = [event['payload'] for event in events if event['payload'].get('message_id') == message_id]
-    assert len(changes) == 5
-    assert any(payload.get('attachments_updated') for payload in changes)
+    assert len(changes) == 4
+    assert not any(payload.get('attachments_updated') for payload in changes)
     assert {payload['action'] for payload in changes if 'action' in payload} == {'message-edited', 'reaction', 'message-deleted'}
 
 
@@ -2407,7 +2407,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         content_type="multipart/form-data",
     )
     assert album_first.status_code == album_second.status_code == 201
-    assert album_first.get_json()["message"]["id"] == album_second.get_json()["message"]["id"]
+    assert album_first.get_json() == {"message": None, "staged": True, "duplicate": False}
     album_message = album_second.get_json()["message"]
     assert album_message["body"] == "Фото с прогулки"
     assert album_message["reply_to_id"] == uploaded.get_json()["message"]["id"]
