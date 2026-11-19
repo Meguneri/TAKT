@@ -24,11 +24,27 @@ try {
     page=await context.newPage();page.on('pageerror',e=>report.errors.push(e.message));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
     const reuse=await page.evaluate(()=>{
-      const cards=[...document.querySelectorAll('.view-card')];const copies=cards.map(c=>c.querySelector('.view-card-copy'));
-      const start=performance.now();for(let i=0;i<30;i++)document.querySelector('[data-view="chats"]').click();
-      return {milliseconds:performance.now()-start,retained:copies.filter((c,i)=>c===cards[i].querySelector('.view-card-copy')).length,total:cards.length};
+      const list=document.querySelector('[data-inbox-list]');
+      const cards=[...list.querySelectorAll('.view-card')];
+      const copies=cards.map(card=>card.querySelector('.view-card-copy'));
+      const query=list.querySelectorAll;
+      let avatarScans=0;
+      list.querySelectorAll=function(selector) {
+        if(selector==='.view-card') avatarScans++;
+        return query.call(this,selector);
+      };
+      const start=performance.now();
+      try {
+        for(let i=0;i<30;i++) document.querySelector('[data-view="chats"]').click();
+      } finally {
+        delete list.querySelectorAll;
+      }
+      return {milliseconds:performance.now()-start,avatarScans,
+        retained:copies.filter((copy,index)=>copy===cards[index].querySelector('.view-card-copy')).length,total:cards.length};
     });
-    report.scenarios.push({width,reuse});assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
+    report.scenarios.push({width,reuse});
+    assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
+    assert.equal(reuse.avatarScans,0,'Unchanged chat lists must skip the avatar scan');
     await page.route('**/api/state*',async route=>{
       const response=await route.fetch();const state=await response.json();
       const chat=state.chats.find(chat=>Number(chat.id)===1);

@@ -4,6 +4,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const messageOrderSource = readFileSync(new URL('../static/js/message-order.js', import.meta.url), 'utf8');
+const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
+const paginationSource = readFileSync(new URL('../static/js/conversation-pagination.js', import.meta.url), 'utf8');
+const cacheSource = readFileSync(new URL('../static/js/conversation-cache.js', import.meta.url), 'utf8');
 const section = (start, end) => {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing client section: ${start}`);
@@ -70,7 +74,7 @@ function catchupHarness(count = 1000) {
     syncActiveConversationCard: noop, setChatPanelOpen: noop, releaseConversationEnd: noop,
     playMotion: noop, showToast: message => failures.push(message), checkConnection: noop,
     window: { clearTimeout: noop, requestAnimationFrame: callback => callback() },
-    conversationWarmTimer: 0, foregroundHistoryRequests: 0, conversationWarmControllers: new Map(),
+    foregroundHistoryRequests: 0, isSearchSource: () => false, suspendConversationWarm: noop,
     scheduleConversationWarm: noop, discardConversationView: noop,
     persistConversationSnapshot: async payload => persisted.push(payload),
     syncEarlierMessagesControl: noop, captureReadingAnchor: () => ({ messageId: '300', offset: 10 }),
@@ -82,9 +86,15 @@ function catchupHarness(count = 1000) {
     scheduleRealtimeRefresh: noop, pinnedListDialog: { open: false }, syncPinnedMessages: noop,
     requestJson: async () => ({ pinned_messages: [] }),
   });
-  vm.runInContext(section('  const mergeHistoryPage =', '  const revealEarlierMessages =')
-    + section('  const rememberConversation =', '  const warmConversation =')
-    + section('  const openChat =', '  const focusConversationMessage =')
+  context.getCurrentUser = () => context.serverState?.current_user;
+  context.getActiveChatId = () => context.activeChatId;
+  context.getNavigationEpoch = () => context.historyNavigationEpoch;
+  context.setLoadingEarlier = value => { context.loadingEarlierMessages = value; };
+  vm.runInContext(historySource.slice(historySource.indexOf('  const mergeHistoryPage ='), historySource.lastIndexOf('\n  return {'))
+    + section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')
+    + paginationSource.slice(paginationSource.indexOf('  const loadEarlierHistory ='), paginationSource.lastIndexOf('\n  return {'))
+    + cacheSource.slice(cacheSource.indexOf('  const rememberConversation ='), cacheSource.indexOf('  const warmConversation ='))
+    + section('  const openChat =', '  const { focusConversationMessage,')
     + 'globalThis.api = { openChat, loadEarlierHistory, applyRealtimeMessagePreview };', context);
   return { context, server, oldServer, cache, requests, renders, failures, persisted };
 }
@@ -128,24 +138,24 @@ test('own realtime preview retains the send identifier for reconciliation before
 });
 
 test('own event before send acknowledgement preserves one full local bubble and album progress', () => {
-  const context = vm.createContext({ compareMessagesChronologically: () => 0 });
-  vm.runInContext(section('  const combineConversationMessages =', '  const renderMessages =')
-    + 'globalThis.combine = combineConversationMessages;', context);
+  const window = {};
+  vm.runInNewContext(messageOrderSource, {window});
+  const {combineConversationMessages: combine} = window.TaktMessageOrder();
   const local = { id: 'pending-send', client_id: 'send', mine: true, pending: true,
     body: 'Full original message '.repeat(50), attachments: [] };
   const event = { id: 303, client_id: 'send', mine: true, provisional: true, body: local.body.slice(0, 240) };
-  assert.deepEqual(Array.from(context.combine([event], [local], [])), [local]);
+  assert.deepEqual(Array.from(combine([event], [local], [])), [local]);
   const album = { ...local, attachments: [{ url: 'blob:one' }, { url: 'blob:two' }], upload_progress: 45 };
   const partialHistory = { ...event, provisional: false, attachments: [{ url: '/api/attachments/1' }] };
-  assert.deepEqual(Array.from(context.combine([partialHistory], [album], [])), [album]);
+  assert.deepEqual(Array.from(combine([partialHistory], [album], [])), [album]);
   const failedAlbum = { ...album, pending: false, failed: true, send_error: 'Second photo failed' };
-  assert.deepEqual(Array.from(context.combine([partialHistory], [], [failedAlbum])), [failedAlbum],
+  assert.deepEqual(Array.from(combine([partialHistory], [], [failedAlbum])), [failedAlbum],
     'An already uploaded first photo cannot hide the failed second photo and Retry control');
   const confirmed = { ...partialHistory, body: local.body, attachments: [{ url: '/api/attachments/1' }, { url: '/api/attachments/2' }] };
-  assert.deepEqual(Array.from(context.combine([confirmed], [], [])), [confirmed]);
-  assert.deepEqual(Array.from(context.combine([confirmed], [], [{ ...local, failed: true }])), [confirmed]);
+  assert.deepEqual(Array.from(combine([confirmed], [], [])), [confirmed]);
+  assert.deepEqual(Array.from(combine([confirmed], [], [{ ...local, failed: true }])), [confirmed]);
   const peer = { ...event, mine: false };
-  assert.equal(context.combine([peer], [local], []).length, 2, 'Peer client IDs cannot acknowledge a local send');
+  assert.equal(combine([peer], [local], []).length, 2, 'Peer client IDs cannot acknowledge a local send');
 });
 
 test('a delayed older page cannot join disjoint history after the same chat catches up overnight', async () => {

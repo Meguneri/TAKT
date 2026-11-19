@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const crop = readFileSync(new URL('../static/js/avatar-crop.js', import.meta.url), 'utf8');
 function harness(file, pending = null) {
   let select;
   const crops = [];
@@ -14,8 +15,8 @@ function harness(file, pending = null) {
     profileAvatarPreview: {}, pendingProfileAvatarFile: pending, profilePreviewUrl: 'blob:previous',
     openAvatarCrop: value => crops.push(value), tr: ru => ru,
   });
-  const start = source.indexOf("  profileAvatarInput.addEventListener('change',");
-  vm.runInContext(source.slice(start, source.indexOf("  avatarCropZoom.addEventListener", start)), context);
+  const start = crop.indexOf("  profileAvatarInput.addEventListener('change',");
+  vm.runInContext(crop.slice(start, crop.indexOf("  avatarCropZoom.addEventListener", start)), context);
   select();
   return { context, crops };
 }
@@ -38,7 +39,7 @@ test('all supported avatar formats retain one interactive crop flow', () => {
 });
 
 test('GIF crop uploads the original animation and source crop rectangle instead of a flattened canvas file', () => {
-  assert.match(source, /if \(avatarCropState\.file\.type === 'image\/gif'\)[\s\S]*?pendingProfileAvatarFile = avatarCropState\.file;[\s\S]*?pendingProfileAvatarCrop = \{ x: sourceX, y: sourceY, size: sourceSize \};/);
+  assert.match(crop, /if \(avatarCropState\.file\.type === 'image\/gif'\)[\s\S]*?setPendingAvatar\(avatarCropState\.file, \{ x: sourceX, y: sourceY, size: sourceSize \}\);/);
   assert.match(source, /form\.append\('crop_x', pendingProfileAvatarCrop\.x\.toFixed\(4\)\);/);
   assert.match(source, /form\.append\('crop_y', pendingProfileAvatarCrop\.y\.toFixed\(4\)\);/);
   assert.match(source, /form\.append\('crop_size', pendingProfileAvatarCrop\.size\.toFixed\(4\)\);/);

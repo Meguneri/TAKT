@@ -6,6 +6,7 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const renderSource = readFileSync(new URL('../static/js/conversation-render.js', import.meta.url), 'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const start=source.indexOf('  const retainMessageMedia =');
 const end=source.indexOf('  const retainMessageAvatar =',start);
@@ -13,7 +14,7 @@ const end=source.indexOf('  const retainMessageAvatar =',start);
 test('sending and confirming media keeps a decoded frame until its replacement is ready',async()=>{
   assert.ok(start>=0&&end>start,'Media reconciliation must retain the visible frame');
   assert.match(source.slice(source.indexOf('  const renderOutboxItem ='),source.indexOf('  const applyConfirmedOutboxResponse =')),/retainMessageMedia\(current, nextRow, message\)/);
-  assert.match(source.slice(source.indexOf('  const renderMessages ='),source.indexOf('  const mergeHistoryPage =')),/retainMessageMedia\(existing, row, message\)/);
+  assert.match(renderSource,/retainMessageMedia\(existing, row, message\)/);
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   try{
     for(const width of [390,1440]){

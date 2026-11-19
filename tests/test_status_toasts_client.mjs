@@ -2,7 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+const soundSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const nativeDeliverySource = readFileSync(new URL('../static/js/native-notifications.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const nativeDeliverySection = (start, end) => {
+  const from = nativeDeliverySource.indexOf(start);
+  const to = end === '  const pushKeyMatches =' ? nativeDeliverySource.indexOf('  return {\n', from) : nativeDeliverySource.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, 'Missing native delivery section');
+  return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
+};
 const part=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
  const timers=new Map(),listeners={},classes=new Set(),attributes=new Map([['popover','manual']]);let timer=0,popover=false,closed=0,activeDialog=null;
@@ -34,7 +42,7 @@ test('modal status avoids Safari nested-popover sizing and restores popover outs
 });
 test('native notifications receive the current sound preference without changing title, body or avatar',async()=>{
  const calls=[];const context=vm.createContext({soundsEnabled:false,packagedDesktop:true,packagedMac:false,nativeUpdateState:()=>({installed_version:'0.8.54'}),nativeFcmSupported:()=>false,nativeNotificationInvoke:()=>async(...args)=>calls.push(args),nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',nativeNotificationAvatar:async()=> 'avatar',waitForNotification:p=>p,tr:ru=>ru,window:{setTimeout,clearTimeout}});
- vm.runInContext(part('  const boundedNativeNotificationAvatar =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
+ vm.runInContext(nativeDeliverySection('  const boundedNativeNotificationAvatar =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
  await context.show('Sender','Message','/avatar');assert.equal(calls[0][1].sound,false);assert.equal(calls[0][1].avatar,'avatar');
  context.soundsEnabled=true;await context.show('Sender','Message');assert.equal(calls[1][1].sound,true);
  const native=readFileSync(new URL('../src-tauri/src/lib.rs',import.meta.url),'utf8');
@@ -47,8 +55,8 @@ test('native notifications receive the current sound preference without changing
  assert.match(macos,/\.app_icon\(avatar\)/);
  assert.match(macos,/\.content_image\(avatar\)/);
  assert.match(native,/notification_avatar_file\(&app, value\)[\s\S]+show_with_sender_avatar/);
- assert.match(source,/context\.arc\(92, 92, 84/);
- assert.match(source,/loadImage\('\/static\/icons\/favicon\.svg'\)/);
+ assert.match(nativeDeliverySource,/context\.arc\(92, 92, 84/);
+ assert.match(nativeDeliverySource,/loadImage\('\/static\/icons\/favicon\.svg'\)/);
  const sound=readFileSync(new URL('../src-tauri/src/notification_sound.rs',import.meta.url),'utf8');
  assert.doesNotMatch(sound,/use windows_sys::Win32::Media::Audio::\{[^}]*SND_SYSTEM/);
  assert.match(sound,/SND_MEMORY \| SND_ASYNC \| SND_NODEFAULT/);
@@ -67,7 +75,7 @@ test('Windows suppressed system popup has a visible foreground fallback without 
   nativeNotificationAvatar:async()=>'',waitForNotification:p=>p,tr:ru=>ru,
   document:{hidden:false,hasFocus:()=>true},showToast:text=>banners.push(text),
   window:{setTimeout,clearTimeout},popup:false});
- vm.runInContext(part('  const boundedNativeNotificationAvatar =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
+ vm.runInContext(nativeDeliverySection('  const boundedNativeNotificationAvatar =','  const pushKeyMatches =')+'globalThis.show=showNativeNotification;',context);
  assert.equal(await context.show('Sender','<b>Message</b>'),true);
  assert.deepEqual(banners,['Sender: <b>Message</b>']);
  assert.equal(calls.length,1);assert.equal(calls[0][1].sound,true);
@@ -92,7 +100,7 @@ test('macOS sender portrait is cropped and receives a compact Takt badge',async(
  const canvas={getContext:()=>drawing,toDataURL:()=> 'data:image/png;base64,YmFkZ2Vk'};
  const context=vm.createContext({packagedMac:true,packagedDesktop:true,fetch:async()=>({ok:true,blob:async()=>({type:'image/jpeg',size:1024})}),FileReader:Reader,Image:Picture,
   document:{createElement:()=>canvas},Promise,Math});
- vm.runInContext(part('  const nativeNotificationAvatar =','  const desktopNativeSoundSupported =')+'globalThis.avatar=nativeNotificationAvatar;',context);
+ vm.runInContext(nativeDeliverySection('  const nativeNotificationAvatar =','  const desktopNativeSoundSupported =')+'globalThis.avatar=nativeNotificationAvatar;',context);
  assert.equal(await context.avatar('/avatar.jpg'),'data:image/png;base64,YmFkZ2Vk');
  assert.deepEqual(arcs[0],[92,92,84,0,Math.PI*2]);
  assert.deepEqual(draws[0].slice(1),[100,0,200,200,8,8,168,168]);
@@ -102,7 +110,7 @@ test('macOS sender portrait is cropped and receives a compact Takt badge',async(
 });
 test('notification test reports a false native result as failure',async()=>{
  const context=vm.createContext({tr:ru=>ru});
- vm.runInContext(part('  const requireNotificationTestDelivery =','  const pushKeyMatches =')+'globalThis.requireDelivery=requireNotificationTestDelivery;',context);
+ vm.runInContext(nativeDeliverySection('  const requireNotificationTestDelivery =','  const pushKeyMatches =')+'globalThis.requireDelivery=requireNotificationTestDelivery;',context);
  await assert.rejects(context.requireDelivery(Promise.resolve(false)),/не было отправлено/);
  assert.equal(await context.requireDelivery(Promise.resolve(true)),true);
 });
@@ -110,7 +118,7 @@ test('Windows and macOS can play the application notification sound without show
  const calls=[];const context=vm.createContext({soundsEnabled:true,packagedDesktop:true,packagedMac:false,
   nativeNotificationsSupported:()=>true,nativeFcmSupported:()=>false,
   nativeNotificationInvoke:()=>async(command)=>{calls.push(command);},waitForNotification:p=>p});
- vm.runInContext(part('  const desktopNativeSoundSupported =','  const showNativeNotification =')+'globalThis.play=playNativeNotificationSound;',context);
+ vm.runInContext(nativeDeliverySection('  const desktopNativeSoundSupported =','  const showNativeNotification =')+'globalThis.play=playNativeNotificationSound;',context);
  assert.equal(await context.play(),true);assert.deepEqual(calls,['play_native_notification_sound']);
  context.packagedMac=true;assert.equal(await context.play(),true);assert.deepEqual(calls,['play_native_notification_sound','play_native_notification_sound']);
  context.soundsEnabled=false;assert.equal(await context.play(),false);assert.equal(calls.length,2);
@@ -124,7 +132,7 @@ test('desktop audio fallback remains available behind a game without enabling hi
   document:{hidden:true},unlockSounds(){},soundOutput:()=>({}),
   audioContext:{currentTime:0,createOscillator:()=>({frequency:{},connect:()=>({connect(){}}),start:()=>started.push(true),stop(){}}),
    createGain:()=>({gain:param})}});
- vm.runInContext(part('  const playSound =','  const clearReply =')+'globalThis.play=playSound;',context);
+ vm.runInContext('const getSoundsEnabled = () => soundsEnabled;'+soundSource.slice(soundSource.indexOf('  const playSound ='), soundSource.indexOf('  return { unlockSounds'))+'globalThis.play=playSound;',context);
  context.play('incoming');assert.equal(started.length,2);
  context.play('sent');assert.equal(started.length,2);
  context.packagedDesktop=false;context.play('incoming');assert.equal(started.length,2);

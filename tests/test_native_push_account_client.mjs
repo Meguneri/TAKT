@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const pushSource=readFileSync(new URL('../static/js/push-registration.js',import.meta.url),'utf8');
 const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
 const tick=()=>new Promise(r=>setImmediate(r));
 function fixture(){
@@ -15,7 +16,12 @@ function fixture(){
     requestNotificationJson:async(path)=>{requests.push(path);return {registration_key:'key'};},
     nativeFcmBridge:()=>({supportsReadSync:()=>true,rememberRegistration:(...args)=>{remembered.push(args);return true;}}),
     setStoredNativeFcmToken:value=>stored.push(value)});
-  vm.runInContext(section('  const syncNativeFcmSubscription =','  const nativeNotificationsOptedOut =')+'globalThis.sync=syncNativeFcmSubscription;',ctx);
+  ctx.getUserId = () => ctx.serverState?.current_user?.id;
+  ctx.getSessionEpoch = () => ctx.recordingOwnerEpoch;
+  ctx.getDeviceId = () => ctx.deviceId;
+  const start = pushSource.indexOf('  const syncNativeFcmSubscription =');
+  vm.runInContext(pushSource.slice(start, pushSource.indexOf('  const nativeNotificationsOptedOut =', start))
+    + 'globalThis.sync=syncNativeFcmSubscription;', ctx);
   return {ctx,remembered,stored,requests};
 }
 test('FCM registration retains its authenticated recipient',async()=>{

@@ -19,7 +19,7 @@ test('Pinterest appends to the existing draft without trimming its text', () => 
     assert.ok(result.startsWith(body));
     assert.equal(result, `${body}${body && !body.endsWith('\n') ? '\n' : ''}https://www.pinterest.com/pin/123/`);
   }
-  const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  const openForwardDialog ='));
+  const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  const { openForwardDialog,'));
   assert.ok(!/\/api\/messages|sendMessage\(|playSound\('sent'\)/.test(handoff), 'Handoff must never send a message');
   assert.match(handoff, /scheduleDraftSave\(\)/);
   assert.match(handoff, /messageTextLength\(body\) > messageTextLimit/);

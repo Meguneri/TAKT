@@ -4,6 +4,13 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const nativeDeliverySource = readFileSync(new URL('../static/js/native-notifications.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const nativeDeliverySection = (start, end) => {
+  const from = nativeDeliverySource.indexOf(start);
+  const to = end === '  const pushKeyMatches =' ? nativeDeliverySource.indexOf('  return {\n', from) : nativeDeliverySource.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, 'Missing native delivery section');
+  return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
+};
 const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -85,7 +92,7 @@ function notificationFixture({ error = false, hidden = false, permission = 'gran
     nativeNotificationAvatar: async () => '', waitForNotification: p => p, tr: ru => ru,
     document: { hidden, hasFocus: () => false }, showToast: text => banners.push(text), playSound: sound => sounds.push(sound), window: { setTimeout, clearTimeout },
   });
-  vm.runInContext(section('  const boundedNativeNotificationAvatar =', '  const pushKeyMatches =') + '\nglobalThis.show = showNativeNotification;', context);
+  vm.runInContext(nativeDeliverySection('  const boundedNativeNotificationAvatar =', '  const pushKeyMatches =') + '\nglobalThis.show = showNativeNotification;', context);
   return { ...context, context, banners, calls, sounds };
 }
 
@@ -178,7 +185,7 @@ test('Windows converts WebP portraits to PNG while retaining supported images an
     document: { createElement: () => ({ getContext: () => ({ drawImage: (...args) => draws.push(args) }),
       toDataURL: () => 'data:image/png;base64,cG5n' }) },
   });
-  vm.runInContext(section('  const nativeNotificationAvatar =', '  const desktopNativeSoundSupported =') + '\nglobalThis.avatar = nativeNotificationAvatar;', context);
+  vm.runInContext(nativeDeliverySection('  const nativeNotificationAvatar =', '  const desktopNativeSoundSupported =') + '\nglobalThis.avatar = nativeNotificationAvatar;', context);
   assert.equal(await context.avatar('/portrait.webp'), 'data:image/png;base64,cG5n');
   assert.deepEqual(draws[0].slice(1), [100, 0, 200, 200, 0, 0, 192, 192]);
   assert.equal(await context.avatar('/portrait.webp'), 'data:image/png;base64,cG5n');
@@ -196,7 +203,7 @@ test('Windows reuses an already decoded avatar without waiting for the network',
   fetch:async()=>{fetches++;throw new Error('Network must not be needed');},
   document:{querySelectorAll:()=>[{dataset:{avatarValue:'/avatar/7?v=2',avatarState:'visible'},querySelector:()=>image}],
    createElement:()=>({getContext:()=>({drawImage(){}}),toDataURL:()=> 'data:image/png;base64,cG5n'})}});
- vm.runInContext(section('  const nativeNotificationAvatar =', '  const desktopNativeSoundSupported =')+'\nglobalThis.avatar=nativeNotificationAvatar;',context);
+ vm.runInContext(nativeDeliverySection('  const nativeNotificationAvatar =', '  const desktopNativeSoundSupported =')+'\nglobalThis.avatar=nativeNotificationAvatar;',context);
  assert.equal(await context.avatar('/avatar/7?v=2'),'data:image/png;base64,cG5n');
  assert.equal(fetches,0);
 });

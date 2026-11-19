@@ -103,6 +103,9 @@ try {
       { name: 'draft-two.png', mimeType: 'image/png', buffer: photo },
     ]);
     await page.waitForFunction(() => document.querySelectorAll('.composer-attachment').length === 2);
+    const attachmentCount = page.locator('[data-composer-attachment-count]');
+    await page.waitForFunction(() => document.querySelector('[data-composer-attachment-count]')?.textContent === 'Фото: 2 / 20');
+    assert.equal(await attachmentCount.isVisible(), true);
     await page.locator('[data-composer-attachments]').evaluate(async node => {
       await Promise.all([...node.querySelectorAll('img')].map(image => image.decode().catch(() => {})));
       await Promise.all(node.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
@@ -115,8 +118,29 @@ try {
     const afterSave = await page.locator('[data-composer-attachments]').boundingBox();
     assert.ok(Math.abs(beforeSave.y - afterSave.y) < 1 && Math.abs(beforeSave.height - afterSave.height) < 1, 'Saving attachments must not move preview');
     await page.locator('[data-remove-composer-attachment]').first().click();
+    assert.equal(await attachmentCount.textContent(), 'Фото: 1 / 20');
+    await page.locator('[data-file-input]').setInputFiles({
+      name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes'),
+    });
+    assert.equal(await attachmentCount.textContent(), 'Фото: 1 · Вложения: 2 / 20');
     await page.locator('[data-remove-composer-attachment]').first().click();
-    report.scenarios.push({ name, delayedDraftGeometryStable: true });
+    assert.equal(await attachmentCount.textContent(), 'Вложения: 1 / 20');
+    await page.locator('[data-remove-composer-attachment]').first().click();
+    assert.equal(await attachmentCount.isVisible(), false);
+    if (!mobile) {
+      await page.locator('[data-file-input]').setInputFiles(Array.from({ length: 21 }, (_, index) => ({
+        name: `limit-${index + 1}.png`, mimeType: 'image/png', buffer: photo,
+      })));
+      assert.equal(await page.locator('.composer-attachment').count(), 20);
+      assert.match(await attachmentCount.textContent(), /Фото: 20 \/ 20 · Лишние файлы не добавлены/);
+      await page.locator('[data-remove-composer-attachment]').first().click();
+      assert.match(await attachmentCount.textContent(), /^Фото: 19 \/ 20/);
+      assert.equal(await attachmentCount.evaluate(element => element.classList.contains('is-error')), false);
+      await page.evaluate(() => {
+        for (let i = 0; i < 19; i++) document.querySelector('[data-remove-composer-attachment]')?.click();
+      });
+    }
+    report.scenarios.push({ name, delayedDraftGeometryStable: true, attachmentCounter: true });
     for (const { id, label, emojis } of reactionPhotos) {
       report.current = { name, id, label };
       const row = page.locator(`.message-row[data-message-id="${id}"]`);

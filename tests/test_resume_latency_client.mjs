@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 test('verified startup skips a stalled optional snapshot read and subscribes before local drafts settle', async () => {
@@ -129,7 +130,7 @@ function previewHarness() {
     rememberConversation: (payload, options) => { cache.set(7, payload); if (options?.persist !== false) writes.push(payload); },
     renderMessages: payload => renders.push(payload),
   });
-  vm.runInContext(section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =') + 'globalThis.preview=applyRealtimeMessagePreview;', context);
+  vm.runInContext('const getCurrentUser = () => serverState?.current_user;\n' + historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {')) + section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory') + 'globalThis.preview=applyRealtimeMessagePreview;', context);
   return { context, cache, renders, writes };
 }
 test('100 queued overnight previews retain every message without 100 DOM renders and disk writes', () => {

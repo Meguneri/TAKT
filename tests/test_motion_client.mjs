@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const section = source.slice(source.indexOf('  const motionValue ='), source.indexOf('  const readConversationViewport ='));
+const section = source.slice(source.indexOf('  const motionValue ='), source.indexOf('  const { readConversationViewport,'));
 
 function harness({ reduced = false, mobile = false, initializing = false, hidden = false } = {}) {
   const played = [];

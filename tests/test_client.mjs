@@ -4,6 +4,17 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const script = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const menusSource = readFileSync(new URL('../static/js/conversation-menus.js', import.meta.url), 'utf8');
+const inlineEditSource = readFileSync(new URL('../static/js/inline-message-edit.js', import.meta.url), 'utf8');
+const renderSource = readFileSync(new URL('../static/js/conversation-render.js', import.meta.url), 'utf8');
+const windowSource = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
+const viewportSource = readFileSync(new URL('../static/js/conversation-viewport.js', import.meta.url), 'utf8');
+const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
+const cosmosSource = readFileSync(new URL('../static/js/cosmos-background.js', import.meta.url), 'utf8');
+const videoPlayback = readFileSync(new URL('../static/js/video-playback.js', import.meta.url), 'utf8');
+const appearanceSync = readFileSync(new URL('../static/js/appearance-sync.js', import.meta.url), 'utf8');
+const messageSearch = readFileSync(new URL('../static/js/message-search.js', import.meta.url), 'utf8');
+const cosmosSection = (start, end) => cosmosSource.slice(cosmosSource.indexOf(start), cosmosSource.indexOf(end, cosmosSource.indexOf(start)));
 const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const downloadsScript = readFileSync(new URL('../static/js/downloads.js', import.meta.url), 'utf8');
@@ -134,12 +145,13 @@ test('saved chat stays first but uses a compact unmarked card without descriptio
     globalThis.formatPresence = formatPresence;`, context);
 
   assert.equal(context.formatPresence({ saved: true, kind: 'direct' }), 'Личные заметки и файлы');
-  assert.match(script, /chat\.saved[^\n]+is-saved/);
-  assert.match(script, /if \(chat\.saved\) \{\s*copy\.append\(heading\);/);
-  assert.doesNotMatch(script, /chat\.saved\s*\?\s*tr\('Сохраняйте важное'/);
-  assert.match(script, /menu\.hidden = Boolean\(chat\.saved\)/);
+  const listSource = readFileSync(new URL('../static/js/conversation-list.js', import.meta.url), 'utf8');
+  assert.match(listSource, /chat\.saved[^\n]+is-saved/);
+  assert.match(listSource, /if \(chat\.saved\) \{\s*copy\.append\(heading\);/);
+  assert.doesNotMatch(listSource, /chat\.saved\s*\?\s*tr\('Сохраняйте важное'/);
+  assert.match(listSource, /menu\.hidden = Boolean\(chat\.saved\)/);
   assert.match(script, /profileTrigger\.disabled = Boolean\(chat\.saved \|\| chat\.feed_key\)/);
-  assert.match(script, /if \(chat\?\.saved\) return;/);
+  assert.match(menusSource, /if \(chat\?\.saved\) return;/);
   assert.match(script, /const ownMessage = Number\(event\.payload\?\.sender_id\) === Number\(serverState\.current_user\?\.id\)/);
   assert.match(css, /\.avatar\.is-saved/);
   assert.match(css, /\.view-card\.is-saved \{[^}]*padding:/);
@@ -151,6 +163,16 @@ test('saved chat stays first but uses a compact unmarked card without descriptio
 // Execute the production functions, not a duplicate of the scrolling algorithm.
 // The geometry model reproduces clamped scrollTop and delayed layout changes
 // without requiring a browser or introducing a frontend test dependency.
+const pushSource = readFileSync(new URL('../static/js/push-registration.js', import.meta.url), 'utf8');
+const soundSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
+const pushSection = (start, end) => pushSource.slice(pushSource.indexOf(start), pushSource.indexOf(end, pushSource.indexOf(start)));
+const nativeDeliverySource = readFileSync(new URL('../static/js/native-notifications.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const nativeDeliverySection = (start, end) => {
+  const from = nativeDeliverySource.indexOf(start);
+  const to = end === '  const pushKeyMatches =' ? nativeDeliverySource.indexOf('  return {\n', from) : nativeDeliverySource.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, 'Missing native delivery section');
+  return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
+};
 const section = (start, end) => {
   const from = script.indexOf(start);
   const to = script.indexOf(end, from);
@@ -172,7 +194,7 @@ test('chat card actions stay a compact menu and remain inside the viewport at te
     window: { innerWidth: 800, innerHeight: 600 },
     showPopover: (node) => { node.hidden = false; },
   });
-  vm.runInContext(`${section('  const positionChatCardMenu =', '  const openChatCardMenu =')}
+  vm.runInContext(`${menusSource.slice(menusSource.indexOf('  const positionChatCardMenu ='), menusSource.indexOf('  const openChatCardMenu ='))}
     globalThis.positionMenu = positionChatCardMenu;`, context);
   context.positionMenu(760, 560);
   assert.equal(menu.hidden, false);
@@ -187,6 +209,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
   const frames = new Map();
   const listeners = new Map();
   const saved = new Map();
+  let writes = 0;
   const rows = [];
   let frameId = 0;
   let top = 0;
@@ -211,7 +234,11 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
   rows.push(row);
   const context = vm.createContext({
     messageArea: area,
-    sessionStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    sessionStorage: {
+      getItem: key => saved.get(key),
+      setItem(key, value) { writes++; saved.set(key, value); },
+      removeItem: key => saved.delete(key),
+    },
     window: {
       requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
       cancelAnimationFrame: (id) => frames.delete(id),
@@ -231,20 +258,28 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
   vm.runInContext(`
     let activeChatId = 1, renderedChatId = 1;
     let serverState = { current_user: { id: 7 } };
-    const conversationViewportStorageKey = 'viewport';
     let pendingConversationViewport = null;
-    let conversationEndFrame = 0, conversationViewportFrame = 0;
     let conversationFollowsEnd = true, conversationTouchY = null, conversationTouchX = null;
     let loadingEarlierMessages = false, earlierMessagesFrame = 0;
     const dateScrollIndicator = { hidden: true };
     const syncConversationDateIndicator = () => {};
     const scheduleConversationWindow = () => {};
-    ${section('  const readConversationViewport =', '  const showPopover =')}
+    ${viewportSource.replace('takt.conversation.viewport.v1', 'viewport')}
+    const { scrollConversationToEnd, stabilizeConversationEnd, captureConversationViewport,
+      restoreStoredConversationViewport, observeConversationGeometry, readConversationViewport,
+      releaseConversationEnd, scheduleConversationViewportCapture, syncConversationJumpBottom,
+      syncConversationScrollIntent, clearConversationViewport } = window.TaktConversationViewport({
+      messageArea, conversationJumpBottom, conversationCache, motionPreference,
+      getUserId: () => serverState.current_user.id, getActiveChatId: () => activeChatId, getRenderedChatId: () => renderedChatId,
+      followsEnd: () => conversationFollowsEnd, setFollowsEnd: value => { conversationFollowsEnd = value; },
+      getPendingViewport: () => pendingConversationViewport, setPendingViewport: value => { pendingConversationViewport = value; },
+      isLoadingEarlier: () => loadingEarlierMessages,
+    });
     ${section("  messageArea.addEventListener('wheel'", "  document.addEventListener('paste'")}
     globalThis.api = {
       scrollConversationToEnd, stabilizeConversationEnd, captureConversationViewport,
       restoreStoredConversationViewport, observeConversationGeometry, readConversationViewport,
-      releaseConversationEnd,
+      releaseConversationEnd, clearConversationViewport,
       setPending: (value) => { pendingConversationViewport = value; },
       changeChat: () => { activeChatId = 2; renderedChatId = 2; },
       followsEnd: () => conversationFollowsEnd,
@@ -252,6 +287,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
   `, context);
   return {
     ...context.api, area, row, saved, jumpBottom,
+    writes: () => writes,
     emit: (name, event = {}) => listeners.get(name)?.(event),
     resize: () => observer ? observer.callback() : listeners.get('window:resize')(),
     observed: () => observer?.targets,
@@ -281,7 +317,7 @@ function mediaHarness() {
     requestJson: async (url, options) => { reports.push({ url, ...JSON.parse(options.body) }); },
   });
   vm.runInContext(`
-    ${section('  const mediaDimensionKey =', '  const persistConversationSnapshot =')}
+    ${section('  const mediaDimensionKey =', '  const { openConversationDatabase,')}
     ${section('  const knownMediaDimensions =', '  const checkForUpdate =')}
     ${section('  const applyAdaptiveMediaSize =', '  const messageAttachment =')}
     ${section('  const attachmentContentSignature =', '  const youtubeDialog =')}
@@ -409,7 +445,9 @@ test('a newer chat-card preview is shown immediately while the full conversation
     serverState: { current_user: { id: 7, display_name: 'Me', avatar: '/me' } },
     compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.mergeLatest = mergeLatestChatSummary;
     globalThis.mergePending = mergePendingMessagePreviews;
     globalThis.latestConfirmed = latestConfirmedMessageId;`, context);
@@ -460,7 +498,9 @@ test('an incoming realtime message is rendered before the history request finish
     rememberConversation: (payload) => cache.set(3, payload),
     renderMessages: (payload, preserve) => { rendered = { payload, preserve }; },
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
   assert.equal(context.applyRealtime({
     chat_id: 3, created_at: '2026-09-09T20:01:00Z',
@@ -490,7 +530,9 @@ test('incoming photo uses its own preview, then a text reply clears that preview
     rememberConversation: (payload) => cache.set(3, payload),
     renderMessages: (payload) => { rendered = payload; },
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
   assert.equal(context.applyRealtime({ chat_id: 3, payload: {
     message_id: 11, sender_id: 9, sender: 'Peer', body: 'theirs.jpg',
@@ -517,7 +559,9 @@ test('late realtime events cannot replace a newer chat summary or photo', () => 
     rememberConversation: (payload) => cache.set(3, payload),
     renderMessages: () => { renders++; },
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
   assert.equal(context.applyRealtime({ chat_id: 3, payload: {
     message_id: 18, sender_id: 9, sender: 'Peer', body: 'older.jpg',
@@ -540,7 +584,9 @@ test('incoming two-photo message previews both of its own attachments', () => {
     rememberConversation: (payload) => cache.set(3, payload),
     renderMessages: (payload) => { rendered = payload; },
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
   context.applyRealtime({ chat_id: 3, payload: { message_id: 11, sender_id: 9, sender: 'Peer',
     body: 'Two photos', attachment: photos[0], attachments: photos } });
@@ -563,7 +609,9 @@ test('an incoming reply shows its quoted message in the very first paint', () =>
     rememberConversation: (payload) => cache.set(3, payload),
     renderMessages: (payload, preserve) => { rendered = { payload, preserve }; },
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.applyRealtime = applyRealtimeMessagePreview;`, context);
   assert.equal(context.applyRealtime({
     chat_id: 3, created_at: '2026-09-09T20:01:00Z',
@@ -583,7 +631,9 @@ test('a chat summary carries the quote of its latest message when opened from th
     serverState: { current_user: { id: 7, display_name: 'Me', avatar: '/me' } },
     compareMessagesChronologically: (left, right) => Number(left.id) - Number(right.id),
   });
-  vm.runInContext(`${section('  const mergeLatestChatSummary =', '  const loadEarlierHistory =')}
+  vm.runInContext(`  const getCurrentUser = () => serverState?.current_user;
+${historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {'))}
+${section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')}
     globalThis.mergeLatest = mergeLatestChatSummary;`, context);
   const quote = { id: 42, sender: 'Mira', body: 'Смета', attachment: null, attachments: [], media: null };
   const merged = context.mergeLatest(
@@ -634,7 +684,7 @@ test('message-row replacement retains its decoded avatar node', () => {
     messageAuthorKey: (message) => String(message.sender_id),
     setAvatar: (node, value) => { node.nextValue = value; return node; },
   });
-  vm.runInContext(`${section('  const retainMessageAvatar =', '  const compareMessagesChronologically =')}
+  vm.runInContext(`${section('  const retainMessageAvatar =', '  const { compareMessagesChronologically')}
     globalThis.retainAvatar = retainMessageAvatar;`, context);
   const currentRow = { dataset: { messageAuthorKey: '9' }, querySelector: () => currentAvatar };
   const nextRow = { querySelector: () => replacement };
@@ -663,8 +713,9 @@ test('a reading anchor survives prepending, replaced DOM nodes and an already ad
   });
   rows = [makeRow('1', 100), makeRow('2', 470, 'client-2'), makeRow('3', 670)];
   const context = vm.createContext({ messageArea: area, CSS: { escape: (value) => String(value) } });
-  vm.runInContext(`${section('  const captureReadingAnchor =', '  const renderMessages =')}
-    globalThis.api = { captureReadingAnchor, restoreReadingAnchor };`, context);
+  context.window = {};
+  vm.runInContext(windowSource, context);
+  context.api = context.window.TaktConversationWindow({messageArea: area});
   const anchor = context.api.captureReadingAnchor();
   assert.equal(anchor.id, '2');
   assert.equal(anchor.offset, -30);
@@ -676,17 +727,17 @@ test('a reading anchor survives prepending, replaced DOM nodes and an already ad
   rows = [];
   context.api.restoreReadingAnchor(anchor, 500);
   assert.equal(top, 500);
-  const restoreSource = section('  const restoreReadingAnchor =', '  const syncConversationDateDividers =');
+  const restoreSource = windowSource.slice(windowSource.indexOf('  const restoreReadingAnchor ='), windowSource.indexOf('  const measureConversationWindow ='));
   assert.match(restoreSource, /messageArea\.querySelector/);
   assert.doesNotMatch(restoreSource, /\[\.\.\.messageArea\.querySelectorAll/);
 });
 
 test('reading just above the end does not become auto-follow during a refresh', () => {
-  const rendering = section('  const renderMessages =', '  const wait =');
-  assert.match(rendering, /const nearBottom = conversationFollowsEnd;/);
+  const rendering = renderSource;
+  assert.match(rendering, /const nearBottom = followsEnd\(\);/);
   assert.doesNotMatch(rendering, /clientHeight < 100|elementsFromPoint/);
   assert.match(rendering, /else restoreReadingAnchor\(anchor, oldTop\)/);
-  assert.match(rendering, /restoreReadingAnchor\(anchor, previousTop/);
+  assert.match(section('  const revealEarlierMessages =', '  const wait ='), /restoreReadingAnchor\(anchor, previousTop/);
   assert.match(css, /\.message-area \{[^}]*overflow-anchor: none/);
 });
 
@@ -742,7 +793,7 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
 });
 
 test('macOS native video uses a complete authenticated blob while other clients keep streaming', () => {
-  const source = section('  const fetchMacVideoBlobSource =', '  const syncViewerVideoControls =');
+  const source = section('  const fetchMacVideoBlobSource =', '  const toggleViewerVideoPlayback =');
   assert.match(source, /if \(!packagedMac \|\| !isNativeApiResource\(item\.url\)\) return streamNativeVideoSource\(item\.url\)/);
   assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
   assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
@@ -966,8 +1017,8 @@ function cosmosHarness({ width = 1440, height = 900, ratio = 2, theme = 'cosmos'
     cosmosStarfield: canvas, cosmosContext: drawing(), cosmosPanorama: panorama, cosmosParallax: {},
     mediaViewer: viewer, motionPreference: motion,
   });
-  vm.runInContext(`${section('  let cosmosParallaxFrame =', '  const activeAnimations =')}
-    ${section('  const makeCosmosRandom =', '  const loadFullMediaImage =')}
+  vm.runInContext(`${cosmosSection('  let cosmosParallaxFrame =', '  const waitForCosmosImage =')}
+    ${cosmosSection('  const makeCosmosRandom =', '  const setCosmosWindowFocused =')}
     globalThis.api = { resizeCosmosStarfield, drawCosmosStarfield, syncCosmosAnimation,
       resetCosmosParallax, pauseCosmosForInteraction, scheduleCosmosParallax,
       stars: () => cosmosStars.length, layer: () => cosmosStaticLayer,
@@ -1054,7 +1105,7 @@ test('Cosmos keeps one eager full-quality panorama without swapping image source
   };
   const full = mockImage('/full.jpg');
   const context = vm.createContext({ Promise, cosmosPanorama: full, mobileLayoutPreference: {matches:false} });
-  vm.runInContext(`${section('  let cosmosPanoramaPromise =', '  const mobileLayoutPreference =')}
+  vm.runInContext(`${cosmosSection('  let cosmosPanoramaPromise =', '  const makeCosmosRandom =')}
     globalThis.load = loadCosmosPanorama;`, context);
   const loading = context.load();
   assert.equal(full.src, '/full.jpg');
@@ -1080,7 +1131,7 @@ test('Cosmos retries the full panorama after a temporary image error', async () 
   };
   const full = mockImage('/full.jpg');
   const context = vm.createContext({ Promise, cosmosPanorama: full, mobileLayoutPreference: {matches:false} });
-  vm.runInContext(`${section('  let cosmosPanoramaPromise =', '  const mobileLayoutPreference =')}
+  vm.runInContext(`${cosmosSection('  let cosmosPanoramaPromise =', '  const makeCosmosRandom =')}
     globalThis.load = loadCosmosPanorama;`, context);
   const failed = context.load();
   await new Promise((resolve) => setImmediate(resolve));
@@ -1170,7 +1221,7 @@ test('mobile navigation exposes only the visible panel and restores chat-card fo
   const window = { matchMedia: () => preference, requestAnimationFrame: (callback) => callback() };
   const context = vm.createContext({ app, navRail, listPanel, chatPanel, list, window, syncNativeVisibleConversation: () => {} });
   vm.runInContext(`let activeChatId = 42, mobileChatDismissed = false;
-    ${section('  const mobileLayoutPreference =', '  const makeCosmosRandom =')}
+    ${section('  const mobileLayoutPreference =', '\n  const {')}
     globalThis.api = { syncMobilePanelAccessibility, setChatPanelOpen };`, context);
 
   context.api.syncMobilePanelAccessibility();
@@ -1395,6 +1446,20 @@ test('a deleted or uncached legacy anchor does not delay scrolling to the end', 
   assert.equal(h.area.scrollTop, 3900);
 });
 
+test('unchanged scroll captures write the selected chat once and closing allows it to be saved again', () => {
+  const h = viewportHarness();
+  for (let index = 0; index < 30; index++) {
+    h.area.scrollTop = index * 12;
+    h.captureConversationViewport();
+  }
+  assert.equal(h.writes(), 1);
+  h.clearConversationViewport();
+  assert.equal(h.readConversationViewport(7), null);
+  h.captureConversationViewport();
+  assert.equal(h.writes(), 2);
+  assert.equal(h.readConversationViewport(7).chatId, 1);
+});
+
 test('reading before pagehide then reloading restores the chat, never its old position', () => {
   const h = viewportHarness();
   h.releaseConversationEnd();
@@ -1422,7 +1487,7 @@ test('old persisted offsets are discarded when reading storage after an upgrade'
   h.restoreStoredConversationViewport(1);
   h.flush();
   assert.equal(h.area.scrollTop, 1400);
-  assert.doesNotMatch(section('  const renderMessages =', '  const revealEarlierMessages ='), /storedAnchorIndex|pendingConversationViewport\.messageId/);
+  assert.doesNotMatch(renderSource, /storedAnchorIndex|pendingConversationViewport\.messageId/);
 });
 
 test('native restoration is disabled at startup and pageshow rechecks the end', () => {
@@ -1550,10 +1615,13 @@ test('desktop incoming sounds are attenuated while sent tones keep their level',
     packagedMac: false,
   });
   vm.runInContext(`
-    let soundsEnabled = true, audioUnlocked = false, audioContext = null, audioMaster = null;
-    ${section('  const unlockSounds =', '  const clearReply =')}
-    unlockSounds();
-    playSound('incoming');
+    ${soundSource}
+    globalThis.playForPlatform = (...kinds) => {
+      const { unlockSounds, playSound } = window.TaktChatSounds({ packagedDesktop, packagedMac, getSoundsEnabled: () => true });
+      unlockSounds();
+      kinds.forEach(kind => playSound(kind));
+    };
+    playForPlatform('incoming');
   `, context);
   assert.deepEqual(oscillators.map((item) => item.frequency.value), [523.25, 659.25]);
   assert.deepEqual(oscillators.map((item) => item.type), ['sine', 'sine']);
@@ -1564,11 +1632,11 @@ test('desktop incoming sounds are attenuated while sent tones keep their level',
   assert.ok(oscillators[1].stoppedAt - oscillators[0].startedAt >= .49);
 
   context.packagedDesktop = true;
-  vm.runInContext(`playSound('incoming');`, context);
+  context.playForPlatform('incoming');
   assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.0704, .0512]);
 
   context.packagedMac = true;
-  vm.runInContext(`playSound('incoming'); playSound('sent');`, context);
+  context.playForPlatform('incoming', 'sent');
   assert.deepEqual(gains.slice(-4, -2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.1344, .096]);
   assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.42, .30]);
   assert.deepEqual(oscillators.slice(-2).map((item) => item.type), ['triangle', 'triangle']);
@@ -1600,13 +1668,14 @@ test('chat and inbox refreshes reuse decoded avatar elements', () => {
   assert.equal(avatar.className, 'avatar avatar-mint is-person');
   assert.equal(onlineDot.removed, true);
 
-  for (const [start, end] of [
-    ['  const renderInbox =', '  const chatListStatus ='],
-    ['  const renderChats =', '  const renderSpaces ='],
-    ['  const renderSpaces =', '  const renderCalls ='],
+  const inboxSource = readFileSync(new URL('../static/js/inbox-list.js', import.meta.url), 'utf8');
+  const listSource = readFileSync(new URL('../static/js/conversation-list.js', import.meta.url), 'utf8');
+  for (const render of [
+    inboxSource,
+    listSource.slice(listSource.indexOf('  const renderChats ='), listSource.indexOf('  const renderSpaces =')),
+    listSource.slice(listSource.indexOf('  const renderSpaces ='), listSource.indexOf('  const renderFeeds =')),
   ]) {
-    const render = section(start, end);
-    assert.ok(render.indexOf('captureListAvatars') < render.lastIndexOf('list.replaceChildren'));
+    assert.match(render, /captureListAvatars\('\.(?:inbox|view)-card'\)/);
     assert.match(render, /reuseListAvatar\(retainedAvatars/);
   }
 });
@@ -1730,12 +1799,12 @@ test('background tabs neither stay online nor mark a preloaded mobile chat as re
 });
 
 test('packaged apps use native notification permission and FCM delivery outside the process', () => {
-  const notificationSource = section('  const pushSupported =', '  const { formatTime, calendarDateKey, formatConversationDate } =');
+  const notificationSource = pushSource + script;
   const realtimeSource = section('  const handleRealtimeEvents =', '  const startRealtime =');
   assert.match(notificationSource, /request_native_notification_permission/);
   assert.match(notificationSource, /native_notification_permission/);
-  assert.match(notificationSource, /play_native_notification_sound/);
-  assert.match(notificationSource, /show_native_notification/);
+  assert.match(nativeDeliverySource, /play_native_notification_sound/);
+  assert.match(nativeDeliverySource, /show_native_notification/);
   assert.match(notificationSource, /takt\.native-notification-prompted/);
   assert.match(notificationSource, /notificationDeviceChannel === 'native'/);
   assert.match(notificationSource, /TaktFirebasePush/);
@@ -1748,7 +1817,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(realtimeSource, /incomingNotification = \{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\),/);
   assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
   assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, messageSummaryText\(incomingNotification\), incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed\)/);
-  assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)/);
+  assert.match(nativeDeliverySource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
   assert.match(androidPushService, /val avatar = notificationAvatar\(data\["avatar_url"\]\)/);
@@ -1799,8 +1868,11 @@ function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'gr
   });
   vm.runInContext(`
     let notificationDeviceChannel = '', backgroundPushEnabled = false;
-    ${section('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
-    ${section('  const syncPushSubscription =', '  const disablePushSubscription =')}
+    const setDeviceChannel = value => { notificationDeviceChannel = value; };
+    const setPushEnabled = value => { backgroundPushEnabled = value; };
+    ${pushSection('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
+    ${nativeDeliverySection('  const nativeNotificationAvatar =', '  const pushKeyMatches =')}
+    ${pushSection('  const syncPushSubscription =', '  const disablePushSubscription =')}
     globalThis.api = { syncPushSubscription, nativeNotificationPromptNeeded, showNativeNotification,
       enabled: () => backgroundPushEnabled, channel: () => notificationDeviceChannel };
   `, context);
@@ -1866,8 +1938,11 @@ test('enable-disable-enable completes when Android never answers a redundant per
   });
   vm.runInContext(`
     let notificationDeviceChannel = '', backgroundPushEnabled = false;
-    ${section('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
-    ${section('  const syncPushSubscription =', '  const syncAppBadge =')}
+    const setDeviceChannel = value => { notificationDeviceChannel = value; };
+    const setPushEnabled = value => { backgroundPushEnabled = value; };
+    ${pushSection('  const nativeNotificationsOptedOut =', '  const pushKeyMatches =')}
+    ${nativeDeliverySection('  const nativeNotificationAvatar =', '  const pushKeyMatches =')}
+    ${pushSection('  const syncPushSubscription =', '  return {')}
     globalThis.api = { syncPushSubscription, disablePushSubscription, enabled: () => backgroundPushEnabled };
   `, context);
   await context.api.syncPushSubscription(true);
@@ -1892,7 +1967,7 @@ test('notification requests time out and abort even when the transport never set
     requestJson: (_url, options) => { signal = options.signal; return new Promise(() => {}); },
     tr: (_ru, en) => en,
   });
-  vm.runInContext(`${section('  const waitForNotification =', '  const pushKeyBytes =')}
+  vm.runInContext(`${pushSection('  const waitForNotification =', '  const pushKeyBytes =')}
     globalThis.request = requestNotificationJson;`, context);
   const pending = context.request('/api/push/native', { method: 'DELETE' });
   const rejected = assert.rejects(pending, /No response in time/);
@@ -2048,7 +2123,7 @@ test('closing a conversation captures its draft and clears the saved selection',
     stopTyping: (id) => calls.push(['typing', id]),
     persistDraft: async (id) => calls.push(['draft', id]),
     renderNoActiveChat: options => { assert.equal(options.preserveViews,true);calls.push(['empty']); },
-    sessionStorage: { removeItem: (key) => calls.push(['clear', key]) },
+    clearConversationViewport: () => calls.push(['clear', 'selection']),
     syncActiveConversationCard: (id) => calls.push(['selected', id]),
     setChatPanelOpen: (open) => calls.push(['panel', open]),
   });
@@ -2100,9 +2175,9 @@ test('a late chat response cannot replace text typed while it was loading', asyn
     syncActiveConversationCard: () => {}, applyDraft: () => { input.value = 'saved draft'; },
     showToast: (message) => { throw new Error(message); },
     window: { clearTimeout() {} }, conversationWarmTimer: 0, foregroundHistoryRequests: 0,
-    conversationWarmControllers: new Map(), scheduleConversationWarm() {}, latestConfirmedMessageId: () => 0, conversationDirty: new Set(),
+    suspendConversationWarm() {}, scheduleConversationWarm() {}, latestConfirmedMessageId: () => 0, conversationDirty: new Set(),
   });
-  vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')}
+  vm.runInContext(`${section('  const openChat =', '  const { focusConversationMessage,')}
     globalThis.openChat = openChat;`, context);
   const opening = context.openChat(7, false, false);
   input.value = 'new text typed while loading';
@@ -2272,7 +2347,7 @@ test('message deletion uses a branded app dialog instead of a browser or WebView
 test('rendering filters server tombstones and pending deletes from cached conversations', () => {
   const source = section('  const applyOutboxOperations =', '  const outboxMessage =');
   assert.match(source, /if \(item\.operation === 'delete'\) return null/);
-  const render = section('  const renderMessages =', '  const mergeHistoryPage =');
+  const render = renderSource;
   assert.match(render, /\.filter\(\(message\) => message && !message\.deleted\)/);
   assert.doesNotMatch(render, /Сообщение удалено/);
   const realtime = section('  const handleRealtimeEvents =', '  const startRealtime =');
@@ -2478,10 +2553,10 @@ test('Windows realtime keeps open conversations quiet and alerts other dialogs o
 });
 
 test('native notification avatar loading has a deadline and cannot block the toast', () => {
-  const notificationSource = section('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery =');
+  const notificationSource = nativeDeliverySection('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery =');
   assert.match(notificationSource, /Promise\.race\(/);
   assert.match(notificationSource, /timeoutMs = 1200/);
-  assert.match(notificationSource, /show_native_notification/);
+  assert.match(nativeDeliverySource, /show_native_notification/);
   assert.match(notificationSource, /packagedDesktop && !packagedMac[\s\S]*boundedNativeNotificationAvatar\(avatarUrl\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)\.catch/);
 });
@@ -2574,28 +2649,27 @@ test('native links reject unsafe schemes and downloads and explain an outdated s
 
 test('message editing stays inline and ArrowUp opens the latest editable own message', () => {
   assert.doesNotMatch(html, /data-edit-message-dialog|data-edit-message-form/);
-  assert.match(script, /const startInlineMessageEdit =/);
-  assert.match(script, /bodyElement\.replaceWith\(form\)/);
-  const inlineEditor = section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage =');
+  assert.match(inlineEditSource, /const startInlineMessageEdit =/);
+  assert.match(inlineEditSource, /bodyElement\.replaceWith\(form\)/);
+  const inlineEditor = inlineEditSource.slice(inlineEditSource.indexOf('  const startInlineMessageEdit ='), inlineEditSource.indexOf('  const latestEditableOwnMessage ='));
   assert.match(inlineEditor, /if \(inlineIsComposing \|\| event\.isComposing \|\| event\.keyCode === 229 \|\| compositionJustEnded\) return;/);
   assert.match(inlineEditor, /event\.key === 'Enter' && !event\.shiftKey && !mobileLayoutPreference\.matches/);
   assert.match(inlineEditor, /if \(event\.defaultPrevented\) return;[\s\S]*?\}, true\);\s*bodyElement\.replaceWith\(form\)/);
   assert.match(script, /event\.key === 'Escape'/);
   assert.match(script, /event\.key === 'ArrowUp'[\s\S]*latestEditableOwnMessage\(\)/);
   assert.match(script, /window\.matchMedia\('\(pointer: fine\)'\)\.matches/);
-  assert.match(script, /const isEditableOwnMessage = \(message\) => Boolean\([\s\S]*?message\.kind !== 'system'[\s\S]*?message\.kind !== 'voice'[\s\S]*?!Boolean\(message\.media\)/);
-  assert.doesNotMatch(section('  const isEditableOwnMessage =', '  const startInlineMessageEdit ='), /message\.attachment/);
-  assert.match(section('  const openMessageMenu =', '  const closeMessageMenu ='),
+  assert.match(inlineEditSource, /const isEditableOwnMessage = \(message\) => Boolean\([\s\S]*?message\.kind !== 'system'[\s\S]*?message\.kind !== 'voice'[\s\S]*?!Boolean\(message\.media\)/);
+  assert.doesNotMatch(inlineEditSource.slice(inlineEditSource.indexOf('  const isEditableOwnMessage ='), inlineEditSource.indexOf('  const startInlineMessageEdit =')), /message\.attachment/);
+  assert.match(menusSource.slice(menusSource.indexOf('  const openMessageMenu ='), menusSource.indexOf('  const closeMessageMenu =')),
     /\[data-edit-own-message\]'\)\.hidden = !isEditableOwnMessage\(message\)/);
-  assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
+  assert.match(inlineEditor,
     /if \(!isEditableOwnMessage\(message\) && !recovery\) return false/);
-  assert.match(section('  const latestEditableOwnMessage =', '  const openEditMessage ='),
-    /\.find\(isEditableOwnMessage\)/);
+  assert.match(inlineEditSource, /if \(isEditableOwnMessage\(message\)\) return message/);
   assert.match(css, /\.inline-message-editor \{/);
   assert.match(css, /\.message-row\.is-editing \.message-bubble/);
-  assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
+  assert.match(inlineEditor,
     /releaseConversationEnd\(\);[\s\S]*row\.scrollIntoView/);
-  assert.match(section('  const startInlineMessageEdit =', '  const latestEditableOwnMessage ='),
+  assert.match(inlineEditor,
     /if \(document\.activeElement !== input\) \{[\s\S]*input\.setSelectionRange/);
 });
 
@@ -3026,7 +3100,7 @@ test('tapping a mobile message opens a touch-sized action sheet without stealing
   const context = section("  app.addEventListener('contextmenu'", "  app.addEventListener('keydown'");
   assert.match(context, /mobileLayoutPreference\.matches && selectedReplyFragment[\s\S]*return;/);
   assert.match(context, /event\.preventDefault\(\);[\s\S]*?openMessageMenu\(message/);
-  assert.match(section('  const openMessageMenu =', '  const closeMessageMenu ='), /menuReplySelection = selectedReplyFragment\(message\);[\s\S]*clearMobileMessageSelection\(\)/);
+  assert.match(menusSource.slice(menusSource.indexOf('  const openMessageMenu ='), menusSource.indexOf('  const closeMessageMenu =')), /menuReplySelection = selectedReplyFragment\(message\);[\s\S]*clearMobileMessageSelection\(\)/);
   assert.match(css, /\.message-row:not\(\.is-editing\) \.message-body \{ user-select: text;/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.message-row:not\(\.is-editing\)[\s\S]*?-webkit-user-select: none;[\s\S]*?-webkit-touch-callout: none;/);
 });
@@ -3210,10 +3284,10 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.match(html, /class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений"/);
   assert.match(script, /localStorage\.getItem\('takt\.message-color'\)/);
   assert.match(script, /localStorage\.setItem\('takt\.message-color', color\)/);
-  assert.match(script, /requestJson\('\/api\/preferences\/appearance', \{/);
+  assert.match(appearanceSync, /requestJson\('\/api\/preferences\/appearance', \{/);
   assert.match(script, /syncAppearanceFromState\(nextState\.appearance\)/);
-  assert.match(script, /setTheme\(remoteTheme, \{ animate: false, persist: true, sync: false \}\)/);
-  assert.match(script, /setMessageColor\(remoteColor, \{ persist: true, sync: false \}\)/);
+  assert.match(appearanceSync, /setTheme\(remoteTheme, \{ animate: false, persist: true, sync: false \}\)/);
+  assert.match(appearanceSync, /setMessageColor\(remoteColor, \{ persist: true, sync: false \}\)/);
   assert.match(script, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
   assert.match(script, /if \(action === 'set-message-color'\) setMessageColor\(target\.dataset\.messageColorChoice\)/);
   assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\) \.message-bubble/);
@@ -3246,7 +3320,7 @@ test('message color setting updates every outgoing bubble and persists', () => {
     else context.document.documentElement.dataset.messageColor = normalized;
     return normalized;
   };
-  const source = section('  const syncMessageColorControls =', '  const toggleLocale =');
+  const source = section('  const syncMessageColorControls =', '  const { currentAppearance, scheduleAppearanceSave');
   vm.runInNewContext(`${source}; globalThis.setMessageColorForTest = setMessageColor;`, context);
   context.setMessageColorForTest('violet', { sync: false });
   assert.equal(context.document.documentElement.dataset.messageColor, 'violet');
@@ -3377,7 +3451,8 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   assert.match(clickSource, /mediaKind === 'video'[\s\S]*?!mobileLayoutPreference\.matches/);
   assert.match(clickSource, /else openMediaViewer\(mediaTrigger\)/);
   assert.match(script, /if \(mediaViewerVideo\.paused\) viewerVideoPlayback\?\.play\(\)/);
-  assert.match(script, /viewerVideoControlsTimer = window\.setTimeout/);
+  assert.match(script, /createViewerVideoControls\(\{/);
+  assert.match(videoPlayback, /autohideTimer = window\.setTimeout/);
   assert.match(html, /data-viewer-video-speed/);
   assert.match(html, /data-viewer-video-download/);
   assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-shell \{[\s\S]*?grid-template: minmax\(0, 1fr\) \/ minmax\(0, 1fr\)/);
@@ -3388,8 +3463,8 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   assert.match(css, /\.media-viewer\.is-video-viewer\[open\] > \.media-viewer-shell \{ animation: none; \}/);
   assert.match(css, /\.media-viewer\.video-controls-hidden \.media-viewer-video-controls \{ opacity: 0; pointer-events: none;/);
   assert.match(html, /data-action="viewer-toggle-play" data-viewer-video-play[\s\S]*?data-viewer-center-play-icon/);
-  assert.match(script, /mediaViewerCenterPlayIcon\.setAttribute\('href', mediaViewerVideo\.paused \? '#icon-play' : '#icon-pause'\)/);
-  assert.match(script, /mediaViewerVideoPlay\.classList\.toggle\('shows-play', mediaViewerVideo\.paused\)/);
+  assert.match(videoPlayback, /centerIcon\.setAttribute\('href', playbackIcon\)/);
+  assert.match(videoPlayback, /centerButton\.classList\.toggle\('shows-play', paused\)/);
   assert.match(css, /\.media-viewer-video-play \{[^}]*border: 2px solid rgba\(255,255,255,\.7\);[^}]*background: rgba\(5,9,16,\.32\);/);
   assert.doesNotMatch(html, /class="(?:media|video)-viewer-brand"|class="video-player-brand"/);
 });
@@ -3423,13 +3498,14 @@ test('phone chat list removes redundant headings and uses compact conversation r
 });
 
 test('conversation date dividers share the width of the longest visible label', () => {
+  const dateSource = readFileSync(new URL('../static/js/conversation-dates.js', import.meta.url), 'utf8');
   assert.match(html, /class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"/);
   assert.match(css, /\.date-divider \{[^}]*inline-size: var\(--date-divider-inline-size, max-content\);[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 9px;/);
-  assert.match(script, /missing\.forEach\(\(divider\) => divider\.style\.removeProperty\('--date-divider-inline-size'\)\);/);
-  assert.match(script, /context\.measureText\(label\)\.width \+ padding/);
-  assert.match(script, /document\.fonts\.ready\.then\(\(\) => window\.requestAnimationFrame/);
-  assert.match(script, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
-  assert.match(script, /const syncConversationDateIndicator = \(\) => \{[\s\S]*?dateScrollIndicator\.textContent = activeDivider\.textContent;[\s\S]*?dateScrollIndicator\.hidden = false;/);
+  assert.match(dateSource, /missing\.forEach\(\(divider\) => divider\.style\.removeProperty\('--date-divider-inline-size'\)\);/);
+  assert.match(dateSource, /context\.measureText\(label\)\.width \+ padding/);
+  assert.match(dateSource, /document\.fonts\.ready\.then\(\(\) => window\.requestAnimationFrame/);
+  assert.match(dateSource, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
+  assert.match(dateSource, /const syncConversationDateIndicator = \(\) => \{[\s\S]*?dateScrollIndicator\.textContent = activeDivider\.textContent;[\s\S]*?dateScrollIndicator\.hidden = false;/);
   assert.match(script, /messageArea\.addEventListener\('scroll',[\s\S]*?syncConversationDateIndicator\(\);[\s\S]*?dateScrollIndicator\.hidden = true;[\s\S]*?\}, 650\);/);
 });
 
@@ -3458,14 +3534,15 @@ test('authentication mode and compact close controls keep their visible meaning'
 
 test('a shorter refreshed history never leaves the visible conversation window empty', () => {
   const context = vm.createContext({ conversationRenderChunkSize: 18 });
-  vm.runInContext(`${section('  const normalizeConversationWindowStart =', '  const renderMessages =')}
-    globalThis.normalize = normalizeConversationWindowStart;`, context);
+  context.window = {};
+  vm.runInContext(windowSource, context);
+  context.normalize = context.window.TaktConversationWindow({conversationRenderChunkSize: 18}).normalizeConversationWindowStart;
   assert.equal(context.normalize(120, 80), 62);
   assert.equal(context.normalize(80, 80), 62);
   assert.equal(context.normalize(45, 80), 45);
   assert.equal(context.normalize(undefined, 80), 62);
   assert.equal(context.normalize(0, 0), 0);
-  const render = section('  const renderMessages =', '  const mergeHistoryPage =');
+  const render = renderSource;
   assert.match(render, /windowStart = normalizeConversationWindowStart\(windowStart, combinedMessages\.length\)/);
   assert.match(render, /combinedMessages\.length - windowStart < conversationRenderChunkSize/);
 });
@@ -3587,7 +3664,7 @@ test('message actions appear after an optimistic send settles and menus stay ins
   assert.match(rowSource, /const available = !message\.pending && !message\.failed && !message\.deleted/);
   assert.match(rowSource, /syncMessageQuickActions\(bubble, message\)/);
   assert.match(rowSource, /bubble\.append\(actions\)/);
-  assert.match(script, /const height = Math\.min\(menuRect\.height \|\| 280, window\.innerHeight - 16\)/);
+  assert.match(menusSource, /const height = Math\.min\(menuRect\.height \|\| 280, window\.innerHeight - 16\)/);
   assert.match(css, /\.header-menu, \.message-menu \{[^}]*max-height: calc\(100dvh - 16px\);[^}]*overflow-y: auto/);
 });
 
@@ -3905,8 +3982,8 @@ test('native settings download stops a late grant and reports grant failures acc
 });
 
 test('reading a chat clears only Android notifications through the read watermark', () => {
-  assert.match(script, /supportsReadSync\?\.\(\) === true/);
-  assert.match(script, /read_sync: readSync/);
+  assert.match(pushSource, /supportsReadSync\?\.\(\) === true/);
+  assert.match(pushSource, /read_sync: readSync/);
   assert.match(script, /const clearNativeReadNotifications =/);
   assert.match(script, /bridge\.clearReadNotifications\(String\(userId\), String\(chatId\), String\(readThrough\), -1\)/);
   assert.match(script, /if \(markRead\) acknowledgeConversationRead\(chatId, readStartedThrough, readUserId\)/);
@@ -3925,7 +4002,7 @@ test('global history search has an accessible name independent of its placeholde
 
 test('Ctrl+F and Command+F open message search in the active chat on every client', () => {
   const context = vm.createContext({ Number });
-  vm.runInContext(`${section('  const isMessageSearchShortcut =', '  const openSearch =')}
+  vm.runInContext(`${section('  const isMessageSearchShortcut =', '  const { openSearch, closeSearch')}
     globalThis.isShortcut = isMessageSearchShortcut;
     globalThis.scope = messageSearchChatScope;`, context);
   assert.equal(context.isShortcut({ key: 'f', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }), true);
@@ -3964,21 +4041,22 @@ test('message search uses a spacious responsive shell and structured result card
   assert.match(css, /\.search-shell \{[^}]*width: min\(780px,/);
   assert.match(css, /\.search-source \{[^}]*display: grid;[^}]*grid-template-columns:/);
   assert.match(css, /@media \(max-width: 520px\)[\s\S]*?\.search-shell \{/);
-  assert.match(script, /search-source-heading/);
-  assert.match(script, /search-source-chat/);
+  assert.match(messageSearch, /search-source-heading/);
+  assert.match(messageSearch, /search-source-chat/);
 });
 
 test('every member can pin messages and the shared compact banner follows realtime changes', () => {
   assert.match(html, /data-pinned-message[^>]*hidden/);
   assert.match(html, /data-action="menu-pin"[^>]*data-menu-pin-label/);
-  assert.match(script, /const syncPinnedMessages = \(pinnedMessages = \[\]\)/);
+  const pins = readFileSync(new URL('../static/js/pinned-messages.js', import.meta.url), 'utf8');
+  assert.match(pins, /const syncPinnedMessages = \(pinnedMessages = \[\]\)/);
   assert.match(html, /data-pinned-list-dialog/);
   assert.match(html, /data-action="open-pinned-list"/);
   assert.match(script, /syncPinnedMessages\(cachedPins\)/);
   assert.match(script, /requestJson\(`\/api\/chats\/\$\{chatId\}\/pinned`/);
   assert.match(script, /if \(requestToken !== chatRequestToken \|\| pinnedHistorySettled/);
   assert.match(script, /if \(action === 'jump-pinned-message'\)/);
-  assert.match(script, /pinnedMessageIds\.has\(String\(message\.id\)\)/);
+  assert.match(menusSource, /pinnedMessageIds\.has\(String\(message\.id\)\)/);
   assert.match(script, /url: `\/api\/messages\/\$\{messageId\}\/pin`/);
   assert.match(script, /\['message-pinned', 'message-unpinned'\]\.includes\(event\.payload\?\.action\)/);
   assert.match(css, /\.pinned-message-bar \{[^}]*min-height:/);

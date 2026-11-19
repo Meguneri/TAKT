@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const code = source.slice(source.indexOf('  const hydrateConversationCache ='), source.indexOf('  const knownMediaDimensions ='));
+const source = readFileSync(new URL('../static/js/conversation-storage.js', import.meta.url), 'utf8');
+const code = source.slice(source.indexOf('  const hydrateConversationCache ='), source.indexOf('  const isConversationCacheOwner ='));
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 const snapshot = (userId, chatId, body, updatedAt = chatId) => ({ key: `${userId}:${chatId}`, userId, chatId, updatedAt,
@@ -25,6 +25,8 @@ function harness() {
     openConversationDatabase: async () => ({ transaction: name => ({ objectStore: () => stores[name] }) }),
     indexedRequest: request => request, conversationSnapshotKey: (user, chat) => `${user}:${chat}`,
   });
+  context.getState = () => context.serverState;
+  context.resetMediaAndViews = () => context.conversationCache.clear();
   vm.runInContext(code + 'globalThis.hydrate=hydrateConversationCache;', context);
   return { context, priority, snapshots, dimensions, reads, deleted };
 }

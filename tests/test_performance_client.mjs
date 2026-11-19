@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const datesSource = readFileSync(new URL('../static/js/conversation-dates.js', import.meta.url), 'utf8');
+const storageSource = readFileSync(new URL('../static/js/conversation-storage.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 test('snapshot retention avoids cloning every conversation below its limit and still prunes the oldest', async()=>{
@@ -15,7 +17,8 @@ test('snapshot retention avoids cloning every conversation below its limit and s
     const db={transaction:()=>({objectStore:()=>store,addEventListener:(type,callback)=>{if(type==='complete')queueMicrotask(callback);}})};
     const context=createMediaContext({serverState:{current_user:{id:1}},conversationCacheLimit:6,
       openConversationDatabase:async()=>db,indexedRequest:request=>request,conversationSnapshotKey:(user,chat)=>`${user}:${chat}`,Date});
-    vm.runInContext(section('  const persistConversationSnapshot =','  const persistMediaDimensions =')+'globalThis.persist=persistConversationSnapshot;',context);
+    context.getState = () => context.serverState;
+    vm.runInContext(storageSource.slice(storageSource.indexOf('  const persistConversationSnapshot ='), storageSource.indexOf('  const persistMediaDimensions ='))+'globalThis.persist=persistConversationSnapshot;',context);
     await context.persist({chat:{id:1},messages:Array.from({length:600},(_,id)=>({id:id+1}))});
     assert.equal(puts[0].payload.messages.length,500);
     assert.equal(puts[0].payload.next_before,101);
@@ -40,7 +43,8 @@ test('startup retains only a bounded recent media-dimension cache and prunes old
     clearReadyMediaPreviews(){},revealedSpoilers:new Set(),clearConversationViewCache(){},
     openConversationDatabase:async()=>database,indexedRequest:request=>request,Set,Map,Number,
   });
-  vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
+  context.getState = () => context.serverState;
+  vm.runInContext(storageSource.slice(storageSource.indexOf('  const hydrateConversationCache ='), storageSource.indexOf('  const isConversationCacheOwner ='))+'globalThis.hydrate=hydrateConversationCache;',context);
   await context.hydrate(1,[]);
   assert.equal(context.mediaDimensionCache.size,1024);
   assert.equal(context.mediaDimensionCache.has('media:0'),false);
@@ -60,7 +64,8 @@ test('restored conversation snapshots renew native media credentials before the 
     conversationCache:new Map(),conversationDirty:new Set(),mediaDimensionCache:new Map(),
     openConversationDatabase:async()=>({transaction:name=>({objectStore:()=>stores[name]})}),
     indexedRequest:request=>request});
-  vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
+  context.getState = () => context.serverState;
+  vm.runInContext(storageSource.slice(storageSource.indexOf('  const hydrateConversationCache ='), storageSource.indexOf('  const isConversationCacheOwner ='))+'globalThis.hydrate=hydrateConversationCache;',context);
   await context.hydrate(1,[{id:2}]);
   assert.equal(normalized,1);
   assert.equal(context.conversationCache.get(2).messages[0].attachment.url,'current-launch');
@@ -154,7 +159,11 @@ test('unchanged dates retain their elements and equal widths without another lay
     Intl,Date, make:(_tag,_class,text)=>{const n=node();n.textContent=text;return n;},
     document:{fonts:{status:'loaded'},createElement:()=>({getContext:()=>null})},window:{requestAnimationFrame:fn=>fn()},
   });
-  vm.runInContext(section('  const syncConversationDateDividers =','  const syncConversationDateIndicator =')+'globalThis.sync=syncConversationDateDividers;',context);
+  vm.runInContext(datesSource, context);
+  context.sync = context.window.TaktConversationDates({
+    messageArea: area, dateScrollIndicator: indicator, getLocale: () => context.currentLocale,
+    calendarDateKey: context.calendarDateKey, formatConversationDate: context.formatConversationDate, make: context.make,
+  }).syncConversationDateDividers;
   const messages=[{id:1,created_at:'2026-09-01T12:00:00Z'},{id:2,created_at:'2026-09-01T13:00:00Z'},{id:3,created_at:'2026-09-02T12:00:00Z'}];
   context.sync(messages);
   const first=area.querySelectorAll('.date-divider');

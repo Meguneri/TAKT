@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const start = source.indexOf("  messageArea.addEventListener('dblclick', (event) => {");
-const end = source.indexOf('  const resizeInlineMessageEditor =', start);
+const end = source.indexOf('  const { readInlineMessageDraft,', start);
 assert.ok(start > 0 && end > start, 'quick-heart handler must exist');
 
 test('desktop double-click adds one heart while preserving text, controls, media and mobile gestures', () => {

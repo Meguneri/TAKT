@@ -3,12 +3,20 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+const listSource = readFileSync(new URL('../static/js/conversation-list.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
-const section = (start, end) => {
-  const from = source.indexOf(start), to = source.indexOf(end, from);
+const nativeDeliverySource = readFileSync(new URL('../static/js/native-notifications.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const nativeDeliverySection = (start, end) => {
+  const from = nativeDeliverySource.indexOf(start);
+  const to = end === '  const pushKeyMatches =' ? nativeDeliverySource.indexOf('  return {\n', from) : nativeDeliverySource.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, 'Missing native delivery section');
+  return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
+};
+const section = (start, end, code = source) => {
+  const from = code.indexOf(start), to = code.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing function ${start}`);
-  return source.slice(from, to);
+  return code.slice(from, to);
 };
 const deferred = () => {
   let resolve, reject;
@@ -125,7 +133,9 @@ test('feed chat-list opt-in persists per account and ordinary chats remain liste
     const context = vm.createContext({serverState: {current_user: {id: 1}}, currentView: 'feeds',
       localStorage: {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value)},
       renderChats() {}});
-    vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =')}
+    context.getState = () => context.serverState;
+    context.getCurrentView = () => context.currentView;
+    vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =', listSource)}
       globalThis.preferences = {chatShownInChats, setFeedShownInChats};`, context);
     return context;
   };
@@ -148,7 +158,9 @@ test('feed chat-list opt-in persists per account and ordinary chats remain liste
 test('a blocked local preference store preserves the chosen feed visibility for this session', () => {
   const context = vm.createContext({serverState: {current_user: {id: 1}}, currentView: 'feeds',
     localStorage: {getItem: () => '0', setItem: () => {throw new Error('Storage unavailable');}}, renderChats() {}});
-  vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =')}
+  context.getState = () => context.serverState;
+  context.getCurrentView = () => context.currentView;
+  vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =', listSource)}
     globalThis.preferences = {chatShownInChats, setFeedShownInChats};`, context);
   assert.equal(context.preferences.setFeedShownInChats('news', true), false);
   assert.equal(context.preferences.chatShownInChats({feed_key: 'news'}), true);
@@ -202,7 +214,7 @@ test('muting a feed during native portrait I/O cancels the queued popup and its 
     nativeNotificationAvatar: () => portrait.promise, waitForNotification: operation => operation,
     window: { setTimeout, clearTimeout },
   });
-  vm.runInContext(section('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery ='), h.context);
+  vm.runInContext(nativeDeliverySection('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery ='), h.context);
   h.api.applyChatNotificationMode(7, 'all');
   await h.api.handleRealtimeEvents([h.message(7)]);
   await new Promise(resolve => setImmediate(resolve));
@@ -415,7 +427,10 @@ function subscriptionHarness() {
     loadState: async () => { refreshed += 1; }, navigateToChat: async (id) => { navigation.push(id); },
     showToast: (message) => toasts.push(message),
   });
-  vm.runInContext(`${section('  const subscribeFeed =', '  const renderCalls =')}globalThis.subscribe = subscribeFeed;`, context);
+  context.getState = () => context.serverState;
+  context.getCurrentView = () => context.currentView;
+  context.getNavigationEpoch = () => context.historyNavigationEpoch;
+  vm.runInContext(`${section('  const subscribeFeed =', '  const renderCalls =', listSource)}globalThis.subscribe = subscribeFeed;`, context);
   return { context, requests, navigation, toasts, refreshed: () => refreshed };
 }
 
@@ -509,11 +524,18 @@ test('posts can be forwarded out of feeds to saved and ordinary chats but never 
     forwardList: { replaceChildren() { buttons.length = 0; }, append(button) { buttons.push(button); } },
     make: element, makeAvatar: element, formatPresence: () => '', tr: (ru) => ru, openAppDialog() {},
   });
-  vm.runInContext(`${section('  const openForwardDialog =', '  const forwardToChat =')}globalThis.open = openForwardDialog;`, context);
-  context.open({ id: 22, body: 'Мем', chat_id: 4 });
+  const forwarding = readFileSync(new URL('../static/js/message-forwarding.js', import.meta.url), 'utf8');
+  const elements = { '[data-forward-dialog]': context.forwardDialog, '[data-forward-preview]': context.forwardPreview,
+    '[data-forward-list]': context.forwardList };
+  context.window = {};
+  vm.runInContext(forwarding, context);
+  const { openForwardDialog } = context.window.TaktMessageForwarding({
+    ...context, app: {querySelector: selector => elements[selector]}, getState: () => context.serverState,
+  });
+  openForwardDialog({ id: 22, body: 'Мем', chat_id: 4 });
   assert.deepEqual(buttons.map((button) => button.dataset.forwardChatId), [1, 2, 5]);
   assert.equal(buttons[2].disabled, true, 'The existing blocked-contact restriction remains');
-  assert.equal(context.forwardMessage.id, 22);
+  assert.equal(context.forwardPreview.textContent, 'Мем');
 });
 
 test('read-only feeds reject stale reply and media picker actions before creating composer state', async () => {

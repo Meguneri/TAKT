@@ -5,7 +5,7 @@ import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync } from 'nod
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
-import { resolveAuditPython } from './audit-python.mjs';
+import { resolveAuditPython, resolveAuditBrowser } from './audit-python.mjs';
 const root=process.cwd(), output=resolve(root,'output/ui-audit',`search-usability-${Date.now()}`);
 mkdirSync(output,{recursive:true});
 const socket=createServer();await new Promise(done=>socket.listen(0,'127.0.0.1',done));
@@ -16,7 +16,7 @@ const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd
 let browser;const report=[];
 try {
  for(let i=0;i<100;i++){try{if((await fetch(base+'/api/version')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
- browser=await chromium.launch({executablePath:process.env.TAKT_BROWSER||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+ browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
  for(const width of [1280,320]) {
   const context=await browser.newContext({viewport:{width,height:844},isMobile:width<820,hasTouch:width<820,serviceWorkers:'block'});
   const auth=await (await context.request.post(base+'/api/auth/demo')).json();
@@ -24,7 +24,9 @@ try {
   const needle=`клен${width}`;
   const response=await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:'Вступление. '.repeat(70)+`Отчёт ${needle} готов 7`}});
   assert.equal(response.status(),201);const source=(await response.json()).message;
-  await context.request.post(base+'/api/chats/2/messages',{headers,data:{body:`Другой чат ${needle}`}});
+  const otherResponse=await context.request.post(base+'/api/chats/2/messages',{headers,data:{body:`Другой чат ${needle}`}});
+  assert.equal(otherResponse.status(),201);
+  const otherSource=(await otherResponse.json()).message;
   const upload=await context.request.post(base+'/api/chats/1/attachments',{headers,multipart:{file:{name:`${needle}-смета.txt`,mimeType:'text/plain',buffer:Buffer.from('File contents')}}});
   assert.equal(upload.status(),201);
   const seeded=spawnSync(resolveAuditPython(root),['-c', `
@@ -73,10 +75,37 @@ with sqlite3.connect(sys.argv[1]) as db:
   const geometry=await dialog.evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,scroll:el.scrollWidth,width:el.clientWidth};});
   assert.ok(geometry.left>=0 && geometry.right<=width && geometry.scroll<=geometry.width+1,JSON.stringify(geometry));
   await page.screenshot({path:resolve(output,`search-${width}.png`)});
+  const historyRequests=[];
+  page.on('request',request=>{if(request.url().includes('/api/chats/1/messages') && new URL(request.url()).searchParams.get('focus')===String(source.id)) historyRequests.push(request.url());});
   await card.click();
-  await page.locator('[data-action="return-to-results"]').click();
-  await dialog.waitFor({state:'visible'});assert.equal(await input.inputValue(),needle);
-  assert.deepEqual(errors,[]);report.push({width,geometry,oldHistoryInOneRequest:true,scope:true,filters:true,excerpt:true,singleCharacter:true,returnToResults:true});
+  await dialog.waitFor({state:'hidden'});
+  const row=page.locator('.message-row[data-message-id="'+source.id+'"]');
+  const highlighted=page.locator('.message-row.is-search-focus[data-message-id="'+source.id+'"]');
+  await highlighted.waitFor();
+  const highlight=await row.evaluate(el=>{
+    const strip=getComputedStyle(el,'::before');
+    const area=el.closest('.message-area').getBoundingClientRect(), bounds=el.getBoundingClientRect();
+    return {paint:strip.backgroundImage,duration:strip.animationDuration,visible:bounds.bottom>area.top&&bounds.top<area.bottom};
+  });
+  assert.equal(highlight.visible,true);
+  assert.match(highlight.paint,/linear-gradient/);
+  assert.equal(highlight.duration,'1s');
+  assert.equal(await page.locator('[data-history-actions]').isVisible(),false);
+  await highlighted.waitFor({state:'hidden'});
+  assert.equal(await page.locator('[data-history-actions]').isVisible(),false);
+  assert.equal(historyRequests.length,1);
+  await page.keyboard.press('Control+f');
+  await dialog.waitFor({state:'visible'});
+  if (await page.locator('[data-search-scope="all"]').getAttribute('aria-pressed')!=='true') {
+    await page.locator('[data-search-scope="all"]').click();
+  }
+  await input.fill(needle);
+  await page.locator('[data-search-message-id="'+otherSource.id+'"]').click();
+  await page.locator('.message-row.is-search-focus[data-message-id="'+otherSource.id+'"]').waitFor();
+  assert.equal(await page.locator('.view-card[aria-current="true"][data-chat-id="2"]').count(),1);
+  assert.equal(await page.locator('[data-history-actions]').isVisible(),false);
+  assert.deepEqual(errors,[]);
+  report.push({width,geometry,oldHistoryInOneRequest:true,scope:true,filters:true,excerpt:true,singleCharacter:true,highlight,historyActionsHidden:true,crossChat:true});
   await context.close();
  }
  console.log(JSON.stringify(report));

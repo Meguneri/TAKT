@@ -5,6 +5,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const script = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const navigationSource = readFileSync(new URL('../static/js/message-navigation.js', import.meta.url), 'utf8');
+const shared = readFileSync(new URL('../static/js/shared-materials.js', import.meta.url), 'utf8');
+const sharedSection = (start, end) => shared.slice(shared.indexOf(start), shared.indexOf(end, shared.indexOf(start)));
 const section = (start, end) => script.slice(script.indexOf(start), script.indexOf(end, script.indexOf(start)));
 
 function sharedHarness() {
@@ -24,7 +27,9 @@ function sharedHarness() {
     renderSharedItems: (message, kind, chatId) => [{ ...message, kind, chatId }],
     requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
   });
-  vm.runInContext(`${section('  const loadShared =', '  const openShared =')} globalThis.load = loadShared;`, context);
+  context.getState = () => context.serverState;
+  vm.runInContext(`${sharedSection('  const loadShared =', '  const openShared =')}
+    globalThis.load = loadShared; globalThis.resetSharedMaterials = resetSharedMaterials;`, context);
   return { context, results, requests };
 }
 
@@ -94,7 +99,7 @@ test('shared links bound empty scans and let the user continue from the last cur
 
 test('mixed albums classify by MIME type including legacy attachment and audio', () => {
   const context = createMediaContext({});
-  vm.runInContext(`${section('  const sharedAttachments =', '  const renderSharedMessage =')} globalThis.select = sharedAttachments;`, context);
+  vm.runInContext(`${sharedSection('  const sharedAttachments =', '  const renderSharedMessage =')} globalThis.select = sharedAttachments;`, context);
   const message = { attachments: [{ id: 1, content_type: 'text/plain' }, { id: 2, content_type: 'image/png' }, { id: 3, content_type: 'video/mp4' }, { id: 4, content_type: 'audio/ogg' }] };
   assert.deepEqual(Array.from(context.select(message, 'media'), (item) => item.id), [2, 3]);
   assert.deepEqual(Array.from(context.select(message, 'files'), (item) => item.id), [1, 4]);
@@ -113,10 +118,10 @@ test('shared files use the guarded downloader instead of direct browser links', 
     append(...children) { this.children.push(...children); }, setAttribute() {},
   });
   const context = createMediaContext({
-    make, tr: (ru) => ru, currentLocale: 'ru', formatSize: () => '2 МБ', iconMarkup: (name) => name,
+    make, tr: (ru) => ru, getLocale: () => 'ru', formatSize: () => '2 МБ', iconMarkup: (name) => name,
     sharedAttachments: (message) => message.attachments,
   });
-  vm.runInContext(`${section('  const renderSharedMessage =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
+  vm.runInContext(`${sharedSection('  const renderSharedMessage =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
   rendered.push(context.render({ id: 9, sender: 'Анна', created_at: '2026-09-05T12:00:00Z', body: '', attachments: [{ url: '/api/attachments/2', name: 'отчёт.pdf', size: 2, content_type: 'application/pdf' }] }, 'files', 7));
   const download = rendered[0].children.flatMap((child) => child.children || []).find((child) => child.dataset?.sharedDownload !== undefined);
   assert.equal(download.tag, 'button');
@@ -144,11 +149,16 @@ function focusedChatHarness() {
     setChatPanelOpen() {}, releaseConversationEnd() {}, playMotion() {}, showToast() {}, checkConnection() {},
     loadLaterHistory: (chatId) => { laterLoads.push(chatId); }, mergeFocusedHistoryPage: (_current, incoming) => incoming,
     confirmReadWhileComposing: async () => true,
-    window: { clearTimeout() {}, setTimeout: () => 1 }, conversationWarmTimer: 0, foregroundHistoryRequests: 0,
+    window: { clearTimeout() {}, setTimeout: () => 1 }, suspendConversationWarm() {}, foregroundHistoryRequests: 0,
     conversationWarmControllers: new Map(), scheduleConversationWarm() {}, latestConfirmedMessageId: (messages = []) => messages.at(-1)?.id || 0,
     conversationDirty: new Set(), scheduleRealtimeRefresh() {},
   });
-  vm.runInContext(`${section('  const openChat =', '  const navigateToChat =')} globalThis.openChat = openChat;`, context);
+  vm.runInContext(navigationSource, context);
+  vm.runInContext(`const {focusConversationMessage,isSearchSource} = window.TaktMessageNavigation({
+    app: {querySelector: () => null}, messageArea, motionPreference:{matches:false},
+    releaseConversationEnd, openChat: (...args) => openChat(...args),
+  });
+  ${section('  const openChat =', '  const { focusConversationMessage,')} globalThis.openChat = openChat;`, context);
   return { context, requests, cache, rendered, scrolls, laterLoads, focusClasses, reads };
 }
 
@@ -165,32 +175,39 @@ test('summary excerpts retain the source chat and ignore navigation, account cha
   const requests = [];
   const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}});
   const results = make('div'); results.replaceChildren = (...items) => {results.children = items;};
-  const context = createMediaContext({activeChatId: 7, serverState: {current_user: {id: 1}}, summaryDialog: {open: true}, summaryResults: results,
-    make, tr: ru => ru, currentLocale: 'ru', formatTime: () => '12:00', openAppDialog() {}, closeFloatingMenus() {},
-    requestJson: url => new Promise(resolve => requests.push({url, resolve}))});
-  vm.runInContext(`${section('  let summaryRequestToken =', '  const renderMembers =')} globalThis.open = openSummary;`, context);
+  let activeChatId = 7;
+  let userId = 1;
+  const context = createMediaContext({window: {}});
+  vm.runInContext(readFileSync(new URL('../static/js/chat-summary.js', import.meta.url), 'utf8'), context);
+  const elements = {'[data-summary-dialog]': {open: true}, '[data-summary-results]': results};
+  const { openSummary } = context.window.TaktChatSummary({
+    app: {querySelector: selector => elements[selector]},
+    getActiveChatId: () => activeChatId, getUserId: () => userId, getLocale: () => 'ru',
+    make, tr: ru => ru, formatTime: () => '12:00', openAppDialog() {}, closeFloatingMenus() {},
+    requestJson: url => new Promise(resolve => requests.push({url, resolve})),
+  });
   const payload = {decisions: [{message_id: 42, text: 'Решили проверить', sender: 'Анна', created_at: ''}], actions: [], files: [], other_count: 0};
-  const old = context.open(); context.activeChatId = 8; const next = context.open();
+  const old = openSummary(); activeChatId = 8; const next = openSummary();
   requests[1].resolve(payload); await next; requests[0].resolve(payload); await old;
   assert.equal(requests[1].url, '/api/chats/8/summary');
   const button = results.children[1].children[1];
   assert.equal(button.dataset.chatId, 8); assert.equal(button.dataset.summaryMessageId, 42);
   assert.match(results.children[0].textContent, /не список непрочитанных/);
-  const changedAccount = context.open(); context.serverState.current_user.id = 2;
+  const changedAccount = openSummary(); userId = 2;
   requests[2].resolve({...payload, decisions: [{...payload.decisions[0], message_id: 99}]}); await changedAccount;
   assert.equal(results.children.length, 1, 'a previous account response must not paint excerpts');
-  const empty = context.open(); requests[3].resolve({...payload, decisions: []}); await empty;
+  const empty = openSummary(); requests[3].resolve({...payload, decisions: []}); await empty;
   assert.match(results.children.at(-1).textContent, /недостаточно сообщений/);
 });
 
 test('compact media distinguish every preview type without exposing provider wire text', () => {
   const make = (tag, className = '', text = '') => ({tag, className, textContent: text, dataset: {}, children: [], append(...items) {this.children.push(...items);}, setAttribute() {}});
-  const context = createMediaContext({make, tr: ru => ru, currentLocale: 'ru',
+  const context = createMediaContext({make, tr: ru => ru, getLocale: () => 'ru',
     attachmentPreviewImage: () => make('img'), loadImageSource(image, url) {image.src = url;},
     attachmentPreviewUrl: item => item.url, attachmentPlaybackUrl: item => item.url + '?playback=1',
     previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
   vm.runInContext(`${section('  const mediaFavoriteKey =', '  const favoriteItem =')}
-    ${section('  const sharedAttachments =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
+    ${sharedSection('  const sharedAttachments =', '  const loadShared =')} globalThis.render = renderSharedMessage;`, context);
   const message = {id: 1, body: '', sender: 'Анна', created_at: '2026-09-05', attachments: [{name: 'a.png', content_type: 'image/png', url: '/1'}, {name: 'b.mp4', content_type: 'video/mp4', url: '/2'}, {name: 'c.gif', content_type: 'image/gif', url: '/3'}]};
   const card = context.render(message, 'media', 7);
   assert.deepEqual(card.children[0].children.map(preview => preview.children.at(-1).textContent), ['Фото', 'Видео', 'GIF']);
@@ -202,8 +219,12 @@ test('compact media distinguish every preview type without exposing provider wir
 test('summary source navigation loads exact historical context instead of searching only the latest page', async () => {
   const calls = []; let closed = false;
   const context = createMediaContext({event: {target: {closest: () => ({dataset: {chatId: '7', summaryMessageId: '42'}})}},
-    summaryDialog: {close() {closed = true;}}, activeChatId: 7,
+    closeSummary() {closed = true;}, activeChatId: 7,
     openChat: async (...args) => {calls.push(args); return null;}});
+  context.window = {clearTimeout() {}};
+  vm.runInContext(navigationSource, context);
+  context.navigateToSource = context.window.TaktMessageNavigation({app: {querySelector: () => null},
+    openChat: context.openChat}).navigateToSource;
   vm.runInContext(`globalThis.click = () => { ${section('    const summarySource =', '    const reaction =')} };`, context);
   context.click(); await new Promise(setImmediate);
   assert.equal(closed, true);

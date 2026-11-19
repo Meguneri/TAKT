@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const searchSource=readFileSync(new URL('../static/js/message-search.js',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 test('album stops before its next file when the signed-in account changes',async()=>{
  let finish;let uploads=0;
@@ -54,7 +55,8 @@ test('manual album retry preserves already confirmed photos',async()=>{
 });
 test('closing search during debounce cannot retain old results under the new query',()=>{
  let close;const context=vm.createContext({searchDialog:{open:false,addEventListener:(_name,fn)=>close=fn,querySelector:()=>({scrollTop:25})},retainedSearch:null,searchController:null,searchTimer:42,searchRequestToken:1,searchContextKey:()=> 'new query',window:{clearTimeout(){}}});
- vm.runInContext(section("  searchDialog.addEventListener('close',", "  searchDialog.addEventListener('keydown',"),context);close();assert.equal(context.retainedSearch,null);
+ const from=searchSource.indexOf("  searchDialog.addEventListener('close',");
+ vm.runInContext(searchSource.slice(from,searchSource.indexOf("  searchDialog.addEventListener('keydown',",from)),context);close();assert.equal(context.retainedSearch,null);
 });
 test('an old realtime loop cannot clear the controller of its replacement',async()=>{
  const requests=[];const context=vm.createContext({cachedStartupPending:false,AbortController,realtimeRunning:false,realtimeGeneration:0,serverState:{},realtimeCursor:0,realtimeAbort:null,realtimeConnected:false,waitForClientOperation:operation=>operation,requestJson:()=>new Promise((_resolve,reject)=>requests.push(reject))});

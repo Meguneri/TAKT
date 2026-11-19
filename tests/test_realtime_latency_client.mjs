@@ -24,8 +24,9 @@ test('desktop notification bursts share portrait work and a failed portrait can 
   let calls=0,release;
   class Reader { readAsDataURL(){this.result='data:image/png;base64,YQ==';this.onload();} }
   const context=vm.createContext({packagedMac:false,packagedDesktop:true,document:{querySelectorAll:()=>[]},FileReader:Reader,fetch:()=>{calls++;return new Promise(resolve=>release=resolve);}});
-  const start=source.indexOf('  const nativeNotificationAvatar =');
-  vm.runInContext(source.slice(start,source.indexOf('  const desktopNativeSoundSupported =',start))+'globalThis.avatar=nativeNotificationAvatar;',context);
+  const delivery=readFileSync(new URL('../static/js/native-notifications.js',import.meta.url),'utf8');
+  const start=delivery.indexOf('  const nativeNotificationAvatar =');
+  vm.runInContext(delivery.slice(start,delivery.indexOf('  const desktopNativeSoundSupported =',start))+'globalThis.avatar=nativeNotificationAvatar;',context);
   const first=context.avatar('/portrait'),second=context.avatar('/portrait');
   assert.equal(calls,1);release({ok:true,blob:async()=>({type:'image/png',size:16})});
   assert.equal(await first,await second);

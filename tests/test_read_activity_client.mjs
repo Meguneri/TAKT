@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+const cacheSource = readFileSync(new URL('../static/js/conversation-cache.js', import.meta.url), 'utf8');
+const listSource=readFileSync(new URL('../static/js/conversation-list.js',import.meta.url),'utf8');
+const section=(start,end,code=source)=>code.slice(code.indexOf(start),code.indexOf(end,code.indexOf(start)));
 
 function receiptRace() {
  const cache=new Map();
  const context=vm.createContext({conversationCache:cache,conversationCacheLimit:20,conversationWindows:new Map(),conversationRenderStart:new Map(),conversationDirty:new Set(),
   messagesById:new Map(),serverState:{current_user:{id:1},chats:[{id:1,kind:'direct'}]},
   messageArea:{querySelector:()=>null},syncMessageRowState(){},discardConversationView(){},persistConversationSnapshot:async()=>{}});
- vm.runInContext(section('  const rememberConversation =','  const warmConversation =')+
+ vm.runInContext(cacheSource.slice(cacheSource.indexOf('  const rememberConversation ='), cacheSource.indexOf('  const warmConversation ='))+
   section('  const applyRealtimeReceipt =','  const removeConversationMessage =')+'globalThis.receipts={apply:applyRealtimeReceipt,remember:rememberConversation};',context);
  return {cache,context,...context.receipts};
 }
@@ -60,7 +62,7 @@ test('a delayed history response cannot close an envelope already marked read',(
  const cache=new Map([[1,{chat:{id:1},messages:[readMessage]}]]);
  const context=vm.createContext({conversationCache:cache,conversationCacheLimit:20,conversationWindows:new Map(),conversationRenderStart:new Map(),conversationDirty:new Set(),
   discardConversationView(){},persistConversationSnapshot:async()=>{}});
- vm.runInContext(section('  const rememberConversation =','  const warmConversation =')+'globalThis.remember=rememberConversation;',context);
+ vm.runInContext(cacheSource.slice(cacheSource.indexOf('  const rememberConversation ='), cacheSource.indexOf('  const warmConversation ='))+'globalThis.remember=rememberConversation;',context);
  context.remember({chat:{id:1},messages:[{...readMessage,read_at:null,delivered_at:null}]},{persist:false});
  assert.equal(cache.get(1).messages[0].read_at,readMessage.read_at);
 });
@@ -182,7 +184,7 @@ test('newer inbox and Android notifications survive a bounded read',()=>{
  const context=vm.createContext({serverState:{current_user:{id:7},inbox},syncAttentionIndicator(){},
   nativeFcmBridge:()=>({supportsReadSync:()=>true,clearReadNotifications:(...args)=>calls.push(args)}),Number,String});
  const calls=[];
- vm.runInContext(section('  const closeReadInboxItems =','  const renderInbox =')+'globalThis.close=closeReadInboxItems;',context);
+ vm.runInContext(section('  const closeReadInboxItems =','  const { renderInbox } =')+'globalThis.close=closeReadInboxItems;',context);
  vm.runInContext(section('  const clearNativeReadNotifications =','  const renderNoActiveChat =')+'globalThis.clearNative=clearNativeReadNotifications;',context);
  context.close(1,10);
  context.clearNative(1,10);
@@ -215,7 +217,7 @@ test('chat list typing status shows three dots and restores presence afterwards'
  const status={ownerDocument:document,children:[],classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},
   set textContent(value){this.text=value;this.children=[];},get textContent(){return this.text;},append(child){this.children.push(child);}};
  const context=vm.createContext({});
- vm.runInContext(section('  const renderChatCardStatus =','  const syncChatCardStatus =')+'globalThis.render=renderChatCardStatus;',context);
+ vm.runInContext(section('  const renderChatCardStatus =','  const updateChatCardStatus =',listSource)+'globalThis.render=renderChatCardStatus;',context);
  context.render(status,{typing:true,text:'печатает'});
  assert.equal(status.textContent,'печатает');
  assert.ok(classes.has('is-typing'));
@@ -237,13 +239,14 @@ test('typing accents follow the correct chat card and respect reduced motion',()
  let typing=true;
  const context=vm.createContext({serverState:{chats:[{id:4,kind:'direct'}]},list:{querySelector:()=>card},
   chatListStatus:()=>({typing,text:typing?'печатает':'в сети'}),renderChatCardStatus(){}});
- vm.runInContext(section('  const syncChatCardStatus =','  const renderChats =')+'globalThis.sync=syncChatCardStatus;',context);
+ context.getState=()=>context.serverState;
+ vm.runInContext(section('  const updateChatCardStatus =','  const syncVisibleChatCardStatuses =',listSource)+'globalThis.sync=syncChatCardStatus;',context);
  context.sync(4);
  assert.ok(classes.has('is-peer-composing'));
  typing=false;
  context.sync(4);
  assert.ok(!classes.has('is-peer-composing'));
- assert.match(section('  const renderChats =','  const syncActiveConversationCard ='),/listStatus\?\.typing \? ' is-peer-composing' : ''/);
+ assert.match(section('  const renderChats =','  const renderSpaces =',listSource),/listStatus\?\.typing \? ' is-peer-composing' : ''/);
  assert.match(css,/\.view-card\.is-peer-composing::after \{/);
  assert.match(css,/\.view-card::after \{[^}]*opacity: 0;[^}]*transition: opacity 420ms ease;/s);
  assert.match(css,/\.view-card\.is-peer-composing::after \{[^}]*opacity: 1;/s);
@@ -251,4 +254,24 @@ test('typing accents follow the correct chat card and respect reduced motion',()
  assert.match(css,/@keyframes takt-composing-thread-flow/);
  assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{\s*\.view-card::after \{ transition: none; \}/);
  assert.match(css,/\.view-card\.is-peer-composing::after \{ animation: none; opacity: \.48; background: color-mix\(in srgb, var\(--primary\) 6%, transparent\); \}/);
+});
+
+test('presence refresh visits the rendered cards with one list query and no per-chat searches', () => {
+ const updates=[];
+ const chats=Array.from({length:500},(_,index)=>({id:index+1,kind:'direct',online:true}));
+ const cards=[2,431,999].map(id=>({
+   dataset:{chatId:String(id)},
+   classList:{toggle(){updates.push(id);}},
+   querySelector:()=>null,
+ }));
+ let scans=0;
+ const window={};
+ vm.runInNewContext(listSource,{window});
+ const {syncVisibleChatCardStatuses}=window.TaktConversationList({
+   list:{querySelectorAll(){scans++;return cards;}},
+   getState:()=>({chats}),activeRemoteTypers:()=>[],formatPresence:()=> 'online',
+ });
+ syncVisibleChatCardStatuses();
+ assert.equal(scans,1);
+ assert.deepEqual(updates,[2,431]);
 });

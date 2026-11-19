@@ -119,6 +119,7 @@ const assertAutohideRecovery = async page => {
   await video.evaluate(video => { video.loop = true; video.currentTime = 0; });
   await page.locator('[data-viewer-video-play]').click();
   await page.waitForFunction(() => !document.querySelector('[data-media-viewer-video]').paused);
+  assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Desktop fullscreen must hide the central control as soon as playback starts');
   await page.locator('[data-viewer-video-quality]').focus();
   // Controls must stay available while the keyboard user works with a setting.
   await page.waitForTimeout(2600);
@@ -130,7 +131,9 @@ const assertAutohideRecovery = async page => {
   const viewport = page.viewportSize();
   await page.mouse.move(viewport.width / 2 + 5, viewport.height / 2 + 5);
   await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').classList.contains('video-controls-hidden'));
+  assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Pointer movement must not bring back the central desktop control during playback');
   await video.evaluate(video => { video.pause(); video.loop = false; });
+  await page.locator('[data-viewer-video-play]').waitFor({ state: 'visible' });
   return { focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true };
 };
 
@@ -237,6 +240,9 @@ try {
       throw new Error(`Blocked autoplay recovery failed: ${JSON.stringify(state)}; ${error.message}`);
     });
     result.blockedAutoplayRecovery = true;
+    if (!mobile) {
+      assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Resuming after blocked autoplay must hide the central desktop control');
+    }
     await showControls(page);
     await page.locator('[data-viewer-video-speed]').selectOption('1.5');
     await page.locator('[data-viewer-video-progress]').fill('250');

@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const navigationSource = readFileSync(new URL('../static/js/message-navigation.js', import.meta.url), 'utf8');
 const stylesheet=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
@@ -131,8 +132,8 @@ test('text interaction keeps the 12000-character limit, long quotes and source l
  assert.doesNotMatch(readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8'),/data-message-input[^>]*maxlength=/);
  assert.match(source,/messageTextLength\(snapshot\.body\) > messageTextLimit/);
  assert.match(source,/jumpToReplySource\(replyId/);
- assert.match(source,/openChat\(chatId, false, true, true, targetId\)/);
- assert.match(source,/if \(!focusConversationMessage\(source, false\)\)/);
+ assert.match(navigationSource,/openChat\(chatId, false, true, true, targetId\)/);
+ assert.match(navigationSource,/if \(!focusConversationMessage\(source, false\)\)/);
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
  assert.match(css,/\.replying small \{[^}]*-webkit-line-clamp: 2/);
  assert.match(css,/\.message-body \{[^}]*overflow-wrap: anywhere[^}]*white-space: pre-wrap/);
@@ -193,7 +194,8 @@ test('online and last-seen text occupy the same chat-card status track',()=>{
  assert.match(rule,/min-block-size: 1\.2em/);
  assert.match(rule,/max-block-size: 1\.2em/);
  assert.match(rule,/white-space: nowrap/);
- assert.match(source,/if \(status\) renderChatCardStatus\(status, state\)/);
+ const listSource=readFileSync(new URL('../static/js/conversation-list.js',import.meta.url),'utf8');
+ assert.match(listSource,/if \(status\) renderChatCardStatus\(status, state\)/);
 });
 test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=createMediaContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 
@@ -209,10 +211,13 @@ test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',a
 
 test('Android verifies an ordinary photo before multipart encoding and identifies an unreadable file',async()=>{
  const context=createMediaContext({navigator:{userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36'},Blob,File,Date,tr:ru=>ru});
- vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
+ vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')
+   +'globalThis.materialize=materializeUploadBlob; globalThis.verified=preparedComposerUploadBlobs;',context);
  const original=new File([Uint8Array.from([1,2,3])],'photo.jpg',{type:'image/jpeg'});
  const copied=await context.materialize(original,'photo.jpg');
  assert.notEqual(copied,original);assert.equal(await copied.text(),'\x01\x02\x03');
+ context.verified.add(copied);
+ assert.equal(await context.materialize(copied,'photo.jpg'),copied,'Reuse the bytes already detached while attaching');
  class BrokenBlob extends Blob { async arrayBuffer(){throw new Error('picker lost access');} }
  await assert.rejects(context.materialize(new BrokenBlob(['photo'],{type:'image/jpeg'}),'photo.jpg'),
   error=>error.code==='LOCAL_FILE_UNREADABLE'&&error.status===422);
@@ -226,16 +231,16 @@ test('cancellation between album files prevents the next network upload',async()
 });
 
 test('returning to visible UI refreshes calendar presence without refetching messages',()=>{
- const calls=[];const context=createMediaContext({document:{hidden:false},serverState:{chats:[{id:1},{id:2}]},syncChatCardStatus:id=>calls.push(id),refreshHeaderStatus:()=>calls.push('header')});
+ const calls=[];const context=createMediaContext({document:{hidden:false},syncVisibleChatCardStatuses:()=>calls.push('cards'),refreshHeaderStatus:()=>calls.push('header')});
  vm.runInContext(section('  const refreshVisiblePresence =','  window.setInterval(refreshVisiblePresence')+'globalThis.refresh=refreshVisiblePresence;',context);
- context.refresh();assert.deepEqual(calls,[1,2,'header']);context.document.hidden=true;context.refresh();assert.equal(calls.length,3);
+ context.refresh();assert.deepEqual(calls,['cards','header']);context.document.hidden=true;context.refresh();assert.equal(calls.length,2);
 });
 
 test('oversized original is rejected without discarding other draft files',()=>{
  class File{constructor(name,size,type){Object.assign(this,{name,size,type});}}
  const previous={id:'existing'};let result;const errors=[];
  const context=createMediaContext({File,androidBlobStorage:false,activeChatId:1,messageInput:{disabled:false},composerDraftAttachments:()=>[previous],crypto:{randomUUID:()=> 'new'},composerAttachmentDrafts:{set:(_id,value)=>result=value},renderComposerAttachments(){},app:{querySelector:()=>null},persistDraft:async()=>{},mobileLayoutPreference:{matches:false},focusComposer(){},showToast:msg=>errors.push(msg),tr:ru=>ru});
- vm.runInContext(section('  const stageComposerFiles =','  const pasteClipboardFiles =')+'globalThis.stage=stageComposerFiles;',context);
+ vm.runInContext(section('  const composerAttachmentLimit =','  const pasteClipboardFiles =')+'globalThis.stage=stageComposerFiles;',context);
  context.stage([new File('too-large.png',101*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
  assert.equal(result.length,2);assert.equal(result[0],previous);assert.equal(result[1].file.name,'keep.txt');assert.match(errors[0],/too-large.png/);
 });
@@ -243,7 +248,7 @@ test('oversized original is rejected without discarding other draft files',()=>{
 test('cancelling an active upload keeps the durable item ready for retry',async()=>{
  const item={clientId:'media-1',chatId:4,status:'sending',attachments:[{uploadState:'uploading'}],uploadIndex:1};let saved=null,rendered=null,aborted=0;
  const context=createMediaContext({serverState:{current_user:{id:7}},listOutboxItems:async()=>[item],cancelledUploadIds:new Set(),activeUploadRequests:new Map([['media-1',{abort:()=>aborted++}]]),putOutboxItem:async value=>saved=value,renderOutboxItem:value=>rendered=value,outboxFlushPromise:Promise.resolve(),tr:ru=>ru});
- vm.runInContext(section('  const cancelOutboxItem =','  const waitForNotification =')+'globalThis.cancel=cancelOutboxItem;',context);
+ vm.runInContext(section('  const cancelOutboxItem =','  const {')+'globalThis.cancel=cancelOutboxItem;',context);
  await context.cancel('media-1');
  assert.equal(aborted,1);assert.equal(saved,item);assert.equal(rendered,item);assert.equal(item.status,'failed');assert.equal(item.attachments[0].uploadState,'failed');assert.match(item.error,/можно повторить/);
 });

@@ -1,0 +1,250 @@
+/* Message search filters, excerpts, pagination and source navigation. */
+(() => {
+'use strict';
+
+window.TaktMessageSearch = ({
+  app, getState, getLocale, getActiveChatId, make, makeAvatar, tr, requestJson, waitForClientOperation,
+  compactMediaPreview, attachmentPreviewLabel, openAppDialog, closeFloatingMenus, navigateToSource,
+}) => {
+  const searchDialog = app.querySelector('[data-search-dialog]');
+  const globalSearch = app.querySelector('[data-global-search]');
+  const searchResults = app.querySelector('[data-search-results]');
+  const searchFilters = [...app.querySelectorAll('[data-search-filter]')];
+  const searchStatus = app.querySelector('[data-search-status]');
+  const searchMore = app.querySelector('[data-search-more]');
+  let searchController = null;
+  let searchCursor = null;
+  let searchSpecKey = '';
+  let searchTimer = 0;
+  let searchRequestToken = 0;
+
+  let retainedSearch = null;
+  let searchScrollTop = 0;
+  searchDialog.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'closed') searchScrollTop = searchDialog.querySelector('.dialog-shell').scrollTop;
+  });
+  searchDialog.querySelector('.dialog-shell').addEventListener('scroll', (event) => {
+    if (searchDialog.open) searchScrollTop = event.target.scrollTop;
+  }, { passive: true });
+  const searchContextKey = () => JSON.stringify([Number(getState()?.current_user?.id), globalSearch.value, ...searchFilters.map(field => field.value)]);
+  const syncSearchControls = () => {
+    const chat = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
+    const kind = searchFilters.find(field => field.dataset.searchFilter === 'kind').value;
+    searchDialog.querySelectorAll('[data-search-scope]').forEach(button => {
+      button.disabled = button.dataset.searchScope === 'current' && !getActiveChatId();
+      button.setAttribute('aria-pressed', String(button.dataset.searchScope === 'all' ? !chat.value : Boolean(chat.value) && Number(chat.value) === Number(getActiveChatId())));
+    });
+    searchDialog.querySelector('[data-search-scope-label]').textContent = chat.value
+      ? chat.selectedOptions[0]?.textContent || '' : tr('По всей истории ваших чатов', 'Across your chat history');
+    searchDialog.querySelectorAll('[data-search-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.searchKind === kind)));
+  };
+  const openSearch = (chatId = undefined) => {
+    closeFloatingMenus();
+    const chatFilter = searchFilters.find((field) => field.dataset.searchFilter === 'chat_id');
+    const selected = chatId === undefined ? chatFilter.value : chatId === null ? '' : String(chatId);
+    chatFilter.replaceChildren(new Option(tr('Все чаты', 'All chats'), ''));
+    (getState()?.chats || []).forEach((chat) => chatFilter.append(new Option(chat.title, String(chat.id))));
+    chatFilter.value = [...chatFilter.options].some((option) => option.value === selected) ? selected : '';
+    syncSearchControls();
+    openAppDialog(searchDialog);
+    if (retainedSearch?.key === searchContextKey()) {
+      searchDialog.querySelector('.dialog-shell').scrollTop = retainedSearch.scroll; searchMore.disabled = false;
+    } else void renderSearch(globalSearch.value);
+    window.setTimeout(() => { if (searchDialog.open) globalSearch.focus({ preventScroll: true }); }, 30);
+  };
+
+  const searchParameters = (query) => {
+    const values = Object.fromEntries(searchFilters.map((field) => [field.dataset.searchFilter, field.value.trim()]));
+    if (values.from && values.to && values.from > values.to) throw new Error(tr('Начальная дата должна быть раньше конечной.', 'The start date must not be after the end date.'));
+    const params = new URLSearchParams();
+    for (const key of ['chat_id', 'sender', 'kind']) {
+      if (values[key] && values[key] !== 'all') params.set(key, values[key]);
+    }
+    for (const key of ['from', 'to']) {
+      if (!values[key]) continue;
+      const date = new Date(`${values[key]}T00:00:00`);
+      if (!Number.isFinite(date.getTime())) throw new Error(tr('Проверьте даты поиска.', 'Check the search dates.'));
+      if (key === 'to') date.setDate(date.getDate() + 1);
+      params.set(key === 'to' ? 'until' : 'from', date.toISOString());
+    }
+    if (query.trim()) params.set('q', query.trim().slice(0, 200));
+    return params;
+  };
+
+  const searchExcerptParts = (result, query) => {
+    const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replaceAll('ё', 'е');
+    const normalizedQuery = normalize(query).trim();
+    const tokens = [...new Set(normalizedQuery.match(/[\p{L}\p{N}_]+/gu) || (normalizedQuery ? [normalizedQuery] : []))];
+    const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
+    const candidates = [
+      { text: result.body || '', label: '' },
+      { text: result.transcript || '', label: tr('Расшифровка', 'Transcript') },
+      ...attachments.map(item => ({ text: item.name || '', label: tr('Имя файла', 'File name') })),
+    ].filter(item => item.text);
+    const score = item => tokens.filter(token => normalize(item.text).includes(token)).length;
+    candidates.sort((a, b) => score(b) - score(a));
+    const selected = candidates[0] || { text: attachmentPreviewLabel(attachments[0], attachments.length), label: '' };
+    const text = selected.text;
+    let fallbackIndex = 0;
+    const segments = typeof Intl.Segmenter === 'function'
+      ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)]
+      : [...text].map(segment => { const item = { segment, index: fallbackIndex }; fallbackIndex += segment.length; return item; });
+    let folded = '';
+    const offsets = [];
+    for (const { segment, index } of segments) {
+      const normalized = normalize(segment);
+      for (let i = 0; i < normalized.length; i += 1) offsets.push({ start: index, end: index + segment.length });
+      folded += normalized;
+    }
+    const ranges = [];
+    for (const token of tokens) {
+      let index = folded.indexOf(token);
+      while (index >= 0) {
+        ranges.push([offsets[index].start, offsets[index + token.length - 1].end]);
+        index = folded.indexOf(token, index + token.length);
+      }
+    }
+    ranges.sort((a, b) => a[0] - b[0]);
+    const first = ranges[0]?.[0] || 0;
+    const desiredStart = Math.max(0, first - 55);
+    const start = segments.find(item => item.index >= desiredStart)?.index || 0;
+    const desiredEnd = Math.max(start + 220, ranges[0]?.[1] || 0);
+    const end = segments.find(item => item.index >= desiredEnd)?.index ?? text.length;
+    const parts = [];
+    if (start) parts.push({ text: '…', match: false });
+    let cursor = start;
+    for (const [from, until] of ranges) {
+      if (until <= cursor || from >= end) continue;
+      const left = Math.max(cursor, from), right = Math.min(end, until);
+      if (left > cursor) parts.push({ text: text.slice(cursor, left), match: false });
+      parts.push({ text: text.slice(left, right), match: true }); cursor = right;
+    }
+    if (cursor < end) parts.push({ text: text.slice(cursor, end), match: false });
+    if (end < text.length) parts.push({ text: '…', match: false });
+    return { label: selected.label, parts };
+  };
+
+  const renderSearch = async (query, append = false) => {
+    const requestToken = ++searchRequestToken;
+    searchController?.abort();
+    const controller = new AbortController(); searchController = controller;
+    searchMore.hidden = true; searchMore.disabled = true;
+    if (!append) { searchResults.replaceChildren(); searchCursor = null; }
+    try {
+      const params = searchParameters(query);
+      if (params.toString() !== searchSpecKey) append = false;
+      searchSpecKey = params.toString();
+      if (!append) { searchResults.replaceChildren(); searchCursor = null; }
+      if (!params.size) {
+        searchStatus.textContent = tr('Введите текст или выберите тип сообщения.', 'Enter text or choose a message type.'); return;
+      }
+      searchResults.classList.add('is-loading');
+      searchStatus.textContent = tr('Ищем в истории…', 'Searching history…');
+      // Older servers and non-text filters can return empty scan windows.
+      // Continue until a match or the actual end; abort on close/filter change.
+      while (true) {
+        if (searchCursor) params.set('before', searchCursor); else params.delete('before');
+        const data = await waitForClientOperation(requestJson(`/api/search?${params}`, { signal: controller.signal }), 12000, () => controller.abort());
+        if (requestToken !== searchRequestToken || !searchDialog.open) return;
+        data.results.forEach((result) => {
+          const card = make('button', 'search-source');
+          card.type = 'button'; card.dataset.searchMessageId = result.id; card.dataset.searchChatId = result.chat_id;
+          const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
+          const copy = make('div', 'search-source-copy');
+          const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
+          const preview = compactMediaPreview(result, 'search-media-preview');
+          const excerpt = searchExcerptParts(result, query);
+          const excerptNode = make('span', 'search-source-excerpt');
+          if (excerpt.label) excerptNode.append(make('small', 'search-excerpt-label', `${excerpt.label}: `));
+          excerpt.parts.forEach(part => excerptNode.append(make(part.match ? 'mark' : 'span', '', part.text)));
+          const heading = make('span', 'search-source-heading');
+          heading.append(make('strong', '', result.sender), make('span', 'search-source-chat', result.chat_title));
+          copy.append(heading, excerptNode);
+          card.append(avatar); if (preview) { card.classList.add('has-preview'); card.append(preview); }
+          card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(getLocale() === 'en' ? 'en-GB' : 'ru-RU')));
+          searchResults.append(card);
+        });
+        const nextCursor = data.next_before == null ? null : Number(data.next_before);
+        if (nextCursor !== null && (!Number.isSafeInteger(nextCursor) || nextCursor <= 0 || (searchCursor && nextCursor >= Number(searchCursor)))) {
+          throw new Error(tr('Поиск не продвинулся. Попробуйте ещё раз.', 'Search made no progress. Please retry.'));
+        }
+        searchCursor = nextCursor;
+        if (data.results.length || !searchCursor) break;
+      }
+      searchMore.dataset.append = 'true'; searchMore.hidden = !searchCursor;
+      searchMore.textContent = searchResults.childElementCount ? tr('Показать ещё', 'Show more') : tr('Продолжить поиск', 'Keep searching');
+      searchStatus.textContent = searchResults.childElementCount ? tr('Сначала новые сообщения.', 'Newest messages first.')
+        : searchCursor ? tr('В этой части истории совпадений нет. Можно продолжить поиск.', 'No matches in this part of history. You can keep searching.')
+          : tr('По заданным условиям ничего не найдено.', 'No messages match these filters.');
+    } catch (error) {
+      if (requestToken !== searchRequestToken || !searchDialog.open) return;
+      searchStatus.textContent = error.message || tr('Поиск недоступен. Попробуйте ещё раз.', 'Search is unavailable. Please retry.');
+      searchMore.hidden = false; searchMore.textContent = tr('Повторить', 'Retry');
+      searchMore.dataset.append = String(append || Boolean(searchCursor));
+    } finally {
+      if (requestToken === searchRequestToken) {
+        searchResults.classList.remove('is-loading'); searchMore.disabled = false; searchController = null;
+      }
+    }
+  };
+
+  const scheduleSearch = () => {
+    ++searchRequestToken; searchController?.abort();
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => { searchTimer = 0; void renderSearch(globalSearch.value); }, 220);
+  };
+  searchFilters.forEach((field) => field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', () => { syncSearchControls(); scheduleSearch(); }));
+  searchDialog.querySelectorAll('[data-search-scope]').forEach(button => button.addEventListener('click', () => {
+    const chat = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
+    chat.value = button.dataset.searchScope === 'current' && getActiveChatId() ? String(getActiveChatId()) : '';
+    syncSearchControls(); void renderSearch(globalSearch.value);
+  }));
+  searchMore.addEventListener('click', () => void renderSearch(globalSearch.value, searchMore.dataset.append === 'true'));
+  searchDialog.addEventListener('close', () => {
+    if (searchDialog.open) return;
+    retainedSearch = !searchController && !searchTimer ? { key: searchContextKey(), scroll: searchScrollTop } : null;
+    ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer); searchTimer = 0;
+  });
+  searchDialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); window.clearTimeout(searchTimer); searchTimer = 0; void renderSearch(globalSearch.value); }
+  });
+  app.querySelector('[data-search-reset]').addEventListener('click', () => {
+    searchFilters.forEach((field) => { field.value = field.dataset.searchFilter === 'kind' ? 'all' : ''; });
+    syncSearchControls();
+    void renderSearch(globalSearch.value);
+  });
+  searchResults.addEventListener('click', (event) => {
+    const source = event.target.closest('[data-search-message-id]');
+    if (!source) return;
+    const chatId = Number(source.dataset.searchChatId);
+    const messageId = Number(source.dataset.searchMessageId);
+    navigateToSource(chatId, messageId, () => searchDialog.close());
+  });
+
+
+  globalSearch.addEventListener('input', scheduleSearch);
+  app.addEventListener('click', (event) => {
+    const hint = event.target.closest('[data-search-kind]');
+    if (hint) {
+      const filter = searchFilters.find(field => field.dataset.searchFilter === 'kind');
+      filter.value = filter.value === hint.dataset.searchKind ? 'all' : hint.dataset.searchKind;
+      syncSearchControls(); void renderSearch(globalSearch.value);
+    }
+  });
+
+  const closeSearch = () => {
+    if (searchDialog.open) searchDialog.close();
+  };
+  const resetSearch = () => {
+    ++searchRequestToken;
+    searchController?.abort();
+    searchController = null;
+    window.clearTimeout(searchTimer);
+    searchTimer = 0;
+    retainedSearch = null;
+    searchResults.replaceChildren();
+  };
+
+  return { openSearch, closeSearch, resetSearch };
+};
+})();

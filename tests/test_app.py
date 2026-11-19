@@ -2802,11 +2802,12 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "visibleChat.unread_count = 0" in script
     assert "completeInitialBoot" in script
     assert "app.classList.remove('is-booting')" in script
-    assert "list.removeAttribute('aria-busy')" in script
+    inbox_script = client.get('/static/js/inbox-list.js').get_data(as_text=True)
+    assert "list.removeAttribute('aria-busy')" in inbox_script
     assert "messageArea.removeAttribute('aria-busy')" in script
     assert ".messenger-app.is-booting .app-boot-screen" in css
     assert "matchMedia('(max-width: 820px)')" in script
-    assert "item.chat_id === selectedChatId" in script
+    assert "item.chat_id === selectedChatId" in inbox_script
     assert "last_message_id" in script
     assert "next-session:" in script
     assert "message.queued ? 'queued'" in script
@@ -2874,13 +2875,17 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "compareMessagesChronologically" in script
     assert "previewableAttachmentKind" in script
     assert "applyAdaptiveMediaSize" in script
-    assert "openClientDatabase('takt-conversations'" in script
+    storage_script = client.get('/static/js/conversation-storage.js').get_data(as_text=True)
+    viewport_script = client.get('/static/js/conversation-viewport.js').get_data(as_text=True)
+    assert "openClientDatabase('takt-conversations'" in storage_script
     assert "hydrateConversationCache" in script
-    assert "messages?peek=1" in script
+    pagination_script = client.get('/static/js/conversation-pagination.js').get_data(as_text=True)
+    assert "messages?peek=1&before=" in pagination_script
     assert "renderConversationPlaceholder" in script
     assert "discoverAdaptiveMedia" in script
     assert "conversationRenderChunkSize = 18" in script
-    assert "conversationViewCache" in script
+    cache_script = client.get('/static/js/conversation-cache.js').get_data(as_text=True)
+    assert "conversationViewCache" in cache_script
     assert "cacheConversationView(renderedChatId)" in script
     assert "restoreConversationView(chatId)" in script
     assert "image.loading = 'lazy'" in script
@@ -2888,14 +2893,15 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "footer.prepend(nextReactions)" in script
     assert "footer.append(reactions)" in script
     assert "conversationRenderStart" in script
-    assert "conversationViewportStorageKey" in script
+    assert "conversationViewportStorageKey" in viewport_script
     assert "restoreStoredConversationViewport" in script
-    assert "messageArea.scrollTop = messageArea.scrollHeight" in script
-    assert "sessionStorage.setItem(conversationViewportStorageKey" in script
+    assert "messageArea.scrollTop = messageArea.scrollHeight" in viewport_script
+    assert "sessionStorage.setItem(conversationViewportStorageKey" in viewport_script
     assert "has-message-content" in script
     assert "syncEarlierMessagesControl" in script
     assert "revealEarlierMessages" in script
-    assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in script
+    render_script = client.get('/static/js/conversation-render.js').get_data(as_text=True)
+    assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in render_script
     assert "video.preload = 'metadata'" in script
     assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
     assert "mediaPreviewLayoutCache" in script
@@ -2910,7 +2916,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "enqueueOutboxOperation" in script
     assert "operation: 'draft'" in script
     assert "operation: 'reaction'" in script
-    assert "operation: 'edit'" in script
+    editor_script = client.get('/static/js/inline-message-edit.js').get_data(as_text=True)
+    assert "operation: 'edit'" in editor_script
     assert "operation: 'delete'" in script
     assert "applyOutboxOperations" in script
     assert '.message-receipt[data-status="queued"]' in css
@@ -2942,36 +2949,41 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "action === 'set-message-color'" in script
     assert "theme enabled" not in script
     assert "Включена тема" not in script
-    assert "scheduleCosmosParallax" in script
-    assert "buildCosmosStars" in script
-    assert "drawCosmosStarfield" in script
-    assert "buildCosmosLuminaries" in script
-    assert "drawCosmosLuminaries" in script
-    assert "globalCompositeOperation = 'screen'" in script
-    assert "companionDistance" in script
+    assert "TaktCosmosBackground" in script
+    cosmos = (ROOT / "static" / "js" / "cosmos-background.js").read_text(encoding="utf-8")
+    assert b"/static/js/cosmos-background.js" in page.data
+    assert b"/static/js/shared-materials.js" in page.data
+    assert b"/static/js/appearance-sync.js" in page.data
+    assert "scheduleCosmosParallax" in cosmos
+    assert "buildCosmosStars" in cosmos
+    assert "drawCosmosStarfield" in cosmos
+    assert "buildCosmosLuminaries" in cosmos
+    assert "drawCosmosLuminaries" in cosmos
+    assert "globalCompositeOperation = 'screen'" in cosmos
+    assert "companionDistance" in cosmos
     assert "syncCosmosAnimation" in script
-    assert "twinkleSpeed" in script
-    assert "twinkleDepth" in script
-    assert "flareStrength" in script
-    assert "flarePeriod" in script
-    assert "Math.pow(flareWave, 7)" in script
+    assert "twinkleSpeed" in cosmos
+    assert "twinkleDepth" in cosmos
+    assert "flareStrength" in cosmos
+    assert "flarePeriod" in cosmos
+    assert "Math.pow(flareWave, 7)" in cosmos
     assert "loadCosmosCatalog" in script
-    assert "passiveX * 31 + cosmosPointerX * 34" in script
-    assert "wanderRadius" in script
-    assert "fadeDepth" in script
-    assert "Math.pow(flareWave, 12)" in script
+    assert "passiveX * 31 + cosmosPointerX * 34" in cosmos
+    assert "wanderRadius" in cosmos
+    assert "fadeDepth" in cosmos
+    assert "Math.pow(flareWave, 12)" in cosmos
     assert "prefers-reduced-motion: reduce" in css
-    assert "star.parallax" in script
-    assert "cosmosWidth * cosmosHeight / 1500" in script
-    assert "clusterCenters" in script
-    assert "createRadialGradient" in script
-    assert "timestamp - cosmosLastDrawTime >= 32" in script
+    assert "star.parallax" in cosmos
+    assert "cosmosWidth * cosmosHeight / 1500" in cosmos
+    assert "clusterCenters" in cosmos
+    assert "createRadialGradient" in cosmos
+    assert "timestamp - cosmosLastDrawTime >= 32" in cosmos
     assert "document.addEventListener('visibilitychange', syncCosmosAnimation)" in script
-    assert "getContext('2d', { alpha: true })" in script
-    assert "Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt(2000000" in script
+    assert "getContext('2d', { alpha: true })" in cosmos
+    assert "Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt(2000000" in cosmos
     assert "window.addEventListener('pointermove', updateCosmosParallax" in script
     assert "action === 'theme-menu'" not in script
-    assert "dataset.themeVariant === 'cosmos'" in script
+    assert "dataset.themeVariant === 'cosmos'" in cosmos
     assert "applyThemeAttributes(initialTheme)" in script
     assert "cosmos: tr('Космос', 'Cosmos')" in script
     assert "theme-diagonal-reveal" in css
@@ -3013,7 +3025,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }" in css
     assert ".view-card .avatar.is-group { border-radius: 11px; }" in css
     assert ".chat-header .avatar.is-group { border-radius: 11px; }" in css
-    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
+    conversation_list = client.get('/static/js/conversation-list.js').get_data(as_text=True)
+    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in conversation_list
     assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
     assert "grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr)" in css
     assert "width: min(2360px, 100%)" in css
@@ -3059,15 +3072,16 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
-    assert "const sentVolumes = packagedMac ? [.42, .30] : [.026, .018]" in script
-    assert "[[392, 0, .14, sentVolumes[0]], [523.25, .035, .17, sentVolumes[1]]]" in script
-    assert "packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]" in script
-    assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in script
-    assert "kind === 'sent' ? 'triangle' : 'sine'" in script
-    assert "toneFilter.type = 'lowpass'" in script
+    sounds = (ROOT / "static" / "js" / "chat-sounds.js").read_text(encoding="utf-8")
+    assert "const sentVolumes = packagedMac ? [.42, .30] : [.026, .018]" in sounds
+    assert "[[392, 0, .14, sentVolumes[0]], [523.25, .035, .17, sentVolumes[1]]]" in sounds
+    assert "packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]" in sounds
+    assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in sounds
+    assert "kind === 'sent' ? 'triangle' : 'sine'" in sounds
+    assert "toneFilter.type = 'lowpass'" in sounds
     assert "markRead ? '?read=1' : '?peek=1'" in script
     assert 'request.args.get("read") == "1"' in (ROOT / "app.py").read_text(encoding="utf-8")
-    assert "audioContext.createBiquadFilter?.()" in script
+    assert "audioContext.createBiquadFilter?.()" in sounds
     assert "uploadAttachmentAlbum" in script
     assert "messageAttachmentAlbum" in script
     assert "form.append('message_client_id', item.clientId)" in script
@@ -3137,7 +3151,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "prepareDeviceKey" in script
     assert "toggleReaction" in script
     assert "persistDraft" in script
-    assert "Boolean(message.media)" in script
+    assert "Boolean(message.media)" in (ROOT / "static/js/inline-message-edit.js").read_text(encoding="utf-8")
     assert "menuMessage.media" in script
     complete_migration = (ROOT / "drizzle" / "0005_complete_messaging.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS message_reactions" in complete_migration

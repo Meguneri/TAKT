@@ -4,7 +4,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
+const paginationSource = readFileSync(new URL('../static/js/conversation-pagination.js', import.meta.url), 'utf8');
 const dateSource = readFileSync(new URL('../static/js/date-formatting.js', import.meta.url), 'utf8');
+const searchSource = readFileSync(new URL('../static/js/message-search.js', import.meta.url), 'utf8');
 const dateHarness = () => {
   const context = vm.createContext({ currentLocale: 'ru', tr: (ru) => ru, Intl, Date });
   context.window = context;
@@ -69,7 +72,11 @@ function historyHarness() {
     rememberConversation: (value) => cache.set(7, value), renderMessages: (value) => renders.push(value),
     tr: (ru) => ru, showToast() {},
   });
-  vm.runInContext(`${section('  const mergeHistoryPage =', '  const revealEarlierMessages =')} globalThis.api = { mergeHistoryPage, mergeFocusedHistoryPage, loadEarlierHistory, loadLaterHistory };`, context);
+  context.getNavigationEpoch = () => context.historyNavigationEpoch;
+  context.getActiveChatId = () => context.activeChatId;
+  context.setLoadingEarlier = value => { context.loadingEarlierMessages = value; };
+  vm.runInContext(`${historySource.slice(historySource.indexOf('  const mergeHistoryPage ='), historySource.lastIndexOf('\n  return {'))}
+    ${paginationSource.slice(paginationSource.indexOf('  const loadEarlierHistory ='), paginationSource.lastIndexOf('\n  return {'))} globalThis.api = { mergeHistoryPage, mergeFocusedHistoryPage, loadEarlierHistory, loadLaterHistory };`, context);
   return { context, cache, requests, renders, restored };
 }
 
@@ -155,7 +162,9 @@ test('a failed newer page remains retryable without discarding the source', asyn
 
 test('scrolling toward the end of focused history fetches more without marking a partial page as the end', () => {
   const scroll=section("  messageArea.addEventListener('scroll',", "  document.addEventListener('paste',");
-  assert.match(scroll, /!focusedCursor && remaining <= 2\) conversationFollowsEnd = true/);
+  assert.match(scroll, /syncConversationScrollIntent\(remaining, focusedCursor\)/);
+  const viewport = readFileSync(new URL('../static/js/conversation-viewport.js', import.meta.url), 'utf8');
+  assert.match(viewport, /!focusedCursor && remaining <= 2\) setFollowsEnd\(true\)/);
   assert.match(scroll, /focusedCursor && remaining <= 180\) void loadLaterHistory\(Number\(activeChatId\)\)/);
   assert.match(source, /if \(action === 'load-later-messages'\) \{ void loadLaterHistory\(Number\(activeChatId\)\); return; \}/);
 });
@@ -185,14 +194,16 @@ function searchHarness() {
   const context = vm.createContext({
     AbortController, URLSearchParams, searchFilters: fields, searchResults: results,
     searchStatus: node(), searchMore: node(), searchController: null, searchCursor: null, searchSpecKey: '', searchRequestToken: 0,
-    searchDialog: { open: true }, tr: (ru) => ru, currentLocale: 'ru',
+    searchDialog: { open: true }, tr: (ru) => ru, getLocale: () => 'ru',
     make: (_tag, _class, text) => ({ ...node(), textContent: text }), makeAvatar: node,
     compactMediaPreview: (result) => result.attachment ? { ...node(), kind: 'preview' } : null,
     attachmentPreviewLabel: (attachment, count) => count > 1 ? `Медиа · ${count}` : attachment ? 'Файл' : 'Вложение',
     waitForClientOperation: (promise) => promise,
     requestJson: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
   });
-  vm.runInContext(`${section('  const searchParameters =', '  const scheduleSearch =')} globalThis.api = { searchParameters, renderSearch, searchExcerptParts };`, context);
+  const from = searchSource.indexOf('  const searchParameters =');
+  vm.runInContext(`${searchSource.slice(from, searchSource.indexOf('  const scheduleSearch =', from))}
+    globalThis.api = { searchParameters, renderSearch, searchExcerptParts };`, context);
   return { context, fields, results, requests };
 }
 
@@ -296,4 +307,49 @@ test('search excerpts explain matches in transcript and attachment names', () =>
   const file = context.api.searchExcerptParts({ body: 'Держи', attachments: [{name:'договор.pdf'}] }, 'договор');
   assert.equal(file.label, 'Имя файла');
   assert.equal(file.parts.find(part => part.match).text, 'договор');
+});
+
+test('search jumps to a mounted result without fetching and removes its highlight after one second', () => {
+  const actions = {hidden: false, toggleAttribute(_, value) { this.hidden = value; }};
+  const returnButton = {hidden: false, toggleAttribute(_, value) { this.hidden = value; }};
+  const styles = new Set(), moves = [], timers = new Map(), requests = [];
+  let timerId = 0, mounted = true, closed = 0;
+  const window = {
+    setTimeout(fn, delay) { timers.set(++timerId, {fn, delay}); return timerId; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  vm.runInNewContext(readFileSync(new URL('../static/js/message-navigation.js', import.meta.url), 'utf8'), {window});
+  const row = {classList: {add: key => styles.add(key), remove: key => styles.delete(key)},
+    scrollIntoView: options => moves.push(options)};
+  const navigation = window.TaktMessageNavigation({
+    app: {querySelector: selector => selector === '[data-history-actions]' ? actions : returnButton},
+    messageArea: {querySelector: () => mounted ? row : null},
+    motionPreference: {matches: false}, releaseConversationEnd() {},
+    getActiveChatId: () => 7, getRenderedChatId: () => 7, getCachedFocus: () => null, isNavigating: () => false,
+    openChat: (...args) => requests.push(args), tr: ru => ru,
+  });
+  const close = () => closed++;
+  navigation.navigateToSource('search', 7, 42, close);
+  assert.equal(closed, 1);
+  assert.equal(requests.length, 0);
+  assert.equal(moves[0].block, 'center');
+  assert.ok(styles.has('is-search-focus'));
+  assert.ok(actions.hidden && returnButton.hidden);
+  const timeout = timers.values().next().value;
+  assert.equal(timeout.delay, 1000);
+  timeout.fn();
+  assert.equal(styles.size, 0);
+
+  mounted = false;
+  navigation.navigateToSource('search', 7, 41, close);
+  assert.deepEqual(requests.at(-1), [7, false, true, true, 41]);
+  assert.equal(navigation.isSearchSource(7, 41), true);
+  navigation.syncHistoryActions(7, 41);
+  assert.ok(actions.hidden && returnButton.hidden);
+
+  navigation.navigateToSource('shared', 7, 41, close);
+  navigation.syncHistoryActions(7, 41);
+  assert.equal(actions.hidden, false);
+  assert.equal(returnButton.hidden, false);
+  assert.equal(navigation.isSearchSource(7, 41), false);
 });

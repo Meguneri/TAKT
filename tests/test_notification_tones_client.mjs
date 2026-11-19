@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
+const soundSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../static/js/notification-sounds.js', import.meta.url), 'utf8');
 function harness(initial = {}, bridge) {
   const storage = new Map(Object.entries(initial)), audios = [];
@@ -63,31 +64,38 @@ test('all original PCM assets are distinct, bounded and decode to clean silence 
 });
 
 test('selected tone reaches both Windows notification commands without bypassing the sound switch',async()=>{
-  const messenger=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-  const a=messenger.indexOf('  const desktopNativeSoundSupported ='), b=messenger.indexOf('  const pushKeyMatches =',a);
+  const messenger=readFileSync(new URL('../static/js/native-notifications.js',import.meta.url),'utf8').replace(/\r\n/g, '\n');
   const calls=[];
   const context=vm.createContext({soundsEnabled:true,packagedDesktop:true,packagedMac:false,
     TaktNotificationSounds:{selected:()=>'pulse'},nativeNotificationsSupported:()=>true,nativeFcmSupported:()=>false,
     nativeUpdateState:()=>({installed_version:'0.8.162'}),nativeNotificationInvoke:()=>async(...args)=>{calls.push(args);return true;},
     nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',nativeNotificationAvatar:async()=>'',
     waitForNotification:p=>p,tr:ru=>ru,window:{setTimeout,clearTimeout}});
-  vm.runInContext(messenger.slice(a,b)+'globalThis.sound=playNativeNotificationSound;globalThis.notify=showNativeNotification;',context);
-  await context.sound();await context.notify('User','Message');
+  vm.runInContext(messenger, context);
+  const { playNativeNotificationSound: sound, showNativeNotification: notify } = context.window.TaktNativeNotifications({
+    packagedDesktop: true, packagedMac: false, getSoundsEnabled: () => context.soundsEnabled,
+    nativeNotificationInvoke: context.nativeNotificationInvoke, nativeNotificationsSupported: context.nativeNotificationsSupported,
+    nativeFcmSupported: context.nativeFcmSupported, nativeUpdateState: context.nativeUpdateState,
+    nativeNotificationsOptedOut: context.nativeNotificationsOptedOut, nativeNotificationPermission: context.nativeNotificationPermission,
+    waitForNotification: context.waitForNotification, showToast: () => assert.fail('Unexpected popup fallback'),
+    playSound: () => assert.fail('Unexpected audio fallback'), tr: context.tr,
+  });
+  await sound();await notify('User','Message');
   assert.equal(calls[0][1].tone,'pulse');assert.equal(calls[1][1].tone,'pulse');assert.equal(calls[1][1].sound,true);
-  context.soundsEnabled=false;assert.equal(await context.sound(),false);await context.notify('User','Message');
+  context.soundsEnabled=false;assert.equal(await sound(),false);await notify('User','Message');
   assert.equal(calls.length,3);assert.equal(calls[2][1].sound,false);
 });
 
 test('superseded audio does not produce a second classic tone; genuine playback failure falls back once',async()=>{
   const messenger=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-  const a=messenger.indexOf('  const playSound ='),b=messenger.indexOf('  const clearReply =',a);
+  const a=soundSource.indexOf('  const playSound ='),b=soundSource.indexOf('  return { unlockSounds',a);
   let notes=0,error=Object.assign(new Error('superseded'),{name:'AbortError'});
   const param={setValueAtTime(){},exponentialRampToValueAtTime(){}};
   const context=vm.createContext({soundsEnabled:true,audioUnlocked:true,packagedDesktop:true,packagedMac:false,
     document:{hidden:true},unlockSounds(){},soundOutput:()=>({}),
     TaktNotificationSounds:{selected:()=>'pulse',play:()=>Promise.reject(error)},
     audioContext:{currentTime:0,createOscillator:()=>({frequency:{},connect:()=>({connect(){}}),start:()=>notes++,stop(){}}),createGain:()=>({gain:param})}});
-  vm.runInContext(messenger.slice(a,b)+'globalThis.play=playSound;',context);
+  vm.runInContext('const getSoundsEnabled = () => soundsEnabled;'+soundSource.slice(a,b)+'globalThis.play=playSound;',context);
   context.play('incoming');await new Promise(setImmediate);assert.equal(notes,0);
   error=new Error('device unavailable');context.play('incoming');await new Promise(setImmediate);assert.equal(notes,2);
   context.play('incoming');context.soundsEnabled=false;await new Promise(setImmediate);assert.equal(notes,2);

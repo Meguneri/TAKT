@@ -86,6 +86,8 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
     localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
     composerPreparationStates: new Map(),
+    composerImagePreparations: new WeakMap(), compressUploads: true,
+    composerAttachmentLimitError: '', syncComposerAttachmentCount() {},
     composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
     outboxMemory: new Map(), outboxChannel: { postMessage() {} }, outboxTabId: 'test',
     app: { querySelector: (selector) => selector === '[data-composer-retry]' ? retry : status }, tr: (ru) => ru, showToast() {},
@@ -106,7 +108,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     prepareAttachmentForUpload: async (file, kind) => ({ clientId: randomUUID(), file, fileName: file.name, kind }),
   });
   vm.runInContext(`${section('  const outboxStoreOperation =', '  const outboxPreviewUrl =')}
-    ${section('  const composerKey =', '  const discardConversationView =')}
+    ${section('  const composerKey =', '  const { discardConversationView,')}
     ${section('  const prepareComposerItems =', '  const compressImageForUpload =')}
     globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
       prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation,
@@ -241,13 +243,14 @@ test('Android sends the detached photo from its durable outbox, not the picker-b
 test('the composer accepts twenty photos across selections and queues one ordered album', async () => {
   const { context, db } = harness();
   const notices = [];
+  const tones = [];
   Object.assign(context, {
     normalizedImageFile: value => value,
     mobileLayoutPreference: { matches: false },
     persistDraft: async () => {},
-    showToast: message => notices.push(message),
+    showToast: (message, options) => { notices.push(message); tones.push(options?.tone); },
   });
-  vm.runInContext(section('  const stageComposerFiles =', '  const pasteClipboardFiles =')
+  vm.runInContext(section('  const composerAttachmentLimit =', '  const pasteClipboardFiles =')
     + 'globalThis.stageComposerFiles = stageComposerFiles;', context);
   const files = Array.from({ length: 22 }, (_, index) =>
     new File([String(index)], `photo-${index}.jpg`, { type: 'image/jpeg' }));
@@ -256,12 +259,43 @@ test('the composer accepts twenty photos across selections and queues one ordere
   assert.match(notices.at(-1), /20/);
   assert.equal(context.stageComposerFiles(files.slice(21)), false);
   assert.equal(notices.length, 2, 'Adding to a full album should also explain the limit');
+  assert.deepEqual(tones, ['error', 'error']);
   await context.api.sendMessage();
   const uploads = [...db.items.values()].filter(item => item.type !== 'operation');
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].type, 'album');
   assert.deepEqual(Array.from(uploads[0].attachments, item => item.fileName),
     files.slice(0, 20).map(file => file.name));
+});
+
+test('sending two photos reuses both finished and ongoing attachment preparation', async () => {
+  const { context, db } = harness(storage(), 1, 'Windows');
+  const files = ['ready.jpg', 'pending.jpg'].map(name => new File(['photo'], name, { type: 'image/jpeg' }));
+  const attachments = files.map(file => ({ id: file.name, file, kind: 'image' }));
+  context.composerAttachmentDrafts.set(7, attachments);
+  const prepared = [];
+  let finishSecond;
+  const secondCanFinish = new Promise(resolve => { finishSecond = resolve; });
+  Object.assign(context, {
+    composerImagePreparationQueue: Promise.resolve(), preparedComposerUploadBlobs: new WeakSet(),
+    prepareAttachmentForUpload: async (file, kind) => {
+      prepared.push(file.name);
+      if (file.name === 'pending.jpg') await secondCanFinish;
+      return { clientId: randomUUID(), file, fileName: file.name, kind, width: 360 };
+    },
+  });
+  vm.runInContext(section('  const warmComposerImages =', '  const syncComposerAttachmentCount =')
+    + 'globalThis.warmComposerImages = warmComposerImages;', context);
+  context.warmComposerImages(7, attachments);
+  await context.composerImagePreparations.get(files[0]).promise;
+  const sending = context.api.sendMessage();
+  await tick();
+  assert.equal(db.items.size, 0);
+  finishSecond();
+  await sending;
+  assert.deepEqual(prepared, ['ready.jpg', 'pending.jpg']);
+  const album = [...db.items.values()].find(item => item.type === 'album');
+  assert.deepEqual(Array.from(album.attachments, item => [item.fileName, item.width]), [['ready.jpg', 360], ['pending.jpg', 360]]);
 });
 
 test('Android starts reading a selected file before draft storage can invalidate its picker handle', async () => {
@@ -279,7 +313,7 @@ test('Android starts reading a selected file before draft storage can invalidate
     mobileLayoutPreference: { matches: false },
     persistDraft: context.api.persistDraft,
   });
-  vm.runInContext(section('  const stageComposerFiles =', '  const pasteClipboardFiles =')
+  vm.runInContext(section('  const composerAttachmentLimit =', '  const pasteClipboardFiles =')
     + 'globalThis.stageComposerFiles = stageComposerFiles;', context);
   assert.equal(context.stageComposerFiles([file]), true);
   await context.api.sendMessage();
