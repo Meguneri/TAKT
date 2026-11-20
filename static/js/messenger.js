@@ -6657,6 +6657,7 @@
     if (!item) return;
     const token = ++viewerRenderToken;
     viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
+    mediaViewer.classList.remove('pointer-off-video');
     delete mediaViewerVideoControls.dataset.selecting;
     mediaViewerVideoNotice.hidden = true;
     mediaViewerVideoRetry.hidden = true;
@@ -14496,7 +14497,7 @@
         event.stopPropagation();
         return;
       }
-      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
+      if (event.shiftKey && mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
         const url = safeInlineVideoUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
       } else openMediaViewer(mediaTrigger);
@@ -15454,7 +15455,7 @@
   // object-fit: contain leaves clickable letterboxing INSIDE the media element.
   // Hit-test the painted pixels, not just event.target or the element's box.
   const viewerPointHitsMedia = (event, media) => {
-    if (event.detail === 0) return true; // Keyboard activation has no pointer position.
+    if (event.type === 'click' && event.detail === 0) return true; // Keyboard activation has no pointer position.
     const width = media.naturalWidth || media.videoWidth;
     const height = media.naturalHeight || media.videoHeight;
     const rect = media.getBoundingClientRect();
@@ -15542,8 +15543,22 @@
     // mouse activity reveals the controls first, so the following click hides
     // them immediately. Touch visibility is controlled by the click itself.
     if (event.pointerType === 'touch') return;
-    if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls();
+    if (!mediaViewer.classList.contains('is-video-viewer')) return;
+    const overControls = mediaViewerVideoControls.contains(event.target);
+    const overFrame = viewerPointHitsMedia(event, mediaViewerVideo);
+    mediaViewer.classList.toggle('pointer-off-video', !overControls && !overFrame);
+    if (overFrame || overControls) showViewerVideoControls(true);
   }, { passive: true });
+  mediaViewer.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse') mediaViewer.classList.add('pointer-off-video');
+  });
+  mediaViewer.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse') mediaViewer.classList.remove('pointer-off-video');
+  }, true);
+  mediaViewer.addEventListener('keydown', () => {
+    mediaViewer.classList.remove('pointer-off-video');
+    if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls(true);
+  });
   mediaViewerVideoQuality.addEventListener('change', () => {
     void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
   });
