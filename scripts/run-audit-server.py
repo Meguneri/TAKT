@@ -17,7 +17,10 @@ if os.environ.get('TAKT_WK_PICKER_AUDIT') == '1':
     def wk_picker_login():
         from flask import redirect
         app.view_functions['api_demo']()
-        return redirect('/')
+        # Apply the native shell flag before boot.js and messenger.js run.
+        # Otherwise the incognito fixture attempts the browser's device-key
+        # initialization in WebKit instead of using the native startup path.
+        return redirect('/?source=native')
 
     @app.get('/__audit/wk-picker.js')
     def wk_picker_script():

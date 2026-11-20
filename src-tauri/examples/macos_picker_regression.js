@@ -5,10 +5,10 @@ if (!window.__taktPickerAudit) {
     const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     const wait=async predicate=>{for(let i=0;i<160;i++){if(predicate())return;await pause(50);}throw Error('wait');};
     try {
+      await report('starting');
+      if (document.documentElement.dataset.nativePlatform !== 'macos') throw Error('native-shell-not-initialized');
       await wait(()=>document.querySelector('.view-card[data-chat-id="1"]'));
       await report('chat-ready');
-      document.documentElement.dataset.nativePlatform='macos';
-      document.documentElement.dataset.appShell='native';
       document.querySelector('.view-card[data-chat-id="1"]').click();
       await wait(()=>document.querySelector('[data-message-input]')?.isContentEditable);
       const selectTab = name => document.querySelector(`[data-media-tab="${name}"]`).click();
@@ -68,6 +68,6 @@ if (!window.__taktPickerAudit) {
         await pause(250);
       }
       await report('pass');
-    }catch(error){await report('fail-'+String(error.message));}
+    }catch(error){await report('fail-'+String(error.message).replace(/[^a-z0-9-]+/gi, '-').slice(0, 100));}
   })();
 }

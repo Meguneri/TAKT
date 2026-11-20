@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
-import {mkdirSync,openSync,closeSync,readFileSync} from 'node:fs';
+import {mkdirSync,openSync,closeSync,existsSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {resolveAuditPython} from './audit-python.mjs';
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`wk-picker-${Date.now()}`);mkdirSync(output,{recursive:true});
@@ -21,7 +21,9 @@ try{
     const sent=await fetch(base+'/api/chats/1/messages',{method:'POST',headers,body:JSON.stringify({body:'Проверка длинного диалога '+n+' — '.repeat(40)})});
     if(!sent.ok)throw Error('Could not prepare WK history');
   }
-  const child=spawn('cargo',['run','--manifest-path','src-tauri/Cargo.toml','--locked','--release','--example','macos_picker_regression'],{env:{...process.env,TAKT_WK_FIXTURE_URL:base+'/__audit/wk-start',TAKT_WK_FIXTURE_STATUS:resolve(output,'wk-status.txt'),TAKT_UPDATER_PUBLIC_KEY:readFileSync('scripts/takt-updater.pub','utf8').trim(),CARGO_TARGET_DIR:resolve(process.env.HOME,'Library/Caches/Takt/build-cache/macos-cargo-target-aarch64')},stdio:'inherit'});
+  const statusPath=resolve(output,'wk-status.txt');
+  const child=spawn('cargo',['run','--manifest-path','src-tauri/Cargo.toml','--locked','--release','--example','macos_picker_regression'],{env:{...process.env,TAKT_WK_FIXTURE_URL:base+'/__audit/wk-start',TAKT_WK_FIXTURE_STATUS:statusPath,TAKT_UPDATER_PUBLIC_KEY:readFileSync('scripts/takt-updater.pub','utf8').trim(),CARGO_TARGET_DIR:resolve(process.env.HOME,'Library/Caches/Takt/build-cache/macos-cargo-target-aarch64')},stdio:'inherit'});
   const result=await new Promise((done,reject)=>{child.on('error',reject);child.on('exit',done);});
-  if(result!==0||readFileSync(resolve(output,'wk-status.txt'),'utf8').trim()!=='pass')throw Error('WK picker did not confirm success');
+  const status=existsSync(statusPath)?readFileSync(statusPath,'utf8').trim():'page did not report';
+  if(result!==0||status!=='pass')throw Error(`WK picker did not confirm success (last stage: ${status})`);
 }finally{server.stdin.end();await new Promise(done=>{if(server.exitCode!==null)return done();server.once('exit',done);});console.log(output);}
