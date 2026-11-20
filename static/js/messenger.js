@@ -505,15 +505,18 @@
   let conversationTouchX = null;
   let pollBusy = false;
   let pollTimer = 0;
-  let realtimeCursor = 0;
-  let realtimeAbort = null;
-  let realtimeRunning = false;
-  let realtimeConnected = false;
-  let realtimeRetryMs = 500;
-  let realtimeEverConnected = false;
-  let realtimeReconnectPending = false;
-  let catchupNotification = null;
-  let catchupNotificationTimer = 0;
+  const realtime = {
+    realtimeCursor: 0,
+    realtimeAbort: null,
+    realtimeRunning: false,
+    realtimeConnected: false,
+    realtimeRetryMs: 500,
+    realtimeEverConnected: false,
+    realtimeReconnectPending: false,
+    catchupNotification: null,
+    catchupNotificationTimer: 0,
+    realtimeCatchingUp: false,
+  };
   const operationalMetricQueue = [];
   let operationalMetricFlushTimer = 0;
   let operationalMetricFlushing = false;
@@ -745,7 +748,6 @@
   const optimisticMessagesByChat = new Map();
   const failedSendsByChat = new Map();
   const outboxOperationsByChat = new Map();
-  const outboxObjectUrls = new Map();
   const activeUploadRequests = new Map();
   let outboxSessionPaused = false;
   let outboxStorageErrorShown = false;
@@ -756,16 +758,10 @@
   let composerImagePreparationQueue = Promise.resolve();
   let composerAttachmentLimitError = '';
   const localComposerDrafts = new Map();
-  const composerWriteChains = new Map();
   const composerSendLocks = new Set();
-  let composerDatabasePromise = null;
-  let composerHydratedUserId = null;
-  let composerRestoreToken = 0;
-  let applyingComposerDraft = false;
   const draftSyncChains = new Map();
   const outboxTabId = crypto.randomUUID();
   const outboxChannel = 'BroadcastChannel' in window ? new BroadcastChannel('takt-outbox-v1') : null;
-  let outboxDatabasePromise = null;
   let outboxFlushPromise = null;
   let outboxFlushWake = null;
   let outboxRestoreToken = 0;
@@ -782,7 +778,6 @@
   let recordingPermissionPending = false;
   let recordingSession = null;
   let speechRecognition = null;
-  let draftTimer = 0;
   let menuMessage = null;
   let menuChatId = null;
   let groupPayload = null;
@@ -954,34 +949,6 @@
     updateCosmosParallax, scheduleCosmosResize, pauseCosmosForInteraction, setCosmosWindowFocused,
   } = window.TaktCosmosBackground({ mediaViewer, motionPreference, mobileLayoutPreference });
 
-  const loadFullMediaImage = (image) => {
-    const fullUrl = image?.dataset.fullMediaUrl;
-    if (!fullUrl || image.getAttribute('src') === fullUrl || image.dataset.fullMediaLoading === 'true') return;
-    image.dataset.fullMediaLoading = 'true';
-    const requestToken = `${Date.now()}-${Math.random()}`;
-    image.dataset.fullMediaRequest = requestToken;
-    const fullImage = new Image();
-    fullImage.decoding = 'async'; fullImage.referrerPolicy = 'no-referrer';
-    fullImage.addEventListener('load', () => {
-      if (image.isConnected && image.dataset.fullMediaRequest === requestToken && image.dataset.fullMediaVisible !== 'false') image.src = fullUrl;
-      delete image.dataset.fullMediaLoading;
-    }, { once: true });
-    fullImage.addEventListener('error', () => { delete image.dataset.fullMediaLoading; }, { once: true });
-    fullImage.src = fullUrl;
-  };
-  const mediaFullObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      entry.target.dataset.fullMediaVisible = String(entry.isIntersecting);
-      if (entry.isIntersecting) {
-        if (!motionPreference.matches) loadFullMediaImage(entry.target);
-        return;
-      }
-      const previewUrl = entry.target.dataset.previewMediaUrl;
-      if (previewUrl && entry.target.src !== previewUrl) entry.target.src = previewUrl;
-    });
-  }, { root: messageArea, rootMargin: '260px 0px' }) : null;
-  const releaseObservedMedia = (root) => root?.querySelectorAll?.('[data-full-media-url]').forEach((image) => mediaFullObserver?.unobserve(image));
-
   const deviceId = (() => {
     try {
       const saved = localStorage.getItem('takt.device.id');
@@ -1028,498 +995,22 @@
     return node;
   };
 
-  const isAvatarImage = (value) => /^(?:blob:|data:image\/|(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?\/api\/users\/\d+\/avatar(?:\?|$))/i.test(String(value || ''));
-  const avatarUserId = (value) => {
-    const match = String(value || '').match(/^(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?\/api\/users\/(\d+)\/avatar(?:\?|$)/i);
-    return match ? Number(match[1]) : 0;
-  };
-  const isNativeApiImageSource = (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || ''));
-  const isNativeApiResource = (value) => isNativeApiImageSource(value);
-  // Share concurrent copies only; release the URL after every consumer loads.
-  // Revision and authentication parameters remain part of the exact cache key.
-  const protectedImageLoads = new Map();
-  const acquireProtectedImage = (source) => {
-    let entry = protectedImageLoads.get(source);
-    if (!entry) {
-      entry = { users: 0, url: '', promise: null };
-      protectedImageLoads.set(source, entry);
-      entry.promise = fetch(source, { cache: 'force-cache', credentials: 'include' }).then(async (response) => {
-        if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-        const blob = await response.blob();
-        if (!String(blob.type || '').toLowerCase().startsWith('image/') || !Number(blob.size) || Number(blob.size) > 4 * 1024 * 1024) {
-          throw new Error('Invalid protected image response');
-        }
-        entry.url = URL.createObjectURL(blob);
-        if (!entry.users) URL.revokeObjectURL(entry.url);
-        return entry.url;
-      }).catch((error) => {
-        if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
-        throw error;
-      });
-    }
-    entry.users += 1;
-    let released = false;
-    return { promise: entry.promise, release: () => {
-      if (released) return;
-      released = true;
-      if (--entry.users) return;
-      if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
-      if (entry.url) URL.revokeObjectURL(entry.url);
-    } };
-  };
-  const loadImageSource = (image, value, options = {}) => {
-    const token = crypto.randomUUID();
-    image.dataset.imageLoadToken = token;
-    let retries = Math.max(0, Number(options.retries ?? 2));
-    const attempt = () => {
-      if (image.dataset.imageLoadToken !== token) return;
-      let imageLease = null;
-      const releaseObjectUrl = () => {
-        imageLease?.release();
-        imageLease = null;
-      };
-      const loaded = () => {
-        image.removeEventListener?.('error', failed);
-        if (imageLease) window.setTimeout(releaseObjectUrl, 0);
-      };
-      const failed = () => {
-        image.removeEventListener?.('load', loaded);
-        image.removeEventListener?.('error', failed);
-        releaseObjectUrl();
-        if (image.dataset.imageLoadToken !== token) return;
-        if (retries > 0) {
-          retries -= 1;
-          window.setTimeout(attempt, 240 * (3 - retries));
-        } else options.onError?.();
-      };
-      const source = String(value || '');
-      if (!options.protectedBlob || (!isNativeApiImageSource(source) && !/^\/api\/users\/\d+\/avatar(?:\?|$)/i.test(source))) {
-        image.addEventListener('load', loaded, { once: true });
-        image.addEventListener('error', failed, { once: true });
-        image.src = source;
-        return;
-      }
-      imageLease = acquireProtectedImage(source);
-      void imageLease.promise.then((objectUrl) => {
-        if (!imageLease) return;
-        if (image.dataset.imageLoadToken !== token) {
-          releaseObjectUrl();
-          return;
-        }
-        image.addEventListener('load', loaded, { once: true });
-        image.addEventListener('error', failed, { once: true });
-        image.src = objectUrl;
-      }).catch(failed);
-    };
-    attempt();
-    return image;
-  };
-  const rasterImageExtensions = {
-    jpe:'image/jpeg', pjpeg:'image/jpeg', jpg:'image/jpeg', jpeg:'image/jpeg', jfif:'image/jpeg', png:'image/png', apng:'image/png',
-    gif:'image/gif', webp:'image/webp', avif:'image/avif', heic:'image/heic', heif:'image/heic',
-    bmp:'image/bmp', dib:'image/bmp', tif:'image/tiff', tiff:'image/tiff',
-    ico:'image/vnd.microsoft.icon', cur:'image/vnd.microsoft.icon', jp2:'image/jp2', j2k:'image/jp2',
-    jpc:'image/jp2', jpx:'image/jp2', jpf:'image/jp2', pcx:'image/x-pcx', tga:'image/x-tga',
-    ppm:'image/x-portable-pixmap', pgm:'image/x-portable-pixmap', pbm:'image/x-portable-pixmap',
-    pnm:'image/x-portable-pixmap', qoi:'image/qoi', dds:'image/vnd-ms.dds', psd:'image/vnd.adobe.photoshop',
-  };
-  const imageMimeAliases = {
-    'image/jpg':'image/jpeg', 'image/pjpeg':'image/jpeg', 'image/x-png':'image/png', 'image/apng':'image/png',
-    'image/x-heic':'image/heic', 'image/x-heif':'image/heic', 'application/heic':'image/heic', 'application/heif':'image/heic', 'image/heif':'image/heic', 'image/heif-sequence':'image/heic', 'image/heic-sequence':'image/heic',
-    'image/x-windows-bmp':'image/bmp', 'image/x-ms-bmp':'image/bmp', 'image/x-bmp':'image/bmp', 'image/x-tiff':'image/tiff',
-    'image/x-icon':'image/vnd.microsoft.icon', 'image/ico':'image/vnd.microsoft.icon',
-    'image/jpeg2000':'image/jp2', 'image/jpx':'image/jp2', 'image/x-pcx':'image/x-pcx',
-    'image/x-portable-bitmap':'image/x-portable-pixmap', 'image/x-portable-graymap':'image/x-portable-pixmap',
-    'image/x-portable-anymap':'image/x-portable-pixmap', 'image/tga':'image/x-tga', 'image/x-targa':'image/x-tga',
-    'image/vnd.adobe.photoshop':'image/vnd.adobe.photoshop', 'application/vnd.adobe.photoshop':'image/vnd.adobe.photoshop',
-    'image/dds':'image/vnd-ms.dds',
-  };
-  const imageAttachmentType = (value) => {
-    const raw = typeof value === 'string' ? value : value?.content_type || value?.fileType || value?.type || '';
-    const type = String(raw).toLowerCase().split(';', 1)[0].trim();
-    if (type && !['application/octet-stream', 'binary/octet-stream', 'application/unknown'].includes(type)) return imageMimeAliases[type] || type;
-    const name = typeof value === 'object' ? value?.name || value?.fileName || '' : '';
-    return rasterImageExtensions[String(name).split('.').at(-1).toLowerCase()] || type;
-  };
-  const normalizedImageFile = (file) => {
-    const type = imageAttachmentType(file);
-    return file && type && type !== file.type && Object.values(rasterImageExtensions).includes(type)
-      ? new File([file], file.name, {type, lastModified:file.lastModified}) : file;
-  };
-  const previewableAttachmentTypes = new Set([
-    ...Object.values(rasterImageExtensions),
-    'video/mp4', 'video/webm', 'video/quicktime',
-  ]);
-  const previewableAttachmentKind = (contentType) => {
-    const normalized = imageAttachmentType(contentType);
-    if (normalized.startsWith('video/')) return 'video';
-    if (!previewableAttachmentTypes.has(normalized)) return '';
-    return 'image';
-  };
-  const videoThumbnailCache = new Map();
-  const attachmentPreviewUrl = (attachment, variant = 'display') => {
-    // Prepared outbox previews keep a large original available to the viewer
-    // without decoding it again in every pending bubble. They are local-only.
-    if (String(attachment?.local_preview_url || '').startsWith('blob:')) return attachment.local_preview_url;
-    const value = String(attachment?.url || '');
-    if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
-    const url = new URL(value, location.href);
-    url.searchParams.set('preview', variant === 'thumb' ? 'thumb' : 'display');
-    return url.href;
-  };
-  const attachmentViewUrl = (attachment) => {
-    const value = String(attachment?.url || '');
-    const type = imageAttachmentType(attachment);
-    if (previewableAttachmentKind(type) !== 'image' || ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'].includes(type)
-        || !/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
-    const url = new URL(value, location.href);
-    url.searchParams.set('preview', 'full');
-    return url.href;
-  };
-  const attachmentPlaybackUrl = (attachment) => {
-    const value = String(attachment?.url || '');
-    if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
-    const url = new URL(value, location.href);
-    url.searchParams.set('playback', '1');
-    return url.href;
-  };
-  const outboxPreparedFrames = new Map();
-  const readyMediaPreviews = new Map();
-  let readyMediaPreviewBytes = 0;
-  let readyMediaPreviewEpoch = 0;
-  const clearReadyMediaPreviews = () => {
-    readyMediaPreviews.clear(); readyMediaPreviewBytes = 0; readyMediaPreviewEpoch += 1;
-    outboxPreparedFrames.clear();
-  };
-  const cachedMediaPreview = (url) => {
-    const cached = readyMediaPreviews.get(url);
-    if (!cached) return null;
-    readyMediaPreviews.delete(url);
-    if (Date.now() - cached.at > 86400000) { readyMediaPreviewBytes -= cached.bytes; return null; }
-    readyMediaPreviews.set(url, cached);
-    return cached.image;
-  };
-  const rememberMediaPreview = (url, image, epoch) => {
-    // Outbox Blob URLs are revoked on acknowledgement. Keeping a second Image
-    // here cannot warm a later visit and needlessly retains its decoded frame.
-    if (String(url).startsWith('blob:')) return;
-    const bytes = image.naturalWidth * image.naturalHeight * 4;
-    if (epoch !== readyMediaPreviewEpoch || !bytes || bytes > 16 * 1024 * 1024) return;
-    const previous = readyMediaPreviews.get(url);
-    if (previous) readyMediaPreviewBytes -= previous.bytes;
-    readyMediaPreviews.delete(url);
-    // Never retain a message DOM node (or an animated original) through this cache.
-    const retained = new Image(); retained.decoding = 'async'; retained.src = url;
-    readyMediaPreviews.set(url, { image: retained, bytes, at: Date.now() });
-    readyMediaPreviewBytes += bytes;
-    while (readyMediaPreviewBytes > 16 * 1024 * 1024 || readyMediaPreviews.size > 64) {
-      const oldest = readyMediaPreviews.keys().next().value;
-      readyMediaPreviewBytes -= readyMediaPreviews.get(oldest).bytes;
-      readyMediaPreviews.delete(oldest);
-    }
-  };
-  const attachmentPreviewImage = (attachment, variant, onLoad, onUnavailable, videoFallback) => {
-    const cacheEpoch = readyMediaPreviewEpoch;
-    const previewUrl = attachmentPreviewUrl(attachment, variant);
-    const prepared = outboxPreparedFrames.get(previewUrl);
-    outboxPreparedFrames.delete(previewUrl);
-    const image = prepared || document.createElement('img');
-    image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
-    if (previewableAttachmentKind(attachment.content_type) === 'video') image.className = 'video-thumbnail';
-    const initialUrl = !prepared && variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
-    image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
-    let thumbnailReady = false;
-    let readyNotified = false;
-    const notifyReady = (loaded) => {
-      if (readyNotified) return;
-      readyNotified = true;
-      onLoad?.(loaded);
-    };
-    const current = () => cacheEpoch === readyMediaPreviewEpoch && image.isConnected !== false;
-    const originalVisible = () => previewUrl !== attachment.url && image.getAttribute('src')
-      && new URL(image.getAttribute('src'), location.href).href === new URL(attachment.url, location.href).href;
-    const retryPreview = async (operation, attempt, exhausted, url, retryLimit = 3) => {
-      if (!current() || originalVisible()) return;
-      // Local/provider URLs already are originals; they have no server preview
-      // to prepare and must keep the existing immediate unavailable/fallback.
-      if (url === attachment.url || String(url).startsWith('blob:')) { exhausted?.(); return; }
-      let response;
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const probeDeadline = window.setTimeout(() => controller?.abort(), 2500);
-      try {
-        // Image error events hide the HTTP status. A bodyless authenticated
-        // probe distinguishes temporary preparation from a missing legacy
-        // poster, without downloading an original or changing access checks.
-        response = await fetch(url, { method: 'HEAD', credentials: 'include', cache: 'no-store', signal: controller?.signal });
-      } catch {}
-      finally { window.clearTimeout(probeDeadline); }
-      if (!current() || originalVisible()) return;
-      if (response?.ok) {
-        // Preparation may have completed after the initial 503. Retry once
-        // immediately; a repeat decoding error still uses the legacy fallback.
-        if (!attempt) operation(1);
-        else exhausted?.();
-        return;
-      }
-      const transient = !response || response.status >= 500 || [408, 429].includes(response.status);
-      if (!transient) { exhausted?.(); return; }
-      // The server keeps only eight preparation jobs and asks cold callers to
-      // retry after two seconds. Preserve this bound instead of downloading a
-      // large original immediately when a nine-photo album fills that queue.
-      if (attempt < retryLimit) window.setTimeout(() => {
-        if (current() && !originalVisible()) operation(attempt + 1);
-      }, 2000 * (attempt + 1));
-      else exhausted?.(true);
-    };
-    const upgradeDisplay = (attempt = 0) => queueAttachmentPreviewUpgrade((release) => {
-      if (!current() || originalVisible()) { release(); return; }
-      const display = new Image();
-      display.decoding = 'async';
-      let settled = false;
-      let stopObserving = () => {};
-      const finish = () => {
-        if (settled) return false;
-        settled = true;
-        window.clearTimeout(deadline);
-        stopObserving();
-        release();
-        return true;
-      };
-      const failed = () => {
-        if (!finish()) return;
-        // A removed/stalled detached image must not retain a queue slot or
-        // deliver a late frame after a newer request has already succeeded.
-        display.dataset.imageLoadToken = '';
-        display.removeAttribute('src');
-        // The already loaded thumbnail remains on screen throughout recovery.
-        void retryPreview(upgradeDisplay, attempt, (temporary) => {
-          if (thumbnailReady) { onUnavailable?.(true); return; }
-          // A cold queue stays retryable without downloading a full original.
-          // Existing figure controls provide the explicit next attempt.
-          if (temporary) onUnavailable?.();
-          else useOriginal();
-        }, previewUrl, thumbnailReady ? 3 : 2);
-      };
-      const deadline = window.setTimeout(failed, 20000);
-      stopObserving = observeAttachmentPreviewConsumer(image, failed);
-      display.addEventListener('load', async () => {
-        try { await display.decode?.(); } catch {}
-        if (!finish() || !current()) return;
-        rememberMediaPreview(previewUrl, display, cacheEpoch);
-        image.closest?.('.message-media')?.classList.remove('is-preview-retry');
-        // A visible animated GIF may already have upgraded to its original.
-        if (!originalVisible()) {
-          const parent = image.parentElement;
-          if (attachment.content_type !== 'image/gif' && parent?.classList.contains('message-media-open') && window.requestAnimationFrame) {
-            // Crossfade a fully decoded frame above the existing thumbnail.
-            // Keeping that thumbnail intact avoids a blank/progressive repaint
-            // while the visible image switches its source on Android WebView.
-            display.alt = ''; display.className = image.className; display.classList.add('attachment-preview-upgrade');
-            display.dataset.previewQuality = 'display'; display.style.opacity = '0';
-            display.style.objectFit = window.getComputedStyle(image).objectFit;
-            display.setAttribute('aria-hidden', 'true'); parent.append(display);
-            // Reconciliation can hand this decoded frame to a newer row while
-            // either callback waits. Its old animation no longer owns it.
-            const ownsDisplay = () => display.parentElement === parent && display.classList.contains('attachment-preview-upgrade');
-            window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-              if (!ownsDisplay()) return;
-              if (!current()) { display.remove(); return; }
-              display.style.opacity = '1';
-              window.setTimeout(() => {
-                if (!ownsDisplay()) return;
-                if (!current() || originalVisible()) { display.remove(); return; }
-                // Promote the decoded, already painted frame itself. Copying
-                // its URL back to the thumbnail starts another image load and
-                // can discard the only visible frame on a cache/network miss.
-                display.classList.remove('attachment-preview-upgrade');
-                display.removeAttribute('aria-hidden');
-                image.replaceWith(display);
-                // A failed thumbnail never fired its load callback. Promoting
-                // the decoded display must still settle the reserved figure.
-                notifyReady(display);
-                parent.dispatchEvent(new Event('takt-preview-ready'));
-              }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
-            }));
-          } else {
-            image.dataset.previewQuality = 'display';
-            image.src = previewUrl;
-          }
-        }
-      }, { once: true });
-      loadImageSource(display, previewUrl, { retries: 0, onError: failed });
-    });
-    // Retry only the clear frame. Rebuilding the figure would discard the
-    // thumbnail already on screen and bring back the empty-frame flash.
-    image.retryClearPreview = () => {
-      if (current() && thumbnailReady && image.dataset.previewQuality === 'thumb') upgradeDisplay();
-    };
-    image.addEventListener('load', async () => {
-      thumbnailReady = true;
-      if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') upgradeDisplay();
-      try { await image.decode?.(); } catch {}
-      if (!current()) return;
-      const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
-      if (timing) recordUiMetric('media_preview_ms', previewableAttachmentKind(attachment.content_type), timing.duration);
-      notifyReady(image);
-      if (image.src === previewUrl && image.dataset.previewQuality === 'display') rememberMediaPreview(previewUrl, image, cacheEpoch);
-    }, { once: true });
-    const useOriginal = () => {
-      image.dataset.previewQuality = 'display';
-      if (previewableAttachmentKind(attachment.content_type) === 'video') {
-        const video = document.createElement('video');
-        video.preload = 'metadata'; video.muted = true; video.playsInline = true;
-        video.addEventListener('error', () => onUnavailable?.(), { once: true });
-        image.replaceWith(video);
-        videoFallback?.(video);
-        video.src = attachmentPlaybackUrl(attachment);
-        prepareVideoThumbnail(video);
-      } else loadImageSource(image, attachment.url, { onError: onUnavailable });
-    };
-    const loadPreview = (url, attempt = 0) => loadImageSource(image, url, { retries: 0, onError: () => {
-      if (url !== previewUrl) {
-        // Display previews may already be available even when the tiny file
-        // failed. Try them immediately, using the same four-request queue.
-        upgradeDisplay(); return;
-      }
-      void retryPreview((next) => loadPreview(url, next), attempt, (temporary) => {
-        if (temporary) { onUnavailable?.(); return; }
-        if (url === attachment.url && previewableAttachmentKind(attachment.content_type) !== 'video') {
-          onUnavailable?.(); return;
-        }
-        image.dataset.previewQuality = 'display';
-        // A missing tiny thumbnail does not imply the display preview is absent.
-        // Try that bounded image before downloading a potentially huge original.
-        if (url !== previewUrl) loadPreview(previewUrl);
-        else useOriginal();
-      }, url, 2);
-    } });
-    if (prepared) {
-      // The composer remains visible until this bounded frame is decoded.
-      // Use that exact node; reassigning src would restart the first paint.
-      thumbnailReady = true;
-      notifyReady(image);
-    } else loadPreview(initialUrl);
-    return image;
-  };
-  const attachmentPreviewUpgrades = [];
-  let activeAttachmentPreviewUpgrades = 0;
-  const queueAttachmentPreviewUpgrade = (operation) => {
-    attachmentPreviewUpgrades.push(operation);
-    const drain = () => {
-      while (activeAttachmentPreviewUpgrades < 4 && attachmentPreviewUpgrades.length) {
-        const next = attachmentPreviewUpgrades.shift();
-        activeAttachmentPreviewUpgrades += 1;
-        let released = false;
-        next(() => {
-          if (released) return;
-          released = true;
-          activeAttachmentPreviewUpgrades -= 1;
-          drain();
-        });
-      }
-    };
-    drain();
-  };
-  const attachmentPreviewConsumers = new Map();
-  const attachmentPreviewRemovalObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => {
-    // Only the four active upgrades are retained and inspected. Removing an
-    // album frees its slots immediately instead of waiting for network timers.
-    [...attachmentPreviewConsumers].forEach(([image, cancel]) => {
-      if (!image.isConnected) cancel();
-    });
-  }) : null;
-  const observeAttachmentPreviewConsumer = (image, cancel) => {
-    if (!attachmentPreviewRemovalObserver) return () => {};
-    if (!attachmentPreviewConsumers.size) attachmentPreviewRemovalObserver.observe(document.body, { childList: true, subtree: true });
-    attachmentPreviewConsumers.set(image, cancel);
-    return () => {
-      if (attachmentPreviewConsumers.get(image) === cancel) attachmentPreviewConsumers.delete(image);
-      if (!attachmentPreviewConsumers.size) attachmentPreviewRemovalObserver.disconnect();
-    };
-  };
-  const prepareVideoThumbnail = (video) => {
-    const source = video.src;
-    video.style.opacity = '0';
-    video.preload = 'metadata';
-    const host = () => video.closest('figure, .compact-media-preview');
-    const reveal = (url) => {
-      const image = document.createElement('img');
-      image.alt = ''; image.src = url; image.className = 'video-thumbnail';
-      const commit = () => {
-        host()?.classList.remove('is-loading', 'is-unavailable');
-        video.replaceWith(image);
-        video.pause(); video.removeAttribute('src'); video.load();
-      };
-      if (image.decode) void image.decode().then(commit, commit);
-      else if (image.addEventListener) image.addEventListener('load', commit, { once: true });
-      else commit();
-    };
-    if (videoThumbnailCache.has(source)) {
-      window.queueMicrotask(() => reveal(videoThumbnailCache.get(source)));
-      return;
-    }
-    let captured = false;
-    const capture = () => {
-      if (captured || video.seeking || video.readyState < 2 || !video.videoWidth) return;
-      const canvas = document.createElement('canvas');
-      const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      try {
-        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-        const url = canvas.toDataURL('image/jpeg', .85);
-        captured = true;
-        videoThumbnailCache.set(source, url);
-        if (videoThumbnailCache.size > 48) videoThumbnailCache.delete(videoThumbnailCache.keys().next().value);
-        reveal(url);
-      } catch { host()?.classList.add('is-unavailable'); }
-    };
-    video.addEventListener('loadedmetadata', () => {
-      try {
-        const duration = Number.isFinite(video.duration) ? video.duration : 0;
-        video.currentTime = Math.min(1, Math.max(.12, duration * .04 || .12));
-      } catch {}
-    }, { once: true });
-    video.addEventListener('seeked', capture, { once: true });
-    video.addEventListener('loadeddata', capture, { once: true });
-    video.addEventListener('canplay', capture, { once: true });
-    video.addEventListener('error', () => host()?.classList.add('is-unavailable'), { once: true });
-  };
+  const {
+    isAvatarImage, isNativeApiResource, loadImageSource, imageAttachmentType, normalizedImageFile, previewableAttachmentKind,
+    attachmentPreviewUrl, attachmentViewUrl, attachmentPlaybackUrl,
+  } = window.TaktImageSources;
+  const {
+    loadFullMediaImage, mediaFullObserver, releaseObservedMedia, attachmentPreviewImage, compactMediaPreview, prepareVideoThumbnail,
+    cachedMediaPreview, rememberMediaPreview, clearReadyMediaPreviews, clearVideoThumbnails,
+    getMediaPreviewBytes, getMediaPreviewEpoch, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
+  } = window.TaktMediaPreviews({
+    messageArea, motionPreference, make, iconMarkup: (name) => iconMarkup(name), previewableAttachmentKind,
+    loadImageSource, attachmentPreviewUrl, attachmentPlaybackUrl, recordUiMetric: (...args) => recordUiMetric(...args),
+    waitForClientOperation: (...args) => waitForClientOperation(...args),
+    isCurrentOutboxItem: (item) => Number(activeChatId) === Number(item.chatId)
+      && Number(serverState?.current_user?.id) === Number(item.userId),
+  });
 
-  const compactMediaPreview = (source, className = 'compact-media-preview') => {
-    const attachment = source?.attachment || source?.attachments?.[0] || null;
-    const media = source?.media || null;
-    const previewKind = attachment ? previewableAttachmentKind(attachment.content_type) : (media ? 'image' : '');
-    const previewUrl = attachment ? attachmentPreviewUrl(attachment, 'thumb') : media?.preview_url || media?.url || '';
-    if (!attachment && !media) return null;
-    const preview = make('span', `compact-media-preview ${className} is-${previewKind || 'file'}`);
-    preview.setAttribute('aria-hidden', 'true');
-    if (attachment?.spoiler) {
-      preview.classList.add('is-spoiler-preview');
-      preview.textContent = '✦';
-    } else if (attachment && previewKind && previewUrl) {
-      preview.append(attachmentPreviewImage(attachment, 'thumb'));
-      if (previewKind === 'video') preview.append(make('i', 'compact-media-play'));
-    } else if (previewKind === 'image' && previewUrl) {
-      const image = document.createElement('img');
-      image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
-      loadImageSource(image, previewUrl);
-      preview.append(image);
-    } else if (previewKind === 'video' && previewUrl) {
-      const video = document.createElement('video');
-      video.src = previewUrl; video.muted = true; video.playsInline = true; video.preload = 'metadata';
-      video.addEventListener('loadedmetadata', () => {
-        if (Number.isFinite(video.duration) && video.duration > 0) {
-          try { video.currentTime = Math.min(.08, Math.max(.001, video.duration / 1000)); } catch {}
-        }
-      }, { once: true });
-      preview.append(video, make('i', 'compact-media-play'));
-      prepareVideoThumbnail(video);
-    } else {
-      preview.innerHTML = iconMarkup(attachment?.kind === 'voice' || String(attachment?.content_type || '').startsWith('audio/') ? 'mic' : 'file');
-    }
-    return preview;
-  };
   const attachmentPreviewLabel = (attachment, count = 1) => {
     if (count > 1) return `${tr('Медиа', 'Media')} · ${count}`;
     if (!attachment) return tr('Вложение', 'Attachment');
@@ -1590,142 +1081,10 @@
     preview.append(copy);
     return preview;
   };
-  const avatarInitials = (value) => {
-    const name = String(value || '?').trim();
-    if (!name) return '?';
-    if (!/\s/.test(name) && name.length <= 2) return name.toUpperCase();
-    return name.split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase() || '?';
-  };
-  const decodedAvatarCopies = new WeakMap();
-  const setAvatar = (node, value, fallback = '?', expectedUserId = 0) => {
-    if (!node) return node;
-    const safeFallback = avatarInitials(fallback);
-    const avatarValue = isAvatarImage(value) ? String(value) : String(value || safeFallback);
-    const imageValue = isAvatarImage(avatarValue);
-    const sourceUserId = avatarUserId(avatarValue);
-    const ownerUserId = Number(expectedUserId) || 0;
-    if (ownerUserId) node.dataset.avatarExpectedUserId = String(ownerUserId);
-    else delete node.dataset.avatarExpectedUserId;
-    if (sourceUserId) node.dataset.avatarUserId = String(sourceUserId);
-    else delete node.dataset.avatarUserId;
-    if (node.dataset.avatarValue === avatarValue && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) return node;
-    node.dataset.avatarValue = avatarValue;
-    delete node.dataset.avatarRetryValue;
-    const token = crypto.randomUUID();
-    node.dataset.avatarLoadToken = token;
-    const currentDot = () => [...node.children].find((child) => child.classList.contains('online-dot')) || null;
-    const commitFallback = () => {
-      if (node.dataset.avatarLoadToken !== token) return;
-      const dot = currentDot();
-      node.classList.remove('has-avatar-image');
-      node.replaceChildren(document.createTextNode(imageValue ? safeFallback : avatarValue));
-      if (dot) node.append(dot);
-    };
-    if (!imageValue) {
-      node.dataset.avatarState = 'fallback';
-      commitFallback();
-      return node;
-    }
-    if (ownerUserId && sourceUserId && ownerUserId !== sourceUserId) {
-      node.dataset.avatarState = 'mismatch';
-      commitFallback();
-      return node;
-    }
-    // A displayed image may outlive its revoked blob URL. Copy its decoded
-    // pixels, never its src; cache by image identity so revisions stay isolated.
-    let reusableAvatar = '';
-    if (node.classList.contains('reaction-face')) {
-      const warm = [...app.querySelectorAll('[data-avatar-state="visible"]')].find(candidate =>
-        candidate !== node && candidate.dataset.avatarValue === avatarValue
-        && (!ownerUserId || Number(candidate.dataset.avatarExpectedUserId || candidate.dataset.avatarUserId) === ownerUserId)
-        && candidate.querySelector('img')?.complete && candidate.querySelector('img')?.naturalWidth > 0);
-      const decoded = warm?.querySelector('img');
-      if (decoded) {
-        try {
-          reusableAvatar = decodedAvatarCopies.get(decoded) || '';
-          if (!reusableAvatar) {
-            const canvas = document.createElement('canvas');
-            canvas.width = decoded.naturalWidth; canvas.height = decoded.naturalHeight;
-            canvas.getContext('2d').drawImage(decoded, 0, 0);
-            reusableAvatar = canvas.toDataURL('image/png');
-            decodedAvatarCopies.set(decoded, reusableAvatar);
-          }
-        } catch { /* Tainted or unavailable pixels use the authenticated loader. */ }
-      }
-    }
-    node.dataset.avatarState = 'loading';
-    const image = document.createElement('img');
-    image.alt = '';
-    image.decoding = 'async';
-    image.addEventListener('load', () => {
-      if (node.dataset.avatarLoadToken !== token) return;
-      const dot = currentDot();
-      if (reusableAvatar && image.src === reusableAvatar) decodedAvatarCopies.set(image, reusableAvatar);
-      node.classList.add('has-avatar-image');
-      node.dataset.avatarState = 'visible';
-      node.replaceChildren(image);
-      if (dot) node.append(dot);
-    }, { once: true });
-    const loadOriginalAvatar = () => loadImageSource(image, avatarValue, { protectedBlob: true, onError: () => {
-      if (node.dataset.avatarLoadToken !== token) return;
-      delete node.dataset.avatarValue;
-      node.dataset.avatarRetryValue = avatarValue;
-      node.classList.remove('has-avatar-image');
-      node.dataset.avatarState = 'error';
-      commitFallback();
-    } });
-    if (reusableAvatar) {
-      image.addEventListener('error', () => {
-        if (node.dataset.avatarLoadToken === token) loadOriginalAvatar();
-      }, { once: true });
-      image.src = reusableAvatar;
-    } else loadOriginalAvatar();
-    if (!node.childNodes.length) commitFallback();
-    return node;
-  };
-  let lastImageRecoveryAt = -Infinity;
-  const retryVisibleImages = () => {
-    if (document.hidden || !canReachServer() || Date.now() - lastImageRecoveryAt < 1000) return;
-    lastImageRecoveryAt = Date.now();
-    const visible = (node) => {
-      const rect = node.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
-        && rect.top < window.innerHeight && rect.left < window.innerWidth;
-    };
-    // Do not wait for state/history to change: unchanged rows are deliberately
-    // retained during sync, including images which failed while offline.
-    app.querySelectorAll('[data-avatar-retry-value]').forEach((node) => {
-      if (visible(node)) setAvatar(node, node.dataset.avatarRetryValue, node.textContent, node.dataset.avatarExpectedUserId);
-    });
-    app.querySelectorAll('.message-media.is-unavailable .media-load-retry, .message-media.is-preview-retry .media-load-retry').forEach((button) => {
-      if (visible(button) && !button.closest('.is-spoiler')) button.click();
-    });
-    app.querySelectorAll('.youtube-preview-media.is-unavailable').forEach((media) => {
-      if (visible(media)) loadYoutubePreview(media);
-    });
-  };
-  const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
-
-  const captureListAvatars = (cardSelector) => {
-    const retained = new Map();
-    list.querySelectorAll(cardSelector).forEach((card) => {
-      const avatar = [...card.children].find((child) => child.classList.contains('avatar'));
-      if (!avatar || !card.dataset.chatId) return;
-      const key = String(card.dataset.chatId);
-      const avatars = retained.get(key) || [];
-      avatars.push(avatar);
-      retained.set(key, avatars);
-    });
-    return retained;
-  };
-
-  const reuseListAvatar = (retained, chatId, className, value, fallback = '?', expectedUserId = 0) => {
-    const avatars = retained.get(String(chatId));
-    const avatar = avatars?.shift() || make('div');
-    avatar.querySelector('.online-dot')?.remove();
-    avatar.className = className;
-    return setAvatar(avatar, value, fallback, expectedUserId);
-  };
+  const { setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages } = window.TaktAvatars({
+    app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId: window.TaktImageSources.avatarUserId,
+    loadYoutubePreview: (media) => loadYoutubePreview(media),
+  });
 
   const iconMarkup = (name) => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
 
@@ -2524,101 +1883,9 @@
   window.addEventListener('pageshow', resumeUpdateChecks);
   window.addEventListener('online', resumeUpdateChecks);
 
-  const openOutboxDatabase = () => {
-    if (!window.indexedDB) return Promise.resolve(null);
-    outboxDatabasePromise ||= openClientDatabase('takt-outbox', (database) => {
-      const store = database.createObjectStore('items', { keyPath: 'clientId' });
-      store.createIndex('userId', 'userId');
-      store.createIndex('userChat', ['userId', 'chatId']);
-    });
-    // Retain a rejected promise: never silently replace a persisted outbox with an empty one.
-    return outboxDatabasePromise;
-  };
-
-  const outboxStoreOperation = async (mode, operation) => {
-    const database = await openOutboxDatabase();
-    if (!database) return operation(null);
-    const transaction = database.transaction('items', mode);
-    const complete = new Promise((resolve, reject) => {
-      let result;
-      try { result = operation(transaction.objectStore('items')); }
-      catch (error) { transaction.abort(); reject(error); return; }
-      transaction.addEventListener('complete', () => resolve(result));
-      transaction.addEventListener('error', () => reject(transaction.error));
-      transaction.addEventListener('abort', () => reject(transaction.error || new Error('Outbox transaction aborted')));
-    });
-    return waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
-  };
-
-  const putOutboxItem = async (item, announce = true) => {
-    if (!item.volatile) await outboxStoreOperation('readwrite', (store) => store?.put(item));
-    outboxMemory.set(item.clientId, item);
-    if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
-    return item;
-  };
-
-  const deleteOutboxItem = async (item, announce = true) => {
-    if (!item.volatile) await outboxStoreOperation('readwrite', (store) => store?.delete(item.clientId));
-    outboxMemory.delete(item.clientId);
-    if (announce) outboxChannel?.postMessage({ type: 'changed', userId: item.userId, source: outboxTabId });
-  };
-
-  const listOutboxItems = async (userId) => {
-    const database = await openOutboxDatabase();
-    if (!database) return [...outboxMemory.values()].filter((item) => item.userId === userId);
-    const persisted = await new Promise((resolve, reject) => {
-      const request = database.transaction('items').objectStore('items').index('userId').getAll(userId);
-      request.addEventListener('success', () => resolve(request.result || []));
-      request.addEventListener('error', () => reject(request.error));
-    });
-    const merged = new Map(persisted.map((item) => [item.clientId, item]));
-    // IndexedDB is authoritative for durable items. Another tab can settle or
-    // advance one while this tab still holds an older in-memory copy.
-    for (const item of outboxMemory.values()) if (item.userId === userId && item.volatile) merged.set(item.clientId, item);
-    return [...merged.values()];
-  };
-
-  const outboxPreviewUrl = (item, attachment = item, prepared = false) => {
-    const usePrepared = prepared && attachment.preview instanceof Blob && attachment.fileType !== 'image/gif';
-    const file = usePrepared ? attachment.preview : attachment.file;
-    if (!file) return '';
-    const key = `${item.clientId}:${attachment.clientId || ''}${usePrepared ? ':display' : ''}`;
-    if (!outboxObjectUrls.has(key)) outboxObjectUrls.set(key, URL.createObjectURL(file));
-    return outboxObjectUrls.get(key);
-  };
-
-  const releaseOutboxPreview = (clientId) => {
-    const prefix = `${clientId}:`;
-    for (const [key, url] of outboxObjectUrls) {
-      if (!key.startsWith(prefix)) continue;
-      outboxPreparedFrames.delete(url);
-      URL.revokeObjectURL(url);
-      outboxObjectUrls.delete(key);
-    }
-  };
-
-  const prepareOutboxPreviewFrames = async (item) => {
-    if (Number(activeChatId) !== Number(item.chatId)
-      || Number(serverState?.current_user?.id) !== Number(item.userId)) return;
-    const epoch = readyMediaPreviewEpoch;
-    const attachments = item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : [];
-    // Decode the source the bubble will actually use. Detailed photos can
-    // exceed the prepared-preview size cap; those still use their original.
-    // GIF playback and videos without a poster keep their existing path.
-    await Promise.all(attachments.filter(attachment => attachment.fileType !== 'image/gif'
-      && (attachment.preview instanceof Blob || previewableAttachmentKind(attachment.fileType) === 'image')).map(async attachment => {
-      const url = outboxPreviewUrl(item, attachment, true);
-      if (outboxPreparedFrames.has(url)) return;
-      const image = new Image(); image.decoding = 'async'; image.src = url;
-      try { await waitForClientOperation(image.decode(), 2500); }
-      catch { image.removeAttribute('src'); return; }
-      if (epoch !== readyMediaPreviewEpoch || Number(activeChatId) !== Number(item.chatId)
-        || Number(serverState?.current_user?.id) !== Number(item.userId)
-        || ![...outboxObjectUrls.values()].includes(url)) return;
-      outboxPreparedFrames.set(url, image);
-      while (outboxPreparedFrames.size > 16) outboxPreparedFrames.delete(outboxPreparedFrames.keys().next().value);
-    }));
-  };
+  const { openOutboxDatabase, outboxStoreOperation, putOutboxItem, deleteOutboxItem, listOutboxItems, resetOutboxDatabase } = window.TaktOutboxStorage({
+    openClientDatabase, waitForClientOperation, outboxMemory, outboxChannel, outboxTabId,
+  });
 
   const registerOutboxOperation = (item) => {
     if (item.type !== 'operation' || item.operation === 'draft') return;
@@ -2790,182 +2057,12 @@
     return Number.isFinite(seconds) && seconds > 0 ? Math.min(3600, Math.ceil(seconds)) : 0;
   };
 
-  const appleWebKitUpload = /(?:Macintosh|iPhone|iPad|iPod)/i.test(navigator.userAgent);
-  const androidWebViewUpload = /Android/i.test(navigator.userAgent);
-  const preparedComposerUploadBlobs = new WeakSet();
-  const materializeUploadBlob = async (value, fileName = '') => {
-    if (!(value instanceof Blob)
-      || preparedComposerUploadBlobs.has(value)
-      || (!appleWebKitUpload && !(androidWebViewUpload && value.size <= 16 * 1024 * 1024))) return value;
-    // WebViews can restore a File with valid metadata but an unreadable backing
-    // store. Verify and detach ordinary photos just before multipart encoding;
-    // avoid another full in-memory copy for large videos and files.
-    let bytes;
-    try { bytes = await value.arrayBuffer(); }
-    catch {
-      const error = new Error(tr('Устройство не смогло прочитать файл. Удалите неотправленное вложение и выберите его заново.', 'The device could not read this file. Remove the unsent attachment and select it again.'));
-      error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; throw error;
-    }
-    if (bytes.byteLength !== value.size) {
-      const error = new Error(tr('Не удалось восстановить файл для отправки. Выберите его заново.', 'The file could not be restored for upload. Select it again.'));
-      error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; throw error;
-    }
-    const options = { type: value.type || 'application/octet-stream' };
-    return fileName
-      ? new File([bytes], fileName, { ...options, lastModified: Number(value.lastModified) || Date.now() })
-      : new Blob([bytes], options);
-  };
-
-  const uploadOutboxAttachment = async (item, onProgress, attachment = item, position = 0, total = 1) => {
-    if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
-    const uploadFile = await materializeUploadBlob(attachment.file, attachment.fileName);
-    const uploadPreview = await materializeUploadBlob(attachment.preview);
-    const uploadThumbnail = await materializeUploadBlob(attachment.thumbnail);
-    if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
-    return new Promise((resolve, reject) => {
-    if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; reject(error); return; }
-    const request = new XMLHttpRequest();
-    let stalled = false;
-    let idleTimer;
-    const resetIdleTimer = () => {
-      window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => { stalled = true; request.abort(); }, 45000);
-    };
-    request.addEventListener('loadend', () => window.clearTimeout(idleTimer));
-    activeUploadRequests.set(item.clientId, request);
-    request.open('POST', `/api/chats/${item.chatId}/attachments`);
-    request.responseType = 'json'; request.withCredentials = true;
-    if (csrfToken) request.setRequestHeader('X-CSRF-Token', csrfToken);
-    request.setRequestHeader('X-Takt-Device-Id', deviceId);
-    request.setRequestHeader('X-Takt-Device-Label', deviceLabel);
-    if (devicePublicKey) request.setRequestHeader('X-Takt-Device-Key', devicePublicKey);
-    request.upload.addEventListener('progress', (event) => {
-      resetIdleTimer();
-      if (event.lengthComputable) onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
-    });
-    request.addEventListener('load', () => {
-      activeUploadRequests.delete(item.clientId);
-      const data = request.response || {};
-      if (request.status >= 200 && request.status < 300) resolve(data);
-      else {
-        const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded'));
-        error.status = request.status;
-        error.retryAfter = retryAfterSeconds(data.retry_after ?? request.getResponseHeader('Retry-After'));
-        reject(error);
-      }
-    });
-    request.addEventListener('error', () => {
-      activeUploadRequests.delete(item.clientId);
-      const unreadable = request.taktTransportFailureCode === 'UPLOAD_BODY_READ';
-      const error = new TypeError(unreadable
-        ? tr('Устройство не смогло прочитать файл. Удалите неотправленное вложение и выберите его заново.', 'The device could not read the file. Remove the unsent attachment and select it again.')
-        : tr('Сбой сети при отправке файла. Такт повторит попытку.', 'Network error while sending the file. Takt will retry.'));
-      if (unreadable) { error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; }
-      reject(error);
-    });
-    request.addEventListener('abort', () => {
-      activeUploadRequests.delete(item.clientId);
-      const error = new Error(stalled ? tr('Сервер не отвечает на загрузку. Повторим отправку.', 'Upload stalled. Sending will be retried.') : tr('Загрузка отменена', 'Upload cancelled'));
-      if (stalled) error.status = 408; else error.cancelled = true;
-      reject(error);
-    });
-    const form = new FormData();
-    form.append('file', uploadFile, attachment.fileName);
-    if (uploadPreview) form.append('preview', uploadPreview, 'preview.webp');
-    if (uploadThumbnail) form.append('thumbnail', uploadThumbnail, 'thumbnail.webp');
-    form.append('kind', attachment.kind);
-    if (attachment.spoiler) form.append('spoiler', '1');
-    form.append('client_id', attachment.clientId || item.clientId);
-    form.append('message_client_id', item.clientId);
-    form.append('position', String(position));
-    form.append('total', String(total));
-    if (position === 0 && item.body) form.append('body', item.body);
-    if (position === 0 && item.reply?.id) form.append('reply_to_id', String(item.reply.id));
-    if (position === 0 && item.reply?.quote) form.append('reply_quote', item.reply.quote);
-    if (attachment.width) form.append('width', String(attachment.width));
-    if (attachment.height) form.append('height', String(attachment.height));
-    if (attachment.transcript) form.append('transcript', attachment.transcript);
-    resetIdleTimer();
-    try { request.send(form); } catch (error) { window.clearTimeout(idleTimer); activeUploadRequests.delete(item.clientId); reject(error); }
-    });
-  };
-
-  const requestOutboxJson = (url, options) => {
-    const controller = new AbortController();
-    return waitForClientOperation(requestJson(url, { ...options, signal: controller.signal }), 20000, () => controller.abort());
-  };
-  const albumUploadProgress = (attachments) => {
-    let total = 0, uploaded = 0;
-    for (const attachment of attachments) {
-      const bytes = Math.max(1, Number(attachment.fileSize || attachment.file?.size) || 1);
-      const progress = attachment.uploadState === 'sent' ? 100 : Math.max(0, Math.min(99, Number(attachment.uploadProgress) || 0));
-      total += bytes; uploaded += bytes * progress;
-    }
-    return total ? Math.min(99, Math.round(uploaded / total)) : 0;
-  };
-  const sendOutboxItem = async (item) => {
-    const ownsSession = () => !outboxSessionPaused && Number(item.userId) === Number(serverState?.current_user?.id);
-    const requireOwner = () => {
-      if (!ownsSession()) { const error = new Error('Outbox session changed'); error.cancelled = true; throw error; }
-    };
-    requireOwner();
-    if (item.type === 'operation') {
-      return requestOutboxJson(item.url, {
-        method: item.method,
-        body: item.payload === undefined ? undefined : JSON.stringify(item.payload),
-      });
-    }
-    if (item.type === 'attachment') {
-      item.uploadState = 'uploading';
-      renderOutboxItem(item);
-      return uploadOutboxAttachment(item, (progress) => {
-        if (!ownsSession()) return;
-        item.progress = progress; item.uploadProgress = progress; renderOutboxItem(item);
-      });
-    }
-    if (item.type === 'album') {
-      let response = null;
-      const total = item.attachments.length;
-      for (const [position, attachment] of item.attachments.entries()) {
-        requireOwner();
-        // Recheck the final position if the app stopped after publication but
-        // before removing the album from the durable outbox.
-        if (attachment.uploadState === 'sent' && position < total - 1) continue;
-        item.uploadIndex = position + 1;
-        item.attachments.forEach((candidate, index) => {
-          if (candidate.uploadState === 'sent') return;
-          candidate.uploadState = index === position ? 'uploading' : 'queued';
-        });
-        renderOutboxItem(item);
-        response = await uploadOutboxAttachment(item, (progress) => {
-          if (!ownsSession()) return;
-          attachment.uploadProgress = progress;
-          item.progress = albumUploadProgress(item.attachments);
-          renderOutboxItem(item);
-        }, attachment, position, total);
-        if (position === total - 1 && !response?.message) {
-          // A restored server may have lost staged positions that were saved
-          // by this device. Replay the same IDs to deduplicate surviving parts.
-          for (const candidate of item.attachments) {
-            candidate.uploadState = 'queued';
-            candidate.uploadProgress = 0;
-          }
-          throw new TypeError(tr('Альбом ещё не подтверждён. Повторяем отправку.', 'The album is not confirmed yet. Retrying.'));
-        }
-        attachment.uploadState = 'sent'; attachment.uploadProgress = 100;
-        item.progress = albumUploadProgress(item.attachments); renderOutboxItem(item);
-        // Keep the confirmed positions across an app restart without re-uploading
-        // them (which can consume the mobile upload rate-limit again).
-        await putOutboxItem(item, false);
-      }
-      return response;
-    }
-    const endpoint = item.type === 'media' ? 'media' : 'messages';
-    const body = item.type === 'media'
-      ? { ...item.mediaPayload, client_id: item.clientId }
-      : { body: item.body, reply_to_id: item.reply?.id || null, reply_quote: item.reply?.quote || '', client_id: item.clientId };
-    return requestOutboxJson(`/api/chats/${item.chatId}/${endpoint}`, { method: 'POST', body: JSON.stringify(body) });
-  };
+  const { preparedComposerUploadBlobs, requestOutboxJson, sendOutboxItem } = window.TaktOutboxTransport({
+    tr, requestJson, waitForClientOperation, retryAfterSeconds, activeUploadRequests, cancelledUploadIds,
+    deviceId, deviceLabel, getUploadCredentials: () => ({ csrfToken, devicePublicKey }),
+    getUserId: () => serverState?.current_user?.id, isSessionPaused: () => outboxSessionPaused,
+    renderOutboxItem, putOutboxItem,
+  });
 
   const scheduleOutboxFlush = (delay = 0) => {
     const target = Date.now() + Math.max(0, delay);
@@ -3335,7 +2432,6 @@
 
   const notificationModeCursors = new Map();
   const deferredChatNotifications = new Map();
-  let realtimeCatchingUp = false;
   const notificationModeKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
   const applyChatNotificationMode = (chatId, mode, cursor = 0) => {
     if (!['all', 'mentions', 'muted'].includes(mode)) return;
@@ -3372,10 +2468,10 @@
     }
     if (!events.length) return;
     const notification = await handleRealtimeEvents(events, { notificationOnly: true, deferNotification: deferred,
-      previousNotification: deferred ? catchupNotification : null });
+      previousNotification: deferred ? realtime.catchupNotification : null });
     if (deferred && notification) {
-      catchupNotification = notification;
-      if (!realtimeCatchingUp && !catchupNotificationTimer) catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
+      realtime.catchupNotification = notification;
+      if (!realtime.realtimeCatchingUp && !realtime.catchupNotificationTimer) realtime.catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
     }
   };
 
@@ -4793,41 +3889,11 @@
     return figure;
   };
 
-  const mediaItemsIn = (container) => [...container.querySelectorAll('[data-open-media]')].filter(trigger => !trigger.closest('.is-spoiler')).map((trigger) => ({
-    trigger,
-    url: trigger.dataset.mediaUrl,
-    originalUrl: trigger.dataset.mediaOriginalUrl || trigger.dataset.mediaUrl,
-    previewUrl: trigger.dataset.mediaPreviewUrl || trigger.dataset.mediaUrl,
-    posterUrl: trigger.querySelector('img.video-thumbnail')?.currentSrc || trigger.querySelector('img.video-thumbnail')?.src || '',
-    kind: trigger.dataset.mediaKind || 'image',
-    title: trigger.dataset.mediaTitle || tr('Медиа', 'Media'),
-    providerId: trigger.dataset.providerId || '',
-    width: Number(trigger.dataset.mediaWidth) || null,
-    height: Number(trigger.dataset.mediaHeight) || null,
-    download: trigger.dataset.mediaDownload || '',
-    mime: trigger.dataset.mediaMime || '',
-  })).filter((item) => item.url);
-
-  const mediaItemsInConversation = () => {
-    const visible = mediaItemsIn(messageArea);
-    const messages = conversationWindows.get(Number(activeChatId))?.messages;
-    if (!messages) return visible;
-    return messages.flatMap((message) => {
-      if (message.deleted) return [];
-      const items = (message.attachments?.length ? message.attachments : [message.attachment].filter(Boolean))
-        .filter((attachment) => previewableAttachmentKind(attachment.content_type) && !concealedSpoiler(attachment))
-        .map((attachment) => ({ url: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPlaybackUrl(attachment) : attachmentViewUrl(attachment),
-          originalUrl: attachment.url, previewUrl: attachmentPreviewUrl(attachment),
-          posterUrl: previewableAttachmentKind(attachment.content_type) === 'video' ? attachmentPreviewUrl(attachment) : '',
-          kind: previewableAttachmentKind(attachment.content_type), title: attachment.name || tr('Медиа', 'Media'),
-          width: attachment.width, height: attachment.height, mime: imageAttachmentType(attachment), download: attachment.name || '' }));
-      if (message.media) items.push({ url: message.media.url, previewUrl: message.media.preview_url || message.media.url,
-        kind: message.media.kind, title: message.media.title || 'GIF', providerId: mediaFavoriteKey(message.media),
-        width: message.media.width, height: message.media.height, download: '' });
-      return items.map((item) => visible.find((shown) => shown.url === item.url
-        && shown.trigger.closest('.message-row')?.dataset.messageId === String(message.id)) || item);
-    });
-  };
+  const { mediaItemsIn, mediaItemsInConversation } = window.TaktMediaGallery({
+    messageArea, getMessages: () => conversationWindows.get(Number(activeChatId))?.messages, tr,
+    previewableAttachmentKind, concealedSpoiler, attachmentPlaybackUrl, attachmentViewUrl, attachmentPreviewUrl, imageAttachmentType,
+    mediaFavoriteKey: (media) => mediaFavoriteKey(media),
+  });
 
   const viewerFavoriteItem = () => {
     const item = viewerItems[viewerIndex];
@@ -4864,53 +3930,9 @@
     });
   let viewerVideoPlayback = null;
 
-  let viewerVideoBlobUrl = '';
-  let viewerVideoAbortController = null;
-  const streamNativeVideoSource = (source) => {
-    if (!packagedAndroid || !isNativeApiResource(source)) return source;
-    const url = new URL(source, location.href);
-    // Same original bytes, but bound the first native read even when Android's
-    // media loader omits Range. Never wait for the entire original in memory.
-    if (!url.searchParams.has('playback')) url.searchParams.set('playback', 'original');
-    return url.href;
-  };
-  const fetchMacVideoBlobSource = async (source, signal) => {
-    const url = new URL(source, location.href);
-    url.searchParams.set('__takt_native_complete', '1');
-    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal });
-    if (!response.ok || !String(response.headers.get('content-type') || '').toLowerCase().startsWith('video/')) {
-      throw new Error('Native video is unavailable');
-    }
-    return URL.createObjectURL(await response.blob());
-  };
-  const releaseViewerVideoSource = () => {
-    viewerVideoAbortController?.abort();
-    viewerVideoAbortController = null;
-    if (viewerVideoBlobUrl) URL.revokeObjectURL(viewerVideoBlobUrl);
-    viewerVideoBlobUrl = '';
-  };
-  const prepareViewerVideoSource = async (item, token, signal) => {
-    releaseViewerVideoSource();
-    if (!packagedMac || !isNativeApiResource(item.url)) return streamNativeVideoSource(item.url);
-    const controller = new AbortController();
-    viewerVideoAbortController = controller;
-    const cancel = () => controller.abort();
-    signal?.addEventListener('abort', cancel, { once: true });
-    if (signal?.aborted) cancel();
-    // WKWebView does not reliably hand a custom URI scheme to AVFoundation.
-    // Fetch the server-normalized MP4 through the authenticated native bridge,
-    // then give WebKit a local blob it can seek and decode normally.
-    let objectUrl;
-    try { objectUrl = await fetchMacVideoBlobSource(item.url, controller.signal); }
-    finally { signal?.removeEventListener('abort', cancel); }
-    if (token !== viewerRenderToken || controller.signal.aborted) {
-      URL.revokeObjectURL(objectUrl);
-      return '';
-    }
-    viewerVideoAbortController = null;
-    viewerVideoBlobUrl = objectUrl;
-    return objectUrl;
-  };
+  const { streamNativeVideoSource, fetchMacVideoBlobSource, releaseViewerVideoSource, prepareViewerVideoSource } = window.TaktNativeVideoSource({
+    packagedAndroid, packagedMac, isNativeApiResource, getRenderToken: () => viewerRenderToken,
+  });
 
   const toggleViewerVideoPlayback = () => {
     if (mediaViewerStage.classList.contains('has-error')) {
@@ -4922,71 +3944,10 @@
     syncViewerVideoControls();
   };
 
-  let videoOrientationGeneration = 0, videoOrientationOwned = false;
-  const setVideoFullscreenOrientation = async (video, expanded) => {
-    const generation = ++videoOrientationGeneration;
-    const landscape = Number(video?.videoWidth) > Number(video?.videoHeight);
-    if (packagedAndroid && window.TaktVideoLayout?.setFullscreen) {
-      window.TaktVideoLayout.setFullscreen(expanded, landscape);
-      return;
-    }
-    if (!expanded || !landscape) {
-      if (videoOrientationOwned) window.screen?.orientation?.unlock?.();
-      videoOrientationOwned = false;
-      return;
-    }
-    if (!window.matchMedia('(pointer: coarse)').matches || !window.screen?.orientation?.lock) return;
-    try {
-      await window.screen.orientation.lock('landscape');
-      if (generation !== videoOrientationGeneration) { if (!videoOrientationOwned) window.screen.orientation.unlock(); return; }
-      videoOrientationOwned = true;
-    } catch { /* Browser/device policy may forbid orientation locking. */ }
-  };
-  let viewerFullscreenTransition = null;
-  const openViewerVideoFullscreen = async () => {
-    if (!mediaViewer.open || mediaViewer.dataset.closing === 'true' || viewerFullscreenTransition) return;
-    const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
-    const shell = mediaViewer.querySelector('.media-viewer-shell');
-    const leaving = fullscreen === shell || mediaViewer.dataset.videoFullscreen === 'true';
-    const transition = {cancelled:false};
-    viewerFullscreenTransition = transition;
-    mediaViewer.dataset.fullscreenTransition = leaving ? 'leaving' : 'entering';
-    try {
-      if (leaving) {
-        delete mediaViewer.dataset.videoFullscreen;
-        void setVideoFullscreenOrientation(mediaViewerVideo, false);
-        const exit = document.exitFullscreen || document.webkitExitFullscreen;
-        if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
-      } else {
-        mediaViewer.dataset.videoFullscreen = 'true';
-        // Request the complete player: video-only fullscreen loses our quality menu.
-        const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
-        if (request) await Promise.resolve(request.call(shell)).catch(() => {
-          if (mediaViewer.open && !transition.cancelled) showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
-        });
-        else showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
-        // A late platform request must not reopen a viewer already closed by Esc.
-        if (!mediaViewer.open || mediaViewer.dataset.closing === 'true' || transition.cancelled) {
-          if ((document.fullscreenElement || document.webkitFullscreenElement) === shell) {
-            const exit = document.exitFullscreen || document.webkitExitFullscreen;
-            if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
-          }
-          return;
-        }
-        void setVideoFullscreenOrientation(mediaViewerVideo, true);
-        if (mediaViewer.dataset.inlineVideoExpanded === 'true') playMotion(shell, [
-          {opacity:.7}, {opacity:1},
-        ], {duration:motionValue('--motion-fast',160),easing:'ease-out'});
-      }
-      showViewerVideoControls();
-      syncViewerFullscreen();
-    } finally {
-      if (viewerFullscreenTransition === transition) {
-        viewerFullscreenTransition = null;
-        delete mediaViewer.dataset.fullscreenTransition;
-      }
-    }
-  };
+  const { setVideoFullscreenOrientation, openViewerVideoFullscreen, cancelViewerFullscreenTransition } = window.TaktViewerFullscreen({
+    mediaViewer, mediaViewerVideo, packagedAndroid, tr, showToast, playMotion, motionValue, showViewerVideoControls,
+    syncViewerFullscreen: () => syncViewerFullscreen(),
+  });
 
   const renderMediaViewer = (direction = 0, animateFromSource = false) => {
     const item = viewerItems[viewerIndex];
@@ -5179,97 +4140,10 @@
     }
   };
 
-  const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
-    const item = providedItem || viewerItems[viewerIndex];
-    const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
-    const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-(?:v1|heroes-v2-0[1-7])\.svg#/.test(item.url || '');
-    if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
-    const originalTitles = downloadButtons.map((button) => button.title);
-    downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });
-    try {
-      const sourceUrl = new URL(item.originalUrl || item.url, location.href);
-      const extensionByMime = {
-        'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png',
-        'video/mp4': 'mp4', 'video/webm': 'webm',
-      };
-      const guessedExtension = item.kind === 'video' ? 'mp4' : item.kind === 'gif' ? 'gif' : 'jpg';
-      const guessedMime = item.mime || (item.kind === 'video' ? 'video/mp4' : item.kind === 'gif' ? 'image/gif' : 'image/jpeg');
-      const rawName = String(item.download || item.title || `takt-${item.kind}`);
-      const safeBaseName = rawName.replace(/\.[a-z0-9]{2,5}$/i, '')
-        .replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
-      const existingExtension = rawName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
-      const nativeFileName = item.kind === 'file' ? rawName : `${safeBaseName}.${existingExtension || guessedExtension}`;
-      const nativeResult = await window.TaktNativeDownloads?.download?.(sourceUrl.href, nativeFileName, ({ received, total }) => {
-        const progress = total ? `${Math.min(100, Math.round(received / total * 100))}%` : formatSize(received);
-        downloadButtons.forEach((button) => {
-          button.title = `${tr('Скачивание', 'Downloading')} · ${progress}`;
-          button.dataset.downloadProgress = progress;
-        });
-      });
-      if (nativeResult) {
-        if (nativeResult.status === 'saved') showToast(tr('Файл сохранён в выбранное место или папку «Загрузки»', 'File saved to the selected location or Downloads'));
-        return;
-      }
-      const nativeUrl = new URL(sourceUrl);
-      if (nativeUrl.origin === location.origin) nativeUrl.searchParams.set('download', '1');
-      if (nativeUrl.origin === location.origin && /^\/api\/attachments\/\d+$/.test(nativeUrl.pathname)) {
-        const controller = new AbortController();
-        const metadata = await waitForClientOperation(fetch(nativeUrl, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal: controller.signal }), 15000, () => controller.abort());
-        if (!metadata.ok || /(?:json|text\/html)/i.test(metadata.headers.get('content-type') || '')) throw new Error('Attachment unavailable');
-        const mime = metadata.headers.get('content-type')?.split(';')[0] || guessedMime;
-        if (!window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, mime)) {
-          const link = document.createElement('a'); link.href = nativeUrl.href; link.download = nativeFileName;
-          document.body.append(link); link.click(); link.remove();
-        }
-        showToast(tr('Файл передан системному загрузчику', 'File handed to the system download manager'));
-        return;
-      }
-      if (!bundledSticker && window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, guessedMime)) {
-        showToast(tr('Скачивание началось', 'Download started'));
-        return;
-      }
-      const controller = new AbortController();
-      const blob = bundledSticker ? await waitForClientOperation(heroStickerBlob(item.url), 15000) : await waitForClientOperation((async () => {
-        const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
-        if (!response.ok) throw new Error('download');
-        return response.blob();
-      })(), 60000, () => controller.abort());
-      const extension = extensionByMime[blob.type] || existingExtension || guessedExtension;
-      const fileName = `${safeBaseName}.${extension}`;
-      if (bundledSticker) {
-        const result = await window.TaktNativeDownloads?.saveStickerPng?.(blob, fileName);
-        if (result) {
-          if (result.status === 'saved') showToast(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'));
-          return;
-        }
-      }
-      if (typeof File === 'function' && navigator.share && navigator.canShare) {
-        const file = new File([blob], fileName, { type: blob.type || guessedMime });
-        if (navigator.canShare({ files: [file] })) {
-          try {
-            await navigator.share({ files: [file], title: fileName });
-            return;
-          } catch (error) {
-            if (error?.name === 'AbortError') return;
-          }
-        }
-      }
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl; link.download = fileName;
-      document.body.append(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    } catch {
-      showToast(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
-    } finally {
-      downloadButtons.forEach((button, index) => {
-        button.disabled = false;
-        button.title = originalTitles[index] || '';
-        delete button.dataset.downloadProgress;
-        delete button.dataset.downloadBusy;
-      });
-    }
-  };
+  const { downloadViewerMedia } = window.TaktMediaDownload({
+    getItem: () => viewerItems[viewerIndex], mediaViewerDownload, mediaViewerVideoDownload,
+    waitForClientOperation, heroStickerBlob, formatSize, showToast, tr,
+  });
 
   const openMediaViewer = (trigger, playbackState = null, resumeInline = null) => {
     if (mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
@@ -5282,7 +4156,7 @@
       viewerItems[viewerIndex].resumeInline = resumeInline;
       mediaViewer.dataset.inlineVideoExpanded = 'true';
     } else delete mediaViewer.dataset.inlineVideoExpanded;
-    stopInlineYoutube?.();
+    stopInlinePlayback();
     viewerSource = trigger;
     viewerPointerStart = null; viewerSuppressClick = false;
     document.body.classList.add('media-viewer-open');
@@ -5317,7 +4191,7 @@
   const closeMediaViewer = () => {
     if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     mediaViewer.dataset.closing = 'true';
-    if (viewerFullscreenTransition) viewerFullscreenTransition.cancelled = true;
+    cancelViewerFullscreenTransition();
     const resumeInline = viewerItems[viewerIndex]?.resumeInline;
     const playbackState = resumeInline && viewerItems[viewerIndex]?.kind === 'video' ? {
       time: mediaViewerVideo.currentTime, paused: mediaViewerVideo.paused, rate: mediaViewerVideo.playbackRate,
@@ -5374,81 +4248,8 @@
     return content;
   };
 
-  const trimMessageUrl = (value) => {
-    let url = String(value || '');
-    let suffix = '';
-    const pairs = { ')': '(', ']': '[' };
-    while (url) {
-      const last = url.at(-1), opener = pairs[last];
-      const unbalanced = opener && url.split(last).length > url.split(opener).length;
-      if (!/[,.!?;:\u2026]$/.test(url) && !unbalanced) break;
-      suffix = url.at(-1) + suffix;
-      url = url.slice(0, -1);
-    }
-    return { url, suffix };
-  };
-
-  const safeMessageUrl = (value) => {
-    try {
-      if (/[\p{Cc}\p{Cf}]/u.test(String(value))) return null;
-      const parsed = new URL(String(value || ''));
-      return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname && !parsed.username && !parsed.password ? parsed : null;
-    } catch { return null; }
-  };
-
-  // IANA IDN root zones, snapshot 2026-09-30. No network lookup of chat text.
-  const messageIdnZones = new Set('11b4c3d 1ck2e1b 1qqw23a 2scrj9c 30rr7y 3bst00m 3ds443g 3e0b707e 3hcrj9c 3pxu8k 42c2d9a 45br5cyl 45brj9c 45q11c 4dbrk0ce 4gbrim 54b7fta0cc 55qw42g 55qx5d 5su34j936bgsg 5tzm5g 6frz82g 6qq986b3xl 80adxhks 80ao21a 80aqecdr1a 80asehdb 80aswg 8y0a063a 90a3ac 90ae 90ais 9dbq2a 9et52u 9krt00a b4w605ferd bck1b9a5dre4c c1avg c2br7g cck2b3b cckwcxetd cg4bki clchc0ea0b2g2a9gcd czr694b czrs0t czru2d d1acj3b d1alf e1a4c eckvdtc9d efvy88h fct429k fhbei fiq228c5hs fiq64b fiqs8s fiqz9s fjq720a flw351e fpcrj9c3d fzc2c9e2c fzys8d69uvgm g2xx48c gckr3f0f gecrj9c gk3at1e h2breg3eve h2brj9c h2brj9c8c hxt814e i1b6b1a6a2e imr513n io0a7i j1aef j1amh j6w193g jlq480n2rg jvr189m kcrx77d1x4a kprw13d kpry57d kput3i l1acc lgbbat1ad8j mgb9awbf mgba3a3ejt mgba3a4f16a mgba7c0bbn0a mgbaam7a8h mgbab2bd mgbah1a3hjkrd mgbai9azgqp6j mgbayh7gpa mgbbh1a mgbbh1a71e mgbc0a9azcg mgbca7dzdo mgbcpq6gpa1a mgberp4a5d4ar mgbgu82a mgbi4ecexp mgbpl2fh mgbt3dhd mgbtx2b mgbx4cd0ab mix891f mk1bu44c mxtq1m ngbc5azd ngbe9e0a ngbrx node nqv7f nqv7fs00ema nyqy26a o3cw4h ogbpf8fl otu796d p1acf p1ai pgbs0dh pssy2u q7ce6a q9jyb4c qcka1pmc qxa6a qxam rhqv96g rovu88b rvc1e0am3e s9brj9c ses554g t60b56a tckwe tiq49xqyj unup4y vermgensberater-ctb vermgensberatung-pwb vhquv vuq861b w4r85el8fhu5dnra w4rs40l wgbh1c wgbl6a xhq521b xkc2al3hye2a xkc2dl3a5ee0h y9a3aq yfro4i67o ygbi2ammx zfr164b'.split(' ').map(zone => `xn--${zone}`));
-  const extractMessageLinks = (body) => {
-    const value = String(body || ''), links = [];
-    const pattern = /https?:\/\/[^\s<>{}"'«»“”‘’]+|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{2,59}|[\p{L}]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>{}"'«»“”‘’]*)?/giu;
-    const fileExtensions = new Set('txt pdf doc docx xls xlsx csv json xml yaml yml png jpg jpeg gif webp svg mp3 mp4 zip rar apk exe mjs js ts css html md log py'.split(' '));
-    for (const match of value.matchAll(pattern)) {
-      const before = value.slice(0, match.index), after = value[match.index + match[0].length] || '';
-      if (/[\p{L}\p{N}_@./\\\-\p{Cf}]$/u.test(before) || /[a-z][a-z0-9+.-]*:$/iu.test(before)
-          || /^[\p{L}\p{N}_\-\p{Cf}]/u.test(after)) continue;
-      const { url } = trimMessageUrl(match[0]);
-      const explicit = /^https?:\/\//iu.test(url);
-      const parsed = safeMessageUrl(explicit ? url : `https://${url}`);
-      if (!parsed) continue;
-      const zone = parsed.hostname.split('.').at(-1).toLowerCase();
-      if (!explicit && zone.startsWith('xn--') && !messageIdnZones.has(zone)) continue;
-      // A bare Cyrillic «Название.Ком» is also ordinary prose/branding. Only
-      // auto-link it when the author supplies an address marker. ASCII/punycode
-      // domains and established .рф/.рус recognition keep their behavior.
-      if (!explicit && zone === 'xn--j1aef' && /[^\x00-\x7f]/u.test(url)
-          && !/^www\./iu.test(url) && !/[:/?#]/.test(url)) continue;
-      if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
-      links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
-    }
-    return links;
-  };
-
-  const firstMessageUrl = (body) => safeMessageUrl(extractMessageLinks(body)[0]?.href);
-  const replyLinkPresentation = (message) => {
-    // Only a standalone URL gets a compact representation. Captions and normal
-    // quotes remain complete; the original message/address is never rewritten.
-    if (message?.attachment || message?.attachments?.length || message?.media) return null;
-    const body = String(message?.body || '').trim();
-    const links = extractMessageLinks(body);
-    if (links.length !== 1 || links[0].index !== 0 || links[0].end !== body.length) return null;
-    const url = safeMessageUrl(links[0].href);
-    if (!url) return null;
-    let path = url.pathname.split('/').filter(Boolean).at(-1) || '';
-    try { path = decodeURIComponent(path); } catch {}
-    const label = path.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\.(?:html?|php|aspx?)$/i, '')
-      .replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-    return {host: url.host.replace(/^www\./, ''), label: label || tr('Ссылка', 'Link'), original: body};
-  };
-  const safeInlineVideoUrl = (value) => {
-    const web = safeMessageUrl(value);
-    if (web) return web;
-    try {
-      const parsed = new URL(String(value || ''));
-      return packagedDesktop && isNativeApiResource(parsed.href)
-        && /^\/api\/attachments\/\d+(?:\/|$)/.test(parsed.pathname)
-        && !parsed.username && !parsed.password ? parsed : null;
-    } catch { return null; }
-  };
+  const { safeMessageUrl, extractMessageLinks, firstMessageUrl, replyLinkPresentation, safeInlineVideoUrl,
+    youtubeVideoId, youtubeEmbedUrl } = window.TaktMessageLinks({ tr, packagedDesktop, isNativeApiResource, nativeShellDetected });
 
   const hasSelectedTextWithin = (element) => {
     const selection = window.getSelection?.();
@@ -5505,52 +4306,9 @@
       });
   };
 
-  const youtubeVideoId = (url) => {
-    if (!url) return '';
-    const hostname = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
-    let candidate = '';
-    if (hostname === 'youtu.be') candidate = url.pathname.split('/').filter(Boolean)[0] || '';
-    if (hostname === 'youtube.com') {
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (parts[0] === 'watch') candidate = url.searchParams.get('v') || '';
-      if (['shorts', 'embed', 'live'].includes(parts[0])) candidate = parts[1] || '';
-    }
-    return /^[A-Za-z0-9_-]{6,15}$/.test(candidate) ? candidate : '';
-  };
-
-  const youtubePreviewTitleRequests = new Map();
-  const youtubePreviewTitle = (videoId) => {
-    if (!videoId) return Promise.resolve('');
-    if (!youtubePreviewTitleRequests.has(videoId)) {
-      const request = requestJson(`/api/link-preview/youtube/${videoId}/metadata`)
-        .then((payload) => String(payload?.title || '').replace(/\s+/g, ' ').trim().slice(0, 300))
-        .catch(() => { youtubePreviewTitleRequests.delete(videoId); return ''; });
-      youtubePreviewTitleRequests.set(videoId, request);
-    }
-    return youtubePreviewTitleRequests.get(videoId);
-  };
-
-  const loadYoutubePreview = (media) => {
-    const videoId = media.dataset.youtubePreviewId;
-    const image = media.querySelector('img');
-    if (!image || !videoId) return;
-    media.classList.remove('is-unavailable');
-    const path = `/api/link-preview/youtube/${videoId}`;
-    // WebViews load protected thumbnails through the same authenticated Blob
-    // path as avatars. Keep the node so focus/online recovery can retry it.
-    loadImageSource(image, window.taktNativeApiResourceUrl?.(path) || path, {
-      protectedBlob: true,
-      onError: () => media.classList.add('is-unavailable'),
-    });
-    void youtubePreviewTitle(videoId).then((title) => {
-      const card = media.closest('.youtube-preview');
-      const heading = card?.querySelector('.youtube-preview-title');
-      if (!title || !heading) return;
-      heading.textContent = title;
-      heading.title = title;
-      card.setAttribute('aria-label', `${tr('Открыть видео на YouTube', 'Open video on YouTube')}: ${title}`);
-    });
-  };
+  const { youtubePreviewTitle, loadYoutubePreview, messageLinkPreview } = window.TaktLinkPreviews({
+    firstMessageUrl, youtubeVideoId, requestJson, loadImageSource, make, tr,
+  });
 
   const youtubeDialog = app.querySelector('[data-youtube-dialog]');
   const youtubePlayer = app.querySelector('[data-youtube-player]');
@@ -5579,30 +4337,6 @@
   });
   let selectedYoutubeUrl = null;
 
-  const youtubeEmbedUrl = (url) => {
-    const videoId = youtubeVideoId(url);
-    if (!videoId) return '';
-    // YouTube requires a meaningful HTTPS Referer for WebView embeds. The native
-    // bundle has a local Tauri origin, so it uses the narrowly scoped production
-    // embed document; the browser keeps its direct, already working iframe.
-    const nativeEmbed = nativeShellDetected;
-    const embed = new URL(nativeEmbed
-      ? `https://151.243.181.177/embed/youtube/${videoId}`
-      : `https://www.youtube.com/embed/${videoId}`);
-    if (!nativeEmbed) {
-      embed.searchParams.set('playsinline', '1');
-      embed.searchParams.set('autoplay', '1');
-      embed.searchParams.set('controls', '1');
-      embed.searchParams.set('fs', '1');
-      embed.searchParams.set('origin', window.location.origin);
-    }
-    const time = url.searchParams.get('t') || url.searchParams.get('start') || url.hash.match(/^#t=(.+)$/)?.[1] || '';
-    const parts = time.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
-    const seconds = /^\d+$/.test(time) ? Number(time) : parts ? Number(parts[1] || 0) * 3600 + Number(parts[2] || 0) * 60 + Number(parts[3] || 0) : 0;
-    if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 2147483647) embed.searchParams.set('start', String(seconds));
-    return embed.href;
-  };
-
   const youtubeFullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
   const syncYoutubeFullscreenButton = () => {
     const expanded = youtubeDialog.classList.contains('is-app-fullscreen') || Boolean(youtubeFullscreenElement());
@@ -5622,341 +4356,12 @@
     youtubeDialog.classList.remove('is-playing', 'is-short', 'has-open-error');
   };
 
-  let stopInlineYoutube = null;
-  let exitInlineVideoFullscreen = null;
-  const playYoutubeCard = (card, url, nativeVideo = false, initialPlaybackState = null) => {
-    stopInlineYoutube?.();
-    releaseConversationEnd();
-    const chatId = activeChatId;
-    const mediaTrigger = card.matches?.('[data-open-media]') ? card : card.querySelector?.('[data-open-media]');
-    const bubble = card.closest('.message-bubble');
-    const bubbleStack = bubble?.closest('.message-bubble-stack');
-    const album = nativeVideo ? card.closest('.message-media-album') : null;
-    const player = make('div', 'message-youtube-player');
-    player.classList.add('is-loading');
-    const mobileInlinePlayer = mobileLayoutPreference.matches;
-    const previewRect = nativeVideo ? card.getBoundingClientRect?.() : null;
-    const thumbnail = card.querySelector?.('img.video-thumbnail, img');
-    const decodedRatio = thumbnail?.naturalWidth > 0 && thumbnail?.naturalHeight > 0 ? thumbnail.naturalWidth / thumbnail.naturalHeight : 0;
-    const previewRatio = decodedRatio || Number(card.dataset?.mediaAspectRatio || mediaTrigger?.dataset?.mediaAspectRatio
-      || card.querySelector?.('[data-media-aspect-ratio]')?.dataset?.mediaAspectRatio);
-    player.classList.toggle('is-mobile-inline', mobileInlinePlayer);
-    player.classList.toggle('is-short', url.pathname.startsWith('/shorts/'));
-    if (Number.isFinite(previewRatio) && previewRatio > 0) {
-      player.style.setProperty('--inline-video-aspect-ratio', String(previewRatio));
-      player.classList.toggle('is-short', previewRatio < 1);
-    }
-    const sizeDesktopInlineVideo = (ratio) => {
-      if (!nativeVideo || mobileInlinePlayer) return;
-      const height = Math.min(420, window.innerHeight * .56);
-      const width = Number.isFinite(ratio) && ratio < 1 ? Math.max(240, Math.min(420, Math.round(height * ratio))) : 560;
-      player.style.setProperty('--inline-player-width', `${width}px`);
-      bubbleStack?.style.setProperty('--inline-player-width', `${width}px`);
-    };
-    sizeDesktopInlineVideo(previewRatio);
-    if (mobileInlinePlayer && previewRect?.height >= 120) {
-      player.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
-      player.style.setProperty('--inline-player-height', `${Math.round(previewRect.height)}px`);
-      bubbleStack?.style.setProperty('--inline-player-width', `${Math.round(previewRect.width)}px`);
-      player.classList.add('has-preserved-size');
-    }
-    const ambient = make('span', 'message-video-ambient');
-    ambient.setAttribute('aria-hidden', 'true');
-    if (thumbnail?.currentSrc || thumbnail?.src) {
-      ambient.style.backgroundImage = `url("${thumbnail.currentSrc || thumbnail.src}")`;
-      player.classList.add('has-video-ambient');
-    }
-    const frame = make(nativeVideo ? 'video' : 'iframe');
-    const requiresMacVideoBlob = nativeVideo && packagedMac && isNativeApiResource(url.href);
-    frame.title = nativeVideo ? tr('Видеоплеер', 'Video player') : tr('Видеоплеер YouTube', 'YouTube video player');
-    frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
-    frame.allowFullscreen = true;
-    if (!nativeVideo) frame.src = youtubeEmbedUrl(url);
-    if (nativeVideo) {
-      frame.controls = true; frame.playsInline = true; frame.preload = 'metadata';
-      frame.addEventListener('loadedmetadata', () => {
-        if (!frame.videoWidth || !frame.videoHeight) return;
-        const ratio = frame.videoWidth / frame.videoHeight;
-        player.style.setProperty('--inline-video-aspect-ratio', String(ratio));
-        player.classList.toggle('is-short', ratio < 1);
-        sizeDesktopInlineVideo(ratio);
-      });
-    }
-    const actionMenu = make('details', 'message-video-menu');
-    const actionToggle = make('summary');
-    actionToggle.setAttribute('aria-label', tr('Действия с видео', 'Video actions'));
-    actionToggle.title = tr('Действия с видео', 'Video actions');
-    actionToggle.innerHTML = iconMarkup('more');
-    const actions = make('div', 'message-youtube-actions');
-    actions.setAttribute('role', 'menu');
-    let originalUrl = url;
-    if (nativeVideo && mediaTrigger?.dataset?.mediaOriginalUrl) {
-      try { originalUrl = safeMessageUrl(new URL(mediaTrigger.dataset.mediaOriginalUrl, window.location.href).href) || url; }
-      catch { originalUrl = url; }
-    }
-    const external = make('a', 'message-link', nativeVideo ? tr('Открыть ↗', 'Open ↗') : 'YouTube ↗');
-    external.href = originalUrl.href;
-    external.target = '_blank';
-    external.rel = 'noopener noreferrer';
-    external.setAttribute('data-youtube-external', '');
-    external.setAttribute('role', 'menuitem');
-    const close = make('button', '', tr('Свернуть', 'Collapse'));
-    close.type = 'button';
-    close.setAttribute('role', 'menuitem');
-    const fullscreen = make('button', '', tr('На весь экран', 'Fullscreen'));
-    fullscreen.type = 'button';
-    fullscreen.setAttribute('aria-label', tr('На весь экран', 'Fullscreen'));
-    fullscreen.title = tr('На весь экран', 'Fullscreen');
-    fullscreen.setAttribute('role', 'menuitem');
-    fullscreen.innerHTML = `${iconMarkup('expand')}<span>${tr('На весь экран', 'Fullscreen')}</span>`;
-    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
-    let disposed = false;
-    let inlineVideoBlobUrl = '';
-    let inlineVideoAbortController = null;
-    const releaseInlineVideoSource = () => {
-      inlineVideoAbortController?.abort();
-      inlineVideoAbortController = null;
-      if (inlineVideoBlobUrl) URL.revokeObjectURL(inlineVideoBlobUrl);
-      inlineVideoBlobUrl = '';
-    };
-    const syncFullscreenButton = () => {
-      const expanded = player.classList.contains('is-app-fullscreen') || Boolean(fullscreenElement());
-      const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('На весь экран', 'Fullscreen');
-      fullscreen.setAttribute('aria-label', label); fullscreen.title = label;
-      fullscreen.innerHTML = `${iconMarkup(expanded ? 'close' : 'expand')}<span>${label}</span>`;
-    };
-    const leaveAppFullscreen = () => {
-      player.classList.remove('is-app-fullscreen');
-      document.body.classList.remove('inline-video-fullscreen-open');
-      if (exitInlineVideoFullscreen === leaveAppFullscreen) exitInlineVideoFullscreen = null;
-      syncFullscreenButton();
-    };
-    const enterAppFullscreen = () => {
-      if (disposed || !player.isConnected) return;
-      player.classList.add('is-app-fullscreen');
-      document.body.classList.add('inline-video-fullscreen-open');
-      exitInlineVideoFullscreen = leaveAppFullscreen;
-      actionMenu.open = false;
-      syncFullscreenButton();
-    };
-    let expandingInlineVideo = false;
-    const expandInlineVideo = async (leaveNativeFullscreen = false) => {
-      if (disposed || expandingInlineVideo || !mediaTrigger) return;
-      expandingInlineVideo = true;
-      const state = { time: frame.currentTime, paused: frame.paused, rate: frame.playbackRate,
-        quality: selectedQuality, muted: frame.muted, volume: frame.volume };
-      try {
-        // The bottom browser control expands the video alone. Hand it to the
-        // same complete player as the upper button, retaining quality/speed.
-        // Exit first so disposal cannot close the new viewer's fullscreen.
-        if (leaveNativeFullscreen && fullscreenElement() === frame) {
-          const exit = document.exitFullscreen || document.webkitExitFullscreen;
-          if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
-        }
-        if (disposed || !player.isConnected || activeChatId !== chatId) return;
-        openMediaViewer(mediaTrigger, state, (playbackState) => {
-          if (activeChatId !== chatId || !card.isConnected || app.classList.contains('is-locked')) return;
-          playYoutubeCard(card, url, true, playbackState);
-          card.parentElement?.querySelector('[data-inline-video-expand]')?.focus({ preventScroll: true });
-        });
-        await openViewerVideoFullscreen();
-      } finally { expandingInlineVideo = false; }
-    };
-    const onFullscreenChange = () => {
-      syncFullscreenButton();
-      if (nativeVideo && !mobileInlinePlayer && fullscreenElement() === frame) void expandInlineVideo(true);
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
-    fullscreen.addEventListener('click', async () => {
-      actionMenu.open = false;
-      if (nativeVideo && mediaTrigger) {
-        await expandInlineVideo();
-        return;
-      }
-      if (player.classList.contains('is-app-fullscreen')) { leaveAppFullscreen(); return; }
-      if (fullscreenElement()) {
-        const exit = document.exitFullscreen || document.webkitExitFullscreen;
-        if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
-        return;
-      }
-      const request = player.requestFullscreen || player.webkitRequestFullscreen;
-      if (request) {
-        try {
-          await Promise.race([
-            Promise.resolve(request.call(player)),
-            new Promise((_, reject) => window.setTimeout(() => reject(new Error('fullscreen-timeout')), 900)),
-          ]);
-          if (fullscreenElement()) return;
-        } catch { /* Android WebView commonly rejects or ignores this API. */ }
-      } else if (nativeVideo && typeof frame.webkitEnterFullscreen === 'function') {
-        try { frame.webkitEnterFullscreen(); return; }
-        catch { /* Continue with the in-app fullscreen surface. */ }
-      }
-      enterAppFullscreen();
-    });
-    actions.append(external, fullscreen, close);
-    if (nativeVideo) {
-      frame.setAttribute('controlslist', mobileInlinePlayer ? 'nodownload nofullscreen' : 'nodownload');
-      const download = make('button', '', tr('Скачать', 'Download')); download.type = 'button';
-      download.setAttribute('role', 'menuitem');
-      download.addEventListener('click', () => { void downloadViewerMedia({ url: url.href, originalUrl: originalUrl.href, kind: 'video', download: mediaTrigger?.dataset?.mediaDownload || '', title: mediaTrigger?.dataset?.mediaTitle || 'takt-video', mime: mediaTrigger?.dataset?.mediaMime || '' }, download); });
-      actions.insertBefore(download, fullscreen);
-    }
-    actionMenu.append(actionToggle, actions);
-    actions.addEventListener('click', (event) => { if (!event.target.closest('select, label')) actionMenu.open = false; });
-    const status = make('p', 'inline-video-error'); status.hidden = true;
-    status.setAttribute('role', 'status');
-    const retry = make('button', 'inline-video-retry', tr('Повторить загрузку', 'Retry loading'));
-    retry.type = 'button'; retry.hidden = true;
-    if (!nativeVideo) {
-      const titleLink = make('a', 'message-link message-youtube-title', card.querySelector?.('.youtube-preview-title')?.textContent || 'YouTube');
-      titleLink.href = url.href;
-      titleLink.target = '_blank';
-      titleLink.rel = 'noopener noreferrer';
-      titleLink.setAttribute('data-youtube-external', '');
-      player.append(titleLink);
-      void youtubePreviewTitle(youtubeVideoId(url)).then((title) => { if (title && !disposed) titleLink.textContent = title; });
-    }
-    player.append(ambient, frame, actionMenu, status, retry);
-    if (nativeVideo && mediaTrigger) {
-      const expand = make('button', 'inline-video-expand');
-      expand.type = 'button'; expand.dataset.inlineVideoExpand = '';
-      expand.setAttribute('aria-label', tr('Развернуть видео', 'Expand video'));
-      expand.title = tr('Развернуть видео', 'Expand video'); expand.innerHTML = iconMarkup('expand');
-      expand.addEventListener('click', () => fullscreen.click());
-      player.append(expand);
-    }
-    let retryCount = 0;
-    let inlinePlayback = null;
-    let selectedQuality = initialPlaybackState?.quality || 'original';
-    let compatibilityFallback = false;
-    let loadingTimer;
-    const loaded = () => {
-      if (disposed) return;
-      window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); retry.hidden = true;
-      status.textContent = compatibilityFallback
-        ? tr('Более высокое качество не удалось воспроизвести на этом устройстве. Включена совместимая версия.',
-          'Higher quality could not play on this device. A compatible version is now selected.') : '';
-      status.hidden = !compatibilityFallback;
-    };
-    const waiting = () => {
-      if (disposed) return;
-      window.clearTimeout(loadingTimer); status.hidden = true; retry.hidden = true;
-      loadingTimer = window.setTimeout(() => {
-        status.textContent = tr('Видео долго не отвечает. Можно повторить или открыть снаружи.', 'Video is taking too long. Retry or open externally.');
-        status.hidden = false; retry.hidden = retryCount >= 2;
-      }, 12000);
-    };
-    waiting();
-    if (nativeVideo) {
-      const qualityLabel = make('label', 'inline-video-quality', tr('Качество', 'Quality'));
-      const qualitySelect = make('select'); qualitySelect.setAttribute('aria-label', tr('Качество видео', 'Video quality'));
-      qualityLabel.append(qualitySelect); actions.prepend(qualityLabel);
-      const syncQualityOptions = (qualities, selected) => {
-        syncVideoQualitySelect(qualitySelect, qualities, selected);
-      };
-      inlinePlayback = createViewerVideoPlayback({
-        item: { originalUrl: originalUrl.href, url: url.href }, video: frame,
-        initialState: initialPlaybackState,
-        preferCompatibleSource: packagedAndroid,
-        isCurrent: () => !disposed && player.isConnected,
-        prepare: async (sourceUrl, signal) => {
-          releaseInlineVideoSource();
-          if (!requiresMacVideoBlob) return streamNativeVideoSource(sourceUrl);
-          const controller = new AbortController(); inlineVideoAbortController = controller;
-          const cancel = () => controller.abort();
-          signal?.addEventListener('abort', cancel, { once: true });
-          if (signal?.aborted) cancel();
-          let source;
-          try { source = await fetchMacVideoBlobSource(sourceUrl, controller.signal); }
-          finally { signal?.removeEventListener('abort', cancel); }
-          if (disposed || controller.signal.aborted) { URL.revokeObjectURL(source); return ''; }
-          inlineVideoAbortController = null; inlineVideoBlobUrl = source;
-          return source;
-        },
-        onReady: loaded,
-        onBlocked: () => {
-          window.clearTimeout(loadingTimer); player.classList.remove('is-loading');
-          status.textContent = tr('Нажмите ▶, чтобы начать просмотр', 'Press ▶ to start watching');
-          status.hidden = false;
-        },
-        onOptions: syncQualityOptions,
-        onPreparing: () => {
-          window.clearTimeout(loadingTimer);
-          status.textContent = tr('Готовим видео…', 'Preparing video…');
-          status.hidden = false; retry.hidden = true;
-        },
-        onError: (error) => {
-          window.clearTimeout(loadingTimer); player.classList.remove('is-loading'); status.hidden = false;
-          status.textContent = error?.message || tr('Не удалось воспроизвести видео. Повторите загрузку или откройте оригинал снаружи.',
-            'Could not play video. Retry loading or open the original externally.');
-          retry.hidden = retryCount >= 2;
-        },
-        onQuality: (qualities, selected, fallback) => {
-          selectedQuality = selected.id; compatibilityFallback = fallback;
-          qualitySelect.replaceChildren(...qualities.map((quality) => {
-            const option = make('option', '', quality.label); option.value = quality.id; return option;
-          }));
-          qualitySelect.value = selected.id; qualitySelect.disabled = qualities.length < 2;
-          waiting();
-        },
-      });
-      qualitySelect.addEventListener('change', () => { actionMenu.open = false; void inlinePlayback.select(qualitySelect.value); });
-      frame.addEventListener('playing', loaded); frame.addEventListener('waiting', waiting);
-    } else frame.addEventListener('load', loaded);
-    retry.addEventListener('click', () => {
-      if (retryCount >= 2) return;
-      retryCount++; retry.hidden = true; waiting();
-      if (nativeVideo) void inlinePlayback.retry();
-      else frame.src = youtubeEmbedUrl(url);
-    });
-    card.hidden = true;
-    card.after(player);
-    album?.querySelectorAll('.attachment-image').forEach(figure => {
-      const image = figure.querySelector('img');
-      if (image?.naturalWidth > 0 && image?.naturalHeight > 0) figure.style.setProperty('--inline-album-image-ratio', String(image.naturalWidth / image.naturalHeight));
-    });
-    album?.classList.add('has-inline-video');
-    if (mobileInlinePlayer) enterAppFullscreen();
-    if (nativeVideo) void inlinePlayback.select(selectedQuality);
-    bubble?.classList.add('has-youtube-player');
-    bubble?.classList.toggle('has-native-video-player', nativeVideo);
-    const stop = () => {
-      if (disposed) return;
-      disposed = true;
-      inlinePlayback?.dispose();
-      window.clearTimeout(loadingTimer);
-      observer.disconnect();
-      leaveAppFullscreen();
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
-      if (fullscreenElement() && (fullscreenElement() === player || player.contains(fullscreenElement()))) {
-        const exit = document.exitFullscreen || document.webkitExitFullscreen;
-        if (exit) void Promise.resolve(exit.call(document)).catch(() => {});
-      }
-      if (nativeVideo) { frame.pause(); frame.removeAttribute('src'); frame.load(); }
-      releaseInlineVideoSource();
-      player.remove();
-      card.hidden = false;
-      album?.classList.remove('has-inline-video');
-      album?.querySelectorAll('.attachment-image').forEach(figure => figure.style.removeProperty('--inline-album-image-ratio'));
-      bubble?.classList.remove('has-youtube-player', 'has-native-video-player');
-      bubbleStack?.style.removeProperty('--inline-player-width');
-      if (stopInlineYoutube === stop) stopInlineYoutube = null;
-    };
-    const observer = new MutationObserver(() => { if (!player.isConnected || activeChatId !== chatId || app.classList.contains('is-locked')) stop(); });
-    observer.observe(messageArea, { childList: true, subtree: true });
-    observer.observe(app, { attributes: true, attributeFilter: ['class'] });
-    stopInlineYoutube = stop;
-    close.addEventListener('click', () => { stop(); card.focus({ preventScroll: true }); });
-    window.requestAnimationFrame(() => {
-      if (!player.isConnected) return;
-      player.classList.add('is-visible');
-      if (!mobileInlinePlayer) player.scrollIntoView({ block: 'nearest' });
-    });
-  };
+  const { playYoutubeCard, stopInlinePlayback, closeInlineVideoFullscreen } = window.TaktInlineVideo({
+    app, messageArea, mobileLayoutPreference, packagedAndroid, packagedMac, make, tr, iconMarkup, isNativeApiResource,
+    safeMessageUrl, youtubeVideoId, youtubeEmbedUrl, youtubePreviewTitle, createViewerVideoPlayback, syncVideoQualitySelect,
+    fetchMacVideoBlobSource, streamNativeVideoSource, releaseConversationEnd, openMediaViewer, openViewerVideoFullscreen,
+    downloadViewerMedia, getChatId: () => activeChatId,
+  });
 
   const handleYoutubeMessageLink = (event) => {
     if (event.defaultPrevented || (event.button !== undefined && event.button !== 0) || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -5977,7 +4382,7 @@
       if (typeof invoke !== 'function') return; // Browser keeps native link navigation.
       event.preventDefault();
       clearYoutubePlayer();
-      stopInlineYoutube?.();
+      stopInlinePlayback();
       void waitForClientOperation(invoke('open_external_url', { url: url.href }), 8000)
         .catch(() => showToast(tr('Не удалось открыть YouTube. Проверьте приложение и повторите попытку.', 'Could not open YouTube. Check the app and retry.')));
       return;
@@ -5989,7 +4394,7 @@
       playYoutubeCard(link, url);
       return;
     }
-    stopInlineYoutube?.();
+    stopInlinePlayback();
     selectedYoutubeUrl = url;
     youtubeExternal.href = url.href;
     youtubeComments.href = `https://www.youtube.com/watch?v=${youtubeVideoId(url)}`;
@@ -6093,7 +4498,7 @@
     youtubeComments.removeAttribute('href');
   });
   const suspendYoutubePlayback = () => {
-    stopInlineYoutube?.();
+    stopInlinePlayback();
     if (!youtubePlayer.childElementCount) return;
     clearYoutubePlayer();
     youtubePlay.hidden = false;
@@ -6145,58 +4550,6 @@
       composer.querySelector('.composer-row').before(preview);
     }
     preview.replaceChildren(make('small', '', tr('Так будет выглядеть сообщение', 'Message preview')), messageBodyElement(body));
-  };
-
-  const messageLinkPreview = (body) => {
-    const url = firstMessageUrl(body);
-    if (!url) return null;
-    const card = make('a', 'message-link-preview');
-    card.href = url.href;
-    card.target = '_blank';
-    card.rel = 'noopener noreferrer';
-    const videoId = youtubeVideoId(url);
-    const directVideo = /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname);
-    if (videoId) {
-      card.classList.add('youtube-preview');
-      const media = make('span', 'youtube-preview-media');
-      media.dataset.youtubePreviewId = videoId;
-      const play = make('span', 'youtube-preview-play');
-      play.setAttribute('aria-hidden', 'true');
-      const image = make('img');
-      image.alt = '';
-      image.width = 480;
-      image.height = 270;
-      image.loading = 'lazy';
-      image.decoding = 'async';
-      image.addEventListener('load', () => media.classList.add('is-ready'), { once: true });
-      media.append(image, play);
-      card.append(media);
-    } else if (directVideo) {
-      card.classList.add('youtube-preview');
-      const preview = make('span', 'direct-video-preview');
-      preview.setAttribute('aria-hidden', 'true');
-      const play = make('span', 'youtube-preview-play');
-      play.setAttribute('aria-hidden', 'true');
-      card.append(preview, play);
-    } else {
-      card.append(make('span', 'message-link-preview-icon', '↗'));
-      card.classList.add('without-image');
-    }
-    const copy = make('span', 'message-link-preview-copy');
-    const isShort = videoId && url.pathname.startsWith('/shorts/');
-    const title = make('strong', videoId ? 'youtube-preview-title' : '', videoId ? (isShort ? 'YouTube Shorts' : 'YouTube') : directVideo ? tr('Видео', 'Video') : url.hostname.replace(/^www\./, ''));
-    copy.append(
-      title,
-      make('small', '', `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`),
-    );
-    // Keep the video title at the top of the card. It remains a direct link
-    // to YouTube while the thumbnail opens the in-chat player.
-    if (videoId) card.prepend(copy);
-    else card.append(copy);
-    if (videoId) {
-      loadYoutubePreview(card.querySelector('.youtube-preview-media'));
-    }
-    return card;
   };
 
   const messageSignature = (message) => JSON.stringify({
@@ -7043,88 +5396,15 @@
     }, Math.max(60, Math.min(...expiries) - Date.now() + 50));
   };
 
-  const applyRealtimeReceipt = (event) => {
-    const chatId = Number(event.chat_id);
-    const payload = event.payload || {};
-    const chatKind = serverState?.chats.find((chat) => Number(chat.id) === chatId)?.kind || 'direct';
-    const syncReceipt = (message, changes) => {
-      const updated = { ...message, ...changes };
-      messagesById.set(String(message.id), updated);
-      syncMessageRowState(messageArea.querySelector(`[data-message-id="${message.id}"]`), updated, chatKind);
-    };
-    const syncCachedReceipts = (matches, changes) => {
-      const cached = conversationCache.get(chatId);
-      if (!cached) return;
-      let changed = false;
-      const messages = cached.messages.map((message) => {
-        if (!message.mine || !matches(message)) return message;
-        const next = { ...message,
-          delivered_at: message.delivered_at || changes.delivered_at || null,
-          read_at: message.read_at || changes.read_at || null };
-        changed ||= next.delivered_at !== message.delivered_at || next.read_at !== message.read_at;
-        return next;
-      });
-      if (changed) rememberConversation({ ...cached, messages }, { persist: false });
-    };
-    const deliveredMessageId = Number(payload.message_id || 0);
-    if ((event.kind === 'delivery' || (event.kind === 'read' && !payload.last_read_message_id)) && deliveredMessageId) {
-      const message = messagesById.get(String(deliveredMessageId));
-      if (message?.mine && payload.delivered_at) syncReceipt(message, { delivered_at: payload.delivered_at });
-      if (payload.delivered_at) syncCachedReceipts((candidate) => Number(candidate.id) === deliveredMessageId,
-        { delivered_at: payload.delivered_at });
-      return;
-    }
-    const readThrough = Number(payload.last_read_message_id || 0);
-    if (event.kind !== 'read' || !readThrough || !payload.read_at) return;
-    if (Number(payload.user_id) === Number(serverState?.current_user?.id)) return;
-    // A peer can read the realtime preview before our send request returns.
-    // Retain that bounded receipt even if the confirmed message is not here yet.
-    const stateChat = serverState?.chats.find((chat) => Number(chat.id) === chatId);
-    const cached = conversationCache.get(chatId) || { chat: stateChat || { id: chatId, kind: chatKind }, messages: [] };
-    if (readThrough > Number(cached.peer_read_through || 0)) {
-      rememberConversation({ ...cached, peer_read_through: readThrough, peer_read_at: payload.read_at }, { persist: false });
-    }
-    syncCachedReceipts((candidate) => Number(candidate.id) <= readThrough,
-      { delivered_at: payload.read_at, read_at: payload.read_at });
-    if (stateChat?.last_sent_message_id && Number(stateChat.last_sent_message_id) <= readThrough) {
-      stateChat.last_sent_read_at ||= payload.read_at;
-    }
-    for (const message of messagesById.values()) {
-      if (!message.mine || Number(message.chat_id) !== chatId || Number(message.id) > readThrough) continue;
-      syncReceipt(message, { delivered_at: message.delivered_at || payload.read_at, read_at: message.read_at || payload.read_at });
-    }
-  };
-
-  const removeConversationMessage = (chatId, messageId) => {
-    const normalizedChatId = Number(chatId), normalizedMessageId = Number(messageId);
-    if (!normalizedChatId || !normalizedMessageId) return false;
-    markInlineMessageDraftDeleted(normalizedChatId, normalizedMessageId);
-    const cached = conversationCache.get(normalizedChatId);
-    if (!cached) {
-      if (Number(activeChatId) !== normalizedChatId) return false;
-      const row = messageArea.querySelector(`[data-message-id="${normalizedMessageId}"]`);
-      if (row) { releaseObservedMedia(row); row.remove(); }
-      messagesById.delete(String(normalizedMessageId));
-      restoreInlineMessageDraft(normalizedChatId);
-      if (Number(activeChatId) === normalizedChatId && pinnedMessageIds.has(String(normalizedMessageId))) {
-        syncPinnedMessages(activePinnedMessages.filter((message) => Number(message.id) !== normalizedMessageId));
-      }
-      return Boolean(row);
-    }
-    const messages = cached.messages
-      .filter((message) => Number(message.id) !== normalizedMessageId)
-      .map((message) => Number(message.reply?.id) === normalizedMessageId
-        ? { ...message, reply: null, reply_to_id: null } : message);
-    const pinnedMessages = (cached.pinned_messages || []).filter((message) => Number(message.id) !== normalizedMessageId);
-    if (messages.length === cached.messages.length && pinnedMessages.length === (cached.pinned_messages || []).length
-      && !cached.messages.some((message) => Number(message.reply?.id) === normalizedMessageId)) return false;
-    const updated = { ...cached, messages, pinned_messages: pinnedMessages,
-      focus_message_id: Number(cached.focus_message_id) === normalizedMessageId ? 0 : cached.focus_message_id };
-    discardConversationView(normalizedChatId);
-    rememberConversation(updated);
-    if (Number(activeChatId) === normalizedChatId) renderMessages(updated, true);
-    return true;
-  };
+  const { applyRealtimeReceipt, removeConversationMessage } = window.TaktRealtimeMessages({
+    messageArea, messagesById, conversationCache, pinnedMessageIds, syncMessageRowState,
+    releaseObservedMedia, syncPinnedMessages, renderMessages,
+    rememberConversation: (...args) => rememberConversation(...args),
+    getState: () => serverState, getChatId: () => activeChatId, getPinnedMessages: () => activePinnedMessages,
+    markInlineMessageDraftDeleted: (...args) => markInlineMessageDraftDeleted(...args),
+    restoreInlineMessageDraft: (...args) => restoreInlineMessageDraft(...args),
+    discardConversationView: (chatId) => discardConversationView(chatId),
+  });
 
   const playIncomingRealtimeSound = () => {
     if (!desktopNativeSoundSupported()) { playSound('incoming'); return; }
@@ -7142,10 +5422,7 @@
     let refreshState = false;
     let refreshConversation = false;
     let callSignal = false;
-    let incomingMessage = Boolean(previousNotification && messageAlertAllowed(previousNotification));
-    let incomingNotification = incomingMessage ? previousNotification : null;
-    const notificationCandidates = incomingNotification ? [incomingNotification] : [];
-    let shouldPlayIncomingSound = Boolean(incomingMessage && previousNotification?._playSound);
+    const notificationCandidates = previousNotification && messageAlertAllowed(previousNotification) ? [previousNotification] : [];
     const incomingConversationVisible = (chatId) => Number(chatId) > 0
       && Number(chatId) === Number(activeChatId)
       && (packagedDesktop || app.classList.contains('chat-open')) && presenceSurfaceActive() && !pinterestActive;
@@ -7177,10 +5454,8 @@
         }
         if (!ownMessage && messageAlertAllowed(event)) {
           latestTabSender = String(event.payload?.sender || '');
-          incomingMessage = true;
-          incomingNotification = { ...(event.payload || {}), chat_id: Number(event.chat_id || 0),
-            _playSound: !incomingConversationVisible(event.chat_id) };
-          notificationCandidates.push(incomingNotification);
+          notificationCandidates.push({ ...(event.payload || {}), chat_id: Number(event.chat_id || 0),
+            _playSound: !incomingConversationVisible(event.chat_id) });
         }
         if (notificationOnly) continue;
       }
@@ -7272,11 +5547,16 @@
     // Settings can change later in the same page. Choose the latest still
     // eligible candidate instead of letting a muted last chat erase another
     // chat's alert. Keep one notification/sound per batch, including catch-up.
-    const eligibleNotifications = notificationCandidates.filter(messageAlertAllowed);
-    const alertNotifications = eligibleNotifications.filter((candidate) => !incomingConversationVisible(candidate.chat_id));
-    incomingNotification = alertNotifications.at(-1) || null;
-    incomingMessage = Boolean(incomingNotification);
-    shouldPlayIncomingSound = alertNotifications.some((candidate) => candidate._playSound);
+    let hasEligibleNotification = false;
+    let incomingNotification = null;
+    let shouldPlayIncomingSound = false;
+    for (const candidate of notificationCandidates) {
+      if (!messageAlertAllowed(candidate)) continue;
+      hasEligibleNotification = true;
+      if (incomingConversationVisible(candidate.chat_id)) continue;
+      incomingNotification = candidate;
+      shouldPlayIncomingSound ||= Boolean(candidate._playSound);
+    }
     if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
     const windowsNativeNotification = packagedDesktop && !packagedMac;
     const useNativeSystemNotification = Boolean(
@@ -7285,7 +5565,7 @@
       // visible conversation was excluded above, including catch-up batches.
       && (windowsNativeNotification || !presenceSurfaceActive() || pinterestActive)
     );
-    if (eligibleNotifications.length && !deferNotification) {
+    if (hasEligibleNotification && !deferNotification) {
       // A visible open conversation needs no alert sound. Other chats and a
       // minimized app keep their existing audio path and one sound per batch.
       if (shouldPlayIncomingSound && !useNativeSystemNotification) playIncomingRealtimeSound();
@@ -7309,525 +5589,37 @@
     return incomingNotification;
   };
 
-  let realtimeRefreshConversationPending = false;
-  let realtimeRefreshStatePending = false;
-  let realtimeRefreshConversationTask = null;
-  let realtimeRefreshStateTask = null;
-  const scheduleRealtimeRefresh = (refreshConversation, refreshState) => {
-    realtimeRefreshConversationPending ||= Boolean(refreshConversation);
-    realtimeRefreshStatePending ||= Boolean(refreshState);
-    // Each resource stays ordered and coalesces bursts independently. A slow
-    // conversation must never hold up unread counts or other chat updates.
-    if (realtimeRefreshConversationPending && !realtimeRefreshConversationTask && !chatNavigationToken) {
-      realtimeRefreshConversationTask = (async () => {
-        while (realtimeRefreshConversationPending && !chatNavigationToken) {
-          realtimeRefreshConversationPending = false;
-          const chatId = Number(activeChatId);
-          if (chatId && !document.hidden) {
-            try { await openChat(chatId, true, app.classList.contains('chat-open')); }
-            catch { /* Preserve the visible conversation fallback. */ }
-          }
-        }
-      })().finally(() => {
-        realtimeRefreshConversationTask = null;
-        if (realtimeRefreshConversationPending && !chatNavigationToken) scheduleRealtimeRefresh(false, false);
-      });
-    }
-    if (realtimeRefreshStatePending && !realtimeRefreshStateTask) {
-      realtimeRefreshStateTask = (async () => {
-        while (realtimeRefreshStatePending) {
-          realtimeRefreshStatePending = false;
-          try { await loadState(true); }
-          catch { /* The durable event stream schedules the next state sync. */ }
-        }
-      })().finally(() => {
-        realtimeRefreshStateTask = null;
-        if (realtimeRefreshStatePending) scheduleRealtimeRefresh(false, false);
-      });
-    }
-    return Promise.allSettled([realtimeRefreshConversationTask, realtimeRefreshStateTask]);
-  };
-
-  let realtimeGeneration = 0;
-  const staleWindowsMessageBatch = (events, now = Date.now()) => packagedDesktop && !packagedMac
-    && events.some((event) => event.kind === 'message'
-      && Number(event.payload?.sender_id) !== Number(serverState?.current_user?.id)
-      && Number.isFinite(Date.parse(event.created_at || ''))
-      && now - Date.parse(event.created_at) > 15000);
-  const flushCatchupNotification = () => {
-    catchupNotificationTimer = 0;
-    const latest = catchupNotification;
-    catchupNotification = null;
-    if (latest && serverState?.current_user) void handleRealtimeEvents([], { previousNotification: latest });
-  };
-  const startRealtime = () => {
-    if (cachedStartupPending) return;
-    if (realtimeRunning) return;
-    const generation = ++realtimeGeneration;
-    realtimeRunning = true;
-    void (async () => {
-      while (generation === realtimeGeneration && realtimeRunning && serverState) {
-        const requestController = new AbortController();
-        realtimeAbort = requestController;
-        try {
-          const payload = await waitForClientOperation(requestJson('/api/events?after=' + realtimeCursor + '&wait=20000', {
-            signal: requestController.signal,
-            cache: 'no-store',
-          }), 30000, () => requestController.abort());
-          if (generation !== realtimeGeneration || !realtimeRunning) break;
-          const wasConnected = realtimeConnected;
-          const pageCursor = Number(payload.cursor || 0);
-          const catchingUp = Number(payload.latest_cursor || 0) > pageCursor;
-          realtimeCatchingUp = catchingUp;
-          // Windows can receive old messages in separate responses with no
-          // advertised next page. Coalesce those after sleep until they quiet.
-          const staleWindowsBatch = staleWindowsMessageBatch(payload.events || []);
-          if (catchupNotificationTimer && catchingUp) {
-            window.clearTimeout(catchupNotificationTimer);
-            catchupNotificationTimer = 0;
-          }
-          const deferNotification = catchingUp || (packagedDesktop && !packagedMac
-            && (staleWindowsBatch || Boolean(catchupNotification)));
-          catchupNotification = await handleRealtimeEvents(payload.events || [], {
-            deferNotification,
-            previousNotification: catchupNotification,
-          });
-          if (!deferNotification) catchupNotification = null;
-          // Once the backlog is drained, keep a bounded coalescing deadline.
-          // Typing/read/empty responses must not restart it forever.
-          if (deferNotification && !catchingUp && catchupNotification && !catchupNotificationTimer) {
-            catchupNotificationTimer = window.setTimeout(flushCatchupNotification, 2500);
-          }
-          realtimeCursor = Math.max(realtimeCursor, Number(payload.cursor || 0));
-          if (realtimeReconnectPending) recordOperationalMetric('realtime_reconnect', 'events');
-          realtimeReconnectPending = false;
-          realtimeEverConnected = true;
-          realtimeConnected = true;
-          realtimeRetryMs = 500;
-          if (!wasConnected) schedulePoll();
-        } catch (error) {
-          if (generation !== realtimeGeneration || !realtimeRunning) break;
-          const fallbackJustActivated = realtimeConnected;
-          realtimeConnected = false;
-          if (realtimeEverConnected) realtimeReconnectPending = true;
-          if (fallbackJustActivated) {
-            schedulePoll();
-            void poll();
-          }
-          const retryCap = navigator.onLine === false || document.hidden ? 10000 : 4000;
-          await wait(Math.min(realtimeRetryMs, retryCap) + Math.round(Math.random() * 250));
-          realtimeRetryMs = Math.min(retryCap, realtimeRetryMs * 2);
-        }
-      }
-      if (generation === realtimeGeneration) {
-        realtimeConnected = false;
-        realtimeAbort = null;
-        realtimeRunning = false;
-      }
-    })();
-  };
-
-  const restartRealtime = () => {
-    if (!serverState) return;
-    realtimeRunning = false;
-    realtimeAbort?.abort();
-    startRealtime();
-  };
-
-  const composerKey = (chatId, userId = serverState?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
-  // A mutation acknowledgement can overtake both the event stream and a state
-  // request. Fence only draft updates; unrelated realtime events must still run.
-  const composerDraftCursors = new Map();
-  const composerDraftEventIsCurrent = (chatId, cursor) => Number(cursor || 0) > Math.max(
-    composerDraftCursors.get(composerKey(chatId)) || 0,
-    typeof stateCommittedEventCursor === 'number' ? stateCommittedEventCursor : 0);
-  const preserveAcknowledgedDrafts = (nextState) => {
-    const userId = Number(nextState.current_user?.id);
-    if (Number(serverState?.current_user?.id) !== userId) return;
-    for (const chat of nextState.chats || []) {
-      const key = composerKey(chat.id, userId);
-      if (Number(nextState.event_cursor || 0) >= (composerDraftCursors.get(key) || 0)) continue;
-      const acknowledged = (serverState?.drafts || []).find((draft) => Number(draft.chat_id) === Number(chat.id));
-      nextState.drafts = (nextState.drafts || []).filter((draft) => Number(draft.chat_id) !== Number(chat.id));
-      if (acknowledged) nextState.drafts.push(acknowledged);
-    }
-  };
-
-  const composerJournalKey = (key) => `takt.composer.text.${key}`;
-  const invalidBlobStorageError = (error) => /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
-  const quotaStorageError = (error) => error?.name === 'QuotaExceededError'
-    || /(?:quota|disk is full|not enough space|insufficient storage)/i.test(String(error?.message || ''));
-  const attachmentStorageUnavailable = (error) => error?.code === 'LOCAL_BLOB_STAGING_FAILED'
-    || invalidBlobStorageError(error) || quotaStorageError(error);
-  const composerStorageErrorCopy = (error) => error?.code === 'INVALID_LOCAL_FILE'
-    ? tr('Не удалось прочитать выбранный файл. Уберите его из черновика и прикрепите локальную копию. Текст сохранён.', 'Could not read the selected file. Remove it from the draft and attach a local copy. Your text is retained.')
-    : quotaStorageError(error) || quotaStorageError(error?.cause)
-      ? tr('Недостаточно места для сохранения файла. Очистите кэш или освободите место и повторите.', 'Not enough space to save the file. Clear the cache or free some space and retry.')
-      : tr('Черновик не сохранён на устройстве. Нажмите «Повторить».', 'Draft not saved on this device. Press Retry.');
-  const volatileAttachmentTransfer = (snapshot, error) => Boolean(
-    snapshot?.pendingItems?.some((item) => ['attachment', 'album'].includes(item.type))
-    && attachmentStorageUnavailable(error)
-  );
-  let volatileAttachmentWarningShown = false;
-  const showVolatileAttachmentWarning = (sending = true) => {
-    const copy = sending
-      ? tr('Отправляем файл напрямую. Не закрывайте Такт до завершения.', 'Sending the file directly. Keep Takt open until it finishes.')
-      : tr('Файл готов к отправке. Его копия не сохранится после закрытия Такта.', 'The file is ready to send. Its copy will not survive closing Takt.');
-    const status = app.querySelector('[data-composer-save-status]');
-    if (status) { status.hidden = false; status.textContent = copy; }
-    app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
-    if (!sending || volatileAttachmentWarningShown) return;
-    volatileAttachmentWarningShown = true;
-    showToast(copy);
-  };
-  const showComposerSaveError = (error = null, retrySend = false, key = composerKey(activeChatId)) => {
-    if (key !== composerKey(activeChatId)) return;
-    const status = app.querySelector('[data-composer-save-status]');
-    const retry = app.querySelector('[data-composer-retry]');
-    if (retrySend !== true && retry && !retry.hidden && retry.dataset.retryKey === key && retry.dataset.retrySend === 'true') return;
-    const copy = retrySend === true && error?.code !== 'INVALID_LOCAL_FILE' && !attachmentStorageUnavailable(error)
-      ? error?.message || tr('Не удалось подготовить сообщение к отправке.', 'The message could not be prepared for sending.')
-      : composerStorageErrorCopy(error);
-    if (status) { status.hidden = false; status.textContent = copy; }
-    if (retry) {
-      retry.dataset.retryKey = key;
-      retry.dataset.retrySend = String(retrySend === true);
-      retry.hidden = false;
-    }
-  };
-  const androidBlobStorage = /Android/i.test(navigator.userAgent || '');
-  const durableBlobCopies = new WeakMap();
-  const durableBlobChunkSize = 1024 * 1024;
-  let durableBlobCopyChain = Promise.resolve();
-  let durableBlobDatabasePromise = null;
-  const durableBlobChunk = async (bytes) => {
-    durableBlobDatabasePromise ||= openClientDatabase('takt-blob-staging', (database) => {
-      database.createObjectStore('chunks', { keyPath: 'key' });
-    }).then(async (database) => {
-      if (!database) return database;
-      // A terminated tab can leave its current scratch chunk behind. These
-      // records never contain the only saved draft/outbox copy.
-      const tx = database.transaction('chunks', 'readwrite');
-      const complete = new Promise((resolve, reject) => {
-        const request = tx.objectStore('chunks').openCursor();
-        request.addEventListener('success', () => {
-          const cursor = request.result;
-          if (!cursor) return;
-          if (Number(cursor.value.createdAt || 0) < Date.now() - 86400000) cursor.delete();
-          cursor.continue();
-        });
-        tx.addEventListener('complete', resolve);
-        tx.addEventListener('abort', () => reject(tx.error || new Error('File scratch cleanup aborted')));
-        tx.addEventListener('error', () => reject(tx.error));
-      });
-      await waitForClientOperation(complete, 12000, () => { try { tx.abort(); } catch {} });
-      return database;
-    }).catch((error) => { durableBlobDatabasePromise = null; throw error; });
-    const database = await durableBlobDatabasePromise;
-    if (!database) throw new Error('Local file storage unavailable');
-    const key = crypto.randomUUID();
-    const transaction = (mode, operation) => {
-      const tx = database.transaction('chunks', mode);
-      const complete = new Promise((resolve, reject) => {
-        let request;
-        try { request = operation(tx.objectStore('chunks')); }
-        catch (error) { tx.abort(); reject(error); return; }
-        tx.addEventListener('complete', () => resolve(request?.result));
-        tx.addEventListener('abort', () => reject(tx.error || new Error('File copy aborted')));
-        tx.addEventListener('error', () => reject(tx.error));
-      });
-      return waitForClientOperation(complete, 12000, () => { try { tx.abort(); } catch {} });
-    };
-    try {
-      // Commit first, then obtain an immutable storage-backed Blob. The final
-      // File joins these Blob handles, never a whole album of ArrayBuffers.
-      await transaction('readwrite', (store) => store.put({ key, createdAt: Date.now(), blob: new Blob([bytes]) }));
-      const stored = await transaction('readonly', (store) => store.get(key));
-      if (!(stored?.blob instanceof Blob) || stored.blob.size !== bytes.byteLength) throw new Error('InvalidBlob chunk mismatch');
-      return stored.blob;
-    } finally {
-      // A retrieved Blob is an independent immutable snapshot. Deleting this
-      // scratch record cannot invalidate it or the target draft/outbox copy.
-      await transaction('readwrite', (store) => store.delete(key)).catch(() => {});
-    }
-  };
-  const durableBlobCopy = async (value, fileName = '') => {
-    if (typeof Blob === 'undefined' || !(value instanceof Blob)) return value;
-    let copy = durableBlobCopies.get(value);
-    if (!copy) {
-      // This queue is shared by all chats and composer/outbox writes. Even
-      // simultaneous snapshots allocate at most one 1 MiB input byte buffer.
-      copy = durableBlobCopyChain.then(async () => {
-        const parts = [];
-        const read = async (blob) => {
-          try {
-            let bytes;
-            try { bytes = await blob.arrayBuffer(); }
-            catch (error) {
-              if (typeof FileReader !== 'function') throw error;
-              const reader = new FileReader();
-              bytes = await waitForClientOperation(new Promise((resolve, reject) => {
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = () => reject(reader.error || error);
-                reader.onabort = () => reject(error);
-                reader.readAsArrayBuffer(blob);
-              }), 8000, () => reader.abort());
-            }
-            if (bytes?.byteLength !== blob.size) throw new Error('Source file size changed');
-            return bytes;
-          } catch (cause) {
-            const error = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }), { cause });
-            error.code = 'INVALID_LOCAL_FILE';
-            throw error;
-          }
-        };
-        if (value.size <= durableBlobChunkSize) parts.push(await read(value));
-        else {
-          for (let offset = 0; offset < value.size; offset += durableBlobChunkSize) {
-            const chunk = value.slice(offset, Math.min(value.size, offset + durableBlobChunkSize));
-            const bytes = await read(chunk);
-            try { parts.push(await durableBlobChunk(bytes)); }
-            catch (cause) {
-              const error = new Error('Local attachment staging failed', { cause });
-              error.code = 'LOCAL_BLOB_STAGING_FAILED';
-              throw error;
-            }
-          }
-        }
-        const options = { type: value.type || 'application/octet-stream' };
-        const detached = typeof File === 'function' && (fileName || value instanceof File)
-          ? new File(parts, fileName || value.name, { ...options, lastModified: Number(value.lastModified) || Date.now() })
-          : new Blob(parts, options);
-        durableBlobCopies.set(detached, Promise.resolve(detached));
-        return detached;
-      }).catch((error) => {
-        durableBlobCopies.delete(value);
-        throw error;
-      });
-      durableBlobCopyChain = copy.then(() => undefined, () => undefined);
-      durableBlobCopies.set(value, copy);
-    }
-    return copy;
-  };
-  const durableAttachmentCopy = async (attachment, copyBlob = durableBlobCopy) => {
-    if (!attachment) return attachment;
-    const copyPreview = async (blob) => {
-      try { return await copyBlob(blob); }
-      catch (error) {
-        if (error?.code !== 'INVALID_LOCAL_FILE') throw error;
-        return null;
-      }
-    };
-    return {
-      ...attachment,
-      file: await copyBlob(attachment.file, attachment.fileName || attachment.file?.name || ''),
-      preview: await copyPreview(attachment.preview),
-      thumbnail: await copyPreview(attachment.thumbnail),
-    };
-  };
-  const durableOutboxCopy = async (item, copyBlob = durableBlobCopy) => item?.type === 'album'
-    ? { ...item, attachments: await Promise.all((item.attachments || []).map((attachment) => durableAttachmentCopy(attachment, copyBlob))) }
-    : durableAttachmentCopy(item, copyBlob);
-  const durableComposerSnapshot = async (snapshot) => ({
-    ...snapshot,
-    attachments: await Promise.all((snapshot.attachments || []).map((attachment) => durableAttachmentCopy(attachment))),
-    pendingItems: snapshot.pendingItems
-      ? await Promise.all(snapshot.pendingItems.map((item) => durableOutboxCopy(item)))
-      : snapshot.pendingItems,
+  const { scheduleRealtimeRefresh } = window.TaktRealtimeRefresh({
+    app, getChatId: () => activeChatId, isNavigating: () => Boolean(chatNavigationToken),
+    openChat: (...args) => openChat(...args), loadState: (...args) => loadState(...args),
   });
-  const writeComposerJournal = (snapshot) => {
-    try {
-      const key = composerJournalKey(snapshot.key), raw = localStorage.getItem(key);
-      const cached = writeComposerJournal.last;
-      const previous = cached?.key === key && cached.raw === raw ? cached.value : JSON.parse(raw || 'null');
-      if (previous?.updatedAt > snapshot.updatedAt) return;
-      const { attachments, pendingItems, ...text } = snapshot;
-      const value = { ...text, attachmentIds: (attachments || []).map((attachment) => attachment.id) };
-      const serialized = JSON.stringify(value);
-      if (serialized !== raw) localStorage.setItem(key, serialized);
-      writeComposerJournal.last = { key, raw: serialized, value };
-    } catch (error) { showComposerSaveError(error); }
-  };
-  const captureLocalComposer = (chatId = activeChatId) => {
-    if (!cachedStartupLocalReady) return null;
-    const userId = Number(serverState?.current_user?.id);
-    chatId = Number(chatId);
-    if (!userId || !chatId) return null;
-    const chat = serverState?.chats?.find((item) => Number(item.id) === chatId);
-    if (chat?.read_only || chat?.feed_key) return null;
-    const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
-    if (chatId !== Number(activeChatId)) return previous || null;
-    const attachments = composerDraftAttachments(chatId).map(({ id, file, kind, spoiler, compression }) => ({ id, file, kind, spoiler, compression }));
-    const editing = previous?.editingDraft || previous;
-    if (editing && editing.body === messageInput.value && JSON.stringify(editing.reply) === JSON.stringify(replyTarget)
-        && editing.attachments.length === attachments.length && editing.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler) && attachment.compression === attachments[index].compression)) return previous;
-    const snapshot = {
-      key, userId, chatId, body: messageInput.value, reply: replyTarget ? { ...replyTarget } : null,
-      attachments,
-      revision: crypto.randomUUID(), updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), dirty: true,
-    };
-    if (previous?.pendingItems) {
-      const pending = { ...previous, editingDraft: composerEditingDraft(snapshot), recoveredDraft: composerFollowingDraft(snapshot, previous), updatedAt: snapshot.updatedAt };
-      localComposerDrafts.set(key, pending); writeComposerJournal(pending.recoveredDraft);
-      return pending;
-    }
-    localComposerDrafts.set(key, snapshot); writeComposerJournal(snapshot);
-    return snapshot;
-  };
-  const openComposerDatabase = () => {
-    if (!composerDatabasePromise) composerDatabasePromise = openClientDatabase('takt-composer', (database) => {
-      database.createObjectStore('drafts', { keyPath: 'key' }).createIndex('userId', 'userId');
-    }).catch((error) => { composerDatabasePromise = null; throw error; });
-    return composerDatabasePromise;
-  };
-  const writeComposerRecord = (snapshot) => {
-    const previous = composerWriteChains.get(snapshot.key) || Promise.resolve();
-    const pending = previous.catch(() => {}).then(async () => {
-      const database = await openComposerDatabase();
-      if (!database) throw new Error('Local draft storage unavailable');
-      const write = async (record) => {
-        const transaction = database.transaction('drafts', 'readwrite');
-        const complete = new Promise((resolve, reject) => {
-          transaction.addEventListener('complete', resolve, { once: true });
-          transaction.addEventListener('abort', () => reject(transaction.error || new Error('Draft write aborted')), { once: true });
-          transaction.addEventListener('error', () => reject(transaction.error), { once: true });
-          const store = transaction.objectStore('drafts');
-          const read = store.get(record.key);
-          read.addEventListener('success', () => {
-            try { if (!read.result || record.updatedAt >= read.result.updatedAt) store.put(record); }
-            catch (error) { transaction.abort(); reject(error); }
-          });
-        });
-        await waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
-      };
-      const record = androidBlobStorage ? await durableComposerSnapshot(snapshot) : snapshot;
-      try { await write(record); }
-      catch (error) {
-        if (record !== snapshot || !invalidBlobStorageError(error)) throw error;
-        await write(await durableComposerSnapshot(snapshot));
-      }
-    });
-    composerWriteChains.set(snapshot.key, pending);
-    void pending.finally(() => { if (composerWriteChains.get(snapshot.key) === pending) composerWriteChains.delete(snapshot.key); }).catch(() => {});
-    return pending;
-  };
-  const restoreComposerDrafts = async () => {
-    const userId = Number(serverState?.current_user?.id);
-    if (!userId || composerHydratedUserId === userId) return;
-    const token = ++composerRestoreToken;
-    const database = await openComposerDatabase();
-    if (!database) throw new Error('Local draft storage unavailable');
-    const records = await waitForClientOperation(indexedRequest(database.transaction('drafts').objectStore('drafts').index('userId').getAll(userId)));
-    if (Number(serverState?.current_user?.id) !== userId || token !== composerRestoreToken) return;
-    const merged = new Map(records.map((record) => [record.key, record]));
-    try {
-      for (let index = 0; index < localStorage.length; index += 1) {
-        const journalKey = localStorage.key(index);
-        if (!journalKey?.startsWith(`takt.composer.text.${userId}:`)) continue;
-        let journal;
-        try { journal = JSON.parse(localStorage.getItem(journalKey)); } catch { continue; }
-        if (!journal || journal.userId !== userId || !Number.isSafeInteger(journal.chatId) || journal.key !== composerKey(journal.chatId, userId)) continue;
-        const stored = merged.get(journal.key);
-        const attachments = (stored?.attachments || []).filter((attachment) => !Array.isArray(journal.attachmentIds) || journal.attachmentIds.includes(attachment.id));
-        if (stored?.pendingItems && journal.updatedAt > stored.updatedAt) merged.set(journal.key, { ...stored, recoveredDraft: { ...journal, attachments } });
-        else if (!stored?.pendingItems && (!stored || journal.updatedAt >= stored.updatedAt)) merged.set(journal.key, { ...stored, ...journal, attachments });
-      }
-    } catch { /* IndexedDB remains authoritative for files and pending sends. */ }
-    composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment));
-    composerAttachmentDrafts.clear(); localComposerDrafts.clear();
-    for (const record of merged.values()) {
-      if (Number(serverState?.current_user?.id) !== userId || token !== composerRestoreToken) return;
-      if (!serverState.chats.some((chat) => Number(chat.id) === record.chatId)) continue;
-      localComposerDrafts.set(record.key, record);
-      if (record.pendingItems) await finishComposerTransfer(record);
-      const restored = localComposerDrafts.get(record.key);
-      if (restored?.attachments?.length) composerAttachmentDrafts.set(record.chatId, restored.attachments.map((attachment) => ({
-        ...attachment, previewUrl: ['image', 'video'].includes(attachment.kind) ? URL.createObjectURL(attachment.file) : '',
-      })));
-    }
-    if (token === composerRestoreToken) composerHydratedUserId = userId;
-  };
-  const markComposerDraftSynced = (item, response = {}) => {
-    if (item.operation !== 'draft' || !item.draftRevision) return;
-    const cursorKey = composerKey(item.chatId, item.userId);
-    composerDraftCursors.set(cursorKey, Math.max(composerDraftCursors.get(cursorKey) || 0, Number(response.event_cursor || 0)));
-    const key = composerKey(item.chatId, item.userId), current = localComposerDrafts.get(key);
-    if (!current || current.revision !== item.draftRevision || current.pendingItems) return;
-    const synced = { ...current, dirty: false };
-    if (Number(serverState?.current_user?.id) === item.userId) {
-      const drafts = (serverState.drafts || []).filter((draft) => Number(draft.chat_id) !== item.chatId);
-      if (item.method !== 'DELETE') drafts.push({ chat_id: item.chatId, body: current.body, reply: current.reply, updated_at: new Date(current.updatedAt).toISOString() });
-      serverState.drafts = drafts;
-    }
-    localComposerDrafts.set(key, synced); writeComposerJournal(synced);
-    void writeComposerRecord(synced).catch(showComposerSaveError);
-  };
-  const persistDraft = async (chatId = activeChatId) => {
-    const snapshot = captureLocalComposer(chatId);
-    if (!snapshot) return;
-    try {
-      await writeComposerRecord(snapshot);
-      // Persist live edits during preparation/transfer locally. They must not
-      // replace the already-sending remote draft until transfer completes.
-      if (snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
-      // Keep an oversized draft durable on this device without letting a
-      // server-side validation error replace or truncate the local text.
-      if (messageTextLength(snapshot.body) > messageTextLimit) return;
-      const previous = draftSyncChains.get(snapshot.key) || Promise.resolve();
-      const sync = previous.catch(() => {}).then(async () => {
-        if (Number(serverState?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
-            || localComposerDrafts.get(snapshot.key)?.pendingItems || composerSendLocks.has(snapshot.key)) return;
-        const empty = !snapshot.body.trim() && !snapshot.reply?.id;
-        await enqueueOutboxOperation({ key: `draft-${snapshot.userId}-${snapshot.chatId}`, chatId: snapshot.chatId,
-          method: empty ? 'DELETE' : 'PUT', url: `/api/chats/${snapshot.chatId}/draft`, operation: 'draft',
-          payload: empty ? undefined : { body: snapshot.body, reply_to_id: snapshot.reply?.id || null, reply_quote: snapshot.reply?.quote || '' }, reply: snapshot.reply, draftRevision: snapshot.revision });
-      });
-      draftSyncChains.set(snapshot.key, sync);
-      void sync.finally(() => { if (draftSyncChains.get(snapshot.key) === sync) draftSyncChains.delete(snapshot.key); }).catch(() => {});
-      await sync;
-      if (Number(serverState?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(activeChatId) === snapshot.chatId) {
-        const retry = app.querySelector('[data-composer-retry]');
-        if (retry?.dataset.retrySend !== 'true' || retry.dataset.retryKey !== snapshot.key) {
-          app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); retry?.setAttribute('hidden', '');
-        }
-      }
-    } catch (error) {
-      if (snapshot.attachments?.length && attachmentStorageUnavailable(error)) {
-        const current = localComposerDrafts.get(snapshot.key);
-        if (current?.revision === snapshot.revision) localComposerDrafts.set(snapshot.key, { ...current, volatileAttachments: true });
-        showVolatileAttachmentWarning(false);
-        return;
-      }
-      showComposerSaveError(error, false, snapshot.key);
-      throw error;
-    }
-  };
 
-  const scheduleDraftSave = () => {
-    if (applyingComposerDraft) return;
-    if (!captureLocalComposer()) return;
-    window.clearTimeout(draftTimer);
-    const chatId = activeChatId;
-    draftTimer = window.setTimeout(() => void persistDraft(chatId).catch(() => {}), 500);
-  };
+  const { startRealtime, restartRealtime, flushCatchupNotification } = window.TaktRealtimeTransport({
+    realtime, packagedDesktop, packagedMac, requestJson, waitForClientOperation, wait, handleRealtimeEvents,
+    recordOperationalMetric, getState: () => serverState, isStartupPending: () => cachedStartupPending,
+    schedulePoll: () => schedulePoll(), poll: () => poll(),
+  });
 
-  const applyDraft = (chatId) => {
-    const local = localComposerDrafts.get(composerKey(chatId));
-    const remote = (serverState?.drafts || []).find((item) => item.chat_id === chatId);
-    const draft = local && (local.dirty || local.pendingItems || local.attachments?.length) ? local.editingDraft || local : remote;
-    applyingComposerDraft = true;
-    try {
-      messageInput.richEditor?.setOwner(`${Number(serverState?.current_user?.id)}:${Number(chatId)}`);
-      messageInput.value = draft?.body || '';
-      if (draft?.reply) {
-        const source = (conversationCache.get(Number(chatId))?.messages || []).find(message => Number(message.id) === Number(draft.reply.id));
-        showReplyTarget({...draft.reply, ...source, quote: draft.reply.quote || ''}, false);
-      } else clearReply();
-      messageInput.dispatchEvent(new Event('input'));
-      renderComposerAttachments(chatId);
-    } finally { applyingComposerDraft = false; }
-    if (local?.dirty && !local.pendingItems) scheduleDraftSave();
-  };
+  const { androidBlobStorage, durableBlobCopy, durableAttachmentCopy, durableOutboxCopy, getDetachedBlobCopy,
+    attachmentStorageUnavailable, composerStorageErrorCopy, openComposerDatabase,
+    writeComposerRecord, resetComposerStorage,
+  } = window.TaktComposerStorage({ tr, openClientDatabase, waitForClientOperation });
+  const {
+    composerKey, composerDraftEventIsCurrent, preserveAcknowledgedDrafts, writeComposerJournal, captureLocalComposer,
+    restoreComposerDrafts, invalidateComposerRestore, markComposerDraftSynced, persistDraft, scheduleDraftSave,
+    applyDraft, isApplyingComposerDraft, showComposerSaveError, showVolatileAttachmentWarning,
+    composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
+  } = window.TaktComposerDrafts({
+    app, tr, showToast, messageInput, messageTextLength, messageTextLimit, conversationCache, composerSendLocks,
+    localComposerDrafts, composerAttachmentDrafts, draftSyncChains, openComposerDatabase, writeComposerRecord,
+    waitForClientOperation, indexedRequest, composerStorageErrorCopy, attachmentStorageUnavailable,
+    composerDraftAttachments, showReplyTarget, clearReply, enqueueOutboxOperation,
+    isLocalReady: () => cachedStartupLocalReady, getState: () => serverState, getChatId: () => activeChatId,
+    getReplyTarget: () => replyTarget, getCommittedCursor: () => stateCommittedEventCursor,
+    releaseComposerAttachment: (attachment) => releaseComposerAttachment(attachment),
+    renderComposerAttachments: (chatId) => renderComposerAttachments(chatId),
+    finishComposerTransfer: (record) => finishComposerTransfer(record),
+  });
 
   const { discardConversationView, clearConversationViewCache, cacheConversationView, restoreConversationView,
     rememberConversation, scheduleConversationWarm, suspendConversationWarm } = window.TaktConversationCache({
@@ -8198,7 +5990,7 @@
   const { openPeerProfile, resetPeerProfile, loadPeerProfilePreview, warmPeerProfilePreview,
     invalidatePeerProfilePages, togglePeerBlock, getPeerAvatarDetails, getPeerWriteChatId } = window.TaktPeerProfile({
     app, chatPanel, peerProfileDialog, getState: () => serverState, getActiveChatId: () => activeChatId,
-    getMediaPreviewEpoch: () => readyMediaPreviewEpoch,
+    getMediaPreviewEpoch,
     setSourceResultsContext,
     tr, showToast, setAvatar, formatPresence, openAppDialog, requestJson, openChat,
     loadState: (renderCurrent) => loadState(renderCurrent), conversationCache,
@@ -8442,10 +6234,10 @@
     window.TaktFirebasePush?.clearRegistration?.();
     cancelVoiceRecording();
     stateCommittedSequence = ++stateRequestSequence;
-    window.clearTimeout(catchupNotificationTimer);
-    catchupNotificationTimer = 0;
-    catchupNotification = null;
-    realtimeCursor = 0;
+    window.clearTimeout(realtime.catchupNotificationTimer);
+    realtime.catchupNotificationTimer = 0;
+    realtime.catchupNotification = null;
+    realtime.realtimeCursor = 0;
     stateCommittedEventCursor = 0;
     remoteTypingByChat.clear();
     chatPanel.classList.remove('is-peer-composing');
@@ -8455,7 +6247,7 @@
   };
   const stateSnapshotCanCommit = (requestSequence, eventCursor) => {
     if (requestSequence < stateCommittedSequence) return false;
-    if (serverState && Number(eventCursor || 0) < Math.max(realtimeCursor, stateCommittedEventCursor)) return false;
+    if (serverState && Number(eventCursor || 0) < Math.max(realtime.realtimeCursor, stateCommittedEventCursor)) return false;
     stateCommittedSequence = requestSequence;
     stateCommittedEventCursor = Math.max(stateCommittedEventCursor, Number(eventCursor || 0));
     return true;
@@ -8495,7 +6287,7 @@
     const previousSignature = listStateSignature(serverState);
     // A snapshot can arrive ahead of the event stream. It must not acknowledge
     // unseen messages, receipts or calls while that stream is running/retrying.
-    if (!realtimeRunning) realtimeCursor = Math.max(realtimeCursor, nextEventCursor);
+    if (!realtime.realtimeRunning) realtime.realtimeCursor = Math.max(realtime.realtimeCursor, nextEventCursor);
     preserveAcknowledgedReads(nextState, requestSequence);
     const activeChatIsVisible = conversationCanMarkRead(activeChatId);
     let acknowledgeVisibleChat = 0;
@@ -8585,8 +6377,8 @@
       if (restoreError) throw restoreError;
       if (!ownsBoot()) return;
     } catch (error) {
-      realtimeRunning = false;
-      realtimeAbort?.abort();
+      realtime.realtimeRunning = false;
+      realtime.realtimeAbort?.abort();
       throw error;
     }
     void loadFavoriteMedia().catch(() => {});
@@ -8609,195 +6401,21 @@
     scheduleOutboxFlush();
   };
 
-  const prepareComposerItems = async (snapshot, preparation = null) => {
-    const prepared = [];
-    for (const [index, attachment] of snapshot.attachments.entries()) {
-      if (preparation?.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
-      if (preparation) {
-        preparation.index = index + 1; preparation.completed = index; preparation.phase = 'preparing';
-        if (Number(activeChatId) === snapshot.chatId) renderComposerAttachments(snapshot.chatId);
-      }
-      const warmed = attachment.kind === 'image' && composerImagePreparations.get(attachment.file);
-      const compression = attachment.compression ?? compressUploads;
-      const item = await waitForClientOperation((async () => {
-        if (warmed && warmed.compression === compression && !warmed.failed) {
-          const preparedImage = await warmed.promise;
-          if (preparedImage) return { ...preparedImage, clientId: attachment.id };
-        }
-        const detached = androidBlobStorage ? durableBlobCopies.get(attachment.file) : null;
-        const file = detached ? await detached.catch(() => attachment.file) : attachment.file;
-        return prepareAttachmentForUpload(file, attachment.kind, '', compression);
-      })(), 30000);
-      if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
-      prepared.push({ ...item, spoiler: Boolean(attachment.spoiler) });
-      if (preparation) preparation.completed = index + 1;
-    }
-    const visual = prepared.filter((item) => ['image', 'video'].includes(item.kind));
-    const groups = visual.length > 1 ? [{ clientId: crypto.randomUUID(), type: 'album', attachments: visual }]
-      : [];
-    prepared.filter((item) => visual.length < 2 || !visual.includes(item)).forEach((item) => groups.push({ ...item, type: 'attachment' }));
-    if (!groups.length) groups.push({ clientId: crypto.randomUUID(), type: 'text' });
-    return groups.map((item, index) => ({
-      ...item, userId: snapshot.userId, chatId: snapshot.chatId,
-      body: item.type === 'text' ? snapshot.body.trim() : index === 0 && snapshot.body.trim() ? snapshot.body.trim() : item.fileName || tr('Медиа', 'Media'),
-      reply: index === 0 ? snapshot.reply : null, createdAt: new Date(Date.now() + index).toISOString(),
-      status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
-    }));
-  };
-  const prepareAndroidOutboxFiles = (items, transfer) => {
-    if (!androidBlobStorage) return items;
-    const copyBlob = async (blob, fileName) => {
-      try { return await durableBlobCopy(blob, fileName); }
-      catch (error) {
-        if (!attachmentStorageUnavailable(error)) throw error;
-        // The original can be streamed by the uploader if scratch storage fails.
-        transfer.volatileTransfer = true;
-        return blob;
-      }
-    };
-    return Promise.all(items.map((item) => durableOutboxCopy(item, copyBlob)));
-  };
-  const finishComposerTransfer = async (snapshot, beforeRender = null) => {
-    const items = snapshot.pendingItems;
-    if (!items?.length) return;
-    const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
-    const pendingAdditions = items.filter((item) => !existing.has(item.clientId));
-    // The Android composer already detached picker-backed Files for its own
-    // database. Reuse those verified copies in the outbox as well; otherwise
-    // an InvalidBlob-prone original can survive into the native upload path.
-    const additions = androidBlobStorage && !snapshot.volatileTransfer
-      ? await prepareAndroidOutboxFiles(pendingAdditions, snapshot) : pendingAdditions;
-    // A previous send may finish while this transfer is in progress. Its
-    // flush must not discover a new photo before that photo can be painted.
-    await Promise.all(additions.map(prepareOutboxPreviewFrames));
-    let queuedAdditions = additions;
-    if (!snapshot.volatileTransfer) {
-      try {
-        await outboxStoreOperation('readwrite', (store) => {
-          if (!store) throw new Error('Persistent outbox unavailable');
-          additions.forEach((item) => store.put(item));
-        });
-      } catch (error) {
-        if (!volatileAttachmentTransfer(snapshot, error)) throw error;
-        snapshot.volatileTransfer = true;
-      }
-    }
-    if (snapshot.volatileTransfer) {
-      queuedAdditions = additions.map((item) => ({ ...item, volatile: true }));
-      showVolatileAttachmentWarning();
-    }
-    queuedAdditions.forEach((item) => outboxMemory.set(item.clientId, item));
-    const current = localComposerDrafts.get(snapshot.key);
-    const recovered = current?.pendingItems && current.clearRevision === snapshot.clearRevision
-      ? current.recoveredDraft || snapshot.recoveredDraft : snapshot.recoveredDraft;
-    const cleared = recovered ? { ...recovered, pendingItems: null }
-      : { ...snapshot, body: '', reply: null, attachments: [], pendingItems: null,
-          editingDraft: null, recoveredDraft: null, sentAttachmentIds: null,
-          revision: snapshot.clearRevision, dirty: true, updatedAt: snapshot.updatedAt };
-    cleared.updatedAt = Math.max(snapshot.updatedAt, recovered?.updatedAt || 0, current?.pendingItems && current.clearRevision === snapshot.clearRevision ? current.updatedAt : 0) + 1;
-    if (!cleared.body && !cleared.reply && !cleared.attachments.length) cleared.revision = snapshot.clearRevision;
-    if (Number(serverState?.current_user?.id) === snapshot.userId && current?.clearRevision === snapshot.clearRevision && current?.pendingItems) localComposerDrafts.set(snapshot.key, cleared);
-    writeComposerJournal(cleared);
-    // Once the durable outbox is visible, render without another async gap:
-    // otherwise cleanup can replay a stale queued row over an active upload.
-    beforeRender?.();
-    if (Number(serverState?.current_user?.id) === snapshot.userId) {
-      queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
-      outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
-      scheduleOutboxFlush();
-    }
-    // The outbox and transfer journal already protect this send. Cleanup may
-    // finish later; recovery reuses every client_id instead of sending twice.
-    await writeComposerRecord(cleared).catch(showComposerSaveError);
-  };
-  const composerTextAfterSend = (current, sent) => {
-    // The old body stays in the editable field while attachments are prepared.
-    // Keystrokes during that wait append to it; only the suffix is a new draft.
-    if (current === sent) return '';
-    return sent && current.startsWith(sent) ? current.slice(sent.length) : current;
-  };
-  const composerEditingDraft = (editing) => ({ ...editing,
-    attachments: editing.attachments.map(({id, kind, spoiler, compression}) => ({id, kind, spoiler, compression})),
+  const { finishComposerTransfer, sendMessage } = window.TaktComposerSend({
+    app, tr, showToast, messageInput, conversationCache, composerSendLocks, composerPreparationStates, composerImagePreparations,
+    localComposerDrafts, draftSyncChains, outboxMemory, outboxChannel, outboxTabId, composerKey, captureLocalComposer,
+    androidBlobStorage, durableBlobCopy, durableOutboxCopy, getDetachedBlobCopy, attachmentStorageUnavailable, composerStorageErrorCopy,
+    writeComposerRecord, writeComposerJournal, listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
+    renderOutboxItem, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
+    clearReply, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
+    messageTextLength, messageTextLimit, waitForClientOperation, openChat,
+    getState: () => serverState, getChatId: () => activeChatId, getCompressUploads: () => compressUploads,
+    closeFloatingMenus: () => closeFloatingMenus(),
+    prepareAttachmentForUpload: (...args) => prepareAttachmentForUpload(...args),
+    renderComposerAttachments: (chatId) => renderComposerAttachments(chatId),
+    clearComposerAttachments: (chatId) => clearComposerAttachments(chatId),
+    syncHotsComposerPreview: () => syncHotsComposerPreview(),
   });
-  const composerFollowingDraft = (editing, sent) => ({
-    ...editing, body: composerTextAfterSend(editing.body, sent.body),
-    reply: editing.reply?.id === sent.reply?.id ? null : editing.reply,
-    attachments: (editing.attachments || []).filter(attachment => !(sent.sentAttachmentIds || (sent.attachments || []).map(item => item.id)).includes(attachment.id)),
-    pendingItems: null, editingDraft: null, recoveredDraft: null, dirty: true,
-  });
-  const sendMessage = async () => {
-    const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id);
-    if (!chatId || !userId || composerSendLocks.has(composerKey(chatId))) return;
-    const chat = serverState?.chats?.find((item) => Number(item.id) === chatId);
-    if (chat?.read_only || chat?.feed_key) return;
-    let snapshot = localComposerDrafts.get(composerKey(chatId));
-    if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
-    if (!snapshot || (!snapshot.body.trim() && !snapshot.reply?.id && !snapshot.attachments.length)) return;
-    const sendingBody = messageInput.value;
-    if (messageTextLength(snapshot.body) > messageTextLimit) {
-      syncComposerCharacterCount();
-      showToast(tr('Сообщение длиннее 12000 символов', 'The message is longer than 12000 characters'));
-      messageInput.focus({ preventScroll: true });
-      return;
-    }
-    composerSendLocks.add(snapshot.key); syncComposerState(); closeFloatingMenus(); stopTyping(chatId);
-    let transferred = false;
-    const preparation = { key: snapshot.key, chatId, index: 0, completed: 0, total: snapshot.attachments.length, phase: 'preparing', cancelled: false };
-    composerPreparationStates.set(snapshot.key, preparation);
-    try {
-      await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
-      if (!snapshot.pendingItems) {
-        if (Number(activeChatId) === chatId) renderComposerAttachments(chatId);
-        const items = await prepareAndroidOutboxFiles(await prepareComposerItems(snapshot, preparation), preparation);
-        if (preparation.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
-        const clearRevision = crypto.randomUUID();
-        items.push({ clientId: crypto.randomUUID(), userId, chatId, type: 'operation', operation: 'draft',
-          method: 'DELETE', url: `/api/chats/${chatId}/draft`, draftRevision: clearRevision,
-          coalesceKey: `draft-${userId}-${chatId}`, createdAt: new Date(Date.now() + items.length).toISOString(),
-          status: 'queued', attempts: 0, nextAttemptAt: 0 });
-        // Keep only the prepared durable files in the transfer record. Retaining
-        // the original attachments here duplicates every photo in IndexedDB.
-        if (Number(serverState?.current_user?.id) === userId && Number(activeChatId) === chatId) captureLocalComposer(chatId);
-        const editing = localComposerDrafts.get(snapshot.key) || snapshot;
-        snapshot = { ...snapshot, sentAttachmentIds: snapshot.attachments.map(item => item.id), attachments: [],
-          editingDraft: composerEditingDraft(editing), recoveredDraft: composerFollowingDraft(editing, snapshot), pendingItems: items, clearRevision,
-          volatileTransfer: preparation.volatileTransfer,
-          updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1, editing.updatedAt + 1) };
-        if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
-        try { if (!snapshot.volatileTransfer) await writeComposerRecord(snapshot); }
-        catch (error) {
-          if (!volatileAttachmentTransfer(snapshot, error)) throw error;
-          snapshot = { ...snapshot, volatileTransfer: true };
-          showVolatileAttachmentWarning();
-        }
-      }
-      await finishComposerTransfer(snapshot, () => {
-        transferred = true;
-        if (Number(serverState?.current_user?.id) === userId) clearComposerAttachments(chatId);
-        if (Number(activeChatId) === chatId && Number(serverState?.current_user?.id) === userId) {
-          const remaining = composerTextAfterSend(messageInput.value, sendingBody);
-          messageInput.value = remaining;
-          if (!remaining) { messageInput.style.height = 'auto'; clearReply(); }
-          syncHotsComposerPreview();
-          app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
-          if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
-        }
-      });
-    } catch (error) {
-      if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
-      else if (snapshot.key === composerKey(activeChatId)) {
-        showComposerSaveError(error, true, snapshot.key);
-        showToast(attachmentStorageUnavailable(error) ? composerStorageErrorCopy(error) : error.message);
-      }
-    }
-    finally {
-      if (composerPreparationStates.get(snapshot.key) === preparation) composerPreparationStates.delete(snapshot.key);
-      composerSendLocks.delete(snapshot.key); syncComposerState();
-      if (transferred && Number(serverState?.current_user?.id) === userId && Number(activeChatId) !== chatId) void persistDraft(chatId).catch(() => {});
-      if (Number(activeChatId) === chatId && (transferred ? Boolean(messageInput.value) : messageInput.value !== sendingBody)) scheduleDraftSave();
-      if (Number(activeChatId) === chatId) { renderComposerAttachments(chatId); focusComposer(); }
-    }
-  };
 
   const compressImageForUpload = async (file, enabled = compressUploads) => {
     const type = String(file?.type || '').toLowerCase();
@@ -9699,14 +7317,14 @@
     beforeDelete: async () => {
       outboxSessionPaused = true;
       activeUploadRequests.forEach(request => request.abort());
-      realtimeRunning = false; realtimeAbort?.abort(); cancelStartupJson();
+      realtime.realtimeRunning = false; realtime.realtimeAbort?.abort(); cancelStartupJson();
       if (currentCall) await endCurrentCall();
       cancelVoiceRecording();
     },
     deleteFailed: () => { outboxSessionPaused = false; restartRealtime(); scheduleOutboxFlush(); },
     afterDelete: async (userId) => {
       ++startupViewGeneration; startupCache?.clear(userId); cachedStartupPending = false;
-      serverState = null; csrfToken = ''; resetConversationCacheOwner(); ++composerRestoreToken;
+      serverState = null; csrfToken = ''; resetConversationCacheOwner(); invalidateComposerRestore();
       localComposerDrafts.clear(); messageInput.value = ''; clearConversationViewCache(); conversationCache.clear();
       if (nativeFcmSupported()) { nativeFcmBridge()?.clearRegistration?.(); setStoredNativeFcmToken(''); }
       window.TaktNativeAppState?.persistSession?.();
@@ -9788,7 +7406,7 @@
     pollTimer = window.setTimeout(async () => {
       await poll();
       schedulePoll();
-    }, realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
+    }, realtime.realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
   const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar'].includes(document.documentElement.dataset.themeVariant)
@@ -9975,6 +7593,7 @@
     if (Number.isFinite(Number(staticCacheBytes))) details.push(`${tr('Служебный кэш', 'Static cache')}: ${formatSize(Number(staticCacheBytes))}`);
     if (Number.isFinite(Number(nativeStats?.diskBytes))) details.push(`${tr('Нативный медиакэш сейчас', 'Native media cache now')}: ${formatSize(Number(nativeStats.diskBytes))}`);
     if (Number.isFinite(Number(nativeStats?.memoryBytes))) details.push(`${tr('В памяти приложения', 'In app memory')}: ${formatSize(Number(nativeStats.memoryBytes))}`);
+    const readyMediaPreviewBytes = getMediaPreviewBytes();
     if (readyMediaPreviewBytes) details.push(`${tr('Быстрые превью', 'Ready previews')}: ${formatSize(readyMediaPreviewBytes)}`);
     const cacheParts = [staticCacheBytes, nativeStats?.diskBytes, nativeStats?.memoryBytes, readyMediaPreviewBytes]
       .map(Number).filter((value) => Number.isFinite(value) && value >= 0);
@@ -10044,7 +7663,7 @@
     if (action === 'clear-cache') {
       target.disabled = true;
       void (async () => {
-        clearReadyMediaPreviews(); videoThumbnailCache.clear();
+        clearReadyMediaPreviews(); clearVideoThumbnails();
         if (window.caches) {
           const names = await caches.keys();
           await Promise.all(names.filter(name => name.startsWith('takt-static-')).map(name => caches.delete(name)));
@@ -10108,8 +7727,8 @@
       updateButtons.forEach(button => { button.disabled = true; button.setAttribute('aria-label', tr('Сохраняем и обновляем…', 'Saving and updating…')); });
       showToast(tr('Сохраняем черновик и обновляем приложение…', 'Saving your draft and updating…'));
       void new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))).then(() => waitForClientOperation(persistDraft())).then(() => {
-        realtimeRunning = false;
-        realtimeAbort?.abort();
+        realtime.realtimeRunning = false;
+        realtime.realtimeAbort?.abort();
         window.location.reload();
       }).catch((error) => { app.classList.remove('is-updating'); updateButtons.forEach(button => { button.disabled = false; }); syncNativeUpdateUI(); showComposerSaveError(error); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
     }
@@ -10208,7 +7827,7 @@
         }
         suspendYoutubePlayback();
 
-        realtimeRunning = false; realtimeAbort?.abort(); resetStateSynchronization();
+        realtime.realtimeRunning = false; realtime.realtimeAbort?.abort(); resetStateSynchronization();
         serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
         resetAppearanceSync();
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationWindows.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); resetConversationCacheOwner();
@@ -10216,7 +7835,7 @@
         favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
-        localComposerDrafts.clear(); composerHydratedUserId = null; ++composerRestoreToken;
+        localComposerDrafts.clear(); invalidateComposerRestore(true);
         profilePopover.hidden = true;
         setAuthMode('login'); authForm.reset();
         accountSwitchPending = false;
@@ -10957,7 +8576,7 @@
       messageInput.style.overflowY = height > 120 ? 'auto' : 'hidden';
     });
     syncComposerState();
-    if (applyingComposerDraft) return;
+    if (isApplyingComposerDraft()) return;
     scheduleDraftSave();
     scheduleTyping();
   });
@@ -11266,7 +8885,7 @@
     const choice = globalThis.document?.querySelector('.app-choice-dialog[open]');
     if (choice) { choice.close(); return true; }
     if (globalThis.TaktTextFormatting?.closeMenu?.()) return true;
-    if (exitInlineVideoFullscreen) { exitInlineVideoFullscreen(); return true; }
+    if (closeInlineVideoFullscreen()) return true;
     const openDialog = topAppDialog();
     if (openDialog === mediaViewer) { closeMediaViewer(); return true; }
     if (openDialog) {
@@ -11793,16 +9412,15 @@
     if (event.persisted) clientDatabases.forEach((database) => database.close());
     clientDatabases.clear();
     resetConversationDatabase();
-    outboxDatabasePromise = null;
-    composerDatabasePromise = null;
-    durableBlobDatabasePromise = null;
+    resetOutboxDatabase();
+    resetComposerStorage();
     startupDatabasePromise = null;
     captureConversationViewport();
     void flushOperationalMetrics(true);
     stopTyping();
     suspendPresence(true);
-    realtimeRunning = false;
-    realtimeAbort?.abort();
+    realtime.realtimeRunning = false;
+    realtime.realtimeAbort?.abort();
   });
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted || !serverState?.current_user) return;

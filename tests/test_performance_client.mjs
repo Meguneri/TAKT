@@ -1,9 +1,10 @@
-import {createMediaContext} from './helpers/image-context.mjs';
+import {createMediaContext, mediaPreviews} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const gallerySource = readFileSync(new URL('../static/js/media-gallery.js', import.meta.url), 'utf8');
 const datesSource = readFileSync(new URL('../static/js/conversation-dates.js', import.meta.url), 'utf8');
 const storageSource = readFileSync(new URL('../static/js/conversation-storage.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
@@ -72,18 +73,16 @@ test('restored conversation snapshots renew native media credentials before the 
 });
 
 test('attachment previews preserve native credentials, originals and legacy video fallback', async () => {
-  const loads = [], nodes = [], captured = [], timers = [];
+  const loads = [], nodes = [], timers = [];
   const context = createMediaContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},
-    document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},getAttribute(name){return this[name];},removeAttribute(name){delete this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
+    document:{createElement:tag=>{const node={tag,dataset:{},style:{},addEventListener(){},getAttribute(name){return this[name];},removeAttribute(name){delete this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
     window:{setTimeout:callback=>{timers.push(callback);return callback;},clearTimeout:callback=>{const index=timers.indexOf(callback);if(index>=0)timers.splice(index,1);}},
     fetch:async()=>({ok:false,status:404}),
     loadImageSource:(node,url,options)=>{node.src=url;loads.push({node,url,options});},
-    prepareVideoThumbnail:node=>captured.push(node), previewableAttachmentKind:type=>type.startsWith('video/')?'video':'image',
   });
   context.Image=function(){return context.document.createElement('img');};
-  vm.runInContext(section('  const attachmentPreviewUrl =','  const prepareVideoThumbnail =')
-    + section('  const attachmentDownloadUrl =','  const attachmentUploadState =')
-    + 'globalThis.api={attachmentPreviewUrl,attachmentPreviewImage,attachmentDownloadUrl};',context);
+  vm.runInContext(mediaPreviews + section('  const attachmentDownloadUrl =','  const attachmentUploadState =')
+    + 'globalThis.api={ ...window.TaktImageSources, ...window.TaktMediaPreviews({ ...window.TaktImageSources, loadImageSource }), attachmentDownloadUrl };',context);
   const url='takt-api://localhost/api/attachments/7?__takt_native_token=secret';
   assert.equal(new URL(context.api.attachmentPreviewUrl({url},'thumb')).searchParams.get('__takt_native_token'),'secret');
   assert.equal(new URL(context.api.attachmentPreviewUrl({url},'thumb')).searchParams.get('preview'),'thumb');
@@ -94,19 +93,21 @@ test('attachment previews preserve native credentials, originals and legacy vide
   loads.at(-1).options.onError();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(new URL(loads.at(-1).url).searchParams.get('preview'),'display');
-  assert.equal(captured.length,0,'a missing thumbnail must try the display poster before the full video');
+  assert.equal(nodes.filter(node=>node.tag==='video').length,0,'a missing thumbnail must try the display poster before the full video');
   loads.at(-1).options.onError();
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(new URL(captured[0].src).searchParams.get('__takt_native_token'),'secret');
-  assert.equal(new URL(captured[0].src).searchParams.get('playback'),'1');
-  assert.equal(captured[0].preload,'metadata');
+  const video = nodes.find(node => node.tag === 'video');
+  assert.equal(new URL(video.src).searchParams.get('__takt_native_token'),'secret');
+  assert.equal(new URL(video.src).searchParams.get('playback'),'1');
+  assert.equal(video.preload,'metadata');
   assert.equal(timers.length,0,'missing legacy posters keep their immediate video fallback');
 });
 
 test('windowing keeps every cached album and provider item in the media gallery', () => {
-  const trigger={closest:()=>({dataset:{messageId:'2'}})};
-  const visible={url:'/api/attachments/2',trigger,kind:'image'};
-  const context=createMediaContext({activeChatId:1, messageArea:{},mediaItemsIn:()=>[visible],concealedSpoiler:attachment=>Boolean(attachment.spoiler),
+  let rowLookups = 0;
+  const trigger = { dataset: { mediaUrl: '/api/attachments/2' }, querySelector: () => null,
+    closest: selector => { if (selector === '.message-row') { rowLookups++; return { dataset: { messageId: '2' } }; } return null; } };
+  const context=createMediaContext({activeChatId:1, messageArea:{querySelectorAll:()=>[trigger]},concealedSpoiler:attachment=>Boolean(attachment.spoiler),
     conversationWindows:new Map([[1,{messages:[{id:1,attachments:[
       {url:'/api/attachments/1',content_type:'video/mp4'}, {url:'/api/attachments/2',content_type:'image/png'},
       {url:'/api/attachments/3',content_type:'application/pdf'}]},
@@ -118,11 +119,32 @@ test('windowing keeps every cached album and provider item in the media gallery'
     attachmentPlaybackUrl:attachment=>attachment.url+'?playback=1',
   });
   vm.runInContext(section('  const mediaFavoriteKey =','  const favoriteItem =')
-    + section('  const mediaItemsInConversation =','  const viewerFavoriteItem =')+'globalThis.items=mediaItemsInConversation();',context);
+    + gallerySource + 'globalThis.items=window.TaktMediaGallery({ ...globalThis, mediaFavoriteKey, getMessages: () => conversationWindows.get(activeChatId).messages }).mediaItemsInConversation();',context);
   assert.equal(context.items.length,4);
   assert.equal(context.items[0].posterUrl,'/api/attachments/1?preview=display');
-  assert.equal(context.items[2],visible);
+  assert.equal(context.items[1].trigger, undefined, "A shared URL must stay associated with the correct message");
+  assert.equal(context.items[2].trigger,trigger);
+  assert.equal(rowLookups, 1, "Each mounted item needs only one DOM row lookup");
   assert.equal(context.items[3].providerId,'gif-id');
+});
+
+test('gallery lookup stays linear when many messages share the same media URL', () => {
+  let rowLookups = 0;
+  const media = { url: 'https://giphy.test/full', kind: 'gif' };
+  const messages = Array.from({ length: 240 }, (_, index) => ({ id: index + 1, media }));
+  const triggers = messages.map(({ id }) => ({
+    dataset: { mediaUrl: media.url, mediaKind: 'gif' }, querySelector: () => null,
+    closest(selector) {
+      if (selector !== '.message-row') return null;
+      rowLookups++;
+      return { dataset: { messageId: String(id) } };
+    },
+  }));
+  const context = createMediaContext({ messageArea: { querySelectorAll: () => triggers },
+    getMessages: () => messages, tr: text => text });
+  vm.runInContext(gallerySource + 'globalThis.items = window.TaktMediaGallery(globalThis).mediaItemsInConversation();', context);
+  assert.deepEqual(Array.from(context.items, item => item.trigger), triggers);
+  assert.equal(rowLookups, messages.length);
 });
 
 test('only a selected Cosmos theme eagerly loads its original panorama', () => {

@@ -132,6 +132,7 @@ for (const nextUserId of [1, 2]) {
     vm.runInContext(peerProfile.slice(peerProfile.indexOf('  const resetPeerProfile ='), peerProfile.indexOf('  const getPeerAvatarDetails =')) +
       'globalThis.resetPeerProfile = resetPeerProfile;', context);
     context.sharedDialog.close = function () {this.open = false;};
+    context.realtime = context;
     vm.runInContext(`${section('  const resetSharedContext =', '  const isMessageSearchShortcut =')}
       ${section('  let stateRequestSequence =', '  const loadState =')} globalThis.reset = resetStateSynchronization;`, context);
     context.reset(); context.serverState.current_user.id = nextUserId;

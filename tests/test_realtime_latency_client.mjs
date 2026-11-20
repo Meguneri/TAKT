@@ -1,10 +1,10 @@
+import { initRefresh } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const scheduler=source.slice(source.indexOf('  let realtimeRefreshConversationPending ='),source.indexOf('  let realtimeGeneration ='));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
 test('Android posts before portrait I/O and only silently refreshes the original active notification',()=>{
@@ -40,6 +40,7 @@ test('a newer state snapshot cannot acknowledge realtime events that have not be
     beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,listStateSignature:()=>'',preserveAcknowledgedReads(){},
     requestStartupJson:async()=>({event_cursor:10})});
   const start=source.indexOf('  const loadState =');
+  context.realtime = context;
   vm.runInContext(source.slice(start,source.indexOf('    const activeChatIsVisible =',start))+'return nextState;};globalThis.load=loadState;',context);
   await context.load();assert.equal(context.realtimeCursor,5,'Only handled events can move a running stream cursor');
   context.realtimeRunning=false;
@@ -68,7 +69,7 @@ test('slow history cannot delay state updates, and each refresh lane coalesces b
   const context=vm.createContext({Number,Boolean,Promise,activeChatId:7,chatNavigationToken:0,document:{hidden:false},app:{classList:{contains:()=>true}},
     openChat:id=>new Promise(resolve=>histories.push({id,resolve})),
     loadState:()=>new Promise(resolve=>states.push(resolve))});
-  vm.runInContext(scheduler+'globalThis.schedule=scheduleRealtimeRefresh;',context);
+  vm.runInContext(initRefresh+'globalThis.schedule=scheduleRealtimeRefresh;',context);
   const first=context.schedule(true,true);
   assert.equal(histories.length,1);
   assert.equal(states.length,1,'State must start while history remains unresolved');

@@ -4,6 +4,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send = null, reportedOnline = true, reachable = true} = {}) {
   const stored = new Map(items.map(item => [item.clientId, structuredClone(item)]));
@@ -27,7 +29,7 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send
     loadState: async () => {}, openChat: async (...args) => opened.push(args),
     app: {classList: {contains: () => !mobile}}, recordOperationalMetric() {}, uploadErrorDimension: () => 'network', showToast() {},
   });
-  vm.runInContext(`${section('  const retryDelay =', '  const appleWebKitUpload =')}
+  vm.runInContext(`${section('  const retryDelay =', '  const { preparedComposerUploadBlobs,')}
     ${section('  async function flushOutbox()', '  const enqueueOutboxItem =')}
     globalThis.api = {flushOutbox, restoreOutbox};`, context);
   return {...context.api, sent, scheduled, stored, opened, context};
@@ -164,7 +166,7 @@ test('another tab settling an item cannot resurrect a stale durable outbox copy'
     return request;
   }})})})};
   const context = vm.createContext({outboxMemory: memory, openOutboxDatabase: async () => database, Map});
-  vm.runInContext(`${section('  const listOutboxItems =', '  const outboxPreviewUrl =')}globalThis.list = listOutboxItems;`, context);
+  vm.runInContext(`${outboxSection('  const listOutboxItems =', '  const resetOutboxDatabase =')}globalThis.list = listOutboxItems;`, context);
   const listed = await context.list(1);
   assert.deepEqual(Array.from(listed, entry => entry.clientId).sort(), ['remote-updated', 'volatile']);
   assert.equal(listed.find(entry => entry.clientId === 'remote-updated').attempts, 2);

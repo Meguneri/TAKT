@@ -1,3 +1,4 @@
+import { avatars } from './helpers/image-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -31,14 +32,13 @@ for (const width of [1280, 390]) test(`reaction continuity and revoked avatar UR
  return result;
  };`});
  assert.deepEqual(await page.evaluate(()=>window.run()),{unchanged:true,sameButton:true,sameImage:true,loads:2,faces:2,pressed:'true'});
- const avatarStart=source.indexOf('  const decodedAvatarCopies =');
- const avatarCode=source.slice(avatarStart,source.indexOf('  let lastImageRecoveryAt =',avatarStart));
  await page.addScriptTag({content:`(()=>{
  const app=document.querySelector('main');let fetched=0,token=0;const crypto={randomUUID:()=>String(++token)};
- const avatarInitials=()=>'?';const isAvatarImage=value=>String(value).startsWith('/api/');
+ const isAvatarImage=value=>String(value).startsWith('/api/');
  const avatarUserId=value=>Number(String(value).match(/users\\/(\\d+)/)?.[1]||0);
  const loadImageSource=()=>{fetched++};
- ${avatarCode}
+ ${avatars}
+ const { setAvatar } = window.TaktAvatars({ app, isAvatarImage, avatarUserId, loadImageSource });
  window.warm=async()=>{
  const cached=document.createElement('span');cached.dataset.avatarValue='/api/users/7/avatar?v=1';
  cached.dataset.avatarState='visible';cached.dataset.avatarExpectedUserId='7';

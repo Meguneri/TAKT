@@ -110,7 +110,21 @@ try {
   });
   assert.equal(geometry.body,'');assert.equal(geometry.overflow,false);assert.equal(geometry.focused,true);assert.ok(geometry.height<80);
   if(geometry.bottom!==null)assert.ok(geometry.bottom<4,JSON.stringify(geometry));
-  assert.deepEqual(errors,[]);report.push({width,echoHeld,geometry});
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII=', 'base64');
+  const caption = `Альбом из черновика ${width}`;
+  await input.fill(caption);
+  await page.locator('[data-file-input]').setInputFiles(['one', 'two'].map(name => ({ name: `${name}.png`, mimeType: 'image/png', buffer: photo })));
+  const confirmedAlbum = page.waitForResponse(async response => {
+    if (response.request().method() !== 'POST' || !response.url().endsWith('/api/chats/1/attachments') || !response.ok()) return false;
+    const { message } = await response.json();
+    return message?.body === caption && message.attachments?.length === 2;
+  });
+  await page.locator('[data-action="send"]').click();
+  await confirmedAlbum;
+  await page.waitForFunction(body => [...document.querySelectorAll('.message-row')].some(row =>
+    Number(row.dataset.messageId) > 0 && row.textContent.includes(body) && row.querySelectorAll('.message-media-album-item').length === 2), caption);
+  assert.equal(await input.evaluate(node => node.value), '');
+  assert.deepEqual(errors,[]);report.push({width,echoHeld,geometry,albumSent:true});
   await page.screenshot({path:resolve(output,`send-${width}.png`)});
   await page.unrouteAll({behavior:'ignoreErrors'});await context.close();
  }

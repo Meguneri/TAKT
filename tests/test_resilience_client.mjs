@@ -3,13 +3,16 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 async function uploadHarness(){
  const timers=new Map();let id=0;let request;
  class Target{listeners={};addEventListener(n,f){this.listeners[n]=f;}emit(n,e={}){this.listeners[n]?.(e);}}
  class Xhr extends Target{upload=new Target();constructor(){super();request=this;}open(){}setRequestHeader(){}send(){}abort(){this.emit('abort');this.emit('loadend');}}
  const active=new Map();const context=vm.createContext({XMLHttpRequest:Xhr,FormData:class{append(){}},materializeUploadBlob:async value=>value,activeUploadRequests:active,cancelledUploadIds:new Set(),csrfToken:'',deviceId:'device',deviceLabel:'test',devicePublicKey:'',tr:ru=>ru,window:{setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(i){timers.delete(i);}}});
- vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
+ context.getUploadCredentials = () => ({csrfToken: context.csrfToken, devicePublicKey: context.devicePublicKey});
+ vm.runInContext(outboxSection('  const uploadOutboxAttachment =', '  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
  const progress=[];const promise=context.upload({clientId:'one',chatId:1,fileName:'file'},p=>progress.push(p));
  await new Promise(resolve=>setImmediate(resolve));
  return {request,promise,timers,active,progress,expire(){const fn=[...timers.values()][0];timers.clear();fn();}};
@@ -18,7 +21,7 @@ test('stalled upload aborts and becomes retryable, not a user cancellation',asyn
  const h=await uploadHarness();const rejection=assert.rejects(h.promise,e=>e.status===408&&!e.cancelled);h.expire();await rejection;assert.equal(h.active.size,0);assert.equal(h.timers.size,0);
 });
 test('upload progress renews idle deadline and successful upload clears it',async()=>{
- const h=await uploadHarness();const previous=[...h.timers.keys()][0];h.request.upload.emit('progress',{lengthComputable:true,loaded:5,total:10});assert.equal(h.timers.has(previous),false);assert.deepEqual(h.progress,[50]);h.request.status=201;h.request.response={ok:true};h.request.emit('load');h.request.emit('loadend');assert.equal((await h.promise).ok,true);assert.equal(h.timers.size,0);assert.equal(h.active.size,0);
+ const h=await uploadHarness();const previous=[...h.timers.keys()][0];h.request.upload.emit('progress',{lengthComputable:true,loaded:5,total:10});assert.equal(h.timers.has(previous),false);const next=[...h.timers.keys()][0];h.request.upload.emit('progress',{lengthComputable:true,loaded:50.1,total:100});assert.equal(h.timers.has(next),false);assert.deepEqual(h.progress,[50]);h.request.status=201;h.request.response={ok:true};h.request.emit('load');h.request.emit('loadend');assert.equal((await h.promise).ok,true);assert.equal(h.timers.size,0);assert.equal(h.active.size,0);
 });
 test('manual upload cancellation never schedules an automatic retry',async()=>{
  const h=await uploadHarness();const rejection=assert.rejects(h.promise,e=>e.cancelled===true&&!e.status);h.request.abort();await rejection;assert.equal(h.timers.size,0);
@@ -35,7 +38,7 @@ test('notification operations serialize startup and manual changes and recover a
  const startup=context.run(()=>new Promise(resolve=>{calls.push('startup');finish=resolve;}));const disable=context.run(()=>calls.push('disable'));await Promise.resolve();assert.deepEqual(calls,['startup']);finish();await startup;await disable;assert.deepEqual(calls,['startup','disable']);await assert.rejects(context.run(()=>Promise.reject(Error('offline'))));await context.run(()=>calls.push('enable'));assert.equal(calls.at(-1),'enable');
 });
 test('outbox text request timeout aborts its network request',async()=>{
- let timeout;let signal;const context=vm.createContext({AbortController,requestJson:(_url,options)=>{signal=options.signal;return new Promise(()=>{});},waitForClientOperation:(_op,ms,cancel)=>{assert.equal(ms,20000);timeout=cancel;return Promise.resolve();}});vm.runInContext(section('  const requestOutboxJson =','  const sendOutboxItem =')+'globalThis.send=requestOutboxJson;',context);await context.send('/api/chats/1/messages',{});timeout();assert.equal(signal.aborted,true);
+ let timeout;let signal;const context=vm.createContext({AbortController,requestJson:(_url,options)=>{signal=options.signal;return new Promise(()=>{});},waitForClientOperation:(_op,ms,cancel)=>{assert.equal(ms,20000);timeout=cancel;return Promise.resolve();}});vm.runInContext(outboxSection('  const requestOutboxJson =', '  const sendOutboxItem =')+'globalThis.send=requestOutboxJson;',context);await context.send('/api/chats/1/messages',{});timeout();assert.equal(signal.aborted,true);
 });
 
 test('startup retry reloads even when draft storage is unavailable',()=>{
@@ -79,6 +82,7 @@ test('restored selection cannot overwrite its saved draft before the composer re
 
 test('state snapshots never roll the chat list back after a newer request or realtime event',()=>{
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:40});
+ context.realtime = context;
  vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;',context);
  const older=context.begin();const newer=context.begin();
  assert.equal(context.commit(newer,40),true);
@@ -90,6 +94,7 @@ test('state snapshots never roll the chat list back after a newer request or rea
 
 test('an older successful state response remains usable when the later request fails',()=>{
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:8});
+ context.realtime = context;
  vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;',context);
  const successful=context.begin();context.begin();
  assert.equal(context.commit(successful,8),true);
@@ -97,6 +102,7 @@ test('an older successful state response remains usable when the later request f
 
 test('snapshot ordering remains monotonic without acknowledging unseen stream events',()=>{
  const context=vm.createContext({serverState:{chats:[]},realtimeCursor:8});
+ context.realtime = context;
  vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;',context);
  assert.equal(context.commit(context.begin(),12),true);
  assert.equal(context.realtimeCursor,8);
@@ -112,6 +118,7 @@ test('switching accounts invalidates old state responses and resets the per-user
   typingReadConfirmed:new Map(),typingReadPending:new Map(),typingIndicatorLabel:{textContent:'old'},
   chatPanel:{classList:{remove(name){panelClasses.delete(name);}}},
   catchupNotification:{body:'old account'},catchupNotificationTimer:1,window:{clearTimeout(){}}});
+ context.realtime = context;
  vm.runInContext(section('  let stateRequestSequence =','  const loadState =')+'globalThis.begin=beginStateRequest;globalThis.commit=stateSnapshotCanCommit;globalThis.reset=resetStateSynchronization;',context);
  const oldAccount=context.begin();context.reset();
  assert.equal(context.realtimeCursor,0);

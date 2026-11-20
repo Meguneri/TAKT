@@ -1,3 +1,4 @@
+import { initRealtime, initRefresh } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -239,7 +240,7 @@ test('an edit event during user navigation is authoritatively refreshed after it
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => true,
     presenceSurfaceActive: () => true, loadState: async () => h.context.serverState,
   });
-  vm.runInContext(section('  const handleRealtimeEvents =', '  let realtimeGeneration =')
+  vm.runInContext(initRefresh + section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')
     + 'globalThis.handle = handleRealtimeEvents;', h.context);
   const navigating = h.context.api.openChat(7, false, true, true);
   assert.equal(h.requests.length, 1);
@@ -277,7 +278,7 @@ test('resume replaces a navigation still waiting in its cancelled retry backoff'
     loadState: () => h.context.read('/api/state'),
   });
   vm.runInContext(section('  const startupJsonRequests =', '  const prepareDeviceKey =')
-    + section('  let realtimeRefreshConversationPending =', '  let realtimeGeneration =')
+    + initRefresh
     + section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
     + 'globalThis.read = requestStartupJson; globalThis.suspend = suspendForegroundSync; globalThis.resume = resumeForegroundSync;', h.context);
   const navigating = h.context.api.openChat(7, false, true, true);
@@ -326,8 +327,8 @@ test('one thousand own-account event messages do not wait for history or state t
       return { events: page, cursor: page.at(-1).id };
     },
   });
-  vm.runInContext(section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')
-    + section('  let realtimeGeneration =', '  const composerKey =')
+  vm.runInContext(section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')
+    + initRealtime
     + 'globalThis.start = startRealtime;', h.context);
   h.context.start();
   for (let attempt = 0; attempt < 20 && h.context.realtimeRunning; attempt++) await tick();

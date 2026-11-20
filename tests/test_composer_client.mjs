@@ -7,6 +7,11 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const storageSource = readFileSync(new URL('../static/js/composer-storage.js', import.meta.url), 'utf8');
+const draftsSource = readFileSync(new URL('../static/js/composer-drafts.js', import.meta.url), 'utf8');
+const sendSource = readFileSync(new URL('../static/js/composer-send.js', import.meta.url), 'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section = (start, end) => {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from);
@@ -84,11 +89,11 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     Blob, File, cachedStartupLocalReady: true, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
     messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
-    localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
+    localComposerDrafts: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
     composerPreparationStates: new Map(),
     composerImagePreparations: new WeakMap(), compressUploads: true,
     composerAttachmentLimitError: '', syncComposerAttachmentCount() {},
-    composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
+    draftSyncChains: new Map(),
     outboxMemory: new Map(), outboxChannel: { postMessage() {} }, outboxTabId: 'test',
     app: { querySelector: (selector) => selector === '[data-composer-retry]' ? retry : status }, tr: (ru) => ru, showToast() {},
     window: { clearTimeout() {}, setTimeout: () => 1 },
@@ -107,12 +112,22 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     conversationCache: new Map(), openChat() {},
     prepareAttachmentForUpload: async (file, kind) => ({ clientId: randomUUID(), file, fileName: file.name, kind }),
   });
-  vm.runInContext(`${section('  const outboxStoreOperation =', '  const outboxPreviewUrl =')}
-    ${section('  const composerKey =', '  const { discardConversationView,')}
-    ${section('  const prepareComposerItems =', '  const compressImageForUpload =')}
-    globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
-      prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation,
-      putOutboxItem, deleteOutboxItem, listOutboxItems, composerDraftEventIsCurrent, preserveAcknowledgedDrafts };`, context);
+  vm.runInContext(`${outboxSection('  const outboxStoreOperation =', '  const resetOutboxDatabase =')}
+    ${storageSource}
+    ${draftsSource}
+    ${sendSource}
+    const storage = window.TaktComposerStorage({ ...globalThis, openClientDatabase: (...args) => openClientDatabase(...args) });
+    const live = { ...globalThis, ...storage, getState: () => serverState, getChatId: () => activeChatId,
+      getReplyTarget: () => replyTarget, isLocalReady: () => cachedStartupLocalReady,
+      getCommittedCursor: () => globalThis.stateCommittedEventCursor,
+      indexedRequest: (...args) => indexedRequest(...args), prepareAttachmentForUpload: (...args) => prepareAttachmentForUpload(...args),
+      getCompressUploads: () => compressUploads, renderOutboxItem: (...args) => renderOutboxItem(...args),
+      finishComposerTransfer: (record) => send.finishComposerTransfer(record),
+    };
+    const drafts = window.TaktComposerDrafts(live);
+    const send = window.TaktComposerSend({ ...live, ...drafts, listOutboxItems, outboxStoreOperation });
+    globalThis.api = { ...storage, ...drafts, ...send, outboxStoreOperation, putOutboxItem, deleteOutboxItem, listOutboxItems };
+    Object.assign(globalThis, storage, drafts, send);`, context);
   return { context, db, status, retry };
 }
 
@@ -712,6 +727,14 @@ test('acknowledged send rejects old draft events and snapshots but accepts a new
     drafts: [{ chat_id: 7, body: 'Отправлено' }] };
   context.api.preserveAcknowledgedDrafts(stale);
   assert.equal(stale.drafts.length, 0);
+  const acknowledged = { chat_id: 8, body: 'Уже сохранено' };
+  const unaffected = { chat_id: 9, body: 'Из нового снимка' };
+  context.serverState.drafts = [acknowledged];
+  context.api.markComposerDraftSynced({ operation: 'draft', userId: 1, chatId: 8, draftRevision: 'saved' }, { event_cursor: 42 });
+  const batch = { ...stale, chats: [{ id: 7 }, { id: 8 }, { id: 9 }],
+    drafts: [{ chat_id: 7, body: 'Отправлено' }, { chat_id: 8, body: 'Устарело' }, unaffected] };
+  context.api.preserveAcknowledgedDrafts(batch);
+  assert.deepEqual(Array.from(batch.drafts), [unaffected, acknowledged]);
   const fresh = { ...stale, event_cursor: 43, drafts: [{ chat_id: 7, body: 'На другом устройстве' }] };
   context.api.preserveAcknowledgedDrafts(fresh);
   context.serverState = fresh;

@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 function harness({probeStatus = 503} = {}) {
   const loads = [], timers = new Map();
+  const probes = [];
   const observers = [];
   let nextTimer = 0;
   let elapsed = 0;
@@ -22,23 +22,51 @@ function harness({probeStatus = 503} = {}) {
   }
   const context = vm.createContext({Image, Date, URL, AbortController, location: {href: 'https://takt.test/'},
     MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} disconnect() {} },
-    fetch: async () => ({ok: probeStatus === 200, status: probeStatus}),
+    fetch: async (url, options) => {
+      probes.push({ url, options });
+      return { ok: probeStatus === 200, status: probeStatus };
+    },
     document: {body: {}, createElement: () => new Image()}, performance: {getEntriesByName: () => []}, recordUiMetric() {},
     previewableAttachmentKind: type => type.startsWith('video/') ? 'video' : 'image',
     window: {setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, {callback, delay}); return id; }, clearTimeout: id => timers.delete(id)},
     loadImageSource(image, url, options = {}) { image.src = url; loads.push({image, url, options}); },
   });
-  const start = source.indexOf('  const attachmentPreviewUrl =');
-  vm.runInContext(source.slice(start, source.indexOf('  const prepareVideoThumbnail =', start))
-    + 'globalThis.api={attachmentPreviewImage,clearReadyMediaPreviews,cachedMediaPreview};', context);
+  vm.runInContext(imageSources + mediaPreviews, context);
+  context.api = context.window.TaktMediaPreviews({
+    ...context.window.TaktImageSources,
+    loadImageSource: context.loadImageSource,
+    previewableAttachmentKind: context.previewableAttachmentKind,
+    recordUiMetric: context.recordUiMetric,
+  });
   const create = (id = 1, options = {}) => context.api.attachmentPreviewImage({url: `/api/attachments/${id}`, content_type: 'image/png', ...options.attachment}, 'display', undefined, options.onUnavailable);
   const retry = () => {
     const entry = [...timers].find(([, value]) => value.delay < 10000);
     assert.ok(entry, 'a bounded preview retry was scheduled');
     timers.delete(entry[0]); elapsed += entry[1].delay; entry[1].callback();
   };
-  return {api: context.api, create, loads, retry, timers, elapsed: () => elapsed, removed: () => observers.forEach(callback => callback())};
+  return {api: context.api, create, loads, probes, retry, timers, elapsed: () => elapsed, removed: () => observers.forEach(callback => callback())};
 }
+
+test('simultaneous failures share a status probe only for the same authenticated URL', async () => {
+  const h = harness({ probeStatus: 503 });
+  for (const token of ['one', 'one', 'two']) h.create(1, { attachment: { url: '/api/attachments/1?token=' + token } });
+  for (const load of [...h.loads]) load.options.onError();
+  for (const load of h.loads.slice(3)) load.options.onError();
+  await settle();
+  assert.deepEqual(h.probes.map(({url}) => new URL(url).searchParams.get('token')), ['one', 'two']);
+  assert.ok(h.probes.every(({options}) => options.method === 'HEAD' && options.credentials === 'include'));
+  for (let index = 0; index < 3; index++) h.retry();
+  assert.equal(h.loads.length, 9, 'Each consumer still retries its own image');
+});
+
+test('clearing previews suppresses probes queued by the previous session', async () => {
+  const h = harness(); h.create();
+  h.loads[0].options.onError(); h.loads[1].options.onError();
+  h.api.clearReadyMediaPreviews();
+  await settle();
+  assert.equal(h.probes.length, 0);
+  assert.equal(h.timers.size, 0);
+});
 
 test('a failed tiny thumbnail immediately tries an available clear preview', async () => {
   const h = harness(); const image = h.create();

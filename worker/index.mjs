@@ -1965,10 +1965,10 @@ async function state(db, user, feedsEnabled = false) {
 
   // IANA IDN root zones, snapshot 2026-09-30. No network lookup of chat text.
   const messageIdnZones = new Set('11b4c3d 1ck2e1b 1qqw23a 2scrj9c 30rr7y 3bst00m 3ds443g 3e0b707e 3hcrj9c 3pxu8k 42c2d9a 45br5cyl 45brj9c 45q11c 4dbrk0ce 4gbrim 54b7fta0cc 55qw42g 55qx5d 5su34j936bgsg 5tzm5g 6frz82g 6qq986b3xl 80adxhks 80ao21a 80aqecdr1a 80asehdb 80aswg 8y0a063a 90a3ac 90ae 90ais 9dbq2a 9et52u 9krt00a b4w605ferd bck1b9a5dre4c c1avg c2br7g cck2b3b cckwcxetd cg4bki clchc0ea0b2g2a9gcd czr694b czrs0t czru2d d1acj3b d1alf e1a4c eckvdtc9d efvy88h fct429k fhbei fiq228c5hs fiq64b fiqs8s fiqz9s fjq720a flw351e fpcrj9c3d fzc2c9e2c fzys8d69uvgm g2xx48c gckr3f0f gecrj9c gk3at1e h2breg3eve h2brj9c h2brj9c8c hxt814e i1b6b1a6a2e imr513n io0a7i j1aef j1amh j6w193g jlq480n2rg jvr189m kcrx77d1x4a kprw13d kpry57d kput3i l1acc lgbbat1ad8j mgb9awbf mgba3a3ejt mgba3a4f16a mgba7c0bbn0a mgbaam7a8h mgbab2bd mgbah1a3hjkrd mgbai9azgqp6j mgbayh7gpa mgbbh1a mgbbh1a71e mgbc0a9azcg mgbca7dzdo mgbcpq6gpa1a mgberp4a5d4ar mgbgu82a mgbi4ecexp mgbpl2fh mgbt3dhd mgbtx2b mgbx4cd0ab mix891f mk1bu44c mxtq1m ngbc5azd ngbe9e0a ngbrx node nqv7f nqv7fs00ema nyqy26a o3cw4h ogbpf8fl otu796d p1acf p1ai pgbs0dh pssy2u q7ce6a q9jyb4c qcka1pmc qxa6a qxam rhqv96g rovu88b rvc1e0am3e s9brj9c ses554g t60b56a tckwe tiq49xqyj unup4y vermgensberater-ctb vermgensberatung-pwb vhquv vuq861b w4r85el8fhu5dnra w4rs40l wgbh1c wgbl6a xhq521b xkc2al3hye2a xkc2dl3a5ee0h y9a3aq yfro4i67o ygbi2ammx zfr164b'.split(' ').map(zone => `xn--${zone}`));
-  const extractMessageLinks = (body) => {
+  const fileExtensions = new Set('txt pdf doc docx xls xlsx csv json xml yaml yml png jpg jpeg gif webp svg mp3 mp4 zip rar apk exe mjs js ts css html md log py'.split(' '));
+  const extractMessageLinks = (body, limit = Infinity) => {
     const value = String(body || ''), links = [];
     const pattern = /https?:\/\/[^\s<>{}"'«»“”‘’]+|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{2,59}|[\p{L}]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>{}"'«»“”‘’]*)?/giu;
-    const fileExtensions = new Set('txt pdf doc docx xls xlsx csv json xml yaml yml png jpg jpeg gif webp svg mp3 mp4 zip rar apk exe mjs js ts css html md log py'.split(' '));
     for (const match of value.matchAll(pattern)) {
       const before = value.slice(0, match.index), after = value[match.index + match[0].length] || '';
       if (/[\p{L}\p{N}_@./\\\-\p{Cf}]$/u.test(before) || /[a-z][a-z0-9+.-]*:$/iu.test(before)
@@ -1986,6 +1986,7 @@ async function state(db, user, feedsEnabled = false) {
           && !/^www\./iu.test(url) && !/[:/?#]/.test(url)) continue;
       if (!explicit && !/^www\./iu.test(url) && fileExtensions.has(parsed.hostname.split('.').at(-1))) continue;
       links.push({ text: url, href: parsed.href, index: match.index, end: match.index + url.length });
+      if (links.length >= limit) break;
     }
     return links;
   };
@@ -2025,7 +2026,7 @@ async function sharedMessages(db, chatId, user, params) {
     const page = []; let examined = 0;
     for (const row of rows.results.slice(0, 500)) {
       examined++;
-      if (extractMessageLinks(row.body).length) {
+      if (extractMessageLinks(row.body, 1).length) {
         page.push(row);
         if (page.length >= limit) break;
       }
@@ -3788,7 +3789,7 @@ async function search(db, query, user, params = new URLSearchParams(), feedsEnab
   let examined = 0;
   for (const row of rows.results.slice(0, 500)) {
     examined += 1;
-    if (kind === 'links' && !extractMessageLinks(row.body).length) continue;
+    if (kind === 'links' && !extractMessageLinks(row.body, 1).length) continue;
     if (sender && !`${row.username} ${row.display_name}`.toLocaleLowerCase('ru').includes(sender)) continue;
     const names = JSON.parse(row.attachments_json || '[]').map((item) => item.name || '').join(' ');
     const haystack = normalizeSearch(`${row.body || ''} ${row.transcript || ''} ${row.original_name || ''} ${names}`);

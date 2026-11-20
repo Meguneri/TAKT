@@ -926,9 +926,10 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(chatSoundsSource, /toneFilter\.type = 'lowpass'/);
   assert.match(messengerSource, /uploadAttachmentAlbum/);
   assert.match(messengerSource, /messageAttachmentAlbum/);
-  assert.match(messengerSource, /form\.append\('message_client_id', item\.clientId\)/);
-  assert.match(messengerSource, /form\.append\('body', item\.body\)/);
-  assert.match(messengerSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
+  const outboxTransportSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
+  assert.match(outboxTransportSource, /form\.append\('message_client_id', item\.clientId\)/);
+  assert.match(outboxTransportSource, /form\.append\('body', item\.body\)/);
+  assert.match(outboxTransportSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
   assert.match(workerSource, /const messageBody = String\(form\.get\('body'\)/);
   assert.match(workerSource, /reply_to_id, reply_quote, client_id, created_at/);
   assert.match(messengerCss, /\.message-media-album/);
@@ -1205,12 +1206,13 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /failedSendsByChat/);
   assert.match(script, /retry-message/);
   assert.match(script, /let currentView = 'chats'/);
-  assert.match(script, /reply_to_id: item\.reply\?\.id/);
+  assert.match(readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8'), /reply_to_id: item\.reply\?\.id/);
   assert.match(script, /reply-message/);
   assert.match(script, /jump-reply/);
   assert.match(script, /message-quote-icon/);
   assert.match(script, /realtimeConnected \? \(document\.hidden \? 60000 : 15000\)/);
-  assert.match(script, /\/api\/events\?after=/);
+  const realtimeAsset = await worker.fetch(new Request('https://takt.test/assets/js/realtime-transport.js'), {});
+  assert.match(await realtimeAsset.text(), /\/api\/events\?after=/);
   assert.match(script, /scheduleTyping/);
   assert.match(script, /syncPushSubscription/);
   assert.match(script, /disablePushSubscription/);
@@ -1229,7 +1231,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
     'chat-trash', 'people-picker', 'group-moderation', 'chat-summary', 'account-sessions', 'peer-profile', 'message-forwarding', 'avatar-crop', 'inbox-list', 'conversation-list',
     'conversation-viewport', 'conversation-storage', 'conversation-history', 'conversation-pagination', 'conversation-cache',
     'message-order', 'conversation-dates', 'conversation-window', 'conversation-render',
-    'message-navigation', 'inline-message-edit', 'conversation-menus', 'pinned-messages']) {
+    'message-navigation', 'inline-message-edit', 'conversation-menus', 'pinned-messages', 'outbox-storage', 'outbox-transport', 'image-sources', 'media-previews', 'avatars', 'composer-storage', 'composer-drafts', 'composer-send', 'realtime-messages', 'realtime-refresh', 'realtime-transport', 'media-gallery', 'media-download', 'native-video-source', 'viewer-fullscreen', 'message-links', 'link-previews', 'inline-video']) {
     const assetPath = `/assets/js/${name}.js`;
     const modulePosition = page.indexOf(`<script defer src="${assetPath}?v=`);
     assert.ok(modulePosition >= 0 && modulePosition < page.indexOf('<script defer src="/assets/messenger.js?v='), name);
@@ -1241,7 +1243,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
     if (name === 'inbox-list' || name === 'conversation-list') assert.match(moduleSource, /list\.removeAttribute\('aria-busy'\)/);
   }
   assert.match(script, /prepareDeviceKey/);
-  assert.match(script, /\/draft/);
+  const composerDraftsAsset = await worker.fetch(new Request('https://takt.test/assets/js/composer-drafts.js'), {});
+  assert.match(await composerDraftsAsset.text(), /\/draft/);
   assert.match(script, /toggleReaction/);
   assert.match(script, /takt\.locale/);
   assert.match(script, /English interface enabled/);
@@ -1257,7 +1260,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(script, /divider\.append\(make\('span', '', tr\('Переписка'/);
   assert.match(script, /syncHeaderPresence/);
   assert.match(script, /dot\.hidden = !isOnline/);
-  assert.match(script, /node\.classList\.add\('has-avatar-image'\)/);
+  const avatarModule = await worker.fetch(new Request('https://takt.test/assets/js/avatars.js'), {});
+  assert.match(await avatarModule.text(), /node\.classList\.add\('has-avatar-image'\)/);
   assert.match(css, /\.chat-header \.avatar \{ width: 36px; height: 36px; border-radius: 50%; font-size: 16px; \}/);
   assert.match(script, /backdropDismissibleDialogs/);
   assert.match(script, /pressedBackdrop && event\.target === dialog && dialog\.open/);
@@ -1281,14 +1285,19 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /downloadViewerMedia/);
   assert.match(script, /event\.target === mediaViewerImage/);
   assert.match(script, /const shell = mediaViewer\.querySelector\('\.media-viewer-shell'\)/);
-  assert.match(script, /shell\.requestFullscreen \|\| shell\.webkitRequestFullscreen/);
-  assert.doesNotMatch(script, /mediaViewerVideo\.requestFullscreen/);
+  const fullscreenAsset = await worker.fetch(new Request('https://takt.test/assets/js/viewer-fullscreen.js'), {});
+  const fullscreenScript = await fullscreenAsset.text();
+  assert.match(fullscreenScript, /shell\.requestFullscreen \|\| shell\.webkitRequestFullscreen/);
+  assert.doesNotMatch(fullscreenScript, /mediaViewerVideo\.requestFullscreen/);
   assert.match(script, /attachment-video/);
   assert.doesNotMatch(script, /Отправляем GIF/);
-  assert.match(script, /openClientDatabase\('takt-outbox'/);
+  const outboxStorageAsset = await worker.fetch(new Request('https://takt.test/assets/js/outbox-storage.js'), {});
+  assert.match(await outboxStorageAsset.text(), /openClientDatabase\('takt-outbox'/);
   assert.match(script, /BroadcastChannel\('takt-outbox-v1'\)/);
   assert.match(script, /navigator\.locks\.request\('takt-outbox-flush'/);
-  assert.match(script, /request\.upload\.addEventListener\('progress'/);
+  const outboxTransportAsset = await worker.fetch(new Request('https://takt.test/assets/js/outbox-transport.js'), {});
+  const outboxTransportScript = await outboxTransportAsset.text();
+  assert.match(outboxTransportScript, /request\.upload\.addEventListener\('progress'/);
   assert.match(script, /compressImageForUpload/);
   assert.match(script, /const fileDropSurface = document/);
   assert.match(script, /fileDropSurface\.addEventListener\('drop'/);
@@ -1320,14 +1329,15 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /revealEarlierMessages/);
   const conversationRenderAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-render.js'), {});
   assert.match(await conversationRenderAsset.text(), /windowState\.visibleIndexes\.map\(\(index\) => combinedMessages\[index\]\)/);
-  assert.match(script, /video\.preload = 'metadata'/);
+  const mediaPreviewsAsset = await worker.fetch(new Request('https://takt.test/assets/js/media-previews.js'), {});
+  assert.match(await mediaPreviewsAsset.text(), /video\.preload = 'metadata'/);
   assert.match(script, /Math\.min\(1, maxPreviewWidth \/ width, maxPreviewHeight \/ height\)/);
   assert.match(script, /mediaPreviewLayoutCache/);
   assert.match(script, /if \(figure\.dataset\.mediaSized === 'true'\) return/);
   assert.doesNotMatch(script, /applyAdaptiveMediaSize\(figure, rawWidth, rawHeight, options\)/);
   assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\)[\s\S]+?object-fit: contain;/);
   assert.match(script, /readUploadMediaDimensions/);
-  assert.match(script, /form\.append\('width'/);
+  assert.match(outboxTransportScript, /form\.append\('width'/);
   const peerProfileAsset = await worker.fetch(new Request('https://takt.test/assets/js/peer-profile.js'), {});
   assert.match(await peerProfileAsset.text(), /chat\?\.kind === 'direct'.+chat\.avatar/);
   assert.match(css, /\.message-area\.has-message-content::before/);

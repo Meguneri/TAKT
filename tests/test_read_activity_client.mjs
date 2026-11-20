@@ -1,3 +1,4 @@
+import { initRealtimeMessages } from './helpers/realtime-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -13,7 +14,7 @@ function receiptRace() {
   messagesById:new Map(),serverState:{current_user:{id:1},chats:[{id:1,kind:'direct'}]},
   messageArea:{querySelector:()=>null},syncMessageRowState(){},discardConversationView(){},persistConversationSnapshot:async()=>{}});
  vm.runInContext(cacheSource.slice(cacheSource.indexOf('  const rememberConversation ='), cacheSource.indexOf('  const warmConversation ='))+
-  section('  const applyRealtimeReceipt =','  const removeConversationMessage =')+'globalThis.receipts={apply:applyRealtimeReceipt,remember:rememberConversation};',context);
+  initRealtimeMessages+'globalThis.receipts={apply:applyRealtimeReceipt,remember:rememberConversation};',context);
  return {cache,context,...context.receipts};
 }
 
@@ -50,12 +51,18 @@ test('read event updates the cached conversation view, not just the visible enve
  const message={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:null};
  const cache=new Map([[1,{chat:{id:1},messages:[message]}]]);
  const visible=new Map([['11',message]]);
+ let rowUpdates = 0;
  const context=vm.createContext({conversationCache:cache,messagesById:visible,serverState:{current_user:{id:1},chats:[{id:1,kind:'direct',last_sent_message_id:11}]},
-  messageArea:{querySelector:()=>({})},syncMessageRowState(){},rememberConversation:payload=>cache.set(1,payload)});
- vm.runInContext(section('  const applyRealtimeReceipt =','  const removeConversationMessage =')+'globalThis.apply=applyRealtimeReceipt;',context);
- context.apply({kind:'read',chat_id:1,payload:{user_id:2,last_read_message_id:11,read_at:'2026-09-17T10:01:00Z'}});
+  messageArea:{querySelector:()=>({})},syncMessageRowState(){ rowUpdates++; },rememberConversation:payload=>cache.set(1,payload)});
+ vm.runInContext(initRealtimeMessages+'globalThis.apply=applyRealtimeReceipt;',context);
+ const receipt = {kind:'read',chat_id:1,payload:{user_id:2,last_read_message_id:11,read_at:'2026-09-17T10:01:00Z'}};
+ context.apply(receipt);
  assert.equal(visible.get('11').read_at,'2026-09-17T10:01:00Z');
  assert.equal(cache.get(1).messages[0].read_at,'2026-09-17T10:01:00Z');
+ const cached = cache.get(1);
+ context.apply(receipt);
+ assert.equal(rowUpdates, 1, 'A repeated receipt does not update the rendered row again');
+ assert.equal(cache.get(1), cached, 'A repeated receipt preserves the cached snapshot');
 });
 test('a delayed history response cannot close an envelope already marked read',()=>{
  const readMessage={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:'2026-09-17T10:01:00Z'};
@@ -130,6 +137,7 @@ test('confirmed reading survives a delayed list refresh after leaving the conver
   conversationCanMarkRead:()=>true,typingReadConfirmed:new Map(),typingReadPending:new Map(),manuallyUnreadChats:new Set(),
   list:{querySelector:()=>null},closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},clearNativeReadNotifications(){},
   requestJson:()=>new Promise(resolve=>{finishRead=resolve;})});
+ context.realtime = context;
  vm.runInContext(`${section('  const publishTyping =','  const presenceId =')}
    ${section('  let stateRequestSequence =','  const loadState =')}
    globalThis.read={confirm:confirmReadWhileComposing,begin:beginStateRequest,preserve:preserveAcknowledgedReads};`,context);

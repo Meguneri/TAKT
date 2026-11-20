@@ -22,7 +22,7 @@ test('verified startup skips a stalled optional snapshot read and subscribes bef
     nativeNotificationsSupported: () => false, window: {}, completeInitialBoot() { calls.push('ready'); },
     focusComposer() {}, scheduleOutboxFlush() {},
   });
-  vm.runInContext(section('  const bootAuthenticated =', '  const prepareComposerItems =') + 'globalThis.boot=bootAuthenticated;', context);
+  vm.runInContext(section('  const bootAuthenticated =', '  const { finishComposerTransfer, sendMessage }') + 'globalThis.boot=bootAuthenticated;', context);
   const boot = context.boot();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['cache', 'realtime']);
@@ -50,7 +50,7 @@ for (const change of ['session revocation', 'account switch']) {
       completeInitialBoot: () => calls.push('ready'), focusComposer: () => calls.push('focus'),
       syncComposerState: () => calls.push('composer'), scheduleOutboxFlush: () => calls.push('flush'),
     });
-    vm.runInContext(section('  const bootAuthenticated =', '  const prepareComposerItems =') + 'globalThis.boot=bootAuthenticated;', context);
+    vm.runInContext(section('  const bootAuthenticated =', '  const { finishComposerTransfer, sendMessage }') + 'globalThis.boot=bootAuthenticated;', context);
     const boot = context.boot();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(calls, ['cache', 'realtime'], 'The test must pause specifically while restoring local drafts and outbox');
@@ -158,7 +158,7 @@ test('real event handler commits the complete backlog once and retains authorita
     persistConversationSnapshot: async payload => persisted.push(payload),
     scheduleRealtimeRefresh: (...args) => refreshes.push(args) });
   vm.runInContext(section('  const chatMessageNotificationAllowed =', '  const notificationModeCursors =')
-    + section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')
+    + section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')
     + 'globalThis.handle=handleRealtimeEvents;', h.context);
   await h.context.handle(Array.from({ length: 100 }, (_, i) => ({ kind: 'message', chat_id: 7,
     payload: { message_id: i + 1, body: String(i + 1), sender_id: i % 2 ? 1 : 2 } })));

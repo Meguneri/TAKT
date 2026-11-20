@@ -3,6 +3,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 
 function compressor(enabled = true) {
@@ -65,7 +67,7 @@ test('a sent sticker uses the detailed rendition without enlarging catalog downl
 
 test('album progress reflects file sizes and confirmed positions rather than equal steps', () => {
   const context = vm.createContext({});
-  vm.runInContext(section('  const albumUploadProgress =', '  const sendOutboxItem =') + 'globalThis.progress=albumUploadProgress;', context);
+  vm.runInContext(outboxSection('  const albumUploadProgress =', '  const sendOutboxItem =') + 'globalThis.progress=albumUploadProgress;', context);
   const attachments = [{fileSize: 100, uploadState: 'sent', uploadProgress:100}, {fileSize:900,uploadState:'uploading',uploadProgress:0}];
   assert.equal(context.progress(attachments), 10);
   attachments[1].uploadProgress = 50;

@@ -6,12 +6,13 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const storageSource = readFileSync(new URL('../static/js/composer-storage.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const code = `
-const composerStorageErrorCopy = () => 'Unreadable local file';
 const waitForClientOperation = operation => operation;
 ${section('  const clientDatabases =', '  const startupJsonRequests =')}
-${section('  const androidBlobStorage =', '  const writeComposerJournal =')}
+${storageSource}
+const { durableComposerSnapshot, durableBlobCopy } = window.TaktComposerStorage({ tr: ru => ru, openClientDatabase, waitForClientOperation });
 window.copySnapshot = durableComposerSnapshot;
 window.copyFile = durableBlobCopy;
 window.database = openClientDatabase;

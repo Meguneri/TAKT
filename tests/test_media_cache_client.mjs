@@ -1,17 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 function setup(){
   let now=0;const loads=[];
   class Image {constructor(){this.dataset={};}addEventListener(){}}
-  const context=vm.createContext({Image,Date:{now:()=>now},URL,location:{href:'https://takt.test/'},
+  const context=vm.createContext({window:{},Image,Date:{now:()=>now},URL,location:{href:'https://takt.test/'},
     document:{createElement:()=>new Image()},previewableAttachmentKind:()=> 'image',
     loadImageSource:(image,url)=>{loads.push(url);image.src=url;}});
-  const start=source.indexOf('  const attachmentPreviewUrl =');
-  vm.runInContext(source.slice(start,source.indexOf('  const prepareVideoThumbnail =',start))+
-    'globalThis.api={rememberMediaPreview,cachedMediaPreview,clearReadyMediaPreviews,attachmentPreviewImage};',context);
+  vm.runInContext(imageSources + mediaPreviews, context);
+  context.api = context.window.TaktMediaPreviews({
+    ...context.window.TaktImageSources,
+    loadImageSource: context.loadImageSource,
+    previewableAttachmentKind: context.previewableAttachmentKind,
+    recordUiMetric: context.recordUiMetric,
+  });
   return {api:context.api,loads,tick:(hours=25)=>now+=hours*3600000};
 }
 test('warm cards start with the clear preview and retain no message DOM node',()=>{
@@ -19,6 +22,13 @@ test('warm cards start with the clear preview and retain no message DOM node',()
   const node={naturalWidth:960,naturalHeight:540};
   api.rememberMediaPreview(url,node,0);
   assert.notEqual(api.cachedMediaPreview(url),node);
+  const retained = api.cachedMediaPreview(url);
+  api.rememberMediaPreview(url, { ...node }, 0);
+  assert.equal(api.cachedMediaPreview(url), retained, 'A repeated load keeps the existing cached image');
+  retained.complete = true;
+  retained.naturalWidth = 0;
+  api.rememberMediaPreview(url, node, 0);
+  assert.notEqual(api.cachedMediaPreview(url), retained, 'A failed cache image is replaced after a successful visible load');
   api.attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display');
   assert.equal(loads[0],url);
 });

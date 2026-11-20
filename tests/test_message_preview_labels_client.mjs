@@ -7,7 +7,7 @@ const make = (tag, className, textContent = '') => ({tag, className, textContent
 const context = vm.createContext({tr: ru => ru, make, compactMediaPreview: () => null,
   serverState: {current_user: {id: 1}}, previewableAttachmentKind: type => type?.startsWith('image/') ? 'image' : type?.startsWith('video/') ? 'video' : ''});
 const start = source.indexOf('  const attachmentPreviewLabel =');
-const end = source.indexOf('  const avatarInitials =', start);
+const end = source.indexOf('  const { setAvatar, makeAvatar', start);
 vm.runInContext(source.slice(start, end) + '\nglobalThis.card = chatCardMediaPreview; globalThis.quote = compactMessagePreviewText;', context);
 const label = chat => context.card({kind:'direct', ...chat}, 'Нет сообщений').children.at(-1).textContent;
 

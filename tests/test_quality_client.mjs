@@ -1,10 +1,14 @@
+import { mediaPreviews } from './helpers/image-context.mjs';
 import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const navigationSource = readFileSync(new URL('../static/js/message-navigation.js', import.meta.url), 'utf8');
+const sendSource = readFileSync(new URL('../static/js/composer-send.js', import.meta.url), 'utf8');
 const stylesheet=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
@@ -130,7 +134,7 @@ test('selection inside a message suppresses app actions while unrelated selectio
 test('text interaction keeps the 12000-character limit, long quotes and source loading coherent',()=>{
  assert.match(source,/const messageTextLimit = 12000/);
  assert.doesNotMatch(readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8'),/data-message-input[^>]*maxlength=/);
- assert.match(source,/messageTextLength\(snapshot\.body\) > messageTextLimit/);
+ assert.match(sendSource,/messageTextLength\(snapshot\.body\) > messageTextLimit/);
  assert.match(source,/jumpToReplySource\(replyId/);
  assert.match(navigationSource,/openChat\(chatId, false, true, true, targetId\)/);
  assert.match(navigationSource,/if \(!focusConversationMessage\(source, false\)\)/);
@@ -140,7 +144,7 @@ test('text interaction keeps the 12000-character limit, long quotes and source l
 });
 
 test('reply and chat previews render real media instead of raw attachment names',()=>{
- assert.match(source,/const compactMediaPreview =/);
+ assert.match(mediaPreviews,/const compactMediaPreview =/);
  assert.match(source,/message\.reply, 'message-quote-preview'/);
  assert.match(source,/data-replying-media/);
  assert.match(source,/const compactMessagePreviewText =/);
@@ -201,17 +205,17 @@ test('sending an image as a file preserves original bytes without compression',a
 
 test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',async()=>{
  const context=createMediaContext({navigator:{userAgent:'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15'},Blob,File,Date,tr:(_ru,en)=>en});
- vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
+ vm.runInContext(outboxSection('  const appleWebKitUpload =', '  const uploadOutboxAttachment =')+'globalThis.materialize=materializeUploadBlob;',context);
  const original=new File([Uint8Array.from([1,2,3,4])],'photo.png',{type:'image/png',lastModified:123});
  const copied=await context.materialize(original,'photo.png');
  assert.notEqual(copied,original);assert.equal(copied.name,'photo.png');assert.equal(copied.type,'image/png');assert.equal(copied.size,4);
  assert.deepEqual([...new Uint8Array(await copied.arrayBuffer())],[1,2,3,4]);
- assert.match(section('  const uploadOutboxAttachment =','  const requestOutboxJson ='),/const uploadFile = await materializeUploadBlob\(attachment\.file, attachment\.fileName\)/);
+ assert.match(outboxSection('  const uploadOutboxAttachment =', '  const requestOutboxJson ='),/const uploadFile = await materializeUploadBlob\(attachment\.file, attachment\.fileName\)/);
 });
 
 test('Android verifies an ordinary photo before multipart encoding and identifies an unreadable file',async()=>{
  const context=createMediaContext({navigator:{userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36'},Blob,File,Date,tr:ru=>ru});
- vm.runInContext(section('  const appleWebKitUpload =','  const uploadOutboxAttachment =')
+ vm.runInContext(outboxSection('  const appleWebKitUpload =', '  const uploadOutboxAttachment =')
    +'globalThis.materialize=materializeUploadBlob; globalThis.verified=preparedComposerUploadBlobs;',context);
  const original=new File([Uint8Array.from([1,2,3])],'photo.jpg',{type:'image/jpeg'});
  const copied=await context.materialize(original,'photo.jpg');
@@ -226,7 +230,7 @@ test('Android verifies an ordinary photo before multipart encoding and identifie
 test('cancellation between album files prevents the next network upload',async()=>{
  let requests=0;const cancelled=new Set(['album']);
  const context=createMediaContext({cancelledUploadIds:cancelled,XMLHttpRequest:class{constructor(){requests++;}},navigator:{userAgent:'Android'},Blob,File});
- vm.runInContext(section('  const uploadOutboxAttachment =','  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
+ vm.runInContext(outboxSection('  const uploadOutboxAttachment =', '  const requestOutboxJson =')+'globalThis.upload=uploadOutboxAttachment;',context);
  await assert.rejects(context.upload({clientId:'album'},()=>{},{},1,3),e=>e.cancelled===true);assert.equal(requests,0);
 });
 

@@ -1,3 +1,4 @@
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import test from 'node:test';
@@ -9,11 +10,14 @@ const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url)
 const section = (first, last) => source.slice(source.indexOf(first), source.indexOf(last, source.indexOf(first)));
 const script = `
 const activeChatId=7, serverState={current_user:{id:1,display_name:'You'}}, tr=value=>value;
-const outboxObjectUrls=new Map(), recordUiMetric=()=>{};
+const recordUiMetric=()=>{};
 const waitForClientOperation=(promise,timeout)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Timed out')),timeout))]);
-${section('  const isNativeApiImageSource =', '  const videoThumbnailCache =')}
-${section('  const attachmentPreviewUrl =', '  const prepareVideoThumbnail =')}
-${section('  const outboxPreviewUrl =', '  const registerOutboxOperation =')}
+${imageSources}
+${mediaPreviews}
+const { attachmentPreviewImage, outboxPreviewUrl, prepareOutboxPreviewFrames } = window.TaktMediaPreviews({
+  ...window.TaktImageSources, recordUiMetric, waitForClientOperation, isCurrentOutboxItem: () => true,
+});
+const { previewableAttachmentKind } = window.TaktImageSources;
 ${section('  const outboxMessage =', '  const removeOutboxVisual =')}
 ${section('  const encodeUploadPreviews =', '  const readUploadMediaDimensions =')}
 window.createPendingPhoto = async () => {

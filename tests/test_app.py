@@ -2791,8 +2791,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
 
     script = (ROOT / "static" / "js" / "messenger.js").read_text(encoding="utf-8")
     css = (ROOT / "static" / "css" / "messenger.css").read_text(encoding="utf-8")
+    transport_script = client.get("/static/js/outbox-transport.js").get_data(as_text=True)
     assert "MediaRecorder" in script
-    assert "/attachments`" in script
+    assert "/attachments`" in transport_script
     assert "schedulePoll" in script
     assert "1000" in script
     assert "10000" in script
@@ -2823,7 +2824,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
     assert "retry-message" in script
-    assert "reply_to_id: item.reply?.id" in script
+    assert "reply_to_id: item.reply?.id" in transport_script
     assert "reply-message" in script
     assert "jump-reply" in script
     assert "message-quote-icon" in script
@@ -2850,17 +2851,18 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "downloadViewerMedia" in script
     assert "event.target === mediaViewerImage" in script
     assert "const shell = mediaViewer.querySelector('.media-viewer-shell')" in script
-    assert "shell.requestFullscreen || shell.webkitRequestFullscreen" in script
-    assert "mediaViewerVideo.requestFullscreen" not in script
+    fullscreen_script = client.get('/static/js/viewer-fullscreen.js').get_data(as_text=True)
+    assert "shell.requestFullscreen || shell.webkitRequestFullscreen" in fullscreen_script
+    assert "mediaViewerVideo.requestFullscreen" not in fullscreen_script
     assert "attachment-video" in script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
-    assert "openClientDatabase('takt-outbox'" in script
+    assert "openClientDatabase('takt-outbox'" in client.get("/static/js/outbox-storage.js").get_data(as_text=True)
     assert "new BroadcastChannel('takt-outbox-v1')" in script
     assert "navigator.locks.request('takt-outbox-flush'" in script
     assert "window.addEventListener('online'" in script
     assert "window.addEventListener('offline'" in script
-    assert "request.upload.addEventListener('progress'" in script
+    assert "request.upload.addEventListener('progress'" in transport_script
     assert "compressImageForUpload" in script
     assert "data-attachment-drop-zone" in page.get_data(as_text=True)
     assert "data-composer-attachments" in page.get_data(as_text=True)
@@ -2902,7 +2904,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "revealEarlierMessages" in script
     render_script = client.get('/static/js/conversation-render.js').get_data(as_text=True)
     assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in render_script
-    assert "video.preload = 'metadata'" in script
+    assert "video.preload = 'metadata'" in client.get('/static/js/media-previews.js').get_data(as_text=True)
     assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
     assert "mediaPreviewLayoutCache" in script
     assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in script
@@ -2914,7 +2916,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'data-action="view-profile-avatar"' in page.get_data(as_text=True)
     assert 'data-file-input>' in page.get_data(as_text=True)
     assert "enqueueOutboxOperation" in script
-    assert "operation: 'draft'" in script
+    assert "operation: 'draft'" in client.get('/static/js/composer-drafts.js').get_data(as_text=True)
     assert "operation: 'reaction'" in script
     editor_script = client.get('/static/js/inline-message-edit.js').get_data(as_text=True)
     assert "operation: 'edit'" in editor_script
@@ -3057,7 +3059,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "divider.append(make('span', '', tr('Переписка'" not in script
     assert "syncHeaderPresence" in script
     assert "dot.hidden = !isOnline" in script
-    assert "node.classList.add('has-avatar-image')" in script
+    assert "node.classList.add('has-avatar-image')" in client.get('/static/js/avatars.js').get_data(as_text=True)
     assert 'class="online-dot" aria-hidden="true" hidden' in page.get_data(as_text=True)
     assert ".chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }" in css
     assert "backdropDismissibleDialogs" in script
@@ -3084,9 +3086,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "audioContext.createBiquadFilter?.()" in sounds
     assert "uploadAttachmentAlbum" in script
     assert "messageAttachmentAlbum" in script
-    assert "form.append('message_client_id', item.clientId)" in script
-    assert "form.append('body', item.body)" in script
-    assert "form.append('reply_to_id', String(item.reply.id))" in script
+    assert "form.append('message_client_id', item.clientId)" in transport_script
+    assert "form.append('body', item.body)" in transport_script
+    assert "form.append('reply_to_id', String(item.reply.id))" in transport_script
     assert "body: messageContext.body ||" in script
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css

@@ -45,8 +45,9 @@ function notificationHarness() {
     showNativeNotification: async (...args) => { notifications.push(args); if (args[4]) sounds.push('toast'); return true; },
     messageSummaryText: message => message.body,
   });
+  context.realtime = context;
   vm.runInContext(`${section('  const syncFeedNotificationControl =', '  // Startup registration')}
-    ${section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')}
+    ${section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')}
     globalThis.api = { syncFeedNotificationControl, applyChatNotificationMode, preserveAcknowledgedNotificationModes,
       flushDeferredChatNotifications, handleRealtimeEvents };`, context);
   const message = (chatId, body = 'Новое сообщение') => ({ kind: 'message', chat_id: chatId,

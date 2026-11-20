@@ -4,12 +4,12 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
-const source = read('../static/js/messenger.js');
+const source = read('../static/js/message-links.js');
 const worker = read('../worker/index.mjs');
 const fixtures = JSON.parse(read('./fixtures/message-links.json'));
 const parser = source.slice(source.indexOf('  const trimMessageUrl ='), source.indexOf('  const firstMessageUrl ='));
-const context = vm.createContext({ URL });
-vm.runInContext(`${parser}; globalThis.links = extractMessageLinks;`, context);
+const context = vm.createContext({ URL, window: {} });
+vm.runInContext(source + 'globalThis.links = window.TaktMessageLinks({}).extractMessageLinks;', context);
 
 test('Python IDN snapshot matches the client and Worker zones', () => {
   const zones = JSON.parse(read('../static/data/message-idn-zones.json'));
@@ -22,6 +22,21 @@ test('Python IDN snapshot matches the client and Worker zones', () => {
 test('Worker and client use the same link parser', () => {
   const workerParser = worker.slice(worker.indexOf('  const trimMessageUrl ='), worker.indexOf('async function sharedMessages('));
   assert.equal(workerParser.trim().replace(/\r/g, ''), parser.trim().replace(/\r/g, ''));
+});
+
+test('finding a preview link skips parsing addresses after the first valid link', () => {
+  let parses = 0;
+  class MeasuredUrl extends URL {
+    constructor(value) { super(value); parses++; }
+  }
+  const measured = vm.createContext({ URL: MeasuredUrl, window: {} });
+  vm.runInContext(source + 'globalThis.first = window.TaktMessageLinks({}).firstMessageUrl;', measured);
+  assert.equal(measured.first('Обычный текст без ссылок'), null);
+  assert.equal(parses, 0);
+  const body = Array.from({ length: 200 }, (_, index) => `https://takt.example/${index}`).join(' ');
+  assert.equal(measured.first(body).href, 'https://takt.example/0');
+  assert.equal(parses, 2);
+  assert.equal(context.links(body).length, 200);
 });
 
 for (const fixture of fixtures) {

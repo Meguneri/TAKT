@@ -1,3 +1,4 @@
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -64,13 +65,13 @@ test('sending and confirming media keeps a decoded frame until its replacement i
 
 test('outbox uses bounded prepared images while keeping originals, animated GIFs and URL cleanup intact',()=>{
   const urls=new Map(),released=[];
-  const context=vm.createContext({Blob,Map,Number,String,Boolean,
+  const context=vm.createContext({Blob,Map,Number,String,Boolean,window:{},
     URL:{createObjectURL(blob){const url=`blob:fixture-${urls.size}`;urls.set(url,blob);return url;},revokeObjectURL(url){released.push(url);}},
     serverState:{current_user:{id:1,display_name:'You'}},tr:value=>value});
   const section=(first,last)=>source.slice(source.indexOf(first),source.indexOf(last,source.indexOf(first)));
-  vm.runInContext('const outboxObjectUrls=new Map(),outboxPreparedFrames=new Map();'+section('  const outboxPreviewUrl =','  const registerOutboxOperation =')
+  vm.runInContext(mediaPreviews + 'const { outboxPreviewUrl, releaseOutboxPreview } = window.TaktMediaPreviews({});'
     +section('  const outboxMessage =','  const removeOutboxVisual =')
-    +'globalThis.api={outboxMessage,releaseOutboxPreview,outboxObjectUrls};',context);
+    +'globalThis.api={outboxMessage,releaseOutboxPreview};',context);
   const original=new Blob(['large original']),preview=new Blob(['prepared display']);
   const photo={clientId:'single',type:'attachment',status:'sending',kind:'image',file:original,preview,fileType:'image/jpeg'};
   const message=context.api.outboxMessage(photo);
@@ -85,38 +86,44 @@ test('outbox uses bounded prepared images while keeping originals, animated GIFs
   assert.equal(urls.get(attachments[1].local_preview_url),preview,'Prepared video poster does not decode the full video');
   assert.equal(attachments[2].local_preview_url,attachments[2].url,'Animated GIFs retain the original source');
   context.api.releaseOutboxPreview('album');
-  assert.equal(context.api.outboxObjectUrls.size,2,'Settling one item releases all its album variants and preserves another pending item');
+  assert.ok(attachments.every(item => released.includes(item.url) && released.includes(item.local_preview_url)));
+  assert.ok(!released.includes(message.attachment.url) && !released.includes(message.attachment.local_preview_url));
   context.api.releaseOutboxPreview('single');
-  assert.equal(context.api.outboxObjectUrls.size,0);
   assert.equal(released.length,urls.size,'No prepared or original object URLs survive settlement');
 });
 
-test('first-frame preparation waits for decode and discards stale, revoked or failed frames',async()=>{
-  for(const outcome of ['ready','account','chat','epoch','revoked','decode-error']){
-    const decodes=[];
-    const context=vm.createContext({Blob,Map,Number,String,Boolean,Promise,
-      activeChatId:7,serverState:{current_user:{id:1}},readyMediaPreviewEpoch:0,
-      outboxObjectUrls:new Map(),outboxPreparedFrames:new Map(),
-      URL:{createObjectURL:()=> 'blob:prepared',revokeObjectURL(){}},
-      Image:class {decode(){return new Promise((resolve,reject)=>decodes.push({resolve,reject,image:this}));}removeAttribute(name){delete this[name];}},
-      waitForClientOperation:promise=>promise,
-    });
-    vm.runInContext(source.slice(source.indexOf('  const outboxPreviewUrl ='),source.indexOf('  const registerOutboxOperation ='))
-      +';globalThis.prepare=prepareOutboxPreviewFrames;globalThis.release=releaseOutboxPreview;',context);
-    const item={userId:1,chatId:7,clientId:'photo',type:'attachment',fileType:'image/jpeg',preview:new Blob(['bounded preview'])};
-    const preparation=context.prepare(item);
-    assert.equal(context.outboxPreparedFrames.size,0,'An undecoded image must never enter the first-frame pool');
-    assert.equal(decodes.length,1);
-    if(outcome==='account')context.serverState.current_user.id=2;
-    if(outcome==='chat')context.activeChatId=8;
-    if(outcome==='epoch')context.readyMediaPreviewEpoch++;
-    if(outcome==='revoked')context.release(item.clientId);
-    if(outcome==='decode-error')decodes[0].reject(new Error('invalid local preview'));else decodes[0].resolve();
-    await preparation;
-    assert.equal(context.outboxPreparedFrames.size,outcome==='ready'?1:0,outcome);
-    if(outcome==='ready'){
-      assert.equal(context.outboxPreparedFrames.get('blob:prepared'),decodes[0].image,'Keep the decoded node itself');
-      context.release(item.clientId);assert.equal(context.outboxPreparedFrames.size,0);
+test('first-frame preparation waits for decode and discards stale, revoked or failed frames', async () => {
+  for (const outcome of ['ready','account','chat','epoch','revoked','decode-error']) {
+    const decodes = [];
+    let chatId = 7, userId = 1, urlCount = 0;
+    class Image {
+      dataset = {};
+      addEventListener() {}
+      decode() { return new Promise((resolve, reject) => decodes.push({ resolve, reject, image: this })); }
+      removeAttribute(name) { delete this[name]; }
     }
+    const context = vm.createContext({ Blob, Image, window: {}, document: { createElement: () => new Image() },
+      URL: { createObjectURL: () => 'blob:prepared-' + (++urlCount), revokeObjectURL() {} },
+    });
+    vm.runInContext(imageSources + mediaPreviews, context);
+    const api = context.window.TaktMediaPreviews({ ...context.window.TaktImageSources,
+      loadImageSource(image, url) { image.src = url; },
+      isCurrentOutboxItem: item => item.chatId === chatId && item.userId === userId,
+      waitForClientOperation: promise => promise,
+    });
+    const item = { userId: 1, chatId: 7, clientId: 'photo', type: 'attachment', fileType: 'image/jpeg', preview: new Blob(['bounded preview']) };
+    const preparation = api.prepareOutboxPreviewFrames(item);
+    assert.equal(decodes.length, 1);
+    const frame = decodes[0].image;
+    const attachment = { url: frame.src, content_type: 'image/jpeg' };
+    assert.notEqual(api.attachmentPreviewImage(attachment, 'display'), frame, 'A pending decode is unavailable for rendering');
+    if (outcome === 'account') userId = 2;
+    if (outcome === 'chat') chatId = 8;
+    if (outcome === 'epoch') api.clearReadyMediaPreviews();
+    if (outcome === 'revoked') api.releaseOutboxPreview(item.clientId);
+    if (outcome === 'decode-error') decodes[0].reject(new Error('invalid local preview')); else decodes[0].resolve();
+    await preparation;
+    assert.equal(api.attachmentPreviewImage(attachment, 'display') === frame, outcome === 'ready', outcome);
+    assert.notEqual(api.attachmentPreviewImage(attachment, 'display'), frame, 'A decoded frame can be handed off only once');
   }
 });

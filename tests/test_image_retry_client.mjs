@@ -1,3 +1,4 @@
+import { createMediaContext, imageSources } from './helpers/image-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -11,10 +12,9 @@ function harness(){
     URL:{createObjectURL:()=>`blob:native-avatar-${++objectUrl}`,revokeObjectURL:value=>revoked.push(value)},
     fetch:(value,options)=>new Promise((resolve,reject)=>fetches.push({value,options,resolve,reject})),
   });
-  const start=source.indexOf('  const isNativeApiImageSource =');
-  vm.runInContext(source.slice(start,source.indexOf('  const previewableAttachmentTypes =',start))+'globalThis.load=loadImageSource;',context);
+  vm.runInContext(imageSources, context);
   const image=new EventTarget();image.dataset={};image.src='';
-  return {load:context.load,image,timers,fetches,revoked};
+  return {load:context.window.TaktImageSources.loadImageSource,image,timers,fetches,revoked};
 }
 test('a delayed image retry cannot replace a newer successfully loaded source',()=>{
   const {load,image,timers}=harness();
@@ -68,14 +68,12 @@ test('a delayed protected avatar cannot replace a newer avatar',async()=>{
 });
 
 test('avatar URLs retain the concrete user identity used by the P0 gate',()=>{
-  const context=vm.createContext({});
-  const start=source.indexOf('  const avatarUserId =');
-  vm.runInContext(source.slice(start,source.indexOf('  const isNativeApiImageSource =',start))+'globalThis.avatarUserId=avatarUserId;',context);
-  assert.equal(context.avatarUserId('/api/users/27/avatar?v=revision'),27);
-  assert.equal(context.avatarUserId('https://takt-api.localhost/api/users/31/avatar?__takt_native_token=secret'),31);
-  assert.equal(context.avatarUserId('takt-api://localhost/api/users/42/avatar'),42);
-  assert.equal(context.avatarUserId('/api/notification-avatars/27?token=secret'),0);
-  assert.equal(context.avatarUserId('data:image/png;base64,AA=='),0);
+  const { avatarUserId } = createMediaContext().window.TaktImageSources;
+  assert.equal(avatarUserId('/api/users/27/avatar?v=revision'),27);
+  assert.equal(avatarUserId('https://takt-api.localhost/api/users/31/avatar?__takt_native_token=secret'),31);
+  assert.equal(avatarUserId('takt-api://localhost/api/users/42/avatar'),42);
+  assert.equal(avatarUserId('/api/notification-avatars/27?token=secret'),0);
+  assert.equal(avatarUserId('data:image/png;base64,AA=='),0);
 });
 
 test('retrying an album item preserves its position and album layout',()=>{

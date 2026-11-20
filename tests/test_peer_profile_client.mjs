@@ -100,7 +100,7 @@ test('profile thumbnails open their own gallery without replacing normal convers
     const trigger={closest:selector=>inProfile&&selector.includes('[data-peer-profile-results]')?{}:null};
     const item={trigger,url:'photo.png'};
     const context=vm.createContext({mediaViewer:{open:false,dataset:{}},viewerItems:[],viewerIndex:-1,viewerSource:null,viewerPointerStart:null,viewerSuppressClick:false,
-      mediaItemsIn:()=>[item],mediaItemsInConversation:()=>[item],stopInlineYoutube(){},document:{body:{classList:{add(){}}}},
+      mediaItemsIn:()=>[item],mediaItemsInConversation:()=>[item],stopInlinePlayback(){},document:{body:{classList:{add(){}}}},
       openAppDialog(dialog){dialog.open=true;},syncCosmosAnimation(){},renderMediaViewer(){},
     });
     vm.runInContext(`${section('  const openMediaViewer =','  const openStandaloneMedia =')} globalThis.open=openMediaViewer;`,context);context.open(trigger);

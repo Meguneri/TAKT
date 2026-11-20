@@ -1,3 +1,4 @@
+import { initRealtime } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -34,7 +35,7 @@ function streamFixture() {
     },
     schedulePoll() {}, recordOperationalMetric() {}, navigator: { onLine: true }, wait: async () => {},
   });
-  vm.runInContext(section('  let realtimeGeneration =', '  const composerKey =') + '\nglobalThis.start = startRealtime;', context);
+  vm.runInContext(initRealtime + '\nglobalThis.start = startRealtime;', context);
   context.start();
   return { context, delivered,
     oldMessage: { kind: 'message', created_at: new Date(now - 60000).toISOString(), payload: { sender_id: 2, body: 'Missed message' } },

@@ -4,6 +4,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const sendSource = readFileSync(new URL('../static/js/composer-send.js', import.meta.url), 'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section = (first, last) => {
   const start = source.indexOf(first), end = source.indexOf(last, start);
   assert.ok(start >= 0 && end > start, `Missing executable section: ${first}`);
@@ -29,7 +32,7 @@ function harness({pausePreview = true, pauseComposerWrite = false} = {}) {
   const previewEntered = deferred(), composerEntered = deferred();
   const ready = new Set(), rendered = [], sent = [];
   const context = vm.createContext({
-    Date, Number, String, Boolean, Set, Map, Promise,
+    Date, Number, String, Boolean, Set, Map, Promise, window: {},
     serverState: {current_user: {id: 1}}, activeChatId: 7,
     canReachServer: () => true, navigator: {},
     outboxFlushPromise: null, outboxSessionPaused: false, outboxFlushRequested: false, outboxFlushWake: null,
@@ -66,10 +69,11 @@ function harness({pausePreview = true, pauseComposerWrite = false} = {}) {
     loadState: async () => {}, openChat: async () => {}, app: {classList: {contains: () => true}},
     recordOperationalMetric() {}, uploadErrorDimension: () => 'network', showToast() {},
   });
-  vm.runInContext(`${section('  const putOutboxItem =', '  const listOutboxItems =')}
+  vm.runInContext(`${outboxSection('  const putOutboxItem =', '  const listOutboxItems =')}
     ${section('  async function flushOutbox()', '  const restoreOutbox =')}
     ${section('  const enqueueOutboxItem =', '  const enqueueOutboxOperation =')}
-    ${section('  const finishComposerTransfer =', '  const composerTextAfterSend =')}
+    ${sendSource}
+    const { finishComposerTransfer } = window.TaktComposerSend({ ...globalThis, listOutboxItems, outboxStoreOperation, getState: () => serverState });
     globalThis.api = {flushOutbox, finishComposerTransfer, enqueueOutboxItem};`, context);
   const photo = item('photo');
   const snapshot = {key: '1:7', userId: 1, chatId: 7, pendingItems: [photo],

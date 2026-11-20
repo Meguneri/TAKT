@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import { avatars as avatarSource } from './helpers/image-context.mjs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 function setup(withYoutube=false){
  const calls=[];let now=10000;
@@ -16,9 +17,9 @@ function setup(withYoutube=false){
   loadYoutubePreview:()=>calls.push('youtube'),
   setAvatar:(_node,url,fallback,id)=>calls.push({url,fallback,id}),
   canReachServer:()=>context.navigator.onLine||context.provenConnection});
- const start=source.indexOf('  let lastImageRecoveryAt =');
+ const start=avatarSource.indexOf('  let lastImageRecoveryAt =');
  assert.ok(start>=0,'Missing reconnect image recovery');
- vm.runInContext(source.slice(start,source.indexOf('  const makeAvatar =',start))+'globalThis.retry=retryVisibleImages;',context);
+ vm.runInContext(avatarSource.slice(start,avatarSource.indexOf('  const makeAvatar =',start))+'globalThis.retry=retryVisibleImages;',context);
  return {context,calls,tick:()=>now+=1001};
 }
 test('reconnecting retries only visible failed media and avatars, preserving concealed spoilers',()=>{

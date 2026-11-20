@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const linksSource = readFileSync(new URL('../static/js/message-links.js', import.meta.url), 'utf8');
+const inlineSource = readFileSync(new URL('../static/js/inline-video.js', import.meta.url), 'utf8');
+const previewsSource = readFileSync(new URL('../static/js/link-previews.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 function harness(saved = null, storageFails = false, mobile = false, native = false, android = false) {
@@ -24,8 +27,13 @@ function harness(saved = null, storageFails = false, mobile = false, native = fa
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => { if (storageFails) throw Error('quota'); storage.set(key, value); } },
     waitForClientOperation: promise => promise,
     make: (tag) => ({ tag }), tr: (ru) => ru, openAppDialog: (dialog) => { dialog.open = true; } });
-  vm.runInContext(`${section('  const safeMessageUrl =', '  const extractMessageLinks =')}
-    ${section('  const youtubeVideoId =', '  const messageBodyElement =')}
+  vm.runInContext(`${linksSource}
+    ${inlineSource}
+    const links = window.TaktMessageLinks(globalThis);
+    const { safeMessageUrl, youtubeVideoId, youtubeEmbedUrl } = links;
+    const { playYoutubeCard, stopInlinePlayback } = window.TaktInlineVideo({ ...globalThis, ...links });
+    ${section('  const youtubeDialog =', '  const { playYoutubeCard, stopInlinePlayback')}
+    ${section('  const handleYoutubeMessageLink =', '  const messageBodyElement =')}
     globalThis.api = { handleYoutubeMessageLink, youtubeEmbedUrl };`, context);
   const click = (href, options = {}, attributes = [], title = false) => {
     const link = { href, hasAttribute: (name) => attributes.includes(name) };
@@ -36,6 +44,31 @@ function harness(saved = null, storageFails = false, mobile = false, native = fa
   };
   return { context, storage, opened, body, element: (name) => element(`[data-youtube-${name}]`), click };
 }
+
+test('YouTube metadata shares pending requests, bounds the cache and retries failures', async () => {
+  const requests = [];
+  let finishFirst;
+  const first = new Promise(resolve => { finishFirst = resolve; });
+  const context = vm.createContext({ window: {}, requestJson: async url => {
+    const id = url.split('/').at(-2);
+    requests.push(id);
+    if (id === 'first' && requests.length === 1) return first;
+    if (id === 'retry' && requests.filter(value => value === id).length === 1) throw new Error('Offline');
+    return { title: id };
+  } });
+  vm.runInContext(previewsSource + 'globalThis.title = window.TaktLinkPreviews(globalThis).youtubePreviewTitle;', context);
+  const left = context.title('first'), right = context.title('first');
+  assert.equal(left, right);
+  assert.deepEqual(requests, ['first']);
+  finishFirst({ title: ' Title   from YouTube ' });
+  assert.equal(await left, 'Title from YouTube');
+  for (let index = 0; index < 128; index++) await context.title(`video-${index}`);
+  assert.equal(await context.title('video-127'), 'video-127');
+  assert.equal(requests.filter(id => id === 'video-127').length, 1);
+  assert.equal(await context.title('first'), 'first', 'The oldest completed title was evicted');
+  assert.equal(await context.title('retry'), '');
+  assert.equal(await context.title('retry'), 'retry');
+});
 
 test('YouTube choice does not load the player until requested and close releases it', () => {
   const { click, element } = harness();
