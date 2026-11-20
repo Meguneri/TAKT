@@ -21,7 +21,7 @@ fn main() {
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(90) {
                 if let Ok(value)=std::fs::read_to_string(&status_file) {
-                    if value=="pass" {println!("PASS: WK emoji/GIF panel, search, repeated opening and event-loop responsiveness");handle.exit(0);return;}
+                    if value=="pass" {println!("PASS: WK emoji, HoTS, stickers and GIF tabs, search, keyboard controls and repeated opening");handle.exit(0);return;}
                     if value.starts_with("fail") {eprintln!("FAIL: {value}");handle.exit(1);return;}
                 }
                 std::thread::sleep(Duration::from_millis(50));

@@ -4931,7 +4931,7 @@
   const hotsCatalog = window.TaktHotsCatalog;
   const hotsEmojis = new Map((hotsCatalog?.heroes || []).flatMap((hero) => hotsCatalog.emotions.map(([emotion, ru, en], index) => {
     const token = `:hots_${hero.id}_${emotion}:`;
-    return [token, {token, hero: hero.id, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
+    return [token, {token, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
       url: `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`}];
   })));
   const hotsEmojiImage = (emoji) => {
@@ -4967,21 +4967,23 @@
   };
   const renderHotsResults = () => {
     const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    mediaResults.replaceChildren(); mediaResults.className = 'media-results emoji-sections';
-    mediaResults.append(make('p', 'hots-pack-note', tr('Оригинальные эмодзи из Heroes of the Storm', 'Original Heroes of the Storm emoji')));
-    (hotsCatalog?.heroes || []).forEach((hero) => {
-      const items = [...hotsEmojis.values()].filter((emoji) => emoji.hero === hero.id
-        && (!query || `${emoji.ru} ${emoji.en} ${emoji.token}`.toLocaleLowerCase(currentLocale).includes(query)));
-      if (!items.length) return;
+    const sections = document.createDocumentFragment();
+    sections.append(make('p', 'hots-pack-note', tr('Оригинальные эмодзи из Heroes of the Storm', 'Original Heroes of the Storm emoji')));
+    for (const hero of hotsCatalog?.heroes || []) {
+      const items = hotsCatalog.emotions.map(([emotion]) => hotsEmojis.get(`:hots_${hero.id}_${emotion}:`))
+        .filter((emoji) => !query || `${emoji.ru} ${emoji.en} ${emoji.token}`.toLocaleLowerCase(currentLocale).includes(query));
+      if (!items.length) continue;
       const section = make('section', 'emoji-section');
       section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? hero.en : hero.ru));
       const grid = make('div', 'emoji-grid');
-      items.forEach((emoji) => {
-        grid.append(emojiFavoriteTile(emoji.token));
-      });
-      section.append(grid); mediaResults.append(section);
-    });
-    if (mediaResults.childElementCount === 1) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
+      for (const emoji of items) grid.append(emojiFavoriteTile(emoji.token));
+      section.append(grid);
+      sections.append(section);
+    }
+    if (sections.childElementCount === 1) sections.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
+    mediaResults.className = 'media-results emoji-sections';
+    mediaResults.replaceChildren(sections);
+    mediaResults.scrollTop = 0;
   };
   const renderHeroStickers = () => {
     const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
@@ -5167,7 +5169,12 @@
     button.type = 'button'; button.dataset.emojiValue = value;
     button.setAttribute('aria-label', item?.title || value);
     const emoji = hotsEmojis.get(value);
-    if (emoji) {const image = hotsEmojiImage(emoji); image.loading = 'lazy'; button.replaceChildren(image);}
+    if (emoji) {
+      const image = hotsEmojiImage(emoji);
+      image.loading = 'lazy';
+      image.setAttribute('aria-hidden', 'true');
+      button.replaceChildren(image);
+    }
     tile.append(button);
     if (item) {
       button.dataset.mediaFavoriteKey = mediaFavoriteKey(item);
