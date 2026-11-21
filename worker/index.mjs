@@ -1084,6 +1084,126 @@ async function getProfileAvatar(env, userId) {
   } });
 }
 
+// Dispute analysis gateway: no chat lookup or provider key in this process.
+const DISPUTE_MAX_BYTES = 65536;
+const DISPUTE_PRIVACY_NOTICE = 'В OpenAI уйдёт только проверенный вами текст. Имена заменяются на устройстве; фото и история не передаются. Обезличивание не гарантирует анонимность. store:false отключает сохранение ответа, но не журналы безопасности провайдера: обычно до 30 дней, с исключениями. ИИ может ошибаться.';
+const disputeExact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const disputeScalarText = value => typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value);
+const disputeText = (value, maximum) => disputeScalarText(value) && value.trim().length > 0 && [...value].length <= maximum;
+function validateDisputePacket(packet) {
+  if (!disputeExact(packet, ['version', 'confirmed', 'question', 'quotes']) || packet.version !== 1 || packet.confirmed !== true
+      || !disputeScalarText(packet.question) || [...packet.question].length > 1500 || !Array.isArray(packet.quotes) || packet.quotes.length < 1 || packet.quotes.length > 40) return false;
+  let total = 0;
+  for (let index = 0; index < packet.quotes.length; index++) {
+    const quote = packet.quotes[index];
+    if (!disputeExact(quote, ['number', 'participant', 'text']) || quote.number !== index + 1 || typeof quote.participant !== 'string'
+        || !/^[A-H]$/.test(quote.participant) || !disputeText(quote.text, 3000)) return false;
+    total += [...quote.text].length;
+  }
+  return total <= 24000;
+}
+function validateDisputeAnalysis(analysis, packet) {
+  const names = new Set(packet.quotes.map(quote => quote.participant));
+  const evidence = value => Array.isArray(value) && value.length <= 40 && new Set(value).size === value.length
+    && value.every(number => Number.isInteger(number) && number >= 1 && number <= packet.quotes.length);
+  if (!disputeExact(analysis, ['summary', 'positions', 'assessment', 'uncertainties', 'next_step']) || !disputeText(analysis.summary, 2000)
+      || !disputeText(analysis.next_step, 2000) || !Array.isArray(analysis.positions) || analysis.positions.length < 1 || analysis.positions.length > names.size
+      || !Array.isArray(analysis.uncertainties) || analysis.uncertainties.length > 10 || !analysis.uncertainties.every(value => disputeText(value, 1000))) return false;
+  const seen = new Set();
+  for (const position of analysis.positions) {
+    if (!disputeExact(position, ['participant', 'position', 'evidence']) || !names.has(position.participant) || seen.has(position.participant)
+        || !disputeText(position.position, 2000) || !evidence(position.evidence)) return false;
+    seen.add(position.participant);
+  }
+  const assessment = analysis.assessment;
+  return disputeExact(assessment, ['conclusion', 'better_supported', 'evidence']) && disputeText(assessment.conclusion, 3000)
+    && (names.has(assessment.better_supported) || ['neither', 'unclear'].includes(assessment.better_supported))
+    && evidence(assessment.evidence) && [...JSON.stringify(analysis)].length <= 16000;
+}
+function disputeServiceUrl(env) {
+  const raw = String(env.TAKT_AI_SERVICE_URL || '').trim();
+  if (String(env.TAKT_AI_SERVICE_TOKEN || '').trim().length < 32) return null;
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password || url.search || url.hash || !['', '/'].includes(url.pathname)) return null;
+    const allowed = String(env.TAKT_AI_SERVICE_ALLOWED_HOSTS || '').split(',').map(host => host.trim().toLowerCase());
+    if (!(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+        && !(url.protocol === 'https:' && (!url.port || url.port === '443') && allowed.includes(url.hostname))) return null;
+    return raw.replace(/\/$/, '');
+  } catch { return null; }
+}
+async function readDisputeJson(message) {
+  if (Number(message.headers.get('content-length') || 0) > DISPUTE_MAX_BYTES) throw new Error('AI_PAYLOAD_TOO_LARGE');
+  const reader = message.body?.getReader();
+  if (!reader) throw new Error('AI_BAD_PACKET');
+  let length = 0; const chunks = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read(); if (done) break;
+      length += value.byteLength;
+      if (length > DISPUTE_MAX_BYTES) { await reader.cancel(); throw new Error('AI_PAYLOAD_TOO_LARGE'); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(length); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } finally { reader.releaseLock(); }
+}
+async function disputeRelay(env, path, packet = null) {
+  const base = disputeServiceUrl(env);
+  if (!base || !['/status', '/analyze'].includes(path)) throw new Error('AI_UNAVAILABLE');
+  const response = await fetch(base + path, {
+    method: packet ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(packet ? 50000 : 3000),
+    headers: { authorization: `Bearer ${String(env.TAKT_AI_SERVICE_TOKEN).trim()}`, 'content-type': 'application/json' },
+    ...(packet ? { body: JSON.stringify(packet) } : {}),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(({ 422: 'AI_REFUSED', 429: 'AI_BUSY', 503: 'AI_UNAVAILABLE', 504: 'AI_TIMEOUT' })[response.status] || 'AI_UPSTREAM_ERROR');
+  }
+  let result;
+  try { result = await readDisputeJson(response); } catch { throw new Error('AI_INVALID_RESPONSE'); }
+  if (!packet) return result?.available === true && result?.provider === 'OpenAI';
+  if (!disputeExact(result, ['provider', 'analysis']) || result.provider !== 'OpenAI' || !validateDisputeAnalysis(result.analysis, packet)) throw new Error('AI_INVALID_RESPONSE');
+  return result;
+}
+async function disputeConfig(request, env, user) {
+  const limit = await consumeRateLimit(env.DB, 'dispute-config', `user:${user.id}`, 20, 60);
+  if (!limit.allowed) return rateLimitResponse(limit);
+  let available = false;
+  if (disputeServiceUrl(env)) { try { available = await disputeRelay(env, '/status'); } catch { /* Configuration check never leaks upstream details. */ } }
+  return json({ available, provider: 'OpenAI', max_quotes: 40, privacy_notice: DISPUTE_PRIVACY_NOTICE });
+}
+async function disputeAnalysis(request, env, user) {
+  // Hosted auth is injected by the trusted platform rather than cookie auth.
+  // Require JSON and reject cross-site requests, in addition to requireUser above.
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin) return json({ code: 'CSRF', error: 'Недопустимый источник запроса' }, 403);
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) return json({ code: 'AI_BAD_PACKET', error: 'Проверьте выбранные реплики и подтверждение отправки.' }, 400);
+  try {
+    const packet = await readDisputeJson(request);
+    if (!validateDisputePacket(packet)) throw new Error('AI_BAD_PACKET');
+    if (!disputeServiceUrl(env)) throw new Error('AI_UNAVAILABLE');
+    for (const [scope, count, window] of [['dispute-minute', 3, 60], ['dispute-hour', 12, 3600]]) {
+      const limit = await consumeRateLimit(env.DB, scope, `user:${user.id}`, count, window);
+      if (!limit.allowed) return rateLimitResponse(limit);
+    }
+    return json(await disputeRelay(env, '/analyze', packet));
+  } catch (error) {
+    const codes = {
+      AI_BAD_PACKET: [400, 'Проверьте выбранные реплики и подтверждение отправки.'], AI_PAYLOAD_TOO_LARGE: [413, 'Выбранный фрагмент слишком большой.'],
+      AI_UNAVAILABLE: [503, 'Облачный разбор ещё не подключён.'], AI_REFUSED: [422, 'Модель не смогла разобрать эту ситуацию.'],
+      AI_BUSY: [429, 'Разбор занят. Попробуйте чуть позже.'], AI_TIMEOUT: [504, 'Разбор не успел завершиться. Повторите вручную.'],
+      AI_INVALID_RESPONSE: [502, 'Модель вернула неполный разбор. Повторите вручную.'],
+    };
+    const code = error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'AI_TIMEOUT'
+      : codes[error?.message] ? error.message : error instanceof SyntaxError ? 'AI_BAD_PACKET' : 'AI_UPSTREAM_ERROR';
+    const [status, message] = codes[code] || [502, 'Сервис разбора временно недоступен.'];
+    return json({ code, error: message }, status);
+  }
+}
+// End dispute analysis gateway.
+
 async function requireUser(request, db) {
   const user = await currentUser(request, db);
   if (!user) return json({ error: 'Войдите, чтобы открыть Такт', code: 'AUTH_REQUIRED', hosted_auth: true }, 401);
@@ -3773,6 +3893,8 @@ async function handleRequest(request, env, context) {
       if (youtubeMetadataMatch && request.method === 'GET') return youtubeLinkPreviewMetadata(youtubeMetadataMatch[1]);
       if (request.method === 'POST' && url.pathname === '/api/cache/clear') return new Response(JSON.stringify({ok:true}), {headers:{'content-type':'application/json','cache-control':'no-store','clear-site-data':'\"cache\"'}});
       if (request.method === 'POST' && url.pathname === '/api/metrics') return collectOperationalMetrics(request, env.DB);
+      if (request.method === 'GET' && url.pathname === '/api/dispute-analysis/config') return disputeConfig(request, env, user);
+      if (request.method === 'POST' && url.pathname === '/api/dispute-analysis') return disputeAnalysis(request, env, user);
       if (request.method === 'GET' && url.pathname === '/api/e2ee/devices') return e2eeDevices(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/e2ee/devices/current') return registerE2eeDevice(request, env.DB, user);
       if (request.method === 'POST' && url.pathname === '/api/e2ee/key-packages/claim') return claimE2eeKeyPackages(request, env.DB, user);

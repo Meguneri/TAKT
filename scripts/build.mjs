@@ -54,6 +54,7 @@ html = html
   .replaceAll("{{ url_for('static', filename='css/account-security.css') }}", '/assets/css/account-security.css')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
+  .replace(/\{\{ url_for\('static', filename='js\/(dispute-privacy|dispute-ui)\.js'\) \}\}\?v=([^\"']+)/g, '/assets/$1.js?v=$2')
   .replace(/\{\{ url_for\('static', filename='js\/spelling(-worker)?\.js'\) \}\}\?v=([^\"']+)/g, '/assets/spelling$1.js?v=$2')
   .replace(/\{\{ url_for\('static', filename='icons\/favicon\.svg'\) \}\}\?v=([^\"']+)/g, '/assets/favicon.svg?v=$1')
   .replace(/\{\{ url_for\('static', filename='manifest\.webmanifest'\) \}\}\?v=([^\"']+)/g, '/assets/manifest.webmanifest?v=$1')
@@ -92,6 +93,8 @@ await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/j
 await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
 await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
 await cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});
+await cp(resolve(root, 'static/js/dispute-privacy.js'), resolve(dist, 'assets/dispute-privacy.js'));
+await cp(resolve(root, 'static/js/dispute-ui.js'), resolve(dist, 'assets/dispute-ui.js'));
 await cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
 await cp(resolve(root, 'static/js/spelling-worker.js'), resolve(dist, 'assets/spelling-worker.js'));
 await cp(resolve(root, 'static/data/spelling'), resolve(dist, 'assets/data/spelling'), {recursive: true});
@@ -140,6 +143,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))
   .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
     ['spelling.js', 'static/js/spelling.js'], ['spelling-worker.js', 'static/js/spelling-worker.js'],
+    ['dispute-privacy.js', 'static/js/dispute-privacy.js'], ['dispute-ui.js', 'static/js/dispute-ui.js'],
     ['data/spelling/ru.bin', 'static/data/spelling/ru.bin'], ['data/spelling/en.bin', 'static/data/spelling/en.bin'],
     ['data/spelling/LICENSE-ru.txt', 'static/data/spelling/LICENSE-ru.txt'], ['data/spelling/LICENSE-en.txt', 'static/data/spelling/LICENSE-en.txt'],
   ].map(async ([url, path]) => [url, (await readFile(resolve(root, path))).toString('base64')])))))

@@ -86,6 +86,15 @@
   const uiTranslations = new Map([
     ['Запись голосового сообщения', 'Voice recording'], ['Длительность записи', 'Recording duration'],
     ['Прослушать запись перед отправкой', 'Listen before sending'],
+    ['Разобрать ситуацию', 'Analyze a situation'], ['Разобрать ситуацию с ИИ', 'Analyze a situation with AI'],
+    ['ИИ получает только выбранный и проверенный фрагмент. Вложения, аватарки и скрытый текст ответов не передаются.', 'The AI receives only the selected and reviewed excerpt. Attachments, avatars and hidden reply text are not sent.'],
+    ['Проверить снова', 'Check again'], ['Подготовить фрагмент', 'Prepare excerpt'],
+    ['Выберите нужные реплики из уже открытого участка переписки. Остальная история автоматически не загружается.', 'Select messages from the already loaded conversation section. No other history is downloaded automatically.'],
+    ['Текст будет передан OpenAI. Замена имён не гарантирует анонимности: удалите узнаваемые личные обстоятельства. Это весь фрагмент для отправки — его можно редактировать.', 'The text will be sent to OpenAI. Replacing names does not guarantee anonymity: remove identifying personal circumstances. This is the entire excerpt to be sent; you can edit it.'],
+    ['Что нужно разобрать?', 'What would you like to analyze?'], ['Скрыть данные ещё раз', 'Redact data again'],
+    ['Условия обработки данных', 'Data processing terms'],
+    ['Я проверил весь фрагмент и согласен передать его в облако. ИИ может ошибаться; ответ будет виден только мне.', 'I have reviewed the entire excerpt and agree to send it to the cloud. AI can make mistakes; the answer will be shown only to me.'],
+    ['Назад к выбору', 'Back to selection'], ['Отправить фрагмент в облако', 'Send excerpt to the cloud'],
     ['Качество', 'Quality'], ['Скорость', 'Speed'], ['Качество видео', 'Video quality'],
     ['Скорость воспроизведения', 'Playback speed'], ['Позиция видео', 'Video position'],
     ['Повторить загрузку', 'Retry loading'], ['Полный экран', 'Fullscreen'],
@@ -485,6 +494,7 @@
   let cachedStartupRestoreTask = null;
   let startupSessionTask = null;
   let startupViewGeneration = 0;
+  let disputeAnalysis = null;
   let appearanceSyncUserId = null;
   let appearanceDirty = false;
   let appearanceSaveRunning = false;
@@ -5190,6 +5200,7 @@
     }
     accountSecurityUI?.reset();
     cancelVoiceRecording();
+    if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     outboxSessionPaused = true;
     app.classList.add('is-locked');
     if (!authDialog.open) openAppDialog(authDialog);
@@ -9903,6 +9914,7 @@
   };
 
   const renderNoActiveChat = ({ preserveViews = true } = {}) => {
+    if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     syncPinnedMessages([]);
     chatPanel.classList.remove('is-peer-composing');
     if (chatPanel.finishClose) return;
@@ -9934,6 +9946,7 @@
 
   const closeActiveConversation = (swipeOffset = 0) => {
     if (!activeChatId) return;
+    if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     const closingChatId = activeChatId;
     swipeCloseInteractionDeadline = Number(swipeOffset) > 0 ? Date.now() + 1000 : 0;
     stopTyping(activeChatId);
@@ -9974,6 +9987,7 @@
     if (!userInitiated && chatNavigationToken) return;
     chatPanel.finishClose?.();
     chatId = Number(chatId);
+    if (Number(activeChatId) !== chatId && typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const previousChatId = activeChatId;
     const chatChanged = Number(renderedChatId) !== chatId;
@@ -10738,6 +10752,7 @@
     preserveAcknowledgedDrafts(nextState);
     preserveAcknowledgedNotificationModes(nextState);
     const listChanged = previousSignature !== listStateSignature(nextState);
+    if (serverState?.current_user?.id !== nextState.current_user?.id && typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     serverState = nextState;
     void startupCache?.save(nextState).catch(() => {});
     void flushDeferredChatNotifications();
@@ -12139,6 +12154,27 @@
     hidePopover(messageMenu);
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
   };
+
+  disputeAnalysis = window.TaktDisputeUI?.createController({
+    dialog: app.querySelector('[data-dispute-dialog]'), privacy: window.TaktDisputePrivacy,
+    context: () => serverState?.current_user?.id && activeChatId ? `${serverState.current_user.id}/${activeChatId}` : null,
+    candidates: () => [...messageArea.querySelectorAll('.message-row[data-message-id]')]
+      .map((row) => messagesById.get(String(row.dataset.messageId)))
+      .filter((message) => message && !message.deleted && !message.pending && !message.failed
+        && message.kind !== 'system' && typeof message.body === 'string' && message.body.trim()
+        && !(message.media && /^(?:GIF|Стикер|Sticker)$/i.test(message.body.trim()))
+        && !(message.voice && /^(?:Голосовое сообщение|Voice message|Аудио|Audio)$/i.test(message.body.trim())))
+      .map((message) => ({ id: message.id, kind: message.kind, body: message.body, sender: message.sender,
+        sender_id: message.sender_id, sender_username: message.sender_username || message.username })),
+    people: () => {
+      const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
+      const people = [serverState?.current_user, ...(chat?.members || []),
+        ...[...messagesById.values()].map((message) => ({ id: message.sender_id, name: message.sender, username: message.sender_username || message.username }))]
+        .filter(Boolean).map((person) => ({ id: person.id, name: person.display_name || person.name, username: person.username }));
+      return [...new Map(people.map((person) => [JSON.stringify([person.id, person.name, person.username]), person])).values()];
+    },
+    request: requestJson, openDialog: openAppDialog, tr,
+  });
 
   const closeFloatingMenus = () => {
     closeMessageMenu(); hidePopover(headerMenu); closeChatCardMenu();
@@ -13625,6 +13661,8 @@
     if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
+    if (action === 'menu-dispute-analysis') { const id = menuMessage?.id; closeFloatingMenus(); disputeAnalysis?.open(id); }
+    if (action === 'dispute-analysis') { closeFloatingMenus(); disputeAnalysis?.open(); }
     if (action === 'menu-pin' && menuMessage) {
       void updatePinnedMessage(menuMessage, !pinnedMessageIds.has(String(menuMessage.id)));
     }

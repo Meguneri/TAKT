@@ -1,0 +1,324 @@
+<div id="takt-personal-rhythm">
+  <div class="viz-carousel" aria-label="Направления интерфейса Такта" data-previous-label="Предыдущий" data-next-label="Следующий">
+    <section data-variant="Личный ритм" aria-label="Такт: личный ритм">
+      <div class="tk-window" id="tk-rhythm" aria-label="Личный ритм — две рабочие поверхности"></div>
+    </section>
+    <section data-variant="Ближе к разговору" aria-label="Такт: ближе к разговору" hidden>
+      <div class="tk-window tk-immersive" id="tk-closer" aria-label="Ближе к разговору — диалог в центре"></div>
+    </section>
+  </div>
+</div>
+<style>
+  #takt-personal-rhythm .tk-window {
+    color-scheme: light dark;
+    --tk-base: light-dark(#edeaf4, #100e1b);
+    --tk-surface: light-dark(#fcfbff, #1b172b);
+    --tk-soft: light-dark(#f2eff9, #252036);
+    --tk-text: light-dark(#292337, #f2eff9);
+    --tk-muted: light-dark(#6f667e, #b5adc8);
+    --tk-border: light-dark(#ddd7e9, #373045);
+    --tk-purple: light-dark(#7354c1, #b099ef);
+    --tk-purple-soft: light-dark(#eee6fc, #35264c);
+    --tk-own: light-dark(#d9f0ed, #234340);
+    --tk-mint: light-dark(#266c65, #99d6cc);
+    --tk-shadow: light-dark(#35264c18, #00000040);
+    --tk-radius: 22px;
+    --tk-space: 16px;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--tk-text); background: var(--tk-base);
+    border: 1px solid var(--tk-border); border-radius: 24px;
+    min-height: 700px; box-sizing: border-box; position: relative;
+    box-shadow: 0 12px 38px var(--tk-shadow);
+    background-image: radial-gradient(ellipse at 8% 100%, color-mix(in srgb, var(--tk-purple) 12%, transparent), transparent 55%), radial-gradient(ellipse at 92% 0%, color-mix(in srgb, var(--tk-mint) 7%, transparent), transparent 50%);
+  }
+  #takt-personal-rhythm .tk-window *, #takt-personal-rhythm .tk-window *::before, #takt-personal-rhythm .tk-window *::after { box-sizing: border-box; }
+  #takt-personal-rhythm .tk-window button, #takt-personal-rhythm .tk-window input, #takt-personal-rhythm .tk-window textarea { font: inherit; color: inherit; }
+  #takt-personal-rhythm .tk-window button { border: 0; background: transparent; }
+  #takt-personal-rhythm .tk-window button:hover { background-color: var(--tk-soft); }
+  #takt-personal-rhythm .tk-window button:disabled { opacity: .45; }
+  #takt-personal-rhythm .tk-window svg { width: 17px; height: 17px; flex: 0 0 auto; }
+  #takt-personal-rhythm .tk-titlebar { min-height: 54px; display: flex; align-items: center; gap: 20px; padding: 12px 108px 8px 20px; flex-wrap: wrap; }
+  #takt-personal-rhythm .tk-lights { display: flex; gap: 8px; }
+  #takt-personal-rhythm .tk-lights span { width: 12px; height: 12px; border-radius: 50%; background: var(--tk-muted); opacity: .45; }
+  #takt-personal-rhythm .tk-brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -.3px; }
+  #takt-personal-rhythm .tk-mark { width: 23px; height: 24px; position: relative; display: inline-block; }
+  #takt-personal-rhythm .tk-mark::before, #takt-personal-rhythm .tk-mark::after { content: ""; position: absolute; width: 23px; height: 12px; border-radius: 6px 6px 3px 3px; transform: rotate(-15deg); background: var(--tk-purple); }
+  #takt-personal-rhythm .tk-mark::after { top: 12px; border-radius: 3px 3px 6px 6px; background: var(--tk-mint); }
+  #takt-personal-rhythm .tk-demo { margin-left: auto; color: var(--tk-muted); font-size: 11px; }
+  #takt-personal-rhythm .tk-layout { display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: 12px; padding: 8px 14px 14px; min-height: 630px; }
+  #takt-personal-rhythm .tk-sidebar { padding: 16px 10px; background: var(--tk-surface); border: 1px solid var(--tk-border); border-radius: var(--tk-radius); display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  #takt-personal-rhythm .tk-sidebar-head { padding: 0 7px; display: flex; justify-content: space-between; align-items: center; }
+  #takt-personal-rhythm .tk-sidebar-head strong { font-size: 19px; font-weight: 650; letter-spacing: -.5px; }
+  #takt-personal-rhythm .tk-icon { width: 34px; min-height: 34px; display: inline-flex; justify-content: center; align-items: center; border-radius: 10px; flex-shrink: 0; }
+  #takt-personal-rhythm .tk-search { display: flex; gap: 8px; padding: 9px 12px; background: var(--tk-soft); border-radius: 12px; color: var(--tk-muted); margin: 0 3px; }
+  #takt-personal-rhythm .tk-search input { width: 100%; min-width: 0; border: 0; background: transparent; font-size: 12px; }
+  #takt-personal-rhythm .tk-switch { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; margin: 0 3px; background: var(--tk-soft); border-radius: 11px; }
+  #takt-personal-rhythm .tk-switch button { padding: 7px 10px; border-radius: 8px; font-size: 12px; flex: 1; }
+  #takt-personal-rhythm .tk-switch button[aria-pressed="true"] { background: var(--tk-surface); color: var(--tk-purple); box-shadow: 0 1px 4px var(--tk-shadow); }
+  #takt-personal-rhythm .tk-person { display: flex; align-items: center; gap: 11px; padding: 13px 9px; width: 100%; text-align: left; border-radius: 15px; margin-bottom: 5px; }
+  #takt-personal-rhythm .tk-person[aria-pressed="true"] { background: var(--tk-purple-soft); }
+  #takt-personal-rhythm .tk-avatar { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 15px; background: var(--tk-purple-soft); color: var(--tk-purple); font-weight: 550; font-size: 17px; flex-shrink: 0; }
+  #takt-personal-rhythm .tk-avatar.mint { background: var(--tk-own); color: var(--tk-mint); }
+  #takt-personal-rhythm .tk-person-meta { flex: 1; min-width: 0; }
+  #takt-personal-rhythm .tk-person-meta strong { display: block; font-size: 13px; font-weight: 650; }
+  #takt-personal-rhythm .tk-person-meta small { display: block; font-size: 11px; color: var(--tk-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #takt-personal-rhythm .tk-person-meta .tk-draft { color: var(--tk-purple); }
+  #takt-personal-rhythm .tk-count { color: var(--tk-purple); background: var(--tk-purple-soft); border-radius: 8px; font-size: 11px; padding: 2px 6px; }
+  #takt-personal-rhythm .tk-sidebar-bottom { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--tk-border); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--tk-muted); font-size: 11px; }
+  #takt-personal-rhythm .tk-text-button { min-height: 34px; padding: 6px 10px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 12px; }
+  #takt-personal-rhythm .tk-talk { min-width: 0; border: 1px solid var(--tk-border); background: var(--tk-surface); border-radius: var(--tk-radius); display: flex; flex-direction: column; }
+  #takt-personal-rhythm .tk-talk-head { display: flex; align-items: center; gap: 10px; padding: 17px 20px; border-bottom: 1px solid var(--tk-border); flex-wrap: wrap; }
+  #takt-personal-rhythm .tk-talk-head .tk-name { flex: 1; min-width: 80px; }
+  #takt-personal-rhythm .tk-name strong { display: block; font-size: 15px; font-weight: 650; }
+  #takt-personal-rhythm .tk-name small { font-size: 11px; color: var(--tk-muted); }
+  #takt-personal-rhythm .tk-name small.typing { color: var(--tk-purple); }
+  #takt-personal-rhythm .tk-body { padding: 20px 26px; flex: 1; min-height: 340px; background-image: radial-gradient(ellipse at 95% 75%, color-mix(in srgb, var(--tk-purple) 5%, transparent), transparent 60%); }
+  #takt-personal-rhythm .tk-day { color: var(--tk-muted); font-size: 11px; text-align: center; margin: 0 0 20px; }
+  #takt-personal-rhythm .tk-message-row { display: flex; align-items: flex-end; gap: 6px; margin: 0 0 var(--tk-space); }
+  #takt-personal-rhythm .tk-message-row.mine { justify-content: flex-end; }
+  #takt-personal-rhythm .tk-bubble { max-width: 87%; padding: 12px 15px 8px; border-radius: 17px 17px 17px 5px; background: var(--tk-soft); overflow-wrap: anywhere; }
+  #takt-personal-rhythm .mine .tk-bubble { background: var(--tk-own); border-radius: 17px 17px 5px 17px; }
+  #takt-personal-rhythm .tk-message-row.is-source .tk-bubble { box-shadow: 0 0 0 2px var(--tk-purple); }
+  #takt-personal-rhythm .tk-message-footer { display: flex; justify-content: flex-end; align-items: center; gap: 5px; font-size: 11px; color: var(--tk-muted); margin-top: 7px; }
+  #takt-personal-rhythm .tk-actions { display: flex; flex-direction: column; gap: 2px; color: var(--tk-muted); }
+  #takt-personal-rhythm .tk-actions .tk-icon { width: 28px; min-height: 28px; }
+  #takt-personal-rhythm .tk-actions button[aria-pressed="true"] { color: var(--tk-purple); }
+  #takt-personal-rhythm .tk-return-list { display: flex; flex-direction: column; gap: 13px; }
+  #takt-personal-rhythm .tk-return-card { padding: 15px; background: var(--tk-soft); border-radius: 16px; }
+  #takt-personal-rhythm .tk-return-card strong { font-size: 13px; }
+  #takt-personal-rhythm .tk-return-card p { margin: 7px 0; font-size: 13px; }
+  #takt-personal-rhythm .tk-return-card .tk-private { color: var(--tk-purple); font-size: 11px; }
+  #takt-personal-rhythm .tk-return-card input { margin: 10px 0; padding: 9px 10px; border: 1px solid var(--tk-border); border-radius: 9px; width: 100%; min-width: 0; background: var(--tk-surface); font-size: 12px; }
+  #takt-personal-rhythm .tk-return-card .tk-card-actions { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  #takt-personal-rhythm .tk-return-card .tk-go { color: var(--tk-purple); }
+  #takt-personal-rhythm .tk-empty { color: var(--tk-muted); font-size: 13px; padding: 12px 8px; }
+  #takt-personal-rhythm .tk-context { color: var(--tk-muted); font-size: 11px; display: flex; align-items: center; gap: 6px; margin-bottom: 20px; }
+  #takt-personal-rhythm .tk-context button { padding: 4px 7px; color: var(--tk-purple); border-radius: 6px; text-align: left; }
+  #takt-personal-rhythm .tk-material { display: flex; gap: 12px; padding: 15px 0; align-items: center; border-bottom: 1px solid var(--tk-border); }
+  #takt-personal-rhythm .tk-material .tk-name { flex: 1; }
+  #takt-personal-rhythm .tk-material .tk-avatar { width: 44px; height: 44px; }
+  #takt-personal-rhythm .tk-composer-wrap { padding: 12px 14px 14px; }
+  #takt-personal-rhythm .tk-composer { display: flex; align-items: flex-end; gap: 9px; border: 1px solid var(--tk-border); border-radius: 17px; padding: 9px; background: var(--tk-surface); }
+  #takt-personal-rhythm .tk-composer textarea { display: block; flex: 1; width: 100%; min-width: 0; height: 40px; padding: 9px 0; resize: vertical; border: 0; background: transparent; font-size: 13px; max-height: 130px; }
+  #takt-personal-rhythm .tk-send { background: var(--tk-mint) !important; color: var(--tk-surface) !important; border-radius: 11px; }
+  #takt-personal-rhythm .tk-reply { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px 12px; color: var(--tk-purple); font-size: 12px; }
+  #takt-personal-rhythm .tk-reply-text { padding-left: 9px; border-left: 2px solid var(--tk-purple); overflow-wrap: anywhere; }
+  #takt-personal-rhythm .tk-quote { border-left: 2px solid var(--tk-mint); padding-left: 9px; color: var(--tk-muted); font-size: 11px; margin-bottom: 8px; }
+  #takt-personal-rhythm .tk-status { padding: 0 20px 13px; min-height: 29px; color: var(--tk-muted); font-size: 11px; display: flex; flex-wrap: wrap; gap: 8px; }
+  #takt-personal-rhythm .tk-status button { color: var(--tk-purple); border-radius: 6px; }
+  #takt-personal-rhythm .tk-circle-nav { display: none; }
+  #takt-personal-rhythm .tk-immersive .tk-layout { display: flex; flex-direction: column; min-height: 630px; padding: 8px 26px 20px; }
+  #takt-personal-rhythm .tk-immersive .tk-sidebar { display: none; }
+  #takt-personal-rhythm .tk-immersive .tk-circle-nav { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 0 14px; }
+  #takt-personal-rhythm .tk-circle-person { display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px 6px 7px; border-radius: 15px; font-size: 12px; }
+  #takt-personal-rhythm .tk-circle-person[aria-pressed="true"] { background: var(--tk-purple-soft); }
+  #takt-personal-rhythm .tk-circle-person .tk-avatar { width: 28px; height: 28px; border-radius: 10px; font-size: 13px; }
+  #takt-personal-rhythm .tk-immersive .tk-talk { width: 100%; max-width: 750px; margin: 0 auto; flex: 1; }
+  #takt-personal-rhythm .tk-immersive .tk-body { padding-left: 42px; padding-right: 42px; }
+  #takt-personal-rhythm .tk-immersive.show-list .tk-layout { display: grid; grid-template-columns: 244px minmax(0, 1fr); padding: 8px 14px 14px; }
+  #takt-personal-rhythm .tk-immersive.show-list .tk-sidebar { display: flex; }
+  #takt-personal-rhythm .tk-immersive.show-list .tk-circle-nav { grid-column: 1 / -1; }
+  #takt-personal-rhythm .tk-window.is-focus .tk-layout { grid-template-columns: minmax(0, 1fr); }
+  #takt-personal-rhythm .tk-window.is-focus .tk-sidebar { display: none; }
+  #takt-personal-rhythm .tk-window.is-focus .tk-talk { max-width: 750px; width: 100%; margin: 0 auto; }
+  #takt-personal-rhythm .tk-window.no-space { background-image: none; }
+  #takt-personal-rhythm .tk-window.no-space .tk-body { background-image: none; }
+  @media(max-width: 700px) {
+    #takt-personal-rhythm .tk-window { min-height: 910px; border-radius: 18px; }
+    #takt-personal-rhythm .tk-titlebar { gap: 12px; padding: 14px 100px 10px 14px; }
+    #takt-personal-rhythm .tk-lights { display: none; }
+    #takt-personal-rhythm .tk-demo { margin-left: 0; font-size: 11px; }
+    #takt-personal-rhythm .tk-layout, #takt-personal-rhythm .tk-immersive.show-list .tk-layout { grid-template-columns: minmax(0, 1fr); padding: 8px; gap: 10px; }
+    #takt-personal-rhythm .tk-sidebar { padding: 12px; gap: 10px; }
+    #takt-personal-rhythm .tk-sidebar-head, #takt-personal-rhythm .tk-sidebar-bottom { display: none; }
+    #takt-personal-rhythm .tk-people { display: flex; gap: 5px; flex-wrap: wrap; }
+    #takt-personal-rhythm .tk-person { width: auto; flex: 1; min-width: 104px; padding: 8px; margin-bottom: 0; }
+    #takt-personal-rhythm .tk-person-meta small, #takt-personal-rhythm .tk-person .tk-count { display: none; }
+    #takt-personal-rhythm .tk-person .tk-avatar { width: 30px; height: 30px; border-radius: 10px; font-size: 13px; }
+    #takt-personal-rhythm .tk-talk-head { padding: 13px; gap: 7px; }
+    #takt-personal-rhythm .tk-talk-head .tk-avatar { display: none; }
+    #takt-personal-rhythm .tk-body, #takt-personal-rhythm .tk-immersive .tk-body { padding: 20px 13px; }
+    #takt-personal-rhythm .tk-bubble { padding: 11px; max-width: calc(100% - 50px); }
+    #takt-personal-rhythm .tk-window button { min-height: 44px; }
+    #takt-personal-rhythm .tk-window .tk-icon { width: 44px; }
+    #takt-personal-rhythm .tk-window textarea, #takt-personal-rhythm .tk-window input { font-size: 16px; }
+    #takt-personal-rhythm .tk-context { align-items: flex-start; }
+    #takt-personal-rhythm .tk-composer-wrap { padding: 8px; }
+    #takt-personal-rhythm .tk-composer { gap: 5px; }
+    #takt-personal-rhythm .tk-immersive .tk-layout { padding: 8px; }
+    #takt-personal-rhythm .tk-immersive .tk-circle-nav { justify-content: flex-start; gap: 3px; padding-bottom: 0; }
+    #takt-personal-rhythm .tk-immersive .tk-circle-person { padding: 5px 8px; }
+    #takt-personal-rhythm .tk-immersive .tk-circle-person .tk-avatar { display: none; }
+  }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('takt-personal-rhythm');
+  const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
+  const people = [
+    {id:'mira', name:'Мира', initials:'М', status:'печатает', preview:'Буду ждать у входа', messages:[
+      {id:'m1', text:'В субботу идём смотреть звёзды? Нашла отличное место за городом.', mine:false, time:'14:26'},
+      {id:'m2', text:'Да! Давай в 18:30. Возьму камеру и термос.', mine:true, time:'14:27'},
+      {id:'m3', text:'Тогда встречаемся у северного входа в парк. Карту оставила здесь, чтобы не потерялась.', mine:false, time:'14:28'}], materials:[{id:'m3', name:'Карта встречи.pdf', type:'Документ · 240 КБ', icon:'file-text'}]},
+    {id:'studio', name:'Студия Такта', initials:'Т', status:'3 участника · эскиз', preview:'Давайте оставим больше воздуха', messages:[
+      {id:'s1', text:'Сохраняем космос, но не делаем каждую кнопку отдельным украшением.', mine:false, time:'13:10'},
+      {id:'s2', text:'Согласен. Самое важное здесь — разговор, а не интерфейс вокруг него.', mine:true, time:'13:12'}], materials:[]},
+    {id:'olya', name:'Оля', initials:'О', status:'была в сети недавно · эскиз', preview:'Скину фотографии вечером', messages:[
+      {id:'o1', text:'Скину фотографии вечером. И давай выберем пару для альбома!', mine:false, time:'12:48'}], materials:[]}
+  ];
+  const find = id => people.find(p => p.id === id);
+  const models = [];
+  const instanceID = `rhythm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const initialState = window.openai?.widgetState?.privateContent;
+  function remember() {
+    const choices = models.map(m => ({variant:m.name, selected:m.selected, tab:m.tab, saved:m.saved.map(s => ({chat:s.chat, message:s.message}))}));
+    const result = window.openai?.setWidgetState?.({modelContent:{explored:choices.map(c => ({variant:c.variant, savedMessages:c.saved.length, view:c.tab}))}, privateContent:{version:1, origin:instanceID, choices}});
+    result?.catch(() => {});
+  }
+  function validSaved(entries) {
+    return Array.isArray(entries) ? entries.filter(s => find(s.chat)?.messages.some(msg => msg.id === s.message)).slice(0,12).map(s => ({chat:s.chat,message:s.message,note:''})) : [];
+  }
+  function restore(snapshot) {
+    if (snapshot?.version !== 1 || !Array.isArray(snapshot.choices)) return;
+    models.forEach(m => {
+      const saved = snapshot.choices.find(c => c.variant === m.name);
+      if (!saved) return;
+      if (find(saved.selected)) m.selected = saved.selected;
+      m.tab = saved.tab === 'return' ? 'return' : 'chats'; m.saved = validSaved(saved.saved);
+      render(m);
+    });
+  }
+  function shell(element, name) {
+    element.innerHTML = `
+      <div class="tk-titlebar"><div class="tk-lights" aria-hidden="true"><span></span><span></span><span></span></div><div class="tk-brand"><span class="tk-mark" aria-hidden="true"></span>Такт</div><span class="tk-demo">Эскиз · без подключения</span></div>
+      <div class="tk-layout">
+        <nav class="tk-circle-nav" aria-label="Быстрое переключение разговоров"></nav>
+        <aside class="tk-sidebar" aria-label="Разговоры и личные отметки">
+          <div class="tk-sidebar-head"><strong>Разговоры</strong><button class="tk-icon cursor-interaction" data-action="new" aria-label="Начать новый разговор">${icon('square-pen')}</button></div>
+          <label class="tk-search">${icon('search')}<input type="search" placeholder="Найти разговор" aria-label="Найти разговор" maxlength="80"></label>
+          <div class="tk-switch" aria-label="Разговоры или личные отметки"><button class="cursor-interaction" data-action="chats">Разговоры</button><button class="cursor-interaction" data-action="return">Вернуться <span class="tk-saved-count"></span></button></div>
+          <div class="tk-people"></div>
+          <div class="tk-sidebar-bottom"><button class="tk-text-button cursor-interaction" data-action="new">${icon('users')} Группы</button><button class="tk-text-button cursor-interaction" data-action="calls">${icon('phone')} Звонки</button><span>Личные отметки видны только вам</span></div>
+        </aside>
+        <main class="tk-talk" aria-label="Открытый разговор">
+          <header class="tk-talk-head"></header>
+          <div class="tk-body"></div>
+          <div class="tk-composer-wrap"><div class="tk-reply" hidden></div><div class="tk-composer"><button class="tk-icon cursor-interaction" data-action="attach" aria-label="Прикрепить файл">${icon('paperclip')}</button><textarea rows="1" placeholder="Написать сообщение…" aria-label="Черновик сообщения" maxlength="4000"></textarea><button class="tk-icon tk-send cursor-interaction" data-action="send" aria-label="Отправить в эскизе">${icon('arrow-up')}</button></div></div>
+          <div class="tk-status" role="status" aria-live="polite"></div>
+        </main>
+      </div>`;
+    const m = {element,name,selected:'mira',tab:'chats',query:'',saved:[{chat:'mira',message:'m3',note:''}],drafts:{},replies:{},source:null,materials:false,focus:false,list:false,removed:null,local:{},feedback:'',design:{space:16,radius:22,cosmos:true}};
+    models.push(m);
+    element.addEventListener('click', e => {
+      const button = e.target.closest('button');
+      if (!button || !element.contains(button)) return;
+      const action = button.dataset.action;
+      const chat = find(m.selected);
+      if (button.dataset.chat) { m.selected = button.dataset.chat; m.tab = 'chats'; m.materials = false; m.source = null; }
+      else if (action === 'return' || action === 'chats') { m.tab = action; m.materials = false; }
+      else if (action === 'focus') { m.focus = !m.focus; }
+      else if (action === 'list') { m.list = !m.list; m.focus = false; }
+      else if (action === 'materials') { m.materials = !m.materials; m.tab = 'chats'; }
+      else if (action === 'save') {
+        const message = button.dataset.message;
+        const index = m.saved.findIndex(s => s.chat === m.selected && s.message === message);
+        if (index < 0) { m.saved.push({chat:m.selected,message,note:''}); m.feedback = 'Оставлено себе. Отметка не исчезнет после прочтения.'; }
+        else { m.removed = m.saved.splice(index,1)[0]; m.feedback = 'Отметка убрана. Сообщение осталось в разговоре.'; }
+      } else if (action === 'remove') {
+        const index = m.saved.findIndex(s => s.chat === button.dataset.owner && s.message === button.dataset.message);
+        if (index >= 0) m.removed = m.saved.splice(index,1)[0];
+        m.feedback = 'Убрано из «Вернуться». Исходное сообщение осталось.';
+      } else if (action === 'undo' && m.removed) { m.saved.push(m.removed); m.removed = null; m.feedback = 'Отметка восстановлена'; }
+      else if (action === 'source') { m.selected = button.dataset.owner; m.source = button.dataset.message; m.tab = 'chats'; m.materials = false; m.feedback = 'Показано исходное сообщение с контекстом'; }
+      else if (action === 'reply') { m.replies[chat.id] = [...chat.messages,...(m.local[chat.id] || [])].find(msg => msg.id === button.dataset.message); }
+      else if (action === 'cancel-reply') { m.replies[chat.id] = null; }
+      else if (action === 'send') {
+        const text = (m.drafts[m.selected] || '').trim();
+        if (text) { (m.local[m.selected] ||= []).push({id:`local-${(m.local[m.selected] || []).length}`,text,mine:true,time:'локально',reply:m.replies[m.selected]?.text}); m.drafts[m.selected] = ''; m.replies[m.selected] = null; m.feedback = 'Добавлено только в эскиз. На сервер ничего не отправлено.'; }
+      } else if (action === 'attach') { m.feedback = 'В эскизе файлы не загружаются. В нативном прототипе есть локальный выбор фото.'; }
+      else if (action === 'calls') { m.feedback = 'Звонки здесь не подключены. Это не обновление рабочего Такта.'; }
+      else if (action === 'new') { m.feedback = 'В эскизе доступны только вымышленные разговоры.'; }
+      render(m); remember();
+      if (action === 'reply' || action === 'cancel-reply') element.querySelector('textarea').focus();
+    });
+    element.querySelector('textarea').addEventListener('input', e => {
+      m.drafts[m.selected] = e.target.value;
+      element.querySelector('[data-action="send"]').disabled = !e.target.value.trim();
+      renderPeople(m);
+    });
+    element.querySelector('textarea').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); element.querySelector('[data-action="send"]').click(); }
+    });
+    element.querySelector('input[type="search"]').addEventListener('input', e => { m.query = e.target.value; renderPeople(m); });
+    element.addEventListener('input', e => {
+      if (!e.target.matches('[data-note]')) return;
+      const entry = m.saved.find(s => s.message === e.target.dataset.note && s.chat === e.target.dataset.owner);
+      if (entry) entry.note = e.target.value;
+    });
+    render(m);
+    if (globalThis.Tweak) {
+      const tweak = new Tweak({container:element,onChange:() => renderDesign(m)});
+      tweak.addSlider(m.design,'space',{label:'Воздух между сообщениями',min:8,max:24,unit:'px'});
+      tweak.addSlider(m.design,'radius',{label:'Скругление поверхностей',min:12,max:28,unit:'px'});
+      tweak.addToggle(m.design,'cosmos',{label:'Космическая глубина'});
+    }
+  }
+  function renderDesign(m) {
+    m.element.style.setProperty('--tk-space',`${m.design.space}px`);
+    m.element.style.setProperty('--tk-radius',`${m.design.radius}px`);
+    m.element.classList.toggle('no-space',!m.design.cosmos);
+  }
+  function renderPeople(m) {
+    const items = people.filter(p => !m.query || p.name.toLocaleLowerCase('ru').includes(m.query.toLocaleLowerCase('ru')));
+    m.element.querySelector('.tk-people').innerHTML = items.map(p => `<button class="tk-person cursor-interaction" data-chat="${p.id}" aria-pressed="${p.id === m.selected}"><span class="tk-avatar ${p.id === 'olya' ? 'mint' : ''}">${p.initials}</span><span class="tk-person-meta"><strong>${p.name}</strong><small class="${m.drafts[p.id] ? 'tk-draft' : ''}">${m.drafts[p.id] ? 'Черновик сохранён' : p.preview}</small></span></button>`).join('') || '<div class="tk-empty">Не найдено</div>';
+    m.element.querySelector('.tk-circle-nav').innerHTML = people.map(p => `<button class="tk-circle-person cursor-interaction" data-chat="${p.id}" aria-pressed="${p.id === m.selected}"><span class="tk-avatar">${p.initials}</span>${p.name}</button>`).join('') + `<button class="tk-text-button cursor-interaction" data-action="list" aria-pressed="${m.list}">${icon('panel-left')} Все чаты</button><button class="tk-text-button cursor-interaction" data-action="return" aria-pressed="${m.tab === 'return'}">${icon('bookmark')} Вернуться · ${m.saved.length}</button>`;
+    globalThis.lucide?.createIcons({attrs:{width:17,height:17}});
+  }
+  function render(m) {
+    const el = m.element, chat = find(m.selected);
+    el.classList.toggle('is-focus',m.focus); el.classList.toggle('show-list',m.list);
+    renderDesign(m); renderPeople(m);
+    el.querySelectorAll('.tk-switch button').forEach(b => b.setAttribute('aria-pressed',String(b.dataset.action === m.tab)));
+    el.querySelector('.tk-saved-count').textContent = m.saved.length || '';
+    el.querySelector('.tk-talk-head').innerHTML = m.tab === 'return'
+      ? `<span class="tk-avatar">${icon('bookmark')}</span><div class="tk-name"><strong>Вернуться</strong><small>Личное · не список обязательств</small></div><button class="tk-text-button cursor-interaction" data-action="chats">К разговору ${icon('arrow-right')}</button>`
+      : `<span class="tk-avatar">${chat.initials}</span><div class="tk-name"><strong>${chat.name}</strong><small class="${chat.id === 'mira' ? 'typing' : ''}">${chat.status}${chat.id === 'mira' ? ' ···' : ''}</small></div><button class="tk-text-button cursor-interaction" data-action="materials" aria-pressed="${m.materials}">${icon('images')} Материалы</button><button class="tk-icon cursor-interaction" data-action="focus" aria-label="${m.focus ? 'Вернуть список разговоров' : 'Сосредоточиться на разговоре'}" aria-pressed="${m.focus}">${icon(m.focus ? 'panel-left' : 'scan')}</button>`;
+    const body = el.querySelector('.tk-body');
+    if (m.tab === 'return') {
+      body.innerHTML = `<div class="tk-return-list">${m.saved.length ? m.saved.map(entry => {
+        const owner = find(entry.chat), msg = owner.messages.find(x => x.id === entry.message);
+        return `<div class="tk-return-card"><div class="tk-private">${icon('bookmark')} Только для меня</div><strong>${owner.name}</strong><p>${escape(msg.text)}</p><input data-note="${entry.message}" data-owner="${entry.chat}" value="${escape(entry.note)}" maxlength="400" aria-label="Личная заметка к сообщению ${owner.name}" placeholder="Зачем хочу вернуться…"><div class="tk-card-actions"><button class="tk-text-button tk-go cursor-interaction" data-action="source" data-owner="${entry.chat}" data-message="${entry.message}">К сообщению ${icon('arrow-up-right')}</button><button class="tk-text-button cursor-interaction" data-action="remove" data-owner="${entry.chat}" data-message="${entry.message}">Убрать отметку</button></div></div>`;
+      }).join('') : '<div class="tk-empty">Здесь появятся сообщения, которые вы оставите себе. Прочтение их не убирает.</div>'}</div>`;
+    } else if (m.materials) {
+      body.innerHTML = `<div class="tk-context">Материалы этого разговора · не отдельная постоянная колонка</div>${chat.materials.length ? chat.materials.map(file => `<div class="tk-material"><span class="tk-avatar mint">${icon(file.icon)}</span><div class="tk-name"><strong>${file.name}</strong><small>${file.type} · вымышленный файл</small></div><button class="tk-icon cursor-interaction" data-action="source" data-owner="${chat.id}" data-message="${file.id}" aria-label="Перейти к сообщению с ${file.name}">${icon('arrow-up-right')}</button></div>`).join('') : '<div class="tk-empty">В этом демонстрационном разговоре пока нет файлов.</div>'}<button class="tk-text-button cursor-interaction" data-action="materials">${icon('arrow-left')} Вернуться к переписке</button>`;
+    } else {
+      const hasReturn = m.saved.some(s => s.chat === chat.id);
+      body.innerHTML = `<div class="tk-day">Сегодня</div>${m.source ? '<div class="tk-context">Исходное сообщение выделено · вокруг сохранён контекст</div>' : hasReturn ? `<div class="tk-context">${icon('bookmark')}<button class="cursor-interaction" data-action="return">Есть мысль, к которой вы хотели вернуться</button></div>` : ''}${[...chat.messages,...(m.local[chat.id] || [])].map(msg => {
+        const saved = m.saved.some(s => s.chat === chat.id && s.message === msg.id);
+        const actions = `<div class="tk-actions"><button class="tk-icon cursor-interaction" data-action="reply" data-message="${msg.id}" aria-label="Ответить на сообщение">${icon('reply')}</button>${!msg.id.startsWith('local-') ? `<button class="tk-icon cursor-interaction" data-action="save" data-message="${msg.id}" aria-label="${saved ? 'Убрать из личных отметок' : 'Оставить себе, чтобы вернуться'}" aria-pressed="${saved}">${icon(saved ? 'bookmark-check' : 'bookmark')}</button>` : ''}</div>`;
+        return `<div class="tk-message-row ${msg.mine ? 'mine' : ''} ${m.source === msg.id ? 'is-source' : ''}" data-message-row="${msg.id}">${msg.mine ? actions : ''}<div class="tk-bubble">${msg.reply ? `<div class="tk-quote">${escape(msg.reply)}</div>` : ''}<div>${escape(msg.text).replace(/\n/g,'<br>')}</div><div class="tk-message-footer">${msg.time}</div></div>${!msg.mine ? actions : ''}</div>`;
+      }).join('')}`;
+    }
+    const composer = el.querySelector('.tk-composer-wrap');
+    composer.hidden = m.tab !== 'chats' || m.materials;
+    const textarea = el.querySelector('textarea');
+    if (textarea.value !== (m.drafts[m.selected] || '')) textarea.value = m.drafts[m.selected] || '';
+    el.querySelector('[data-action="send"]').disabled = !textarea.value.trim();
+    const reply = el.querySelector('.tk-reply');
+    const messageReply = m.replies[m.selected];
+    reply.hidden = !messageReply;
+    reply.innerHTML = messageReply ? `<span class="tk-reply-text">${escape(messageReply.text)}</span><button class="tk-icon cursor-interaction" data-action="cancel-reply" aria-label="Отменить ответ">${icon('x')}</button>` : '';
+    el.querySelector('.tk-status').innerHTML = `${escape(m.feedback)}${m.removed ? '<button class="cursor-interaction" data-action="undo">Отменить</button>' : ''}`;
+    globalThis.lucide?.createIcons({attrs:{width:17,height:17}});
+  }
+  shell(document.getElementById('tk-rhythm'),'Личный ритм');
+  shell(document.getElementById('tk-closer'),'Ближе к разговору');
+  restore(initialState);
+  window.addEventListener('openai:set_globals',event => {
+    const snapshot = event.detail?.globals?.widgetState?.privateContent;
+    // Acknowledging our own optimistic write must not erase ephemeral note text.
+    if (snapshot?.origin !== instanceID) restore(snapshot);
+  });
+})();
+</script>

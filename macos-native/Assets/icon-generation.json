@@ -1,0 +1,9 @@
+{
+  "mode": "built-in image_gen",
+  "created": "2026-10-22",
+  "reference": "static/icons/app-icon-512.png",
+  "output": "macos-native/Assets/TaktSwift.png",
+  "transparent_background": true,
+  "prompt": "Use case: style-transfer. Asset type: production macOS app icon for the native SwiftUI messenger TAKT. Edit the supplied existing TAKT mark into an exquisite tactile macOS app icon, a substantial redesign of materials and depth while preserving its exact recognizable two-part geometry: two broad rounded ribbon panels, upper violet and lower cyan/mint, separated by the same clean rising diagonal negative-space cut. Single isolated square icon, straight-on orthographic view, 1024x1024 square. A gently rounded continuous-corner squircle tile occupies about 86 percent of the canvas, no perspective. Tile is rich deep aubergine ink glass with subtle satin edge and restrained lavender rim light. The two large ribbon halves float just slightly above the tile: upper luminous amethyst glass with a crisp bevel, lower luminous glacier-mint glass, refined translucent depth and smooth jewel-like lighting, beautifully controlled highlights, legible strong silhouette even at 32 pixels. Brand mark occupies about 64 percent of the canvas, centered optically. Soft inset shading, subtle rounded glass edge, tiny restrained shadow within icon bounds. Premium Apple-native fit and finish, calm, precise, compact, more character than the flat original. Outside the squircle must be truly transparent alpha, no opaque background, no checkerboard drawn into image. No typography, no lettering, no Swift bird, no extra symbols, no mockup or desktop, no decorative stars, no busy reflections, no neon bloom. Deliver one finished icon only.",
+  "packaging": "sips resampling to 16–1024 pixels and iconutil; no artwork modifications"
+}

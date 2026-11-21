@@ -63,6 +63,8 @@ try {
     'tests/test_security_worker.mjs',
     'tests/test_worker_upload_race.mjs',
     'tests/test_private_relay.mjs',
+    'tests/test_dispute_worker.mjs',
+    'tests/test_dispute_service.mjs',
   ]);
   run('Server regressions', python, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', serverBaseTemp]);
   run('Patch integrity', 'git', ['diff', '--check']);

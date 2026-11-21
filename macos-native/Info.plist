@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>ТАКТ</string>
+<key>CFBundleDisplayName</key><string>ТАКТ · Swift alpha</string>
+<key>CFBundleIdentifier</key><string>chat.meguneri.takt.swift-alpha</string>
+<key>CFBundleExecutable</key><string>TaktMac</string>
+<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.2.6</string>
+<key>CFBundleIconFile</key><string>TaktSwift.icns</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSMicrophoneUsageDescription</key><string>Микрофон нужен для записи голосовых сообщений и звонков в ТАКТ.</string>
+<key>NSCameraUsageDescription</key><string>Камера нужна для видеозвонков в ТАКТ.</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>
