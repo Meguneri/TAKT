@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#141414"><title>ТАКТ · Видео</title><link rel="stylesheet" href="viewer.css?v=6"><script defer src="originals.js"></script><script defer src="viewer.js?v=6"></script></head>
+<body>
+<main>
+<header class="mast"><b class="brand"><i aria-hidden="true"></i>ТАКТ</b><span>Медиаплеер</span></header>
+<div class="sheet">
+<header class="person"><span class="avatar">М</span><div><b>Мира</b><small>Личный диалог</small></div></header>
+<div class="thread"><span class="date">20 ноября · 21:48</span><article><div class="album">
+<button data-open="0" aria-label="Открыть видео «После заката»"><img src="coast.jpg" alt=""><span class="start" data-icon="play"></span><span class="duration">0:18</span></button>
+<button data-open="1" aria-label="Открыть видео «Млечный Путь»"><img src="sky.jpg" alt=""><span class="start" data-icon="play"></span><span class="duration">0:15</span></button>
+</div><div class="message">Сначала море, потом звёзды.</div></article></div>
+</div>
+<div class="compare"><span>Управление плеером</span><div><button id="overlay" aria-pressed="true">Поверх видео</button><button id="deck" aria-pressed="false">Под видео</button></div></div>
+</main>
+<dialog id="viewer" aria-labelledby="title"><div class="layout">
+<header class="viewer-head"><span class="avatar">М</span><div class="identity"><b id="title"></b><small>Мира <span>·</span> 20 ноября</small></div><span id="count"></span><a id="download" class="action" data-icon="download" aria-label="Скачать оригинал" title="Скачать оригинал"></a><button id="close" class="action" data-icon="close" aria-label="Закрыть" title="Закрыть (Esc)" autofocus></button></header>
+<div class="stage"><video id="video" playsinline preload="metadata"></video>
+<button id="prev" class="action arrow" data-icon="prev" aria-label="Предыдущее видео"></button><button id="next" class="action arrow" data-icon="next" aria-label="Следующее видео"></button></div>
+<div class="transport">
+<section id="options" aria-label="Настройки видео" hidden><b>Скорость</b><div id="rates"></div><b>Качество</b><div id="qualities"></div></section>
+<input id="seek" type="range" min="0" max="18" step=".05" value="0" aria-label="Позиция видео">
+<div class="row"><button id="pause" class="action"></button><output id="elapsed">0:00</output><span class="slash">/</span><output id="length">0:18</output><div class="space"></div>
+<button id="sound" class="action"></button><button id="settings" class="action" data-icon="settings" aria-label="Настройки видео" title="Скорость и качество" aria-controls="options" aria-expanded="false"></button><button id="full" class="action" data-icon="expand" aria-label="Полный экран" title="Полный экран"></button></div></div>
+<div id="strip" aria-label="Видео из сообщения"></div><div id="notice" role="status"></div>
+</div></dialog></body></html>
